@@ -163,12 +163,12 @@ export function OverviewPanel({ overview, canChat = false }: OverviewPanelProps)
       >
         <Metrics overview={o} />
       </SectionCard>
-      <RecentActivity overview={o} canChat={canChat} />
-      <SpendTrendSection period={period} />
-      <TopLists period={period} />
       <SectionCard id="wallet-funding" title="Funding">
         <FundingGuidance {...o} />
       </SectionCard>
+      <SpendTrendSection period={period} />
+      <TopLists period={period} />
+      <RecentActivity overview={o} canChat={canChat} />
     </div>
   )
 }

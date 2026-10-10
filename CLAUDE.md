@@ -23,12 +23,11 @@ prose covers only what is not enforced yet.
 
 Each line: the rule, why, and what enforces it. "Review" means no check
 exists yet and a reviewer holds the line; reviewers, including Devin through
-[`REVIEW.md`](REVIEW.md), treat a violation as blocking. Existing code is not
-precedent: a neighbour that breaks a rule is the thing to migrate, not the
-pattern to copy, and a mistake corrected twice is fixed in structure (a type,
-a guard in CI) before it becomes another rule —
-[`CONTRIBUTING.md`](CONTRIBUTING.md#existing-code-is-not-precedent),
-[paved paths](REVIEW.md#4-paved-paths),
+[`REVIEW.md`](REVIEW.md), treat a violation as blocking (rule 13 is advice).
+Existing code is not precedent: a neighbour that breaks a rule is the thing to
+migrate, not the pattern to copy, and a mistake corrected twice is fixed in
+structure (a type, a guard in CI) before it becomes another rule —
+[`CONTRIBUTING.md`](CONTRIBUTING.md#existing-code-is-not-precedent), [paved paths](REVIEW.md#4-paved-paths),
 [fix in structure](CONTRIBUTING.md#a-repeated-mistake-is-fixed-in-structure-not-in-prose).
 
 1. **On-prem parity.** The same code runs on the managed cloud fleet and on a
@@ -73,20 +72,23 @@ a guard in CI) before it becomes another rule —
    origin and take `--scope` as the only override, so every command behaves
    alike — `scripts/verify_syncmap.py`, `tests/test_mcp_tool_parity.py` ·
    [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md).
-11. **Web pages** extend `base_page.html` or `base_ds.html` and use `--ds-*`
-   tokens, so themes keep working — `tests/test_design_system_contract.py` ·
-   [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md),
-   [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md).
+11. **A new page is React:** one archetype from `web/src/patterns/`, slots from the
+   catalogue, so pages of one kind look and behave alike; read `web/src/patterns/README.md`
+   before planning. `base_page.html` / `base_ds.html` and `--ds-*` tokens only for pages
+   still on Jinja — `web/src/patterns/archetype-guard.test.ts`, `web/src/patterns/catalogue-coverage.test.ts`,
+   `tests/test_design_system_contract.py` · [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [decisions](.claude/rules/frontend-decisions.md).
 12. **Artifact data settings and versions** go through `ArtifactsService`,
     because that is where the approved-author gate lives — `tests/test_artifacts_invariants.py` ·
     [`docs/artifacts.md`](docs/artifacts.md#invariants).
-13. **API tests share one app** through the `shared_app` / `seeded_app`
-    fixtures, because building the app per test costs ~430 ms —
-    `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions).
-14. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM
-    startup script or the release channels reaches every fleet instance once
-    adopted; without access to the fleet repository, stop and ask — review ·
-    [`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*.
+13. **Tests are the exception, not the default.** A change is verified by running it; a new
+    test is basic coverage of a new or uncovered feature or one of five named exceptions, named
+    in the PR, and API tests share `shared_app` / `seeded_app` — advice reviewers recommend, not
+    a merge block; `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
+14. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM startup script or
+    the release channels reaches every fleet instance once adopted; Keboola's own instances
+    live in a separate infra repository. Without access to the repository that defines an
+    instance, ask its operator — review · [`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*,
+    [Keboola's own instances](docs/ecosystem-map.md#keboolas-own-instances-keboolaagnes-infra-keboola).
 15. **Fix or close, don't spawn issues.** Something noticed in passing is
     fixed now, closed as moot after an audit, or recorded in the PR
     description — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#issue-economy).
@@ -108,14 +110,14 @@ Read the linked file before changing the area.
 | You are changing | Read |
 |---|---|
 | `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. |
-| `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional) |
+| `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional), [`remote-table-support.md`](.claude/rules/remote-table-support.md) |
 | Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
 | `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
 | `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
 | Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
-| `app/web/templates/**`, any UI | [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md) |
-| `web/**` (React SPA pages; a flipped page's two heads in `web/mirrors.json`; a new page is React with `"legacy": false`) | [`docs/frontend-spa.md`](docs/frontend-spa.md) |
+| Any page or UI (`app/web/templates/**` is for pages still on Jinja) | first the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md), then [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md) |
+| `web/**` (React pages; a page's two heads are the `mirror` and `staged` records in `web/pages/`) | [`web/src/patterns/README.md`](web/src/patterns/README.md), [`frontend-patterns.md`](.claude/rules/frontend-patterns.md), [`frontend-decisions.md`](.claude/rules/frontend-decisions.md), [`docs/frontend-spa.md`](docs/frontend-spa.md) |
 | A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
 | `src/artifacts/**`, `app/artifacts/**`, `app/api/artifacts*.py` | [`docs/artifacts.md`](docs/artifacts.md#invariants) |
@@ -124,15 +126,15 @@ Read the linked file before changing the area.
 | `services/**` (scheduler, Slack and Telegram bots) | [`docs/architecture.md`](docs/architecture.md#services), [`docs/slack-manifest-socket.md`](docs/slack-manifest-socket.md) |
 | `cli/**` | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md), [`docs/cli-library.md`](docs/cli-library.md) |
 | `tests/**` | [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions) |
-| `src/semantic/**`, semantic models and metrics | [`docs/semantic-layer.md`](docs/semantic-layer.md), [`semantic-layer-building`](.claude/skills/semantic-layer-building/SKILL.md) |
-| `src/session_analysis/**` | [`docs/session-analysis.md`](docs/session-analysis.md) |
-| `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) |
+| `src/semantic/**`, semantic models and metrics | [`docs/semantic-layer.md`](docs/semantic-layer.md), [`semantic-layer.md`](.claude/rules/semantic-layer.md), [`semantic-layer-building`](.claude/skills/semantic-layer-building/SKILL.md) |
+| `src/session_analysis/**` | [`docs/session-analysis.md`](docs/session-analysis.md), [`session-facet-analysis.md`](.claude/rules/session-facet-analysis.md) |
+| `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps), [`hosted-data-apps.md`](.claude/rules/hosted-data-apps.md) |
 | Marketplace ingestion and serving, the Library | [`docs/marketplace.md`](docs/marketplace.md), [`docs/cli-library.md`](docs/cli-library.md) |
-| LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md) |
+| LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md), [`llm-cost-accounting.md`](.claude/rules/llm-cost-accounting.md) |
 | The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
 | `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
 | Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |
-| How the whole system fits together | [`docs/architecture.md`](docs/architecture.md) |
+| How the whole system fits together; a new component, relationship, process, datastore or outside system (update the C4 model in the same PR, then `python3 scripts/c4.py generate`) | [`docs/c4/MODEL.md`](docs/c4/MODEL.md), [`docs/c4/README.md`](docs/c4/README.md), [`docs/architecture.md`](docs/architecture.md) |
 | A release, tag or release-cut PR | [`docs/RELEASING.md`](docs/RELEASING.md), [`agnes-release-process`](.claude/skills/agnes-release-process/SKILL.md) |
 
 ## Tools for working here
@@ -140,6 +142,7 @@ Read the linked file before changing the area.
 | Need | Use |
 |---|---|
 | Verify a change before calling it done | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md) |
+| Decide whether a change needs a test; delete one with evidence; cut an area's tests down (explicit only) | [`agnes-test-writing`](.claude/skills/agnes-test-writing/SKILL.md), [`agnes-test-pruning`](.claude/skills/agnes-test-pruning/SKILL.md), [`agnes-test-review`](.claude/skills/agnes-test-review/SKILL.md) |
 | Review a diff | `/agnes-review` — scope-gated reviewers (including `agnes-reviewer-parity`) merged by `agnes-review-consolidator` |
 | Build a plan in parallel worktrees | `/agnes-build`, which runs `agnes-builder` per task |
 | Implement one feature | `agnes-builder` with the [`agnes-conventions`](.claude/skills/agnes-conventions/SKILL.md) playbooks |
@@ -148,6 +151,7 @@ Read the linked file before changing the area.
 | Name, rename or redefine a user-visible concept | [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md) (`GLOSSARY.md`, `docs/adr/`) |
 | Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
 | Regression-test a release candidate on a test instance (explicit invocation only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md) |
+| Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md) |
 | Query real Agnes data (any instance) | read `cli/skills/agnes-data-querying.md` before the first query (discovery first, snapshots for remote tables) |
 
@@ -180,14 +184,15 @@ python3 -m venv .venv && source .venv/bin/activate   # keep it activated: tests 
 uv pip install ".[dev,server,extraction,session-analysis]"
 uv lock                                               # after changing pyproject.toml; commit uv.lock
 python3 scripts/verify_syncmap.py                     # seconds; the sync-map checks no test covers
-.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # what your diff touches
-.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q       # before every push
+.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q        # the local gate, one to two minutes
+.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # optional: what your diff touches
 pnpm --dir web install && pnpm --dir web check        # only when web/ changed
 ```
 
-A documentation-only diff needs no lane. CI runs the full suite on every
-other PR, so locally you run lanes, one full lane per machine. Details, timings and
-what CI treats as documentation-only:
+A documentation-only diff needs no lane. CI runs the smoke set and the
+impacted lane (or a stratified sample) on a PR and the full suite in the merge
+queue; a broad local run stops unless `--broad-local`, which is only for
+reproducing a CI failure. Details and what CI treats as documentation-only:
 [`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
 Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
 Running the app locally: [`docs/local-development.md`](docs/local-development.md).
@@ -195,10 +200,11 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 ## Landing a PR
 
 1. Open it ready, not draft, once the change, its changelog fragment and your
-   lane are done; ready is what starts the automated review.
-2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); on a PR that
-   keeps an approval from an earlier head, arm auto-merge only once Devin's
-   status is on the current head.
+   lane are done and the person you work for wants it shipped (unsure: leave
+   it in draft and ask); ready is what starts the automated review.
+2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); after every
+   push run `pr-next-step`. A push dismisses the approval until Devin passes
+   the new head.
 3. Address the review comments; a clean verdict approves an organization
    member's PR, and an outside collaborator's needs a human approval.
 4. The merge queue tests `main` + the PR and merges it; never merge `main`

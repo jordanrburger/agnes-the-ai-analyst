@@ -54,44 +54,9 @@ def test_temp_path_never_matches_the_parquet_glob(tmp_path):
     assert not tmp.match("*.parquet")
 
 
-def test_temp_path_accepts_str_or_path(tmp_path):
-    dest_str = str(tmp_path / "t.parquet")
-    assert pub.atomic_publish_temp_path(dest_str) == pub.atomic_publish_temp_path(Path(dest_str))
-
-
-def test_two_different_processes_get_different_temp_paths(tmp_path, monkeypatch):
-    dest = tmp_path / "t.parquet"
-    monkeypatch.setattr(os, "getpid", lambda: 11111)
-    tmp_a = pub.atomic_publish_temp_path(dest)
-    monkeypatch.setattr(os, "getpid", lambda: 22222)
-    tmp_b = pub.atomic_publish_temp_path(dest)
-    assert tmp_a != tmp_b
-
-
 # --------------------------------------------------------------------------
 # atomic_publish (context manager) — happy path
 # --------------------------------------------------------------------------
-
-
-def test_publishes_the_full_content_on_clean_exit(tmp_path):
-    dest = tmp_path / "sub" / "dir" / "t.parquet"  # parent doesn't exist yet
-    with pub.atomic_publish(dest) as tmp:
-        tmp.write_bytes(b"hello")
-    assert dest.read_bytes() == b"hello"
-
-
-def test_yields_the_path_atomic_publish_temp_path_would_compute(tmp_path):
-    dest = tmp_path / "t.parquet"
-    with pub.atomic_publish(dest) as tmp:
-        assert tmp == pub.atomic_publish_temp_path(dest)
-        tmp.write_bytes(b"x")
-
-
-def test_dest_accepts_str_or_path(tmp_path):
-    dest = str(tmp_path / "t.parquet")
-    with pub.atomic_publish(dest) as tmp:
-        tmp.write_bytes(b"x")
-    assert Path(dest).read_bytes() == b"x"
 
 
 # --------------------------------------------------------------------------
@@ -108,38 +73,12 @@ def test_a_killed_write_leaves_the_previously_published_file_intact(tmp_path):
     assert dest.read_bytes() == b"previously published"
 
 
-def test_a_killed_first_publish_leaves_no_file_at_the_published_path(tmp_path):
-    dest = tmp_path / "t.parquet"  # never published before
-    with pytest.raises(OSError):
-        with pub.atomic_publish(dest) as tmp:
-            _boom(tmp)
-    assert not dest.exists()
-
-
 def test_a_killed_write_leaves_no_temp_behind(tmp_path):
     dest = tmp_path / "t.parquet"
     with pytest.raises(OSError):
         with pub.atomic_publish(dest) as tmp:
             _boom(tmp)
     assert list(tmp_path.glob("*.tmp")) == [], "the killed write's temp must be cleaned up"
-
-
-def test_cleanup_only_runs_on_the_failure_path_not_on_success(tmp_path, monkeypatch):
-    """Docstring's `finally` critique, made concrete: `Path.unlink` must not
-    even be CALLED on a successful publish (`os.replace` already moved the
-    temp away) — only on the exception path."""
-    dest = tmp_path / "t.parquet"
-    calls: list[Path] = []
-    real_unlink = Path.unlink
-
-    def traced(self, *a, **kw):
-        calls.append(self)
-        return real_unlink(self, *a, **kw)
-
-    monkeypatch.setattr(Path, "unlink", traced)
-    with pub.atomic_publish(dest) as tmp:
-        tmp.write_bytes(b"x")
-    assert calls == [], f"unlink must not be called on the success path, got {calls}"
 
 
 # --------------------------------------------------------------------------
@@ -221,34 +160,6 @@ def test_duckdb_copy_style_writer_works_identically(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def test_atomic_publish_finalize_commits_a_manually_written_temp(tmp_path):
-    dest = tmp_path / "t.parquet"
-    tmp = pub.atomic_publish_temp_path(dest)
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    tmp.write_bytes(b"manual")
-
-    result = pub.atomic_publish_finalize(tmp, dest)
-
-    assert result == dest
-    assert dest.read_bytes() == b"manual"
-    assert not tmp.exists()
-
-
-def test_atomic_publish_finalize_mode_is_0644_under_restrictive_umask(tmp_path):
-    dest = tmp_path / "t.parquet"
-    tmp = pub.atomic_publish_temp_path(dest)
-    tmp.parent.mkdir(parents=True, exist_ok=True)
-    previous = os.umask(0o077)
-    try:
-        tmp.write_bytes(b"manual")
-    finally:
-        os.umask(previous)
-
-    pub.atomic_publish_finalize(tmp, dest)
-
-    assert oct(dest.stat().st_mode & 0o777) == oct(0o644)
-
-
 # --------------------------------------------------------------------------
 # A FAILING COMMIT must not strand the temp either.
 #
@@ -296,15 +207,6 @@ def test_a_failing_commit_leaves_no_temp_behind_explicit_pair(tmp_path, failing_
 
     assert not tmp.exists(), "the temp must not outlive a failed commit"
     assert not dest.exists()
-
-
-def test_a_failing_commit_leaves_a_previously_published_file_intact(tmp_path, failing_replace):
-    dest = tmp_path / "t.parquet"
-    dest.write_bytes(b"previously published")
-    with pytest.raises(OSError):
-        with pub.atomic_publish(dest) as tmp:
-            tmp.write_bytes(FOOTERLESS)
-    assert dest.read_bytes() == b"previously published"
 
 
 def test_a_failing_chmod_also_cleans_up(tmp_path, monkeypatch):

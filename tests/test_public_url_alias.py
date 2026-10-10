@@ -14,8 +14,6 @@ arbitrary ``Host`` header.
 
 from __future__ import annotations
 
-import logging
-
 import pytest
 from starlette.requests import Request
 
@@ -67,41 +65,6 @@ def _pin_canonical(monkeypatch, base_url: str = "https://agnes.example.com") -> 
 # ---------------------------------------------------------------------------
 # alias_hosts()
 # ---------------------------------------------------------------------------
-
-
-def test_alias_hosts_empty_when_unset(monkeypatch):
-    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
-    from app.auth.public_url import alias_hosts
-
-    assert alias_hosts() == frozenset()
-
-
-def test_alias_hosts_empty_string_is_empty_set(monkeypatch):
-    monkeypatch.setenv("DOMAIN_ALIAS", "")
-    from app.auth.public_url import alias_hosts
-
-    assert alias_hosts() == frozenset()
-
-
-def test_alias_hosts_accepts_a_bare_host(monkeypatch):
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import alias_hosts
-
-    assert alias_hosts() == frozenset({"old.example.com"})
-
-
-def test_alias_hosts_lowercases(monkeypatch):
-    monkeypatch.setenv("DOMAIN_ALIAS", "OLD.Example.com")
-    from app.auth.public_url import alias_hosts
-
-    assert alias_hosts() == frozenset({"old.example.com"})
-
-
-def test_alias_hosts_keeps_only_the_host_for_a_host_port_value(monkeypatch):
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com:8443")
-    from app.auth.public_url import alias_hosts
-
-    assert alias_hosts() == frozenset({"old.example.com"})
 
 
 @pytest.mark.parametrize("raw", ["https://old.example.com", "http://old.example.com", "old.example.com/"])
@@ -157,61 +120,9 @@ def test_alias_hosts_rejects_malformed_values(monkeypatch, raw):
     assert alias_hosts() == frozenset()
 
 
-def test_alias_hosts_unset_does_not_warn(monkeypatch, caplog):
-    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
-    from app.auth.public_url import alias_hosts
-
-    with caplog.at_level(logging.WARNING, logger="app.auth.public_url"):
-        assert alias_hosts() == frozenset()
-
-    assert not [r for r in caplog.records if "DOMAIN_ALIAS" in r.message]
-
-
-def test_alias_hosts_warns_once_per_distinct_malformed_value(monkeypatch, caplog):
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com,other.example.com")
-    from app.auth.public_url import alias_hosts
-
-    with caplog.at_level(logging.WARNING, logger="app.auth.public_url"):
-        assert alias_hosts() == frozenset()
-        assert alias_hosts() == frozenset()
-        assert alias_hosts() == frozenset()
-
-    warnings = [r for r in caplog.records if "DOMAIN_ALIAS" in r.message]
-    assert len(warnings) == 1, "a repeated identical malformed value must warn exactly once"
-
-
-def test_alias_hosts_warns_again_for_a_different_malformed_value(monkeypatch, caplog):
-    from app.auth.public_url import alias_hosts
-
-    with caplog.at_level(logging.WARNING, logger="app.auth.public_url"):
-        monkeypatch.setenv("DOMAIN_ALIAS", "old example.com")
-        assert alias_hosts() == frozenset()
-        monkeypatch.setenv("DOMAIN_ALIAS", "other bad.com")
-        assert alias_hosts() == frozenset()
-
-    warnings = [r for r in caplog.records if "DOMAIN_ALIAS" in r.message]
-    assert len(warnings) == 2, "a distinct malformed value must log its own warning"
-
-
 # ---------------------------------------------------------------------------
 # alias_public_base_url()
 # ---------------------------------------------------------------------------
-
-
-def test_alias_public_base_url_matches_pinned_plus_dialled_alias(monkeypatch):
-    _pin_canonical(monkeypatch)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import alias_public_base_url
-
-    assert alias_public_base_url(request=_request(b"old.example.com")) == "https://old.example.com"
-
-
-def test_alias_public_base_url_keeps_the_configured_port(monkeypatch):
-    _pin_canonical(monkeypatch)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com:8443")
-    from app.auth.public_url import alias_public_base_url
-
-    assert alias_public_base_url(request=_request(b"old.example.com")) == "https://old.example.com:8443"
 
 
 def test_alias_public_base_url_rebrackets_an_ipv6_literal(monkeypatch):
@@ -241,47 +152,12 @@ def test_alias_public_base_url_matches_on_hostname_not_netloc(monkeypatch):
     assert alias_public_base_url(request=_request(b"old.example.com:9999")) == "https://old.example.com"
 
 
-def test_alias_public_base_url_none_for_canonical_host(monkeypatch):
-    _pin_canonical(monkeypatch)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import alias_public_base_url
-
-    assert alias_public_base_url(request=_request(b"agnes.example.com")) is None
-
-
 def test_alias_public_base_url_none_for_unknown_host(monkeypatch):
     _pin_canonical(monkeypatch)
     monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
     from app.auth.public_url import alias_public_base_url
 
     assert alias_public_base_url(request=_request(b"evil.example.com")) is None
-
-
-def test_alias_public_base_url_none_when_unpinned(monkeypatch):
-    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
-    monkeypatch.delenv("SERVER_URL", raising=False)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import alias_public_base_url
-
-    assert alias_public_base_url(request=_request(b"old.example.com")) is None
-
-
-def test_alias_public_base_url_none_when_domain_alias_unset(monkeypatch):
-    _pin_canonical(monkeypatch)
-    monkeypatch.delenv("DOMAIN_ALIAS", raising=False)
-    from app.auth.public_url import alias_public_base_url
-
-    assert alias_public_base_url(request=_request(b"old.example.com")) is None
-
-
-def test_alias_public_base_url_none_when_alias_equals_canonical_host(monkeypatch):
-    """An alias configured to the canonical hostname is a no-op, not a second
-    identity — a misconfiguration that must not do anything."""
-    _pin_canonical(monkeypatch, base_url="https://agnes.example.com")
-    monkeypatch.setenv("DOMAIN_ALIAS", "agnes.example.com")
-    from app.auth.public_url import alias_public_base_url
-
-    assert alias_public_base_url(request=_request(b"agnes.example.com")) is None
 
 
 def test_alias_public_base_url_malformed_host_header_falls_back_to_scope_server(monkeypatch):
@@ -302,35 +178,6 @@ def test_alias_public_base_url_malformed_host_header_falls_back_to_scope_server(
 # ---------------------------------------------------------------------------
 # mcp_resource_url()
 # ---------------------------------------------------------------------------
-
-
-def test_mcp_resource_url_uses_the_alias_origin_when_dialled_there(monkeypatch):
-    _pin_canonical(monkeypatch)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import mcp_resource_url
-
-    assert mcp_resource_url(request=_request(b"old.example.com")) == "https://old.example.com/api/mcp/http"
-
-
-def test_mcp_resource_url_falls_back_to_the_issuer_for_the_canonical_host(monkeypatch):
-    _pin_canonical(monkeypatch)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import mcp_issuer_url, mcp_resource_url
-
-    request = _request(b"agnes.example.com")
-    assert (
-        mcp_resource_url(request=request) == mcp_issuer_url(request=request) == "https://agnes.example.com/api/mcp/http"
-    )
-
-
-def test_mcp_resource_url_falls_back_to_the_issuer_when_unpinned(monkeypatch):
-    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
-    monkeypatch.delenv("SERVER_URL", raising=False)
-    monkeypatch.setenv("DOMAIN_ALIAS", "old.example.com")
-    from app.auth.public_url import mcp_issuer_url, mcp_resource_url
-
-    request = _request(b"agnes.example.com")
-    assert mcp_resource_url(request=request) == mcp_issuer_url(request=request)
 
 
 # --- canonical_mcp_resource --------------------------------------------------

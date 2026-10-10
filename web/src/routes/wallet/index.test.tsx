@@ -8,6 +8,7 @@ import type { Bootstrap } from '../../bootstrap'
 import { WALLET_SECTIONS } from '../../features/wallet/shell/nav'
 import {
   ADA,
+  BALANCE_SHORTFALL,
   LOW_BALANCE,
   OVERVIEW_HALTED,
   OVERVIEW_V2 as OVERVIEW,
@@ -404,6 +405,32 @@ describe('overview attention queue', () => {
     )
   })
 
+  it('shows a balance shortfall in the queue while reconciliation is halted', async () => {
+    renderAt(
+      PAGE,
+      workspace({
+        'GET /api/v1/wallet/overview': () =>
+          json({
+            ...OVERVIEW_HALTED,
+            balance_check: {
+              status: 'shortfall',
+              shortfall_usd: '12.5',
+              block: 123460,
+              observed_at: '2026-10-04T12:00:00Z',
+              unknown_reason: null,
+            },
+            action_items: [BALANCE_SHORTFALL, ...OVERVIEW_HALTED.action_items],
+          }),
+      }),
+    )
+    const live = await queueItem('12.5 USD below the amount Agnes can account for')
+    expect(within(live).getByRole('link', { name: 'Open reconciliation' })).toHaveAttribute(
+      'href',
+      '/wallet/reconciliation',
+    )
+    expect(within(live).queryByRole('button', { name: 'Acknowledge' })).toBeNull()
+  })
+
   it('acknowledging a notice keeps its live condition visible', async () => {
     let current: S['WalletOverview'] = WITH_QUEUE
     const acknowledged = {
@@ -556,6 +583,22 @@ async function activityItem(name: string) {
 }
 
 describe('overview lanes', () => {
+  it('orders the sections: money, funding, spend, where it went, recent activity last', async () => {
+    renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
+    await activityItem('Top-up')
+    const order = [
+      'Money in the wallet',
+      'Funding',
+      'Daily spend',
+      'Where the money went',
+      'Recent activity',
+    ]
+    const headings = Array.from(document.querySelectorAll('h2, h3')).map((h) => h.textContent)
+    const indexes = order.map((name) => headings.findIndex((t) => t === name))
+    expect(indexes.every((i) => i >= 0)).toBe(true)
+    expect([...indexes].sort((a, b) => a - b)).toEqual(indexes)
+  })
+
   it('renders activity below the money section without ack or resolve', async () => {
     renderAt(PAGE, workspace({ 'GET /api/v1/wallet/overview': () => json(WITH_ACTIVITY) }))
     const topup = await activityItem('Top-up')

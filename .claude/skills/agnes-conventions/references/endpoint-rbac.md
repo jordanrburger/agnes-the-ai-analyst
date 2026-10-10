@@ -49,8 +49,7 @@ A new `/api/*` endpoint is not done when it returns 200. It must also be:
 
 - **CLI:** add a subcommand under `cli/commands/` calling it via
   `api_get/post/put/delete` from `cli/client.py` (1:1 mapping, see
-  `cli/commands/admin_data_package.py:1`). State-changing? add a parity case to
-  `tests/test_cli_api_parity.py`.
+  `cli/commands/admin_data_package.py:1`).
 - **MCP:** a foundation tool in `app/api/mcp/foundation_tools.py`
   (`register_foundation_tools` + `FOUNDATION_TOOL_NAMES`), or a `tool_registry`
   passthrough row (`app/api/mcp/tools_generator.py:270`). The stdio
@@ -64,11 +63,11 @@ must be classified triple-surface or exempt) and `tests/test_api_docs_coverage.p
 
 ## Steps
 
-1. TDD: write an API test (auth'd + unauth'd) asserting the gate (403 without
-   access, 200 with).
-2. Create the router, register it in `app/main.py`, add the gate, (new resource
+1. Create the router, register it in `app/main.py`, add the gate, (new resource
    type if needed).
-3. Green the test.
+2. Run it: call the route with and without access (403 / 200) on a local app.
+   A new test only if the gate is new logic, not a standard dependency
+   (`CONTRIBUTING.md` → *Tests are the exception, not the default*, exception 2).
 
 ## Anchors
 

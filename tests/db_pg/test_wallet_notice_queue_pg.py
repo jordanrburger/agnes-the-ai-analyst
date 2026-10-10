@@ -197,10 +197,11 @@ def test_attention_notice_references_are_batched(env, chain, monkeypatch):
     attention = overview["action_items"] + overview["activity_items"]
     acked = next(a for a in attention if a.get("notice_id") == nid)
     assert acked["acknowledged_by"]["email"] == "fin@test.com"
-    overdue = next(a for a in attention if a.get("notice_id") == unresolved)
-    assert overdue["incident_key"] == f"overdue_settlement:wallet:{env['wallet']['id']}"
+    assert not any(a.get("notice_id") == unresolved for a in attention)
+    assert any(a.get("kind") == "reconciliation_stale" for a in overview["action_items"])
     assert listed_response.status_code == 200, listed_response.text
     listed = listed_response.json()["notices"]
+    assert any(n["id"] == unresolved for n in listed)
     assert any(n["id"] == nid and n["acknowledged_by"]["name"] == "Fin" for n in listed)
 
 
@@ -432,17 +433,20 @@ def test_send_failure_retries(env, mail):
 
 
 def test_attention_queue_groups_notices_under_live_condition():
-    from src.wallet.attention import attention_queue, live_conditions
+    from src.wallet.attention import AttentionSettings, ScanView, attention_queue, live_conditions
 
     now = datetime.now(UTC)
     live = live_conditions(
         wallet_id="w1",
         balance_atomic=None,
         low_balance_atomic=0,
-        halted_reason="gap",
-        scan_checked_at=now,
-        stale_after=timedelta(minutes=30),
+        scan=ScanView(halted_reason="gap", checked_at=now, checked_through=now, failure=None, started_at=now),
+        settings=AttentionSettings(
+            stale_after=timedelta(minutes=30), urgent_after=timedelta(hours=4), alert_after=timedelta(minutes=15)
+        ),
+        awaiting={"count": 0},
         overdue={"count": 0},
+        overdue_before_stall=0,
         unexplained={"count": 0},
         now=now,
     )
@@ -486,3 +490,245 @@ def test_duckdb_501(tmp_path, monkeypatch, pg_engine):
         r = client.request(method, url, headers=headers, **kwargs)
         assert r.status_code == 501, (method, url, r.text)
         assert r.json()["error"] == "requires_postgres_backend"
+
+
+def _mute(settings_client, headers, kinds):
+    return settings_client.put(f"{API}/notice-settings", headers=headers, json={"muted_kinds": kinds})
+
+
+def test_muted_kinds_round_trip_and_keep_email_mode(env, settings_client):
+    settings_client.put(f"{API}/notice-settings", headers=env["fin"], json={"email_mode": "urgent"})
+    r = _mute(settings_client, env["fin"], ["wallet.topup", "merchant.new", "wallet.topup"])
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["muted_kinds"] == ["merchant.new", "wallet.topup"] and body["email_mode"] == "urgent"
+    assert {k["kind"] for k in body["mutable_kinds"]} == {
+        "merchant.new",
+        "allowance.80",
+        "allowance.100",
+        "wallet.topup",
+        "access.delivery_recovered",
+        "access.expiring",
+        "access.expired",
+    }
+    assert all(k["label"] for k in body["mutable_kinds"])
+    again = settings_client.get(f"{API}/notice-settings", headers=env["fin"]).json()
+    assert again["muted_kinds"] == ["merchant.new", "wallet.topup"]
+    assert settings_client.get(f"{API}/notice-settings", headers=env["owner"]).json()["muted_kinds"] == []
+    assert _mute(settings_client, env["fin"], []).json()["muted_kinds"] == []
+    muted_audits = [p for _r, p in _audits("wallet.notice_settings.update") if "muted_after" in p]
+    assert {"muted_before": [], "muted_after": ["merchant.new", "wallet.topup"]} in [
+        {"muted_before": p["muted_before"], "muted_after": p["muted_after"]} for p in muted_audits
+    ]
+
+
+@pytest.mark.parametrize("kind", ["purchase.unresolved", "wallet.outflow_unexplained", "wallet.low_balance", "nope"])
+def test_muting_a_non_mutable_kind_is_refused(env, settings_client, kind):
+    r = _mute(settings_client, env["fin"], ["wallet.topup", kind])
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["code"] == "notice_kind_not_mutable" and r.json()["detail"]["kinds"] == [kind]
+    assert settings_client.get(f"{API}/notice-settings", headers=env["fin"]).json()["muted_kinds"] == []
+
+
+def test_overview_hides_only_the_callers_muted_kinds(env, settings_client):
+    topup = _notice(env, "m1", "wallet.topup", {"amount_atomic": USD})
+    merchant = _notice(env, "m2", "merchant.new", {"merchant_id": env["merchant"]["id"], "origin": "https://m.example"})
+    action = _notice(env, "m3", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
+    _mute(settings_client, env["fin"], ["wallet.topup"])
+    mine = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert [a["notice_id"] for a in mine["activity_items"]] == [merchant]
+    assert action in {a.get("notice_id") for a in mine["action_items"]}
+    other = _reader(env)
+    theirs = env["client"].get(f"{API}/overview", headers=other).json()
+    assert {a["notice_id"] for a in theirs["activity_items"]} == {topup, merchant}
+    log = env["client"].get(f"{API}/notices", headers=env["fin"]).json()["notices"]
+    assert {topup, merchant, action} <= {n["id"] for n in log}
+
+
+def test_muted_recipient_is_recorded_so_a_later_retry_after_unmute_does_not_send(env, mail, settings_client, monkeypatch):
+    reader = _reader(env)
+    _mute(settings_client, reader, ["wallet.topup"])
+    notice_id = _notice(env, "t3", "wallet.topup", {"amount_atomic": USD})
+    import app.notifications as notifications
+
+    real = notifications.publish_notification
+
+    def flaky(user_id, payload):
+        if user_id == "fin1":
+            raise RuntimeError("down")
+        return real(user_id, payload)
+
+    monkeypatch.setattr(notifications, "publish_notification", flaky)
+    _deliver(env)
+    row = env["repo"].get_notice(notice_id)
+    assert "reader1" in (row["delivered_to"] or [])
+    monkeypatch.setattr(notifications, "publish_notification", real)
+    _mute(settings_client, reader, [])
+    _deliver(env)
+    assert "reader1" not in {u for u, k in mail["sent"] if k == "wallet.topup"}
+
+
+def test_delivery_skips_a_muted_recipient_and_does_not_retry(env, mail, settings_client):
+    reader = _reader(env)
+    _mute(settings_client, reader, ["wallet.topup"])
+    _notice(env, "t1", "wallet.topup", {"amount_atomic": USD})
+    assert _deliver(env) == (1, 0)
+    first_round = {u for u, k in mail["sent"] if k == "wallet.topup"}
+    assert "fin1" in first_round and "reader1" not in first_round
+    assert "reader1" not in {u for u, _ in mail["emails"]}
+    assert "fin1" in {u for u, _ in mail["emails"]}
+    assert _deliver(env) == (0, 0)
+    _notice(env, "t2", "wallet.topup", {"amount_atomic": USD})
+    _mute(settings_client, reader, [])
+    assert _deliver(env) == (1, 0)
+    assert "reader1" in {u for u, k in mail["sent"] if k == "wallet.topup"}
+
+
+def test_a_delivered_notice_lands_in_each_recipients_inbox(env, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    nid = _notice(env, "inbox1", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
+    _deliver(env)
+    [item] = notifications_inbox_repo().list_for_user("fin1")
+    assert item["kind"] == "wallet.low_balance" and item["url"] == "/wallet"
+    assert item["target_type"] == "wallet_notice" and item["target_id"] == nid
+    assert item["title"] == "Agent Wallet" and item["body"] == "Balance low · 1 of 2 USD"
+    assert item["event_key"] == f"wallet_notice:{nid}"
+
+
+def test_a_retried_notice_after_a_failed_email_keeps_one_inbox_item(env, monkeypatch):
+    from src.repositories import notifications_inbox_repo
+
+    state = {"fail": 1}
+
+    def send(user, subject, text, html_body):
+        if state["fail"]:
+            state["fail"] -= 1
+            return False
+        return True
+
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: True)
+    monkeypatch.setattr("src.artifacts.share_notify.send_user_email", send)
+    nid = _notice(env, "retry1", "wallet.low_balance", {"balance_atomic": USD, "threshold_atomic": 2 * USD})
+    assert _deliver(env) == (0, 1)
+    assert _deliver(env) == (1, 0)
+    for uid in ("fin1", "admin1"):
+        items = [i for i in notifications_inbox_repo().list_for_user(uid) if i["target_id"] == nid]
+        assert len(items) == 1, uid
+
+
+def test_a_halted_scan_keeps_its_upstream_reason_out_of_the_inbox(env, monkeypatch):
+    import app.notifications as notifications
+    from src.repositories import notifications_inbox_repo
+
+    live: list[dict] = []
+    real = notifications.publish_notification
+
+    def spy(user, payload, **kw):
+        live.append(payload)
+        return real(user, payload, **kw)
+
+    monkeypatch.setattr("app.notifications.publish_notification", spy)
+    monkeypatch.setattr("app.auth._common.smtp_configured", lambda: False)
+    reason = "rpc https://node.internal.example:8545 returned 502 for block 991"
+    nid = _notice(env, "halt1", "wallet.scan_halted", {"reason": reason})
+    _deliver(env)
+    [item] = [i for i in notifications_inbox_repo().list_for_user("fin1") if i["target_id"] == nid]
+    assert reason not in (item["body"] or "") and "node.internal" not in (item["body"] or "")
+    assert item["title"] == "Agent Wallet" and item["body"] == "Reconciliation halted"
+    assert not any(reason in p.get("message", "") for p in live)
+
+
+def test_a_stalled_reconciliation_folds_existing_unresolved_purchase_notices():
+    from src.wallet.attention import AttentionSettings, ScanView, attention_queue, live_conditions
+
+    now = datetime.now(UTC)
+    settings = AttentionSettings(
+        stale_after=timedelta(minutes=30), urgent_after=timedelta(hours=4), alert_after=timedelta(minutes=15)
+    )
+    notice = {"key": "notice:p", "incident_key": "overdue_settlement:wallet:w1", "status": "open", "created_at": now}
+
+    def queue(checked_at):
+        live = live_conditions(
+            wallet_id="w1",
+            balance_atomic=None,
+            low_balance_atomic=0,
+            scan=ScanView(
+                halted_reason=None, checked_at=checked_at, checked_through=checked_at, failure=None, started_at=now
+            ),
+            settings=settings,
+            awaiting={"count": 1, "amount": 1000},
+            overdue={"count": 0},
+            overdue_before_stall=0,
+            unexplained={"count": 0},
+            now=now,
+        )
+        return [getattr(i, "key", None) or i["key"] for i in attention_queue(live, [notice])]
+
+    assert "notice:p" not in queue(now - timedelta(hours=2))
+    assert queue(now) == ["notice:p"]
+
+
+def test_folded_purchase_notices_do_not_crowd_other_actions_out_of_a_stalled_overview(env, chain, monkeypatch):
+    import app.api.wallet_finance as wallet_finance
+
+    monkeypatch.setattr(wallet_finance, "_ATTENTION_NOTICE_LIMIT", 2)
+    wid = env["wallet"]["id"]
+    older = _notice(
+        env,
+        "o1",
+        "wallet.outflow_unexplained",
+        {"wallet_id": wid, "amount_atomic": 1, "tx_hash": "0x1"},
+        created_at=datetime.now(UTC) - timedelta(hours=1),
+    )
+    for n in range(3):
+        _notice(env, f"p{n}", "purchase.unresolved", {"purchase_id": f"missing-{n}", "wallet_id": wid})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    ids = [a.get("notice_id") for a in overview["action_items"]]
+    assert older in ids
+    assert overview["action_truncated"] is False
+
+
+def test_an_unlinked_purchase_notice_stays_visible_while_reconciliation_is_stalled(env, chain):
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM wallet_notices"))
+    unlinked = _notice(env, "u-unlinked", "purchase.unresolved", {"purchase_id": "missing"})
+    linked = _notice(env, "u-linked", "purchase.unresolved", {"purchase_id": "x", "wallet_id": env["wallet"]["id"]})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    ids = [a.get("notice_id") for a in overview["action_items"]]
+    assert unlinked in ids
+    assert linked not in ids
+
+
+def test_a_stalled_action_lane_keeps_its_cap_and_reports_truncation(env, chain, monkeypatch):
+    import app.api.wallet_finance as wallet_finance
+
+    monkeypatch.setattr(wallet_finance, "_ATTENTION_NOTICE_LIMIT", 2)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM wallet_notices"))
+    wid = env["wallet"]["id"]
+    for n in range(2):
+        _notice(env, f"o{n}", "wallet.outflow_unexplained", {"wallet_id": wid, "amount_atomic": 1, "tx_hash": f"0x{n}"})
+    for n in range(2):
+        _notice(env, f"u{n}", "purchase.unresolved", {"purchase_id": f"missing-{n}"})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    notices = [a for a in overview["action_items"] if a["source"] == "notice"]
+    assert len(notices) == 2
+    assert overview["action_truncated"] is True
+
+
+def test_linked_purchase_notices_past_the_cap_do_not_mark_a_stalled_lane_truncated(env, chain, monkeypatch):
+    import app.api.wallet_finance as wallet_finance
+
+    monkeypatch.setattr(wallet_finance, "_ATTENTION_NOTICE_LIMIT", 2)
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM wallet_notices"))
+    wid = env["wallet"]["id"]
+    old = datetime.now(UTC) - timedelta(hours=1)
+    unlinked = _notice(env, "u0", "purchase.unresolved", {"purchase_id": "missing"}, created_at=old)
+    for n in range(3):
+        _notice(env, f"l{n}", "purchase.unresolved", {"purchase_id": f"x{n}", "wallet_id": wid})
+    overview = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert [a.get("notice_id") for a in overview["action_items"] if a["source"] == "notice"] == [unlinked]
+    assert overview["action_truncated"] is False

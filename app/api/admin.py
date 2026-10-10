@@ -13,22 +13,33 @@ import math
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, Literal, NamedTuple, Self
 
 import duckdb
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
+from app.api.server_config_overview import (
+    ConnectionTestRecord,
+    ConnectionTestResult,
+    ConnectionTestsResponse,
+    ServerConfigHistoryResponse,
+    ServerConfigOverviewResponse,
+)
+from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
+from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
+from app.services.admin_queue_notify import refreshes_admin_queue
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -74,32 +85,60 @@ from src.scheduler import (
     parse_duration_minutes,
     refresh_mode_for_row,
 )
+from src.source_access.refusals import refuse_unsupported_bigquery_path
 from src.sql_safe import is_safe_project_id as _is_safe_project_id
 from src.store_guardrails import review_marker
 from src.store_versions import safe_to_remove_whole_item
 from src.wallet.networks import NETWORK_KEYS as WALLET_NETWORK_KEYS
+from src.wallet.settings import AUTHORIZATION_CEILING_ERROR, valid_authorization_ceiling
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 
-# Serializes the read-modify-write of state/instance.yaml across the two
-# endpoints that mutate the overlay (POST /server-config and POST /configure).
-# Without it, two admins saving concurrently would each read the same overlay
-# snapshot, merge their disjoint patches, and the second os.replace would silently
-# drop the first patch. Single-process FastAPI workers; multi-worker deployments
-# would need an OS-level file lock — documented limitation.
-_overlay_write_lock = threading.Lock()
 
-# Per-processor advisory locks for /api/admin/run-session-processor.
-# Two trigger paths exist for the same processor (scheduler tick + manual
-# admin POST). Without serialization, overlapping runs would re-process the
-# same /data/user_sessions/* set, double-call the LLM, and pile up duplicate
-# `verification_evidence` rows — the dedup short-circuit in
-# VerificationProcessor only catches the create+contradiction branches, not
-# create_evidence (per ADR Decision 3, which expects evidence to accumulate
-# per distinct verification event). Lock is non-blocking → second caller
-# gets 409 Conflict so the operator sees what happened instead of stacking
-# behind a long-running tick.
+class _OverlayWriteLock:
+    def __init__(self) -> None:
+        self._thread_lock = threading.Lock()
+        self._fd: int | None = None
+
+    def locked(self) -> bool:
+        return self._thread_lock.locked()
+
+    def __enter__(self) -> Self:
+        import fcntl
+
+        from app.secrets import _state_dir
+
+        self._thread_lock.acquire()
+        try:
+            lock_path = _state_dir() / "instance.yaml.lock"
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(lock_path), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            except BaseException:
+                os.close(fd)
+                raise
+            self._fd = fd
+        except BaseException:
+            self._thread_lock.release()
+            raise
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        import fcntl
+
+        fd, self._fd = self._fd, None
+        try:
+            if fd is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                os.close(fd)
+        finally:
+            self._thread_lock.release()
+
+
+_overlay_write_lock = _OverlayWriteLock()
+
 _processor_run_locks: dict[str, threading.Lock] = {}
 _processor_run_locks_mutex = threading.Lock()
 
@@ -428,6 +467,105 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
             ),
         },
     )
+
+
+def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
+    server = sections.get("server")
+    if not isinstance(server, dict) or "public_url" not in server:
+        return
+    value = server.get("public_url")
+    if not isinstance(value, str) or not value.strip():
+        return
+    if not _is_public_origin(value.strip()):
+        raise HTTPException(
+            status_code=422,
+            detail="server.public_url must be this instance's origin: http:// or https://, a host and an "
+            "optional port, with no path, query, fragment or user info (e.g. https://data.acme.com), "
+            "or empty to unset",
+        )
+
+
+def _is_public_origin(value: str) -> bool:
+    if any(ch in value for ch in "?#\\") or any(ch.isspace() or ord(ch) < 0x20 for ch in value):
+        return False
+    try:
+        parsed = _urlparse(value)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and bool(host)
+        and port != 0
+        and parsed.username is None
+        and parsed.password is None
+        and parsed.path in ("", "/")
+        and not parsed.params
+        and not parsed.query
+        and not parsed.fragment
+    )
+
+
+def _refuse_ambiguous_model_regions(before: dict, sections: dict[str, dict[str, Any]]) -> None:
+    patch_ai = sections.get("ai")
+    patch_vertex = patch_ai.get("vertex") if isinstance(patch_ai, dict) else None
+    patch = patch_vertex.get("model_regions") if isinstance(patch_vertex, dict) else None
+    if not isinstance(patch, dict):
+        return
+    from connectors.llm.vertex_provider import base_model_id
+
+    current_ai = before.get("ai")
+    current_vertex = current_ai.get("vertex") if isinstance(current_ai, dict) else None
+    current = current_vertex.get("model_regions") if isinstance(current_vertex, dict) else None
+    merged = dict(current) if isinstance(current, dict) else {}
+    for model, region in patch.items():
+        if region is None:
+            merged.pop(model, None)
+        else:
+            merged[model] = region
+    seen: dict[str, str] = {}
+    for model in merged:
+        base = base_model_id(str(model))
+        if base in seen:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"ai.vertex.model_regions would hold both {seen[base]!r} and {model!r}, which name the same "
+                    f"model; remove one of them (send null for it)"
+                ),
+            )
+        seen[base] = str(model)
+
+
+def _validate_ai_vertex_model_regions(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("ai")
+    vertex = patch.get("vertex") if isinstance(patch, dict) else None
+    if not isinstance(vertex, dict) or vertex.get("model_regions") is None:
+        return
+    model_regions = vertex["model_regions"]
+    if not isinstance(model_regions, dict):
+        raise HTTPException(
+            status_code=422, detail="ai.vertex.model_regions must be a mapping of a Claude model id to a Vertex region"
+        )
+    from connectors.llm.vertex_provider import base_model_id, is_valid_vertex_region
+
+    for model, region in model_regions.items():
+        if region is None:
+            continue
+        if not isinstance(model, str) or not base_model_id(model).startswith("claude-"):
+            raise HTTPException(
+                status_code=422,
+                detail=f"ai.vertex.model_regions key {model!r} must be a Claude model id, e.g. claude-haiku-4-5",
+            )
+        if not isinstance(region, str) or not is_valid_vertex_region(region):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"ai.vertex.model_regions[{model!r}] must be a Vertex region: lowercase letters, digits and "
+                    f"dash, e.g. europe-west1 (got {region!r})"
+                ),
+            )
 
 
 def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
@@ -1025,6 +1163,7 @@ _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
         "usage_telemetry",
         "chat",
         "download_mode",
+        "external_access",
         "object_store",
         "limits",
     }
@@ -1057,7 +1196,8 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
                 "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
-                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes "
+                "artifacts.chat.enabled, artifacts.chat.selection_images, artifacts.limits.form_response_max_bytes, "
+                "artifacts.external_access "
                 "and artifacts.object_store.endpoint_url and region are editable at runtime. The rest of artifacts is set in "
                 "instance.yaml or by the deployment."
             ),
@@ -1174,6 +1314,26 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
     if "download_mode" in patch and patch["download_mode"] not in ("redirect", "stream"):
         raise HTTPException(status_code=422, detail='artifacts.download_mode must be "redirect" or "stream"')
+    if "external_access" in patch:
+        if patch["external_access"] not in ("allow", "deny"):
+            raise HTTPException(status_code=422, detail='artifacts.external_access must be "allow" or "deny"')
+        from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
+
+        if artifacts_external_access_pin() is not None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "field_locked_by_deployment",
+                    "section": "artifacts",
+                    "field": "external_access",
+                    "env_var": ARTIFACTS_EXTERNAL_ACCESS_ENV,
+                    "message": (
+                        "artifacts.external_access is set by deployment (Terraform) via "
+                        f"{ARTIFACTS_EXTERNAL_ACCESS_ENV} and cannot be changed here; remove the env var "
+                        "on the deployment side first."
+                    ),
+                },
+            )
     if "chat" in patch:
         chat = patch["chat"]
         # Same null-replaces-the-subtree hazard as code_review/status_bars above.
@@ -1410,9 +1570,76 @@ def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
         raise HTTPException(status_code=422, detail="data_apps.deploy_wait_seconds must be a number from 0 to 120")
 
 
+def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("voice")
+    if not isinstance(patch, dict) or not patch.get("switchboard_number"):
+        return
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+    from src.voice.enrolment import normalize_e164
+
+    try:
+        number = normalize_e164(str(patch["switchboard_number"]))
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422, detail="voice.switchboard_number must be an E.164 phone number"
+        ) from exc
+    try:
+        owner = agent_voice_settings_repo().by_twilio_number(number)
+    except RequiresPostgresBackend:
+        return
+    if owner is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "voice.switchboard_number is already an agent's own phone number; "
+                "clear that agent's number first or pick another switchboard number"
+            ),
+        )
+
+
+def _validate_agents_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("agents")
+    if patch is None:
+        return
+    if not isinstance(patch, dict):
+        raise HTTPException(status_code=422, detail="agents must be an object")
+    editable = (
+        "run_start_deadline_seconds",
+        "agent_run_cancel_lock_timeout_ms",
+        "agent_run_cancel_teardown_deadline_seconds",
+    )
+    unknown = sorted(k for k in patch if k not in editable)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"agents.{unknown[0]} cannot be changed here; only {', '.join('agents.' + k for k in editable)} "
+                "can. The rest of agents is set in instance.yaml."
+            ),
+        )
+    for key in editable[1:]:
+        cancel_value = patch.get(key)
+        if cancel_value is not None and (
+            isinstance(cancel_value, bool) or not isinstance(cancel_value, int) or cancel_value < 1
+        ):
+            raise HTTPException(status_code=422, detail=f"agents.{key} must be a whole number, 1 or more")
+    value = patch.get("run_start_deadline_seconds")
+    if value is None:
+        return
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise HTTPException(
+            status_code=422, detail="agents.run_start_deadline_seconds must be a whole number of seconds, 0 or more"
+        )
+
+
 def _validate_wallet_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("wallet")
-    if not isinstance(patch, dict) or "network" not in patch:
+    if not isinstance(patch, dict):
+        return
+    ceiling = patch.get("authorization_validity_seconds")
+    if ceiling not in (None, "") and not valid_authorization_ceiling(ceiling):
+        raise HTTPException(status_code=422, detail=AUTHORIZATION_CEILING_ERROR)
+    if "network" not in patch:
         return
     value = patch["network"]
     if value is None or value == "":
@@ -1558,7 +1785,7 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail=f"jira.{key} must be {shape[1]}")
 
 
-_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix"})
+_GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
 
 
 def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1590,11 +1817,15 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
         "domain": stored.domain,
         "client_id": stored.client_id,
         "group_prefix": stored.group_prefix,
+        "groups": stored.groups,
+        "membership_mode": stored.membership_mode,
     }
     for key in sorted(okta):
         value = okta[key]
         if key == "enabled":
             matches = isinstance(value, bool) and value == expected[key]
+        elif key == "groups":
+            matches = isinstance(value, list | str) and okta_config.parse_groups(value) == expected[key]
         elif value is None or isinstance(value, str):
             text_value = (value or "").strip()
             matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
@@ -1667,6 +1898,29 @@ def _apply_support_env_overrides(sections: dict[str, Any]) -> None:
             pinned = support_config.pinned_intake_url()
         if pinned is not None:
             support[key] = pinned
+
+
+def _apply_artifacts_env_overrides(sections: dict[str, Any]) -> None:
+    from app.instance_config import artifacts_external_access_pin
+
+    artifacts = sections.get("artifacts")
+    pinned = artifacts_external_access_pin()
+    if isinstance(artifacts, dict) and pinned is not None:
+        artifacts["external_access"] = pinned
+
+
+def _apply_artifacts_env_locks(fields: dict[str, Any]) -> None:
+    from app.instance_config import ARTIFACTS_EXTERNAL_ACCESS_ENV, artifacts_external_access_pin
+
+    artifacts = fields.get("artifacts")
+    spec = artifacts.get("external_access") if isinstance(artifacts, dict) else None
+    if not isinstance(spec, dict):
+        return
+    pinned = artifacts_external_access_pin()
+    spec["env_var"] = ARTIFACTS_EXTERNAL_ACCESS_ENV
+    spec["env_locked"] = pinned is not None
+    if pinned is not None:
+        spec["default"] = pinned
 
 
 def _apply_support_env_locks(fields: dict[str, Any]) -> None:
@@ -1764,6 +2018,8 @@ _EXTRACTION_TIMEOUT_MAX = 86400  # 24h
 # checkpoints; longer than 24h defeats the point of the signal).
 _EXTRACTION_STALL_AFTER_MIN = 60
 _EXTRACTION_STALL_AFTER_MAX = 86400  # 24h
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN = 0
+_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX = 86400
 # `extraction.crawler.concurrency` bounds — the SAME clamp the crawler applies
 # (`connectors.sharepoint.crawler._MAX_CONCURRENCY`), pinned by
 # `tests/test_admin_server_config_extraction_section.py` rather than imported:
@@ -1942,6 +2198,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    webhook_min_interval_s = patch.get("webhook_min_interval_s")
+    if webhook_min_interval_s is not None:
+        if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
+            raise HTTPException(status_code=422, detail="extraction.webhook_min_interval_s must be an integer")
+        if not (_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN <= webhook_min_interval_s <= _EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.webhook_min_interval_s must be between {_EXTRACTION_WEBHOOK_MIN_INTERVAL_MIN} and "
+                    f"{_EXTRACTION_WEBHOOK_MIN_INTERVAL_MAX} (got {webhook_min_interval_s})"
                 ),
             )
 
@@ -2214,10 +2483,15 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # switch stays locked.
     "artifacts",
     "wallet",
+    "voice",
     # Only `otlp.endpoint` (`_PARTIAL_SECTION_LEAVES`); `_validate_observability_section`
     # refuses the rest, `content_export` included.
     "observability",
     "data_apps",
+    "query",
+    "agent_runtime",
+    "knowledge",
+    "agents",
 )
 
 #: Sections that are editable here although their registry switch is locked
@@ -2245,7 +2519,14 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "only data_apps.deploy_wait_seconds; the data_apps and data_apps.allow_same_origin "
         "switches stay locked and _validate_data_apps_section refuses everything else"
     ),
+    "agents": (
+        "only agents.run_start_deadline_seconds, agents.agent_run_cancel_lock_timeout_ms and "
+        "agents.agent_run_cancel_teardown_deadline_seconds; the agents.inbound_triggers switch stays locked "
+        "and _validate_agents_section refuses everything else"
+    ),
 }
+
+_SECTIONS_REFUSING_LOCKED_SWITCHES: tuple[str, ...] = ("agents",)
 
 #: The leaves of each partially editable section that this editor shows and
 #: exports. Everything else in the section stays on disk (a save deep-merges)
@@ -2267,12 +2548,18 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("chat", "enabled"),
         ("chat", "selection_images"),
         ("download_mode",),
+        ("external_access",),
         ("object_store", "endpoint_url"),
         ("object_store", "region"),
         ("limits", "form_response_max_bytes"),
     ),
     "observability": (("otlp", "endpoint"),),
     "data_apps": (("deploy_wait_seconds",),),
+    "agents": (
+        ("run_start_deadline_seconds",),
+        ("agent_run_cancel_lock_timeout_ms",),
+        ("agent_run_cancel_teardown_deadline_seconds",),
+    ),
 }
 
 
@@ -2405,25 +2692,15 @@ def _danger_fields_touched(current: dict, sections: dict[str, dict[str, Any]]) -
 # sections are re-read per request (`reset_cache()` above drops the
 # in-process instance.yaml cache on every save, so any consumer that calls
 # `get_value`/`load_instance_config()` fresh sees the new value immediately).
-#
-# Per-section baseline: the effect of the keys in a section that are NOT
-# covered by any `Switch` (`app.switches.SWITCHES`) whose `config_keys[0]`
-# is that section. This is deliberately a per-SECTION verdict, not per-key —
-# a section like `auth` has some genuinely live leaves (the two Keboola
-# switches below) but is still reported as `restart` overall, because most
-# of its OTHER keys (client_id/client_secret/allowed_domain/...) feed OAuth
-# provider client objects built once at startup. Evidence per entry (audit,
-# 2026-08; see also `_effect_for_section` below for how a touched switch can
-# still push a "live" baseline up to `restart`/`deploy`, never down):
 _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # --- live: every consumer found reads the section fresh per call/run;
     # no module-level or app.state object caches the pre-save value past
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
-    "ai": "live",  # every consumer (app/api/memory.py, services/corporate_memory/collector.py, services/session_processors/verification.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
+    "ai": "live",
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
-    "marketplace": "live",  # its one known key (curators_url) is read fresh per page render in app/web/router.py
+    "marketplace": "live",
     "connectors": "live",  # GET /api/connectors/params reads the overlay fresh per request (its own docstring: "editable at runtime")
     "studio": "live",  # matches its switch — no other known key under this section
     "guardrails": "live",  # matches its switch
@@ -2432,7 +2709,9 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "mcp": "live",  # matches all five switches under it
     "access_policies": "live",  # matches its switch
     "wallet": "live",
+    "voice": "live",
     "data_apps": "live",
+    "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
@@ -2441,8 +2720,12 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
     "jira": "live",
     "group_sources": "live",
+    "query": "live",
+    "agent_runtime": "live",
+    "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
@@ -2453,7 +2736,12 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
-    "corporate_memory": "restart",  # partial: most keys (distribution_mode/approval_mode/sources.*) are read fresh via get_corporate_memory_config() per page render, but corporate_memory.confidence is applied ONCE at startup via services/corporate_memory/confidence.configure() (app/main.py) — conservative for the whole section, same reasoning as auth
+    "corporate_memory": "live",
+}
+
+_KEY_EFFECT: dict[tuple[str, ...], str] = {
+    ("chat", "concurrency_per_user"): "live",
+    ("chat", "companion_copy_stale_after_seconds"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -2510,21 +2798,65 @@ def _switch_touched_by_patch(switch, patch: dict[str, Any]) -> bool:
     return True
 
 
-def _effect_for_section(section: str, patch: dict[str, Any]) -> str:
-    """The strongest effect among `section`'s non-switch baseline and every
-    switch under it that THIS patch actually touches.
+def _strongest_effect(effects: list[str]) -> str:
+    return max(effects, key=lambda e: _EFFECT_RANK.get(e, _EFFECT_RANK["restart"]))
 
-    A section with no baseline entry (a new section added without updating
-    `_SECTION_BASELINE_EFFECT`) defaults to `"restart"` — the conservative
-    choice for an unclassified section, per the same reasoning as `email`/
-    `server`/etc. above.
-    """
-    effects = [_SECTION_BASELINE_EFFECT.get(section, "restart")]
+
+def _patch_leaf_paths(node: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    if isinstance(node, dict) and node:
+        return [leaf for key, value in node.items() for leaf in _patch_leaf_paths(value, (*path, key))]
+    return [path]
+
+
+def _changed_leaf_paths(before: Any, after: Any, path: tuple[str, ...] = ()) -> list[tuple[str, ...]]:
+    before_is_dict = isinstance(before, dict)
+    after_is_dict = isinstance(after, dict)
+    if before_is_dict and after_is_dict:
+        return [
+            leaf
+            for key in sorted(set(before) | set(after))
+            for leaf in _changed_leaf_paths(before.get(key), after.get(key), (*path, key))
+        ]
+    if before_is_dict and after is None:
+        return _changed_leaf_paths(before, {}, path)
+    if after_is_dict and before is None:
+        return _changed_leaf_paths({}, after, path)
+    return [] if before == after else [path]
+
+
+def _section_changes(
+    merged_before: Any, merged_after: Any, overlay_before: Any, overlay_after: Any
+) -> list[tuple[str, ...]]:
+    merged = _changed_leaf_paths(merged_before, merged_after)
+    overlay = _changed_leaf_paths(overlay_before, overlay_after)
+    return list(dict.fromkeys([*merged, *overlay]))
+
+
+def _paths_overlap(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    shorter = min(len(a), len(b))
+    return a[:shorter] == b[:shorter]
+
+
+def _key_effect(section: str, leaf: tuple[str, ...]) -> str:
+    full = (section, *leaf)
+    within = [effect for key_path, effect in _KEY_EFFECT.items() if full[: len(key_path)] == key_path]
+    if within:
+        return _strongest_effect(within)
+    above = [effect for key_path, effect in _KEY_EFFECT.items() if _paths_overlap(key_path, full)]
+    return _strongest_effect([_SECTION_BASELINE_EFFECT.get(section, "restart"), *above])
+
+
+def _effect_for_section(section: str, patch: dict[str, Any], changed: list[tuple[str, ...]] | None = None) -> str:
+    leaves = _patch_leaf_paths(patch) if changed is None else changed
+    if not leaves:
+        return "live"
+    effects = [_key_effect(section, leaf) for leaf in leaves]
     for switch in SWITCHES:
         if switch.editable and switch.config_keys and switch.config_keys[0] == section:
-            if _switch_touched_by_patch(switch, patch):
+            switch_path = tuple(switch.config_keys[1:])
+            if any(_paths_overlap(switch_path, leaf) for leaf in leaves):
                 effects.append(switch.effect)
-    return max(effects, key=lambda e: _EFFECT_RANK.get(e, _EFFECT_RANK["restart"]))
+    return _strongest_effect(effects)
 
 
 # Every editable section must have an explicit baseline OR full switch
@@ -2666,11 +2998,45 @@ def _chat_config_default(name: str):
 
 
 _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
+    "knowledge": {
+        "packaging": {
+            "kind": "object",
+            "hint": "Per-collection knowledge.duckdb artifacts that agnes pull downloads.",
+            "fields": {
+                "max_chunks": {
+                    "kind": "int",
+                    "default": 300000,
+                    "hint": (
+                        "Largest collection, in chunks, that is packaged into a downloadable artifact "
+                        "(about 3.5 kB per chunk). A bigger collection is skipped, its artifact withdrawn, "
+                        "and the reason recorded in the packaging state. Read on every pass."
+                    ),
+                },
+            },
+        },
+    },
     # Both sections became editable alongside `mcp`; declaring their booleans
     # here is what makes the panel render a switch instead of a free-text field,
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "durable_turn_lease_seconds": {
+            "kind": "int",
+            "default": 120,
+            "hint": (
+                "Seconds a gateway's claim on a chat lasts when durable chat turns are on "
+                "(chat_durable_turns). Another server can take the chat only after the claim "
+                "lapses or is released. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "durable_turn_retention_days": {
+            "kind": "int",
+            "default": 30,
+            "hint": (
+                "Days finished chat turn records are kept when durable chat turns are on. "
+                "Older ones are deleted by the hourly sweep. Read on every call."
+            ),
+        },
         "enabled": {
             "kind": "bool",
             "default": _flag_default("chat", "enabled", False),
@@ -2713,6 +3079,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "require_admin still refuses everyone else, and admin MUTATIONS "
                 "are always refused from sandboxes regardless of this switch. "
                 "Read live per request by the broker; no restart needed."
+            ),
+        },
+        "foundation_mcp_enabled": {
+            "kind": "bool",
+            "default": _flag_default("chat", "foundation_mcp_enabled", True),
+            "hint": (
+                "ON by default: the docker chat sandbox reaches the HTTP foundation "
+                "MCP tools as server `agnes-foundation`. Turning it OFF stops new "
+                "sessions from getting the server or its ticket and makes the "
+                "broker route answer 404 for running ones. Read live; no restart "
+                "needed."
             ),
         },
         # The three per-sender limits `enforce_sender_limits`
@@ -2764,15 +3141,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
-        # The one chat limit that is NOT boot-only: it is resolved per
-        # session-create from the merged config (app/chat/config.py::
-        # concurrency_cap), because the operator who needs to raise it has
-        # somebody being refused a conversation right now and a restart to
-        # apply it would kill every conversation already running. The
-        # section's `restart` verdict in _SECTION_BASELINE_EFFECT is a
-        # per-SECTION statement and stays as it is — conservative, never
-        # under-claiming — so the honest per-KEY answer lives in the hint the
-        # operator reads next to the input.
+        "pdf_conversion": {
+            "kind": "object",
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
+                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
+                "The original is never changed. Read per call; a save applies without a restart."
+            ),
+            "fields": {
+                "max_input_bytes": {
+                    "kind": "int",
+                    "default": 48 * 1024 * 1024,
+                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
+                },
+                "timeout_s": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
+                },
+                "max_output_bytes": {
+                    "kind": "int",
+                    "default": 64 * 1024 * 1024,
+                    "hint": "Largest generated PDF, in bytes, that is kept.",
+                },
+                "max_pending_per_user": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
+                },
+            },
+        },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
             "default": 1800,
@@ -2791,14 +3189,48 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How many chat conversations ONE person may have live at the "
                 "same time, across every surface (web, Slack, agent API). "
                 "Reaching it refuses the NEXT new conversation with a 429 "
-                "until one is closed or goes idle (chat.idle_ttl_seconds); "
-                "conversations already running are never cut short. Live "
+                "(code concurrency_cap, with open/cap counts) until one of them "
+                "finishes its turn or is deleted; conversations already running "
+                "are never cut short. People see their own count on GET /api/me "
+                "and in `agnes status`. Live "
                 "sessions of one person share one workspace directory, so "
                 "raising this also raises the chance two agents write the same "
                 "files. Takes effect on the next new conversation — no restart "
                 "— and a value below 1 is refused here (turning chat off is "
                 "chat.enabled). On the docker provider the host-wide "
                 "chat.docker_max_total_sandboxes ceiling still applies on top."
+            ),
+        },
+        "kai_max_total_sandboxes": {
+            "kind": "int",
+            "default": _chat_config_default("kai_max_total_sandboxes"),
+            "hint": (
+                "Instance-wide ceiling on the sandboxes the local sandbox gateway "
+                "(chat.provider kai-agent on the docker sandbox backend) keeps on "
+                "this host, running and paused together; each can hold up to its "
+                "memory limit (1 GB by default) even while paused. Creating one "
+                "past the ceiling removes the least-recently-paused sandbox "
+                "first, and its files with it; a running sandbox is never "
+                "removed, so when all of them are running the new chat is "
+                "refused. Lowering it trims the surplus within seconds. 0 "
+                "disables the ceiling. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider "
+                "(chat.docker_max_total_sandboxes)."
+            ),
+        },
+        "kai_stop_paused_after_s": {
+            "kind": "int",
+            "default": _chat_config_default("kai_stop_paused_after_s"),
+            "hint": (
+                "Seconds a paused sandbox of the local sandbox gateway stays "
+                "paused before it is stopped. A paused sandbox keeps its memory; "
+                "a stopped one releases it and keeps its files, and the chat's "
+                "next turn starts it again (a container start, about a second, "
+                "instead of an unpause). Default 3600. 0 keeps sandboxes paused "
+                "until they are removed. Read by the apps-runner sidecar on every "
+                "pass, so a save applies without a restart. Has no effect on the "
+                "E2B backend or the docker provider."
             ),
         },
     },
@@ -2987,13 +3419,79 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
+    "agents": {
+        "run_start_deadline_seconds": {
+            "kind": "int",
+            "default": 900,
+            "hint": (
+                "Seconds a queued agent run may wait to start. A fresh run still queued after "
+                "this long, counted from when it was accepted, is not started: its job fails "
+                "with start_deadline_passed and the run closes failed. 0 = no deadline. Read on "
+                "every run, so a save applies without a restart."
+            ),
+        },
+        "agent_run_cancel_lock_timeout_ms": {
+            "kind": "int",
+            "default": 5000,
+            "hint": (
+                "Milliseconds a cancel escalation or a stop confirmation waits for an agent run's "
+                "database row before giving up. The cancellation then stays requested and the sweep "
+                "retries it. Read on every call, so a save applies without a restart."
+            ),
+        },
+        "agent_run_cancel_teardown_deadline_seconds": {
+            "kind": "int",
+            "default": 20,
+            "hint": (
+                "Seconds a cancel escalation may spend destroying and verifying a sandbox while it "
+                "holds the run's database row. Past it the escalation is abandoned, the run stays "
+                "requested with its sandbox reference kept, and the sweep retries. Read on every "
+                "call, so a save applies without a restart."
+            ),
+        },
+    },
+    "query": {
+        "max_sql_bytes": {
+            "kind": "int",
+            "default": 1_048_576,
+            "hint": (
+                "Largest SQL text, in bytes, that /api/query, /api/query/hybrid, /api/v2/scan "
+                "(where and from_query) and an access-policy body accept. Longer text is refused "
+                "with 413 sql_too_long before any parsing, so one oversized statement cannot tie up "
+                "the server. Default 1048576 (1 MiB). Read on every request; a save applies without "
+                "a restart."
+            ),
+        },
+        "max_inspected_sql_bytes": {
+            "kind": "int",
+            "default": 262_144,
+            "hint": (
+                "Largest SQL text, in bytes, that is checked against access rules by parsing it. "
+                "A longer statement is refused with 413 sql_too_long_to_inspect. Default 262144 "
+                "(256 KiB); parsing 1 MiB costs about half a second and 50 MB of memory per request. "
+                "Read on every request; a save applies without a restart."
+            ),
+        },
+    },
+    "agent_runtime": {
+        "file_link_ttl_s": {
+            "kind": "int",
+            "default": 600,
+            "hint": (
+                "Seconds a signed link to an agent-produced file stays valid "
+                "(POST /api/v1/sessions/{session_id}/files/link and the agent_session_file_download "
+                "MCP tool). Clamped to 60-86400; default 600. Read on every mint, so a save applies "
+                "to the next link without a restart."
+            ),
+        },
+    },
     "retention": {
         "web_journeys_days": {
             "kind": "int",
             "default": 90,
             "hint": (
                 "How many days to keep web_journey_samples rows (client-measured "
-                "web-chat journey timings, #2951) before the daily retention-prune "
+                "web-chat journey timings) before the daily retention-prune "
                 "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
                 "save applies at the next run without a restart."
             ),
@@ -3155,6 +3653,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "How ?download=1 on a raw artifact is served. redirect sends the reader to a "
                 "short-lived link on the object store; stream serves the file through Agnes, "
                 "for stores readers cannot reach. Applies to the next download, no restart."
+            ),
+        },
+        "external_access": {
+            "kind": "select",
+            "default": "allow",
+            "options": ["allow", "deny"],
+            "hint": (
+                "deny turns off public links for every artifact on this instance: nobody can make "
+                "an artifact public, and artifacts that already had a public link open only for "
+                "signed-in people they are shared with. Switching back to allow restores those "
+                "links. Applies to the next request, no restart."
             ),
         },
         "chat": {
@@ -3341,6 +3850,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
+    "semantic_layer": {
+        "annotations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "annotations_enabled", False),
+            "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
     "corporate_memory_v2": {
         "enabled": {
             "kind": "bool",
@@ -3352,8 +3868,26 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis."
+                "turning it off again triggers no new analysis. While on, the legacy "
+                "corporate_memory section is hidden from this page."
             ),
+        },
+        "approval_policy": {
+            "kind": "select",
+            "options": ["review", "auto"],
+            "default": "review",
+            "hint": (
+                "Who applies a memory proposal. review (default): a person decides every one. "
+                "auto: a create or update proposal is applied without a person when enough "
+                "distinct users support it, its memory check passed, it names one domain and "
+                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
+                "checks are not built yet, so auto currently applies nothing."
+            ),
+        },
+        "min_distinct_users": {
+            "kind": "int",
+            "default": 2,
+            "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
         },
     },
     "wallet": {
@@ -3375,8 +3909,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
         "authorization_validity_seconds": {
             "kind": "int",
-            "default": 120,
-            "hint": "How long a signed payment authorization stays valid.",
+            "default": 900,
+            "hint": "Longest time a merchant can collect a payment the wallet signs. The wallet uses the merchant's maxTimeoutSeconds (60 if unset), up to this value. Applies to payments signed after the change. A whole number of seconds above 0.",
         },
         "reserved_lease_seconds": {
             "kind": "int",
@@ -3398,6 +3932,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 30,
             "hint": "Timeout for the outbound purchase request.",
         },
+        "manifest_refetch_seconds": {
+            "kind": "int",
+            "default": 60,
+            "hint": "When a price is above a Merchant's published maximum read earlier, its manifest is read again before the purchase is refused, at most once per this many seconds per Merchant. 0 turns the re-read off.",
+        },
         "low_balance_usd": {
             "kind": "string",
             "default": "10",
@@ -3411,7 +3950,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "reconciliation_stale_minutes": {
             "kind": "int",
             "default": 30,
-            "hint": "Minutes since the last chain check after which reconciliation shows as delayed.",
+            "hint": "Minutes since the last chain check, or since the last block it checked, after which reconciliation shows as delayed.",
+        },
+        "reconciliation_urgent_minutes": {
+            "kind": "int",
+            "default": 240,
+            "hint": "Minutes reconciliation may lag behind the chain before the delay is flagged as urgent.",
         },
         "attention_window_days": {
             "kind": "int",
@@ -3492,6 +4036,82 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "int",
             "default": 120,
             "hint": "Longest a wallet CSV export may wait on one database read or on a stalled download before it is cut off.",
+        },
+    },
+    "voice": {
+        "enabled": {
+            "kind": "bool",
+            "default": False,
+            "hint": "Voice calls to agents from the /agents page and by phone. Needs the voice secrets below. Experimental - off by default.",
+        },
+        "provider": {
+            "kind": "select",
+            "options": ["gemini"],
+            "default": "gemini",
+            "hint": "Speech-to-speech provider. Only gemini is supported.",
+        },
+        "model": {
+            "kind": "string",
+            "default": "gemini-3.1-flash-live-preview",
+            "hint": "Gemini Live model used for calls.",
+        },
+        "api_version": {
+            "kind": "string",
+            "default": "v1alpha",
+            "hint": "Gemini Live API version the model is served on.",
+        },
+        "max_concurrent_calls": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Most calls running at once on this instance.",
+        },
+        "agent_max_concurrent_calls": {
+            "kind": "int",
+            "default": 10,
+            "hint": "Most calls running at once with one agent.",
+        },
+        "max_call_minutes": {
+            "kind": "int",
+            "default": 20,
+            "hint": "Longest one call may last; the call ends when it is reached.",
+        },
+        "agent_monthly_minutes": {
+            "kind": "int",
+            "default": 600,
+            "hint": "Call minutes one agent may use per calendar month.",
+        },
+        "user_daily_minutes": {
+            "kind": "int",
+            "default": 60,
+            "hint": "Call minutes one user may use per day.",
+        },
+        "default_voice": {
+            "kind": "string",
+            "default": "Kore",
+            "hint": "Voice an agent speaks with unless its own voice settings name another.",
+        },
+        "enrolment_from_number": {
+            "kind": "string",
+            "default": "",
+            "hint": "E.164 number that places the phone-number verification call. Empty turns phone-number enrolment off.",
+        },
+        "switchboard_number": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "E.164 Twilio number that answers as the switchboard: callers type an agent's four-digit "
+                "extension. Its Twilio webhook is the same incoming URL as an agent's number. Empty turns it off."
+            ),
+        },
+        "connect_timeout_s": {
+            "kind": "int",
+            "default": 5,
+            "hint": "Seconds to wait for the voice provider to accept a call before it is refused.",
+        },
+        "drain_timeout_s": {
+            "kind": "int",
+            "default": 120,
+            "hint": "Seconds a stopping gateway lets running calls finish before it ends them.",
         },
     },
     "graph": {
@@ -3594,6 +4214,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "is never silently re-clamped on the worker."
             ),
         },
+        "ooxml_max_uncompressed_mb": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Largest total uncompressed size, in MiB, of every part of an Office package "
+                "(.docx/.pptx/.xlsx and their macro and template siblings, media and embeddings "
+                "included) that document conversion will open. A larger package is refused before "
+                "any parser reads it. 0 disables the check."
+            ),
+        },
+        "chat_extraction_memory_mb": {
+            "kind": "int",
+            "default": 4096,
+            "hint": (
+                "Address-space cap, in MiB, for the child process that extracts text from a "
+                "document too large to attach to a chat turn. A child that exceeds it fails and "
+                "frees its memory instead of taking the server down. 0 disables the cap, and a "
+                "negative or non-numeric value falls back to the default. An image that bundles "
+                "torch or Docling (the -rich variant) can need a higher value, or 0, because "
+                "importing them reserves a lot of address space."
+            ),
+        },
         "timeout_s": {
             "kind": "int",
             "default": 3600,
@@ -3616,6 +4258,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "webhook_min_interval_s": {
+            "kind": "int",
+            "default": 300,
+            "hint": (
+                "Minimum spacing, in seconds, between webhook-triggered crawls of one SharePoint "
+                "connection. A Graph change notification that can touch one of the connection's "
+                "scopes starts a crawl after a short debounce; while the previous webhook-triggered "
+                "crawl is still inside this interval the new one is deferred to the end of it, "
+                "never dropped. 0 keeps only the debounce. Must be between 0 and 86400 (24h). "
+                "The scheduled sweep (extraction.schedule) is unaffected."
             ),
         },
         "crawler": {
@@ -3833,6 +4487,39 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "telemetry_session_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_session_download", False),
+            "hint": (
+                "Offer Download in the Activity center for a session received over telemetry, "
+                "which has no uploaded file. The session is rebuilt as JSONL from its stored "
+                "events and served only to the person who owns it. OFF lists telemetry sessions "
+                "without a Download link. Needs a Postgres-backed instance."
+            ),
+        },
+        "agent_job_durable_runs": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_job_durable_runs", False),
+            "hint": (
+                "Durable agent runs: every agent run — background, scheduled, triggered, "
+                "artifact-watch and every sync agent API call, including calls that answer "
+                "within their wait — is queued as a job, started by a short worker step and "
+                "completed by the turn itself, instead of a worker slot waiting for the answer. "
+                "A sync call still answers in-line when the turn finishes in time. OFF keeps the "
+                "previous path. Takes effect for runs created after the change; runs already "
+                "started finish on the path they began on."
+            ),
+        },
+        "agent_run_cancel": {
+            "kind": "bool",
+            "default": _flag_default("features", "agent_run_cancel", False),
+            "hint": (
+                "Agent run cancel: the run's starter, the agent owner for runs under the owner's "
+                "permissions, and Admins can request a stop of an agent run from the API, the CLI "
+                "and MCP. OFF answers 409 feature_disabled. Turn on only once every gateway, API "
+                "process and worker runs a release with the cancellation core."
+            ),
+        },
         "stack_auto_membership": {
             "kind": "bool",
             "default": _flag_default("features", "stack_auto_membership", False),
@@ -3880,9 +4567,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The paste-a-SKILL.md publish page (/admin/contribute-skill), the "
                 'landing target for an external "Load skill to Agnes" button. '
                 "OFF by default since the admin cleanup — the Library's skill "
-                "builder is the supported path. Both POST handlers carry the gate "
-                "too, so a stale external button gets a redirect home rather than "
-                "a silent publish."
+                "builder is the supported path. A stale external button lands on the "
+                "home page rather than a publish form."
             ),
         },
         "chat_stream_block_sealing": {
@@ -3944,8 +4630,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "row, curation is /admin/marketplaces, and verification has its own "
                 "store.verification_enabled — so the hub was a landing page for "
                 "links the column already carries. Hides UI only: the store APIs "
-                "and /api/admin/share-requests* keep serving, so a queued agent "
-                "share stays decidable by API."
+                "and /api/admin/share-requests* keep serving, and a queued agent "
+                "share is decided on /admin/agents either way."
             ),
         },
         "claude_http_mcp": {
@@ -3974,11 +4660,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "kind": "bool",
             "default": _flag_default("features", "artifacts_list_preview", False),
             "hint": (
-                "Offers every user the new artifacts list at /artifacts-preview: a "
-                "banner on /artifacts invites them and the preview collects visits and "
-                "a thumbs vote with an optional, admin-visible comment. OFF hides the "
-                "banner, the page and the feedback API. Requires artifacts and the "
-                "Postgres app-state backend."
+                "Offers every user two new artifacts lists to compare, /artifacts-preview "
+                "(a sidebar) and /artifacts-filters (search and filters): a banner on "
+                "/artifacts invites them and each page collects visits and a thumbs vote "
+                "with an optional, admin-visible comment. OFF hides the banner, both pages "
+                "and the feedback API. Requires artifacts and the Postgres app-state backend."
             ),
         },
         "issue_reports_enabled": {
@@ -3986,7 +4672,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("features", "issue_reports_enabled", False),
             "hint": (
                 'The "Report a problem" rail/user-menu entry, its dialog, '
-                "/me/issues and /admin/issues (TCRD-396). OFF by default: the "
+                "/me/issues and /admin/issues. OFF by default: the "
                 "feature shipped ahead of an agreed support channel and reached "
                 "every instance with no way to withhold it. Also requires a "
                 "Postgres-backed instance (issue_reports/issue_comments are a "
@@ -3994,6 +4680,29 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
                 "report already filed stays visible to its author and to admins "
                 "via the API."
+            ),
+        },
+        "chat_data_overview": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_data_overview", False),
+            "hint": (
+                "Chat on the kai-agent provider starts each conversation with a "
+                "data overview in its workspace (.claude/rules/agnes_data.md: the "
+                "caller's tables ordered by their own query history, columns for "
+                "the ones they use, metric SQL) plus the semantic-model files, and "
+                "the agent is told to plan from them instead of calling catalog "
+                "and schema first. OFF by default. Takes effect for conversations "
+                "started after the change; no effect on the docker provider."
+            ),
+        },
+        "chat_durable_turns": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_durable_turns", False),
+            "hint": (
+                "Record each web chat turn and which server runs each conversation, so a restart "
+                "or a lost server ends a running answer as interrupted instead of leaving it "
+                "spinning. OFF by default. Needs a Postgres-backed instance. A deploy then ends "
+                "running answers instead of pausing them."
             ),
         },
         "chat_user_memory": {
@@ -4008,6 +4717,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "using them."
             ),
         },
+        "chat_pdf_conversion": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_pdf_conversion", True),
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
+                "OpenDocument and RTF files are rendered to a PDF next to the original, "
+                "whose text then reaches the agent. ON by default. Turning it off leaves "
+                "unreadable uploads with the plain export-as-PDF advice. The limits live "
+                "under chat.pdf_conversion."
+            ),
+        },
     },
     "mcp": {
         "allow_query_param_token": {
@@ -4015,7 +4735,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("mcp", "allow_query_param_token", False),
             "hint": (
                 "Accept an MCP access token in the `?token=` query string as "
-                "well as the Authorization header. OFF by default (#1656 audit "
+                "well as the Authorization header. OFF by default (audit "
                 "follow-up) — a URL travels through proxy logs, browser history "
                 "and Referer headers (CWE-598). Turn it on only for a client "
                 "that genuinely cannot set the Authorization header; every "
@@ -4066,7 +4786,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Enforce the scheme/literal-IP half of the url policy every time an "
                 "http/sse MCP source is dialed with a credential, not only when it is "
-                "configured (#1216). On by default. A source listed as would_refuse in "
+                "configured. On by default. A source listed as would_refuse in "
                 "the url_policy_verdict column of the MCP source list fails at call "
                 "time; fix its url. Private, loopback and hostname urls are not "
                 "affected. Turning this off restores the unenforced behaviour."
@@ -4553,7 +5273,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # Cosmetic only; rarely missing.
     },
     "server": {
-        # TLS / hostname knobs are mostly env-side; nothing to surface here.
+        "public_url": {
+            "kind": "string",
+            "hint": (
+                "Absolute base URL of this instance (e.g. https://data.acme.com). "
+                "Needed for the MCP catalog's OAuth 'Connect' flow to build a "
+                "redirect_uri, Slack deep links, and artifact/data-app links where "
+                "there is no inbound request to derive the host from. Empty → those "
+                "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
     },
     "auth": {
         "allowed_domain": {
@@ -4685,6 +5414,37 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "ai": {
+        "vertex": {
+            "kind": "object",
+            "hint": "Google Vertex AI settings, used when provider='vertex'.",
+            "fields": {
+                "project_id": {
+                    "kind": "string",
+                    "hint": "The Google Cloud project the Vertex calls run in and are billed to.",
+                },
+                "region": {
+                    "kind": "string",
+                    "hint": (
+                        "Where Vertex calls go: global, a multi-region (eu, us) or a region such as "
+                        "europe-west1. Empty falls back to CLOUD_ML_REGION, then global."
+                    ),
+                },
+                "model_regions": {
+                    "kind": "map",
+                    "key_kind": "string",
+                    "value_kind": "string",
+                    "default": {},
+                    "hint": (
+                        "Per-model region, for a model the region above does not serve — the EU and US "
+                        "multi-regions serve only Claude 4.7 and newer, so on eu map claude-haiku-4-5 to "
+                        "europe-west1. Keys match any snapshot of the model. Applies to every server-side "
+                        "Vertex call (vision, scan OCR, anonymization, fact extraction, auto-title, guardrails); "
+                        "an explicit extraction.facts.vertex_region still wins. Chat turns through the broker "
+                        "stay on the chat region."
+                    ),
+                },
+            },
+        },
         "base_url": {
             "kind": "string",
             "hint": (
@@ -4722,7 +5482,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "optional channel at all (admin_curated's voting is a "
                 "feedback signal for admins, not a distribution trigger); "
                 "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced (#1573) at "
+                "who has personally upvoted it. Enforced at "
                 "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
                 "writes, and the sync-manifest md5 — all three call the same "
                 "predicate (select_distributable_items in app/api/memory.py)."
@@ -4744,11 +5504,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Only used when approval_mode='threshold'. Items with a "
                 "confidence score >= this auto-publish; below it, they go "
-                "to the review queue. Compare against "
-                "corporate_memory.confidence.base to pick a realistic cutoff "
-                "per source type — the default (0.80) is above every "
-                "un-tuned base score, so threshold behaves like "
-                "review_queue until you tune one or the other."
+                "to the review queue. An item an admin adds by hand is "
+                "scored 0.50, so the default (0.80) behaves like "
+                "review_queue."
             ),
         },
         "review_period_months": {
@@ -4756,7 +5514,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 6,
             "hint": (
                 "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired (#1971) — no scheduled "
+                "re-review (months). Not yet wired — no scheduled "
                 "job reads this value or moves items to an expired state "
                 "yet; real item expiry is a standalone future feature."
             ),
@@ -4764,223 +5522,20 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         "notify_on_new_items": {
             "kind": "bool",
             "default": True,
-            "hint": "Desktop-notify every Admin-group member when a collection run leaves new items pending review.",
-        },
-        "sources": {
-            "kind": "object",
-            "hint": ("Knowledge-source ingestion. Each source has its own enabled flag + base confidence."),
-            "fields": {
-                "claude_local_md": {
-                    "kind": "object",
-                    "hint": (
-                        "Live (#1971): read fresh on every scheduled/manual "
-                        "collector run — false skips the whole run (no LLM "
-                        "call). confidence_base was removed (#1971) — it was "
-                        "never read; items are always scored from "
-                        "corporate_memory.confidence.base['claude_local_md'] "
-                        "below."
-                    ),
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": "Live (#1971) — false disables the nightly CLAUDE.local.md collection run entirely.",
-                        },
-                    },
-                },
-                "session_transcripts": {
-                    "kind": "object",
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run (every cadence_minutes=15) — false skips "
-                                "session-transcript extraction entirely for that "
-                                "run. No restart needed."
-                            ),
-                        },
-                        "max_turns_per_session": {
-                            "kind": "int",
-                            "default": 100,
-                            "hint": (
-                                "Live (#1971): the per-session transcript "
-                                "truncation window, read fresh on every run. "
-                                "Falls back to the built-in default (100) when "
-                                "unset or not a positive integer."
-                            ),
-                        },
-                        "detection_types": {
-                            "kind": "array",
-                            "item_kind": "string",
-                            "default": [
-                                "correction",
-                                "confirmation",
-                                "unprompted_definition",
-                            ],
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run. Extracted items whose detection_type is not "
-                                "in this list are dropped before dedup/insert. No "
-                                "restart needed."
-                            ),
-                        },
-                    },
-                },
-            },
+            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
         },
         "extraction": {
             "kind": "object",
-            "hint": (
-                "Mixed status (#1971): model and sensitivity_check are live; "
-                "contradiction_check is still not wired (see its own hint)."
-            ),
             "fields": {
                 "model": {
                     "kind": "string",
                     "default": "claude-haiku-4-5-20251001",
                     "hint": (
-                        "Live (#1971) — overrides the top-level ai.model for "
-                        "BOTH extraction paths (collector + verification "
-                        "processor), same pattern as extraction.facts.model "
-                        "elsewhere in this schema. Unset falls back to "
-                        "whichever model the ai: block configures; only the "
-                        "model changes, credentials/provider stay shared."
+                        "Overrides extraction.model for the NER pass. Unset "
+                        "falls back to extraction.model, then the built-in "
+                        "default; only the model changes, credentials/provider "
+                        "stay shared."
                     ),
-                },
-                "sensitivity_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Live (#1971), collector path only — false skips the "
-                        "per-item LLM safety check (a cost switch; the item "
-                        "is still added, just not LLM-vetted). The "
-                        "session-transcript path has no equivalent check to "
-                        "gate."
-                    ),
-                },
-                "contradiction_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Not yet wired (#1971) — contradiction_module."
-                        "detect_and_record() runs unconditionally on the "
-                        "session-transcript path today; the collector runs "
-                        "no contradiction check at all. Tracked together "
-                        "with contradiction_detection.enabled/max_candidates "
-                        "below — one future pass, not two."
-                    ),
-                },
-            },
-        },
-        "confidence": {
-            "kind": "object",
-            "hint": "Confidence scoring + decay rules.",
-            "fields": {
-                "base": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "float",
-                    "default": {
-                        "user_verification.correction": 0.90,
-                        "user_verification.unprompted_definition": 0.90,
-                        "user_verification.confirmation": 0.60,
-                        "admin_mandate": 1.00,
-                        "claude_local_md": 0.50,
-                        "session_transcript": 0.50,
-                    },
-                    "hint": (
-                        "Base score per source/detection. Keys are 'source_type' "
-                        "or 'source_type.detection_type' (the dot is data, not "
-                        "nesting)."
-                    ),
-                },
-                "modifiers": {
-                    # map<string, map<string, float>>. The renderer's structured
-                    # editor for "map of objects with declared subfields" is a
-                    # TODO (see admin_server_config.html); for now this falls
-                    # back to a JSON textarea — admins editing it see the
-                    # schema doc inline via the hint.
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "object",
-                    "value_fields": {},  # signals the JSON-textarea fallback
-                    "hint": (
-                        "Per-key modifier step sizes applied to base when "
-                        "optional signals are present (3-level dotted paths). "
-                        "Edit as a JSON object — outer keys mirror confidence.base "
-                        "keys; inner objects map signal name to bonus float."
-                    ),
-                },
-                "decay": {
-                    "kind": "object",
-                    "fields": {
-                        "mode": {
-                            "kind": "select",
-                            "options": ["linear", "exponential"],
-                            "default": "exponential",
-                        },
-                        "half_life_months": {
-                            "kind": "int",
-                            "default": 12,
-                            "hint": "Used when mode=exponential.",
-                        },
-                        "decay_rate_monthly": {
-                            "kind": "float",
-                            "default": 0.02,
-                            "hint": "Used when mode=linear.",
-                        },
-                        "floor": {
-                            "kind": "map",
-                            "key_kind": "string",
-                            "value_kind": "float",
-                            "default": {
-                                "admin_mandate": 0.50,
-                                "user_verification": 0.40,
-                                "default": 0.0,
-                            },
-                            "hint": ("Per-source minimum confidence — items never decay below this floor."),
-                        },
-                    },
-                },
-            },
-        },
-        "contradiction_detection": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired (#1971) — see extraction.contradiction_check's "
-                "hint above; this is the other half of the same unwired knob."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "max_candidates": {
-                    "kind": "int",
-                    "default": 10,
-                    "hint": "Max contradiction candidates to evaluate per new item.",
-                },
-            },
-        },
-        "entity_resolution": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired (#1971): no extraction or resolution path "
-                "reads this section yet — entity names are extracted "
-                "freeform per item (services/verification_detector/schemas.py "
-                "`entities`), not matched against this vocabulary."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "entities": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "array",
-                    "value_item_kind": "string",
-                    "default": {
-                        "metrics": ["churn", "MRR", "ARR", "NPS", "CAC", "LTV"],
-                        "products": ["Platform", "API", "Dashboard"],
-                    },
-                    "hint": ("Domain-entity vocabulary. Key = domain category; value = canonical names list."),
                 },
             },
         },
@@ -5166,6 +5721,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "(e.g. an internal wiki page listing curators accountable for "
                 "the curated marketplace). Empty → the link is hidden. "
                 "Validated against private-IP allowlist on save (SSRF guard)."
+            ),
+        },
+        "git_cache_max_mb": {
+            "kind": "int",
+            "default": GIT_CACHE_DEFAULT_MAX_MB,
+            "hint": (
+                "Disk budget in MB for the per-caller bare repos served at "
+                "/marketplace.git (DATA_DIR/marketplaces/git-cache). When a new "
+                "repo is built, repos idle for 7 days are removed, then the "
+                "least recently served ones until the cache fits this budget. "
+                "A repo served or built in the last 30 minutes is never removed. "
+                "Read on every sweep; no restart needed."
             ),
         },
     },
@@ -5648,9 +6215,25 @@ _REPOINT_SAMPLE_SIZE = 5
 
 
 def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any]]) -> dict:
-    import copy
+    return _effective_config_for_overlay(
+        _deep_merge(_read_overlay_leniently(config_path), {s: p for s, p in sections.items() if isinstance(p, dict)})
+    )
 
+
+def _read_overlay_leniently(config_path: Path) -> dict:
     import yaml
+
+    overlay: dict = {}
+    if config_path.exists():
+        try:
+            overlay = yaml.safe_load(config_path.read_text()) or {}
+        except Exception:  # noqa: BLE001
+            overlay = {}
+    return overlay if isinstance(overlay, dict) else {}
+
+
+def _effective_config_for_overlay(overlay: dict) -> dict:
+    import copy
 
     from app import instance_config as runtime_config
     from app.config_env_refs import resolve_overlay_env_refs
@@ -5661,16 +6244,7 @@ def _effective_config_after(config_path: Path, sections: dict[str, dict[str, Any
         base = _load_static() or {}
     except Exception:  # noqa: BLE001
         base = {}
-    overlay: dict = {}
-    if config_path.exists():
-        try:
-            overlay = yaml.safe_load(config_path.read_text()) or {}
-        except Exception:  # noqa: BLE001
-            overlay = {}
-    if not isinstance(overlay, dict):
-        overlay = {}
-    patched_overlay = _deep_merge(overlay, {s: p for s, p in sections.items() if isinstance(p, dict)})
-    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(patched_overlay))
+    effective = runtime_config._deep_merge(base, resolve_overlay_env_refs(overlay))
     return runtime_config._apply_config_endpoint_locks(copy.deepcopy(effective))
 
 
@@ -5788,6 +6362,13 @@ class ServerConfigUpdateRequest(BaseModel):
             "Must be true to repoint a data_source connection that registered "
             "tables already resolve against (see 409 "
             "connection_change_affects_registrations)"
+        ),
+    )
+    confirm_widen: bool = Field(
+        default=False,
+        description=(
+            "Must be true to apply a data_source.bigquery.project change that makes BigQuery tables read with "
+            "the service identity instead of each person's own access (see 409 enforcement_mode_would_widen)"
         ),
     )
 
@@ -5918,6 +6499,7 @@ def _known_fields_resolved() -> dict:
     _apply_endpoint_env_locks(fields)
     # And for the `support` leaves an AGNES_SUPPORT_* variable overrides.
     _apply_support_env_locks(fields)
+    _apply_artifacts_env_locks(fields)
     return fields
 
 
@@ -6121,6 +6703,14 @@ def _chat_flag_runtime_view(flag) -> tuple:
     return effective, ("config" if has_key else "default")
 
 
+def _visible_server_config_sections() -> list[str]:
+    from app.instance_config import legacy_corporate_memory_enabled
+
+    if legacy_corporate_memory_enabled():
+        return list(_EDITABLE_SECTIONS)
+    return [section for section in _EDITABLE_SECTIONS if section != "corporate_memory"]
+
+
 @router.get("/server-config")
 async def get_server_config(
     user: dict = Depends(require_admin),
@@ -6138,15 +6728,18 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in _EDITABLE_SECTIONS}
+    visible_sections = _visible_server_config_sections()
+    sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in visible_sections}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
     _ensure_bq_optional_fields(sections)
+    _hide_retired_keys(sections)
     # Env-lock honesty (T3): show the ACTUALLY-resolved value for a leaf a
     # deploy-time env var currently pins, not whatever instance.yaml happens
     # to hold underneath it — see `_apply_extraction_env_overrides`.
     _apply_extraction_env_overrides(sections)
     _apply_support_env_overrides(sections)
+    _apply_artifacts_env_overrides(sections)
     _apply_jira_in_force(sections)
     log_safe(
         user_id=user.get("id"),
@@ -6156,7 +6749,7 @@ async def get_server_config(
     )
     return {
         "sections": sections,
-        "editable_sections": list(_EDITABLE_SECTIONS),
+        "editable_sections": visible_sections,
         "danger_sections": list(_DANGER_SECTIONS),
         "danger_fields": {section: list(fields) for section, fields in _DANGER_FIELDS.items()},
         "secret_key_patterns": list(_SECRET_KEY_PATTERNS),
@@ -6247,6 +6840,99 @@ async def get_server_config_overlay(
     }
 
 
+@router.get("/server-config/settings", response_model=ServerConfigSettingsResponse)
+async def get_server_config_settings(
+    user: dict = Depends(require_admin),
+) -> ServerConfigSettingsResponse:
+    """Every setting of the redesigned server-config page as one typed list.
+
+    Presentation comes from ``app.api.server_config_layout``; value, source,
+    env locks, effect and danger come from the same registry and helpers the
+    ``GET /server-config`` editor uses. Secret values are never returned.
+    """
+    from app.api.server_config_settings import build_settings_response
+
+    response = await run_in_threadpool(build_settings_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "settings"},
+    )
+    return response
+
+
+@router.get("/server-config/overview", response_model=ServerConfigOverviewResponse)
+async def get_server_config_overview(
+    user: dict = Depends(require_admin),
+) -> ServerConfigOverviewResponse:
+    """What needs attention, one status line per area, setup progress and
+    settings still waiting for a restart: the redesigned page's home view.
+
+    Every item comes from a real check (sign-in domains, AI key, email relay,
+    chat key, connected sources) or the audit log; nothing is sampled.
+    """
+    from app.api.server_config_overview import build_overview_response
+
+    response = await run_in_threadpool(build_overview_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "overview"},
+    )
+    return response
+
+
+@router.get("/server-config/connection-tests", response_model=ConnectionTestsResponse)
+async def get_connection_tests(user: dict = Depends(require_admin)) -> ConnectionTestsResponse:
+    """The latest recorded test of each connection on the redesigned page, so a
+    card can say "Working, checked 2 days ago" after a reload."""
+    from app.api.server_config_overview import build_connection_tests_response
+
+    response = await run_in_threadpool(build_connection_tests_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "connection_tests"},
+    )
+    return response
+
+
+@router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
+async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
+    """Record the result of a connection test run from the page (audited as
+    ``connection.test``; the plain result only, never a key)."""
+    from app.api.server_config_overview import record_connection_test
+
+    return await run_in_threadpool(record_connection_test, body, user)
+
+
+@router.get("/server-config/history", response_model=ServerConfigHistoryResponse)
+async def get_server_config_history(
+    area: str | None = Query(None, description="Only changes that touched this area"),
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+) -> ServerConfigHistoryResponse:
+    """Plain-language list of recent configuration changes, newest first.
+
+    Read from the audit log: settings saves (with layout labels and readable
+    values, secrets only as "updated") and the secret / connection actions of
+    the hand-built cards.
+    """
+    from app.api.server_config_overview import build_history_response
+
+    response = await run_in_threadpool(build_history_response, area, limit)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "history", "area": area},
+    )
+    return response
+
+
 def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
     """Deep-merge ``sections`` into the writable overlay file and replace it
     atomically (0600). The caller holds ``_overlay_write_lock`` and has
@@ -6308,7 +6994,20 @@ _RETIRED_CONFIG_KEYS: dict[tuple[str, ...], str] = {
         "it was retired in 1.4 and is ignored; skipping unchanged Keboola tables is the per-table "
         "`on_change` refresh mode now. Send null to remove a leftover value."
     ),
+    ("data_source", "bigquery", "enforcement_mode"): (
+        "it is ignored; BigQuery enforcement is set on each BigQuery source connection and, per table, "
+        "in the table's settings. Send null to remove a leftover value."
+    ),
 }
+
+
+def _hide_retired_keys(sections: dict[str, Any]) -> None:
+    for path in _RETIRED_CONFIG_KEYS:
+        node: Any = sections.get(path[0])
+        for key in path[1:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node.pop(path[-1], None)
 
 
 def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None:
@@ -6333,13 +7032,17 @@ def _validate_retired_keys_in_patch(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
-def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown: list[str]) -> None:
+def _refuse_locked_switch_sections(
+    sections: dict[str, dict[str, Any]], unknown: list[str], *, touched_only: bool = False
+) -> None:
     for section in unknown:
         locked = [s for s in SWITCHES if not s.editable and s.config_keys and s.config_keys[0] == section]
         if not locked:
             continue
         patch = sections[section]
         touched = [s for s in locked if isinstance(patch, dict) and _switch_touched_by_patch(s, patch)]
+        if touched_only and not touched:
+            continue
         switch = (touched or locked)[0]
         field = ".".join(switch.config_keys)
         reason = f": {switch.lock_reason}" if switch.lock_reason else ""
@@ -6356,9 +7059,55 @@ def _refuse_locked_switch_sections(sections: dict[str, dict[str, Any]], unknown:
         )
 
 
-@router.post("/server-config")
-async def update_server_config(
+def _bigquery_section(config: dict) -> dict:
+    bigquery = (config.get("data_source") or {}).get("bigquery")
+    return bigquery if isinstance(bigquery, dict) else {}
+
+
+def _bigquery_data_project_moves(before: dict, after: dict) -> bool:
+    from src.source_access.modes import instance_data_project_moves
+
+    return instance_data_project_moves(_bigquery_section(before), _bigquery_section(after))
+
+
+def _bigquery_project_lease(leased: bool) -> contextlib.AbstractContextManager[None]:
+    if not leased:
+        return contextlib.nullcontext()
+    from src.source_access.modes import enforcement_write_lease
+
+    return enforcement_write_lease()
+
+
+def _bigquery_project_lease_needed(after_for: Callable[[], dict], *, touches_bigquery: bool = False) -> bool:
+    if touches_bigquery:
+        return True
+    from app.instance_config import reset_cache
+
+    reset_cache()
+    return _bigquery_data_project_moves(_load_current_instance_yaml(), after_for())
+
+
+def _sections_touch_bigquery(sections: Mapping[str, Any]) -> bool:
+    data_source = sections.get("data_source")
+    return isinstance(data_source, Mapping) and "bigquery" in data_source
+
+
+def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool, confirm_widen: bool) -> int:
+    if not _bigquery_data_project_moves(before, prospective):
+        return 0
+    from src.source_access.modes import change_in_progress_error, gate_instance_project_change
+
+    if not leased:
+        raise change_in_progress_error()
+    return gate_instance_project_change(
+        _bigquery_section(before), _bigquery_section(prospective), confirm_widen=confirm_widen
+    )
+
+
+@router.post("/server-config", response_model=ServerConfigUpdateResponse)
+def update_server_config(
     request: ServerConfigUpdateRequest,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -6387,6 +7136,11 @@ async def update_server_config(
             status_code=400,
             detail=f"unknown section(s): {', '.join(unknown)}. Editable: {', '.join(_EDITABLE_SECTIONS)}",
         )
+    _refuse_locked_switch_sections(
+        request.sections,
+        sorted(set(request.sections) & set(_SECTIONS_REFUSING_LOCKED_SWITCHES)),
+        touched_only=True,
+    )
 
     # Danger-zone gate. The UI shows a confirmation dialog before posting
     # with confirm_danger=true; an API caller (CLI/script) has to pass it
@@ -6413,6 +7167,9 @@ async def update_server_config(
     # skipping for a field this request cannot write anyway.
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
+    _validate_ai_vertex_model_regions(request.sections)
+
+    _validate_server_section(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
@@ -6476,11 +7233,10 @@ async def update_server_config(
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     _validate_data_apps_section(scrubbed_sections)
+    _validate_voice_switchboard_number(scrubbed_sections)
+    _validate_agents_section(scrubbed_sections)
     _validate_wallet_section(scrubbed_sections)
-    # A network call with a 30 s budget: off the event loop.
-    from starlette.concurrency import run_in_threadpool
-
-    await run_in_threadpool(_probe_artifacts_code_review_model, scrubbed_sections, user)
+    _probe_artifacts_code_review_model(scrubbed_sections, user)
 
     # Serialize read-modify-write across concurrent admin saves. Without the
     # lock, two saves would each read the same overlay snapshot, merge their
@@ -6494,12 +7250,18 @@ async def update_server_config(
     config_path = _state_dir() / "instance.yaml"
     config_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with _overlay_write_lock:
+    leased = _bigquery_project_lease_needed(
+        lambda: _effective_config_after(config_path, scrubbed_sections),
+        touches_bigquery=_sections_touch_bigquery(scrubbed_sections),
+    )
+    with _bigquery_project_lease(leased), _overlay_write_lock:
         # Drop the in-process cache so we read the latest on-disk state,
         # including any update that landed from a concurrent caller before
         # we acquired the lock.
         reset_cache()
+        projects_before = resolved_bigquery_projects()
         before = _load_current_instance_yaml()
+        overlay_before = _read_overlay_leniently(config_path)
 
         # Field-level danger gate, INSIDE the lock and before any write, on the
         # SAME snapshot the merge below and the audit diff are computed from — a
@@ -6514,6 +7276,7 @@ async def update_server_config(
 
         # Same snapshot, same lock: only a value this save CHANGES is held to the sink rules.
         _validate_sink_values_in_patch(before, request.sections)
+        _refuse_ambiguous_model_regions(before, request.sections)
 
         # Blast-radius gate, INSIDE the lock and before any write: `before` is
         # the snapshot the merge below is computed from, so the count the
@@ -6524,11 +7287,15 @@ async def update_server_config(
                     status_code=422,
                     detail=f"section '{section}' must be an object, got {type(patch).__name__}",
                 )
+        prospective = _effective_config_after(config_path, scrubbed_sections)
         _guard_connection_repoint(
             before,
             scrubbed_sections,
             request.confirm_connection_change,
-            prospective=_effective_config_after(config_path, scrubbed_sections),
+            prospective=prospective,
+        )
+        tables_widened = _gate_bigquery_data_project(
+            before, prospective, leased=leased, confirm_widen=request.confirm_widen
         )
 
         # Write only the sections the user actually patched in this request.
@@ -6558,6 +7325,8 @@ async def update_server_config(
         # is out of scope — the restart banner tells the operator to bounce.
         reset_cache()
         after = _load_current_instance_yaml()
+        overlay_after = _read_overlay_leniently(config_path)
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Saving the usage-telemetry config resumes a paused flush (spec
     # 2026-09-26 §2 "Pipeline") — the admin has just looked at it. Best-effort.
@@ -6584,13 +7353,23 @@ async def update_server_config(
             "danger_fields": danger_fields,
             "diff": diff,
             "diff_count": len(diff),
+            **({"tables_widened": tables_widened} if tables_widened else {}),
         },
     )
 
     # Honest per-section effect (see `_effect_for_section` above) instead of
     # the hardcoded `restart_required=True` this endpoint used to return
     # unconditionally.
-    sections_effect = {section: _effect_for_section(section, patch) for section, patch in request.sections.items()}
+    sections_effect = {
+        section: _effect_for_section(
+            section,
+            patch,
+            _section_changes(
+                before.get(section), after.get(section), overlay_before.get(section), overlay_after.get(section)
+            ),
+        )
+        for section, patch in request.sections.items()
+    }
     restart_required = any(effect != "live" for effect in sections_effect.values())
 
     return {
@@ -6839,7 +7618,7 @@ class RegisterTableRequest(BaseModel):
             "Only applies to source_type='bigquery'. When set, overrides "
             "the legacy bucket+source_table path construction. Use this "
             "to register a table whose BQ dataset name differs from the "
-            "Agnes ``bucket`` label (issue #343)."
+            "Agnes ``bucket`` label."
         ),
     )
     # v74 (#607) — distribution flag decoupled from query_mode. When true the
@@ -6866,6 +7645,16 @@ class RegisterTableRequest(BaseModel):
             "Pin this table to a named source connection (source_connections.id). "
             "NULL uses the default connection for the row's source_type. "
             "The referenced connection must exist; an unknown id returns 400."
+        ),
+    )
+
+    enforcement_mode: str | None = Field(
+        default=None,
+        description=(
+            "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the "
+            "table's connection, 'service' reads as the connection's service identity, 'passthrough' "
+            "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
+            "app-state backend a value other than 'inherit' answers 501."
         ),
     )
 
@@ -7420,9 +8209,9 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     if len(parts) == 2 and parts[0] == bucket and parts[1]:
         bare = parts[1]
     elif len(parts) == 3 and parts[1] == bucket and parts[2]:
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_data_project
 
-        project_id = get_value("data_source", "bigquery", "project", default="") or ""
+        project_id = bigquery_data_project()
         if project_id and parts[0] != project_id:
             raise HTTPException(
                 status_code=400,
@@ -7447,6 +8236,68 @@ def _normalize_bq_source_table(req: "RegisterTableRequest") -> None:
     req.source_table = bare
 
 
+def _requested_enforcement_mode(value: str | None, source_type: str | None) -> str | None:
+    from src.source_access.modes import parse_table_mode_input
+
+    mode = parse_table_mode_input(value)
+    if mode is None:
+        return None
+    if (source_type or "").strip().lower() != "bigquery":
+        raise HTTPException(status_code=422, detail="enforcement_mode only applies to source_type='bigquery'")
+    from src.repositories import use_pg
+
+    if not use_pg():
+        raise RequiresPostgresBackend("BigQuery per-table enforcement mode")
+    return mode
+
+
+def _registered_bigquery_row(request: "RegisterTableRequest") -> dict[str, Any]:
+    return {
+        "id": request.name,
+        "name": request.name,
+        "source_type": "bigquery",
+        "query_mode": request.query_mode,
+        "connection_id": request.connection_id,
+        "enforcement_mode": request.enforcement_mode,
+        "bucket": request.bucket,
+        "source_table": request.source_table,
+        "bq_fqn": request.bq_fqn,
+    }
+
+
+def _enforcement_shared_with(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
+    from src.source_access.modes import current_snapshot, is_bigquery_row, passthrough_siblings
+
+    if not any(is_bigquery_row(r) for r in rows):
+        return {}
+    try:
+        snapshot = current_snapshot()
+        siblings = passthrough_siblings(snapshot)
+        names = {str(r.get("id")): str(r.get("name") or r.get("id")) for r in snapshot.rows}
+    except Exception:
+        logger.exception("could not resolve which BigQuery tables share a source; leaving it unnamed")
+        return {}
+    return {table_id: sorted(names.get(i, i) for i in ids) for table_id, ids in siblings.items()}
+
+
+def _enforcement_mode_fields(row: dict[str, Any] | None) -> dict[str, Any]:
+    from src.source_access.modes import effective_modes_for, forget_request_snapshot, is_bigquery_row
+
+    if not is_bigquery_row(row):
+        return {}
+    forget_request_snapshot()
+    table_id = str((row or {}).get("id"))
+    effective, errors = effective_modes_for([row or {}])
+    inherited, _ = effective_modes_for([row or {}], as_if_inherit=True)
+    return {
+        "enforcement_mode": (row or {}).get("enforcement_mode"),
+        "inherited_enforcement_mode": inherited.get(table_id),
+        "effective_enforcement_mode": effective.get(table_id),
+        "enforcement_error": errors.get(table_id),
+        "enforcement_shared_with": _enforcement_shared_with([row or {}]).get(table_id, []),
+    }
+
+
 def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     """Enforce BQ-specific shape on a register/precheck request.
 
@@ -7468,6 +8319,17 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     """
     _normalize_bq_source_table(req)
     if req.query_mode == "materialized":
+        from src.source_access.modes import refuse_local_copy
+
+        refuse_local_copy(
+            {
+                "id": req.name,
+                "source_type": "bigquery",
+                "query_mode": "materialized",
+                "connection_id": req.connection_id,
+                "enforcement_mode": req.enforcement_mode,
+            }
+        )
         # Materialized BQ rows: the SQL body replaces dataset+table refs.
         # source_query may be empty if admin supplied bucket+source_table —
         # in that case the server generates a full-table-dump SQL below.
@@ -7481,9 +8343,9 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
                     "with no leading/trailing whitespace"
                 ),
             )
-        from app.instance_config import get_value
+        from connectors.bigquery.access import bigquery_data_project
 
-        project_id = get_value("data_source", "bigquery", "project", default="") or ""
+        project_id = bigquery_data_project()
         if not project_id:
             raise HTTPException(
                 status_code=400,
@@ -7542,7 +8404,7 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     if "*" in (req.source_table or "") or "*" in (req.bucket or ""):
         raise HTTPException(
             status_code=400,
-            detail="bigquery: wildcard / sharded tables are not supported (see #108 M3+)",
+            detail="bigquery: wildcard / sharded tables are not supported",
         )
     # Strict identifier on the DuckDB view name. CRITICAL: validate the RAW
     # name (the value that ``register_table`` actually persists to
@@ -7593,9 +8455,9 @@ def _validate_bigquery_register_payload(req: "RegisterTableRequest") -> None:
     # (Decision: no per-table project field). Validate the format here so
     # we surface a config issue at registration rather than at first
     # rebuild, where the operator no longer has a request to look at.
-    from app.instance_config import get_value
+    from connectors.bigquery.access import bigquery_data_project
 
-    project_id = get_value("data_source", "bigquery", "project", default="")
+    project_id = bigquery_data_project()
     if not project_id:
         raise HTTPException(
             status_code=400,
@@ -8136,6 +8998,25 @@ class UpdateTableRequest(BaseModel):
         ),
     )
 
+    enforcement_mode: str | None = Field(
+        default=None,
+        description=(
+            "BigQuery only. How reads of this table are authorized: 'inherit' (default) follows the "
+            "table's connection, 'service' reads as the connection's service identity, 'passthrough' "
+            "reads as each user's own Google credential. Postgres app-state only; on the DuckDB "
+            "app-state backend a value other than 'inherit' answers 501."
+        ),
+    )
+
+    confirm_widen: bool = Field(
+        default=False,
+        description=(
+            "Apply the edit even when it makes BigQuery tables (this one or another sharing its source) read "
+            "with the connection's service identity instead of each person's own Google access. Without it "
+            "such an edit answers 409 enforcement_mode_would_widen, naming the tables."
+        ),
+    )
+
     @field_validator("access_policy_sql", mode="before")
     @classmethod
     def _normalize_access_policy_sql(cls, v):
@@ -8273,6 +9154,19 @@ class ConfigureRequest(BaseModel):
     instance_name: str | None = None
     allowed_domain: str | None = None
     confirm_connection_change: bool = False
+    confirm_widen: bool = False
+
+
+def _configured_bigquery_block(request: ConfigureRequest) -> dict:
+    return {"project": request.bigquery_project, "location": request.bigquery_location or "us"}
+
+
+def _overlay_after_configure(overlay: dict, request: ConfigureRequest) -> dict:
+    if request.data_source != "bigquery":
+        return overlay
+    data_source = overlay.get("data_source")
+    data_source = data_source if isinstance(data_source, dict) else {}
+    return {**overlay, "data_source": {**data_source, "bigquery": _configured_bigquery_block(request)}}
 
 
 @router.get("/discover-tables")
@@ -8651,6 +9545,20 @@ def _read_registry():
     for t in tables:
         t["packaged"] = t.get("id") in packaged
 
+    from src.source_access.modes import effective_modes_for
+
+    effective_modes, enforcement_errors = effective_modes_for(tables)
+    inherited_modes, _ = effective_modes_for(tables, as_if_inherit=True)
+    shared_with = _enforcement_shared_with(tables)
+    for t in tables:
+        t.setdefault("enforcement_mode", None)
+        t["inherited_enforcement_mode"] = inherited_modes.get(str(t.get("id")))
+        t["effective_enforcement_mode"] = effective_modes.get(str(t.get("id")))
+        if str(t.get("id")) in enforcement_errors:
+            t["enforcement_error"] = enforcement_errors[str(t.get("id"))]
+        if (t.get("source_type") or "") == "bigquery":
+            t["enforcement_shared_with"] = shared_with.get(str(t.get("id")), [])
+
     # #2147: `policy_mapping_status` — read-only, sync_state-derived
     # observability for a policied row's `policy_mapping` dependencies (see
     # docstring above). Absent entirely on an unpolicied row rather than an
@@ -8905,6 +9813,65 @@ def _schedule_bq_materialize(background: BackgroundTasks) -> bool:
     return True
 
 
+_UNRESOLVED_BIGQUERY_PROJECTS = object()
+
+
+def resolved_bigquery_projects() -> object:
+    try:
+        from connectors.bigquery.access import bigquery_projects
+
+        return bigquery_projects()
+    except Exception:
+        logger.exception("BigQuery projects unresolvable; treating the next save as a project move")
+        return _UNRESOLVED_BIGQUERY_PROJECTS
+
+
+def rebuild_bigquery_extract_if_projects_moved(background: BackgroundTasks, before: object) -> bool:
+    from src.db import invalidate_bigquery_attach_url_cache
+
+    invalidate_bigquery_attach_url_cache()
+    if before is not _UNRESOLVED_BIGQUERY_PROJECTS and resolved_bigquery_projects() == before:
+        return False
+    try:
+        _schedule_bq_materialize(background)
+    except Exception:
+        logger.exception("Could not schedule the BigQuery extract rebuild after a project move")
+        return False
+    return True
+
+
+class BigQueryStateBefore(NamedTuple):
+    projects: object
+    protected: frozenset[str] | None
+
+
+def _protected_bigquery_table_ids() -> frozenset[str] | None:
+    from src.source_access.modes import load_snapshot
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    try:
+        return frozenset(str(r.get("id")) for r in load_snapshot().protected_rows())
+    except EnforcementUnresolvable:
+        return None
+
+
+def bigquery_state_now() -> BigQueryStateBefore:
+    return BigQueryStateBefore(projects=resolved_bigquery_projects(), protected=_protected_bigquery_table_ids())
+
+
+def rebuild_bigquery_extract_if_changed(background: BackgroundTasks, before: BigQueryStateBefore) -> bool:
+    if rebuild_bigquery_extract_if_projects_moved(background, before.projects):
+        return True
+    if before.protected is not None and _protected_bigquery_table_ids() == before.protected:
+        return False
+    try:
+        _schedule_bq_materialize(background)
+    except Exception:
+        logger.exception("Could not schedule the BigQuery rebuild after an enforcement mode change")
+        return False
+    return True
+
+
 def _run_bigquery_materialize_with_timeout(
     background: BackgroundTasks,
 ) -> dict[str, Any]:
@@ -9156,6 +10123,7 @@ def register_table(
     # against") instead of reporting the real, actionable problem as this
     # 400.
     _validate_connection_id_coherence(request.connection_id, request.source_type)
+    request.enforcement_mode = _requested_enforcement_mode(request.enforcement_mode, request.source_type)
 
     # #3077: a Keboola table that does not exist upstream 404s every sync pass.
     source_warnings = _verify_keboola_source_table(request)
@@ -9238,7 +10206,13 @@ def register_table(
     # re-registration of ONE table id are mutually exclusive: an in-flight
     # policy save holding the lock can no longer land a revision between
     # this purge and the row it is clearing the way for.
-    with _access_policy_write_lock(table_id):
+    with _registry_write_lock(table_id, bigquery=is_bigquery):
+        if repo.get(table_id):
+            raise HTTPException(status_code=409, detail=f"Table '{table_id}' already registered")
+        if is_bigquery:
+            from src.source_access.modes import gate_table_change
+
+            gate_table_change(None, _registered_bigquery_row(request))
         try:
             _orphaned = access_policy_revisions_repo().delete_for_table(table_id)
             if _orphaned:
@@ -9289,6 +10263,7 @@ def register_table(
             bq_fqn=request.bq_fqn,
             server_only=request.server_only,
             connection_id=request.connection_id,
+            **({"enforcement_mode": request.enforcement_mode} if request.enforcement_mode is not None else {}),
         )
 
     # Audit entry — masked params; description kept raw (it's documentation).
@@ -9407,6 +10382,7 @@ def register_table(
             content["warnings"] = source_warnings
         return JSONResponse(status_code=201, content=content)
 
+    bq_mode_fields = _enforcement_mode_fields(table_registry_repo().get(table_id))
     if request.query_mode == "materialized":
         # Materialized BQ rows are picked up by the trigger pass on the next
         # scheduled tick (or via POST /api/sync/trigger). No synchronous
@@ -9418,6 +10394,7 @@ def register_table(
                 "name": request.name,
                 "status": "registered",
                 "view_name": table_id,
+                **bq_mode_fields,
                 "message": (
                     "Materialized — parquet will be written on the next sync "
                     "tick. Trigger now via POST /api/sync/trigger."
@@ -9438,6 +10415,7 @@ def register_table(
                 "name": request.name,
                 "status": "registered",
                 "view_name": table_id,
+                **bq_mode_fields,
                 "message": ("Registered; rebuild deferred. Trigger once via POST /api/admin/registry/rebuild."),
             },
         )
@@ -9456,6 +10434,7 @@ def register_table(
                 "name": request.name,
                 "status": "ok",
                 "view_name": table_id,
+                **bq_mode_fields,
             },
         )
     if status == "errors":
@@ -9476,6 +10455,7 @@ def register_table(
                 "name": request.name,
                 "status": "rebuild_failed",
                 "view_name": table_id,
+                **bq_mode_fields,
                 "errors": outcome.get("errors") or [],
                 "message": (
                     "Registry row created but post-insert rebuild failed; "
@@ -9494,6 +10474,7 @@ def register_table(
             "name": request.name,
             "status": "accepted",
             "view_name": table_id,
+            **bq_mode_fields,
             "message": "Registration accepted; materializing in background",
         },
     )
@@ -9609,6 +10590,7 @@ def register_table_precheck(
     # --connection-id conn-kbc --dry-run` passed, and the same payload
     # without `--dry-run` failed.
     _validate_connection_id_coherence(request.connection_id, request.source_type)
+    request.enforcement_mode = _requested_enforcement_mode(request.enforcement_mode, request.source_type)
 
     if request.source_type == "snowflake":
         # Snowflake precheck is validation-only (no round-trip to the
@@ -9656,6 +10638,10 @@ def register_table_precheck(
     # BQ-specific shape validation (forces query_mode/profile_after_sync,
     # checks identifier safety, validates project_id from instance.yaml).
     _validate_bigquery_register_payload(request)
+    if request.enforcement_mode == "passthrough":
+        from src.source_access.modes import gate_table_change
+
+        gate_table_change(None, _registered_bigquery_row(request))
 
     # Materialized BQ rows have no `dataset.source_table` to round-trip —
     # the SQL body is the contract. Skip the BQ-jobs-API call and return a
@@ -9691,9 +10677,9 @@ def register_table_precheck(
             detail=(f"google-cloud-bigquery not installed; install the bigquery extras to use BQ precheck ({e})"),
         ) from e
 
-    from app.instance_config import get_value
+    from connectors.bigquery.access import bigquery_data_project
 
-    project_id = get_value("data_source", "bigquery", "project", default="")
+    project_id = bigquery_data_project()
     dataset = (request.bucket or "").strip()
     source_table = (request.source_table or "").strip()
     fq = f"{project_id}.{dataset}.{source_table}"
@@ -9866,7 +10852,13 @@ def _canonical_physical_identifiers(row: dict[str, Any]) -> tuple:
     default_namespace = ""
 
     if engine == "bq":
-        default_namespace = (get_value("data_source", "bigquery", "project", default="") or "").strip()
+        from src.source_access.modes import default_data_project
+        from src.source_access.refusals import EnforcementUnresolvable
+
+        try:
+            default_namespace = default_data_project() or ""
+        except EnforcementUnresolvable:
+            default_namespace = ""
         bq_fqn = (row.get("bq_fqn") or "").strip()
         if bq_fqn:
             parts = bq_fqn.split(".")
@@ -10483,6 +11475,34 @@ def _access_policy_write_lock(table_id: str):
         return contextlib.nullcontext()
 
 
+@contextlib.contextmanager
+def _registry_write_lock(table_id: str, *, bigquery: bool):
+    if not bigquery:
+        with _access_policy_write_lock(table_id):
+            yield
+        return
+    from src.source_access.modes import enforcement_write_lease
+
+    with enforcement_write_lease(), _access_policy_write_lock(table_id):
+        yield
+
+
+def _registered_as_bigquery(table_id: str) -> bool:
+    return (table_registry_repo().get(table_id) or {}).get("source_type") == "bigquery"
+
+
+@contextlib.contextmanager
+def _locked_registry_row(table_id: str, *, bigquery: bool = False) -> Iterator[dict | None]:
+    leased = bigquery or _registered_as_bigquery(table_id)
+    while True:
+        with _registry_write_lock(table_id, bigquery=leased):
+            row = table_registry_repo().get(table_id)
+            if leased or (row or {}).get("source_type") != "bigquery":
+                yield row
+                return
+        leased = True
+
+
 def _norm_policy_text(value: str | None) -> str | None:
     """Fold the two ways "no value" arrives for an access-policy text field
     into one, so a comparison against the stored row does not read a
@@ -10585,7 +11605,7 @@ def _collection_owned_table(table_id: str, existing: dict) -> HTTPException:
 
 
 @router.put("/registry/{table_id}")
-async def update_table(
+def update_table(
     table_id: str,
     request: UpdateTableRequest,
     background: BackgroundTasks,
@@ -10620,9 +11640,8 @@ async def update_table(
     # deliberately left open but the frozen app-state backend's own contract
     # — it is single-process/single-writer — and the A3 ratchet says not to
     # extend it.
-    with _access_policy_write_lock(table_id):
+    with _locked_registry_row(table_id, bigquery=request.source_type == "bigquery") as existing:
         repo = table_registry_repo()
-        existing = repo.get(table_id)
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
         if (existing.get("source_type") or "") == "collection" and request.source_type not in (None, "collection"):
@@ -10674,6 +11693,12 @@ async def update_table(
             _effective_connection_id,
             _effective_source_type,
         )
+        _mode_requested = "enforcement_mode" in request.model_fields_set
+        _final_enforcement_mode = (
+            _requested_enforcement_mode(request.enforcement_mode, _effective_source_type)
+            if _mode_requested
+            else existing.get("enforcement_mode")
+        )
 
         # `exclude_unset=True` honors the PUT-shape distinction between
         # "field omitted from body" (keep existing) vs "field sent as null"
@@ -10695,6 +11720,11 @@ async def update_table(
         # old "null = no-op" semantics for some field, it should omit the field
         # from the body instead of sending null — that's the canonical PUT shape.
         updates = request.model_dump(exclude_unset=True)
+        _confirm_widen = bool(updates.pop("confirm_widen", False))
+        from src.source_access.modes import TableModeChange, gate_table_change
+
+        _mode_change = TableModeChange()
+        _protected_before: frozenset[str] | None = None
         # Whether this PUT actually CHANGED the stored access policy, and the
         # values it left behind. Computed inside the `if updates:` block below;
         # pre-seeded here because the dedicated `access_policy.set`/`.clear`
@@ -10923,6 +11953,15 @@ async def update_table(
                     # the row in 'remote' mode; the merged-record check above
                     # only saw the pre-coercion query_mode.
                     server_only=bool(merged.get("server_only") or False),
+                    connection_id=merged.get("connection_id"),
+                    enforcement_mode=_final_enforcement_mode,
+                )
+                from src.source_access.modes import gate_table_change
+
+                gate_table_change(
+                    existing,
+                    {**merged, "id": table_id, "enforcement_mode": _final_enforcement_mode},
+                    confirm_widen=True,
                 )
                 _validate_bigquery_register_payload(synthetic)
                 merged["query_mode"] = synthetic.query_mode
@@ -11203,10 +12242,20 @@ async def update_table(
             # ordering is the only thing that moves. register() names every
             # column EXCEPT the access_policy_*/policy_mapping ones, so running
             # it here cannot move what the finals above were read from.
+            _mode_change = gate_table_change(
+                existing,
+                {**merged, "id": table_id, "enforcement_mode": _final_enforcement_mode},
+                confirm_widen=_confirm_widen,
+            )
+            if "bigquery" in ((existing or {}).get("source_type"), merged.get("source_type")):
+                _protected_before = _protected_bigquery_table_ids()
             _clearing_policy = _policy_body_written and not _final_access_policy_sql
             if _clearing_policy:
                 repo.set_access_policy(table_id, sql=None, note=None, updated_by=user.get("email"))
 
+            merged.pop("enforcement_mode", None)
+            if _mode_requested:
+                merged["enforcement_mode"] = _final_enforcement_mode
             repo.register(id=table_id, **merged)
 
             # Persist the access-policy fields through their dedicated setters
@@ -11262,7 +12311,9 @@ async def update_table(
         user_id=user.get("id"),
         action="update_table",
         resource=table_id,
-        params=_sanitize_for_audit({"updated_fields": sorted(updates.keys()), **updates}),
+        params=_sanitize_for_audit(
+            {"updated_fields": sorted(updates.keys()), **updates, **_mode_change.audit_params()}
+        ),
     )
 
     # A dedicated action name, alongside the generic `update_table` above --
@@ -11296,7 +12347,9 @@ async def update_table(
     # policy-only) edit changes nothing the rebuild reads, and on a large
     # registry that rebuild costs minutes — see `_bq_extract_affected`.
     after = repo.get(table_id) or {}
-    if _bq_extract_affected(existing, after):
+    if _bq_extract_affected(existing, after) or (
+        _protected_before is not None and _protected_bigquery_table_ids() != _protected_before
+    ):
         _schedule_bq_materialize(background)
     if after.get("source_type") == "snowflake" and after.get("query_mode") == "remote":
         # The POST-update name, not `existing`'s. `sync_state.table_id ==
@@ -11312,7 +12365,50 @@ async def update_table(
 
     invalidate_for_table(table_id)
 
-    return {"id": table_id, "updated": list(updates.keys())}
+    response: dict[str, Any] = {
+        "id": table_id,
+        "updated": list(updates.keys()),
+        **_enforcement_mode_fields(table_registry_repo().get(table_id)),
+    }
+    if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
+        response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+    return response
+
+
+def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:
+    from src.data_apps.packages import broad_share_risks_for_table
+
+    try:
+        risks = broad_share_risks_for_table(table_id)
+    except Exception:
+        logger.warning("data app share-risk lookup failed for table %s", table_id, exc_info=True)
+        return {"data_app_share_check": "failed"}
+    if not risks:
+        return {}
+    for risk in risks:
+        log_safe(
+            user_id=user_id,
+            action="data_app.broad_share_risk_on_policy",
+            resource=f"data_app:{risk['slug']}",
+            params={
+                "table_id": table_id,
+                "kind": risk["kind"],
+                "package_ids": risk["package_ids"],
+                "group_ids": risk["group_ids"],
+            },
+        )
+    hints = []
+    if any(risk["kind"] == "hosted" for risk in risks):
+        hints.append(
+            "The hosted data apps listed run in owner data identity, so every viewer sees the owner's "
+            "policy-filtered rows; switch them to data_identity='viewer' or unshare them."
+        )
+    if any(risk["kind"] == "linked" for risk in risks):
+        hints.append(
+            "The linked apps listed run outside Agnes: what each viewer sees depends on the identity the app "
+            "itself queries Agnes with, so check how it authenticates."
+        )
+    return {"data_app_share_warnings": risks, "hint": " ".join(hints)}
 
 
 class PolicyPreviewRequest(BaseModel):
@@ -11455,7 +12551,7 @@ def _policy_preview_samples(
         tmp = quote_ident(f"__agnes_policy_base_{uuid.uuid4().hex}")
         created = False
         try:
-            analytics_conn.execute(f"CREATE TEMP TABLE {tmp} AS SELECT * FROM {quoted_table} LIMIT {limit}")
+            analytics_conn.execute(f"CREATE TEMP TABLE {tmp} AS SELECT * FROM {quoted_table} LIMIT {int(limit)}")
             created = True
         except Exception:
             created = False
@@ -11466,7 +12562,7 @@ def _policy_preview_samples(
                     analytics_conn.execute(
                         f"WITH {quoted_table} AS (SELECT * FROM {tmp})"
                         + "".join(f", {quote_ident(a)} AS (SELECT * FROM {tmp})" for a in alias_names)
-                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+                        + f" SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {int(limit)}",
                         params,
                     )
                 )
@@ -11480,11 +12576,11 @@ def _policy_preview_samples(
     fallback_prelude = _policy_preview_alias_prelude(alias_names, quoted_table)
     policied_sample = _rows(
         analytics_conn.execute(
-            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {limit}",
+            f"{fallback_prelude}SELECT * FROM ({policy_sql}) AS __agnes_policy_preview__ LIMIT {int(limit)}",
             params,
         )
     )
-    base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {quoted_table} LIMIT {limit}"))
+    base_sample = _rows(analytics_conn.execute(f"SELECT * FROM {quoted_table} LIMIT {int(limit)}"))
     return policied_sample, base_sample, len(base_sample) < limit
 
 
@@ -11606,6 +12702,9 @@ def _policy_preview_failed_detail(exc: Exception, *, table_id: str, group: str |
         f"evaluated ({reason}); the engine's own message is in the server log, not in "
         "this response, because it can quote values out of the policy body"
     )
+
+
+POLICY_PREVIEW_PASSTHROUGH_HINT = "preview runs under the service identity; not available in passthrough — run agnes query (or ask in chat) as that user"
 
 
 def _policy_preview_local_view_unavailable(row: dict) -> str | None:
@@ -11784,6 +12883,7 @@ def preview_table_policy(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
 
     if request.as_user and request.as_groups is not None:
         raise HTTPException(
@@ -12097,6 +13197,7 @@ def preview_table_policy_all_groups(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
 
     is_candidate = request.sql is not None
     policy_sql = request.sql if is_candidate else row.get("access_policy_sql")
@@ -12418,6 +13519,7 @@ def preview_table_policy_matrix(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    refuse_unsupported_bigquery_path(user, hint=POLICY_PREVIEW_PASSTHROUGH_HINT, row=row)
 
     if request.limit is not None and not (1 <= request.limit <= _POLICY_PREVIEW_MATRIX_MAX_GROUP_SETS):
         raise HTTPException(
@@ -12987,6 +14089,9 @@ async def policy_builder_columns(
     row = table_registry_repo().get(table_id)
     if not row:
         raise HTTPException(status_code=404, detail="Table not found")
+    from src.source_access.refusals import refuse_materialized_bigquery
+
+    refuse_materialized_bigquery(user, row)
 
     name = row.get("name") or table_id
     eligible = row.get("query_mode") == "remote" or bool(row.get("server_only"))
@@ -13266,9 +14371,10 @@ async def update_table_docs(
 
 
 @router.delete("/registry/{table_id}", status_code=204)
-async def unregister_table(
+def unregister_table(
     table_id: str,
     background: BackgroundTasks,
+    confirm_widen: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -13332,8 +14438,7 @@ async def unregister_table(
     # contend — a replacement registration can sync between the verdict and
     # the delete — so it retakes this lock per candidate key rather than
     # riding this one, which covers only `table_id` (#2606).
-    with _access_policy_write_lock(table_id):
-        existing = repo.get(table_id)
+    with _locked_registry_row(table_id) as existing:
         if not existing:
             raise HTTPException(status_code=404, detail="Table not found")
 
@@ -13344,6 +14449,10 @@ async def unregister_table(
 
         if source_type == "collection":
             raise _collection_owned_table(table_id, existing)
+
+        from src.source_access.modes import gate_table_change
+
+        mode_change = gate_table_change(existing, None, confirm_widen=confirm_widen)
 
         # #1979 (PR #2023 review, finding 3) — purge the table's access-policy
         # revision bodies BEFORE dropping the registry row, not after. Table ids
@@ -13513,6 +14622,7 @@ async def unregister_table(
                 "bucket": existing.get("bucket"),
                 "source_table": existing.get("source_table"),
                 **cascade,
+                **mode_change.audit_params(),
             }
         ),
     )
@@ -13526,8 +14636,9 @@ async def unregister_table(
 
 
 @router.post("/configure")
-async def configure_instance(
+def configure_instance(
     request: ConfigureRequest,
+    background: BackgroundTasks,
     user: dict = Depends(require_admin),
 ):
     """Configure data source and instance settings via API.
@@ -13603,8 +14714,12 @@ async def configure_instance(
     # row `instance.configure` reports at the end of this handler.
     changed_keys: set = set()
 
-    # Same serialization + corrupt-overlay handling as POST /server-config.
-    with _overlay_write_lock:
+    leased = _bigquery_project_lease_needed(
+        lambda: _effective_config_for_overlay(_overlay_after_configure(_read_overlay_leniently(config_path), request)),
+        touches_bigquery=request.data_source == "bigquery",
+    )
+    with _bigquery_project_lease(leased), _overlay_write_lock:
+        projects_before = resolved_bigquery_projects()
         overlay: dict = {}
         if config_path.exists():
             try:
@@ -13629,21 +14744,23 @@ async def configure_instance(
         if request.data_source == "keboola":
             repoint_patch = {"keboola": {"stack_url": request.keboola_url, "token_env": "KEBOOLA_STORAGE_TOKEN"}}
         elif request.data_source == "bigquery":
-            repoint_patch = {
-                "bigquery": {
-                    "project": request.bigquery_project,
-                    "location": request.bigquery_location or "us",
-                }
-            }
-        if repoint_patch:
-            from app.instance_config import reset_cache as _reset_config_cache
+            repoint_patch = {"bigquery": _configured_bigquery_block(request)}
+        from app.instance_config import reset_cache as _reset_config_cache
 
-            _reset_config_cache()
+        _reset_config_cache()
+        before = _load_current_instance_yaml()
+        if repoint_patch:
             _guard_connection_repoint(
-                _load_current_instance_yaml(),
+                before,
                 {"data_source": repoint_patch},
                 request.confirm_connection_change,
             )
+        tables_widened = _gate_bigquery_data_project(
+            before,
+            _effective_config_for_overlay(_overlay_after_configure(overlay, request)),
+            leased=leased,
+            confirm_widen=request.confirm_widen,
+        )
 
         # Merge instance settings into the overlay only — never seed from the
         # env-resolved merged config.
@@ -13673,16 +14790,8 @@ async def configure_instance(
                 "token_env": "KEBOOLA_STORAGE_TOKEN",
             }
         elif request.data_source == "bigquery":
-            overlay["data_source"]["bigquery"] = {
-                "project": request.bigquery_project,
-                "location": request.bigquery_location or "us",
-            }
+            overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
-        # Seed an ai: block on first-time setup so LLM-driven services
-        # (corporate_memory, verification_detector) can boot without manual
-        # YAML editing. Only inserts when the overlay has no ai: yet AND an
-        # appropriate env var is present — never overwrites operator config,
-        # never writes a placeholder block (#176).
         if "ai" not in overlay:
             anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             llm_key = os.environ.get("LLM_API_KEY", "").strip()
@@ -13773,6 +14882,7 @@ async def configure_instance(
     from app.instance_config import reset_cache
 
     reset_cache()
+    rebuild_bigquery_extract_if_projects_moved(background, projects_before)
 
     # Changed key NAMES only — never values (secret-bearing keys/config
     # content never enters an audit record).
@@ -13780,7 +14890,7 @@ async def configure_instance(
         user_id=user.get("id"),
         action="instance.configure",
         resource="instance.yaml",
-        params={"keys": sorted(changed_keys)},
+        params={"keys": sorted(changed_keys), **({"tables_widened": tables_widened} if tables_widened else {})},
     )
 
     return {
@@ -14101,24 +15211,21 @@ def _discover_and_register_tables(
     repo = table_registry_repo()
     registered = 0
     errors = 0
+    raced = 0
     table_names = []
 
     for entry in plan["new"]:
         try:
-            repo.register(
-                id=entry["table_id"],
-                name=entry["name"],
-                source_type="keboola",
-                bucket=entry["bucket"],
-                source_table=entry["source_table"],
-                # Keboola goes through Storage API export-async via the
-                # materialized path (NULL source_query = full table). The
-                # legacy `local` mode for Keboola was retired in v26 and
-                # would no-op here anyway.
-                query_mode="materialized",
-                registered_by=user_email,
-                description=f"Auto-discovered from Keboola: {entry['full_id']}",
-            )
+            with _locked_registry_row(entry["table_id"]) as existing:
+                if existing is not None:
+                    logger.warning(
+                        "Auto-discover skipped %s: a %s row was registered under that id after the plan was built",
+                        entry["table_id"],
+                        existing.get("source_type"),
+                    )
+                    raced += 1
+                    continue
+                _register_discovered_keboola_table(repo, entry, user_email)
             registered += 1
             table_names.append(entry["table_id"])
         except Exception as e:
@@ -14135,7 +15242,7 @@ def _discover_and_register_tables(
 
     return {
         "registered": registered,
-        "skipped": len(plan["existing_match"]),
+        "skipped": len(plan["existing_match"]) + raced,
         "errors": errors + len(plan["invalid"]),
         "drifted": len(plan["existing_drift"]),
         "tables": table_names,
@@ -14146,8 +15253,21 @@ def _discover_and_register_tables(
     }
 
 
+def _register_discovered_keboola_table(repo, entry: dict, user_email: str) -> None:
+    repo.register(
+        id=entry["table_id"],
+        name=entry["name"],
+        source_type="keboola",
+        bucket=entry["bucket"],
+        source_table=entry["source_table"],
+        query_mode="materialized",
+        registered_by=user_email,
+        description=f"Auto-discovered from Keboola: {entry['full_id']}",
+    )
+
+
 @router.post("/discover-and-register")
-async def discover_and_register(
+def discover_and_register(
     dry_run: bool = False,
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -14217,11 +15337,6 @@ def run_session_collector(
     try:
         rc, stats = collector.run(dry_run=False, verbose=False)
     except Exception as e:
-        # Mirror run_verification_detector / run_corporate_memory
-        # (#179 review): capture any unhandled error so audit_log +
-        # /admin/scheduler-runs reflect the failure. Re-raised below
-        # after audit. Filesystem permission, OSError on /home walking,
-        # etc. are realistic failure modes worth surfacing.
         job_error = e
 
     audit_params: dict = {"rc": rc, **stats}
@@ -14338,7 +15453,7 @@ def run_session_processor(
 
             try:
                 since_day = (datetime.now(UTC) - timedelta(days=7)).date()
-                usage_repo().rebuild_rollups(since_day=since_day)
+                usage_repo().rebuild_rollups(since_day=since_day, upgrade_attribution=stats.get("capped", 0) == 0)
             except Exception as rollup_exc:
                 logger.warning("usage rollup rebuild failed: %s", rollup_exc)
     except Exception as e:
@@ -14381,65 +15496,6 @@ def run_session_processor(
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
 
     return {"ok": stats.get("errors", 0) == 0, "details": stats}
-
-
-@router.post("/run-corporate-memory")
-def run_corporate_memory(
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Trigger the corporate-memory catalog refresh from the scheduler.
-
-    Reads all CLAUDE.local.md files, sends them through the LLM with the
-    existing catalog, and writes an updated catalog to knowledge.json.
-    """
-    from services.corporate_memory.collector import collect_all
-
-    # Fail-fast (#176): collect_all raises ValueError when no ai: block AND
-    # no env keys are present. Surface the actionable factory message in a
-    # 500 instead of letting it crash the request anonymously.
-    stats: dict = {}
-    job_error: Exception | None = None
-    try:
-        stats = collect_all(dry_run=False)
-    except ValueError as e:
-        # Already-translated misconfiguration → 500 with actionable message
-        # but no audit row (the request never reached the LLM stage).
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        # Mirror run_verification_detector (#179 review): capture any other
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
-        job_error = e
-
-    audit_params: dict = {
-        "items_new": stats.get("items_new", 0),
-        "items_filtered": stats.get("items_filtered", 0),
-        "items_duplicate_skipped": stats.get("items_duplicate_skipped", 0),
-        "items_db_inserted": stats.get("items_db_inserted", 0),
-        "items_db_updated": stats.get("items_db_updated", 0),
-        "items_db_errors": stats.get("items_db_errors", 0),
-        "errors": len(stats.get("errors", [])),
-        "skipped": stats.get("skipped", False),
-    }
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_corporate_memory",
-        resource="job:corporate-memory",
-        params=audit_params,
-    )
-
-    if job_error is not None:
-        raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
-
-    return {
-        "ok": not stats.get("errors") and stats.get("items_db_errors", 0) == 0,
-        "details": stats,
-    }
 
 
 @router.post("/run-knowledge-packaging", status_code=202)
@@ -14603,9 +15659,6 @@ def run_knowledge_digests(
     try:
         summary = run_digest_pass()
     except Exception as e:
-        # Mirror run_knowledge_packaging / run_corporate_memory: capture any
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
         job_error = e
 
     audit_params: dict = {
@@ -14752,12 +15805,6 @@ def run_jira_sla_poll(
         )
         return {"status": "skipped", "reason": "jira_not_configured", "detail": str(e)}
     except Exception as e:
-        # Mirror run_corporate_memory: capture any other unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch, a
-        # network timeout / DuckDB lock / JSON-parse failure here would
-        # 500 silently — operator wouldn't see the failure in the
-        # scheduler-runs surface.
         job_error = e
 
     audit_params: dict = {
@@ -14829,11 +15876,6 @@ def run_jira_consistency_check(
             dry_run=False,
         )
     except Exception as e:
-        # Mirror run_corporate_memory: capture any unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch a Jira
-        # API outage or DuckDB lock during the parquet compare would 500
-        # silently — operator wouldn't see the failure in scheduler-runs.
         job_error = e
 
     audit_params: dict = {
@@ -15272,6 +16314,7 @@ class StoreSubmissionActionStatusResponse(BaseModel):
     "/store/submissions/{submission_id}/override",
     response_model=StoreSubmissionOverrideResponse,
 )
+@refreshes_admin_queue
 async def admin_override_store_submission(
     submission_id: str,
     body: _OverrideRequest,
@@ -15379,7 +16422,7 @@ async def admin_override_store_submission(
 
     from app.api.store import _notify_submitter
 
-    _notify_submitter(sub, decision="overridden", note=body.reason)
+    await run_in_threadpool(_notify_submitter, sub, decision="overridden", note=body.reason, actor=user)
     return {"ok": True, "submission_id": submission_id, "entity_id": entity_id}
 
 
@@ -15409,6 +16452,7 @@ def _claim_review_slot(submission_id: str) -> str:
     "/store/submissions/{submission_id}/rescan",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_rescan_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -15600,6 +16644,7 @@ def _rescan_under_claim(
     "/store/submissions/{submission_id}/retry",
     response_model=StoreSubmissionActionStatusResponse,
 )
+@refreshes_admin_queue
 async def admin_retry_store_submission(
     submission_id: str,
     background: BackgroundTasks,
@@ -15700,6 +16745,7 @@ async def admin_retry_store_submission(
 
 
 @router.delete("/store/submissions/{submission_id}", status_code=204)
+@refreshes_admin_queue
 async def admin_delete_store_submission(
     submission_id: str,
     user: dict = Depends(require_admin),
@@ -15792,7 +16838,7 @@ async def admin_delete_store_submission(
         },
     )
 
-    _notify_submitter(sub, decision="deleted")
+    await run_in_threadpool(_notify_submitter, sub, decision="deleted", actor=user)
 
 
 # ---------------------------------------------------------------------------
@@ -15867,12 +16913,14 @@ async def admin_download_store_submission_bundle(
             zf.write(f, arcname)
     buf.seek(0)
 
+    from app.api.chat_session_files import _attachment_headers
+
     safe_name = (sub.get("name") or "bundle").replace("/", "_")
     filename = f"{safe_name}-{submission_id[:8]}.zip"
     return StreamingResponse(
         buf,
         media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers=_attachment_headers(filename),
     )
 
 
@@ -15974,18 +17022,25 @@ async def run_retention_prune(
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``,
-    ``web_journeys``, and ``session_transcripts`` (the transcript files of
-    the session store, each removed together with the rows derived from it).
+    ``web_journeys``, ``session_transcripts`` (the transcript files of
+    the session store, each removed together with the rows derived from it),
+    ``client_sessions`` (sessions received over OTLP or uploaded, with their
+    events), ``telemetry_batches`` (raw OTLP request bodies) and
+    ``notifications`` (the notification inbox, fixed at 90 days, Postgres-only).
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
-    until an admin explicitly sets a window — except ``web_journeys``, which
-    defaults to 90 days: its rows hold only timings, never content or a
-    user id, so a bounded default is the safer one. ``audit_log`` has its own
+    ``instance.yaml``, except two: ``client_sessions`` follows
+    ``retention.session_transcripts_days``, and ``telemetry_batches`` is fixed
+    at 7 days and always runs. A configured window defaults to 0 (keep
+    forever) — nothing is pruned until an admin explicitly sets one — except
+    ``web_journeys``, which defaults to 90 days: its rows hold only timings,
+    never content or a user id, so a bounded default is the safer one.
+    ``client_sessions`` and ``telemetry_batches`` are Postgres-only and report
+    nothing pruned on a DuckDB-backed instance. ``audit_log`` has its own
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -16004,7 +17059,7 @@ async def run_retention_prune(
         get_sync_history_retention_days,
         get_web_journey_retention_days,
     )
-    from src.audit_retention import run_retention_sweep
+    from src.audit_retention import NOTIFICATION_RETENTION_DAYS, TELEMETRY_BATCH_RETENTION_DAYS, run_retention_sweep
 
     windows = {
         "sync_history": get_sync_history_retention_days(),
@@ -16014,6 +17069,9 @@ async def run_retention_prune(
         "chat_feedback": get_chat_feedback_retention_days(),
         "web_journeys": get_web_journey_retention_days(),
         "session_transcripts": get_session_transcripts_retention_days(),
+        "client_sessions": get_session_transcripts_retention_days(),
+        "telemetry_batches": TELEMETRY_BATCH_RETENTION_DAYS,
+        "notifications": NOTIFICATION_RETENTION_DAYS,
     }
     result = await run_in_threadpool(run_retention_sweep, windows)
 

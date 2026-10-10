@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
-import http.server
 import json
 import os
 import select
 import shutil
 import signal
-import socketserver
 import subprocess
 import sys
-import threading
 import time
 import tomllib
 from pathlib import Path
@@ -18,7 +15,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+from datetime import UTC
+
 from tests.fixtures import analyst_bootstrap as ab
+from tests.remote.codex._fake_model import FakeModel, mcp_call, shell_call
 
 if len(sys.argv) != 3:
     sys.exit(
@@ -95,105 +95,8 @@ def codex_config() -> dict:
     return tomllib.loads(path.read_text()) if path.exists() else {}
 
 
-class FakeModel:
-    def __init__(self, logdir: Path, calls: list[dict]):
-        self.logdir = logdir
-        logdir.mkdir(parents=True, exist_ok=True)
-        self.count = 0
-        self.calls = calls
-        outer = self
-
-        class Handler(http.server.BaseHTTPRequestHandler):
-            protocol_version = "HTTP/1.1"
-
-            def log_message(self, *args):
-                pass
-
-            def do_GET(self):
-                body = json.dumps({"data": [], "models": []}).encode()
-                self.send_response(200)
-                self.send_header("content-type", "application/json")
-                self.send_header("content-length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-            def do_POST(self):
-                raw = self.rfile.read(int(self.headers.get("content-length") or 0))
-                outer.count += 1
-                (outer.logdir / f"req{outer.count}.json").write_bytes(raw)
-                try:
-                    request = json.loads(raw)
-                except ValueError:
-                    request = {}
-                outputs = [
-                    item
-                    for item in request.get("input", [])
-                    if isinstance(item, dict) and str(item.get("type", "")).endswith("_output")
-                ]
-                index = len(outputs)
-                if index < len(outer.calls):
-                    item = dict(outer.calls[index])
-                    item.setdefault("id", f"fc_{index}")
-                    item.setdefault("call_id", f"call_{index}")
-                else:
-                    item = {
-                        "type": "message",
-                        "role": "assistant",
-                        "id": "msg_done",
-                        "content": [{"type": "output_text", "text": "E2E-DONE"}],
-                    }
-                usage = {
-                    "input_tokens": 100,
-                    "input_tokens_details": {"cached_tokens": 20},
-                    "output_tokens": 7,
-                    "output_tokens_details": {"reasoning_tokens": 0},
-                    "total_tokens": 107,
-                }
-                events = [
-                    ("response.created", {"type": "response.created", "response": {"id": f"resp_{outer.count}"}}),
-                    ("response.output_item.done", {"type": "response.output_item.done", "item": item}),
-                    (
-                        "response.completed",
-                        {"type": "response.completed", "response": {"id": f"resp_{outer.count}", "usage": usage}},
-                    ),
-                ]
-                body = "".join(f"event: {name}\ndata: {json.dumps(data)}\n\n" for name, data in events).encode()
-                self.send_response(200)
-                self.send_header("content-type", "text/event-stream")
-                self.send_header("content-length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-
-        class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
-            daemon_threads = True
-
-        self.server = Server(("127.0.0.1", 0), Handler)
-        self.port = self.server.server_address[1]
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def flags(self) -> list[str]:
-        provider = f'{{name="fake",base_url="http://127.0.0.1:{self.port}/v1",wire_api="responses"}}'
-        return ["-c", 'model_provider="fake"', "-c", f"model_providers.fake={provider}"]
-
-    def tool_outputs(self) -> list[str]:
-        requests = sorted(self.logdir.glob("req*.json"), key=lambda p: int(p.stem[3:]))
-        if not requests:
-            return []
-        last = json.loads(requests[-1].read_bytes())
-        return [
-            json.dumps(item.get("output"))
-            for item in last.get("input", [])
-            if isinstance(item, dict) and str(item.get("type", "")).endswith("_output")
-        ]
-
-    def stop(self) -> None:
-        self.server.shutdown()
-
-
-def scripted_turn(calls: list[str], cwd: Path, label: str, wait_for_servers: tuple[str, ...]) -> list[str]:
-    model = FakeModel(
-        ROOT / f"model-{label}", [{"type": "custom_tool_call", "name": "exec", "input": js} for js in calls]
-    )
+def scripted_turn(calls: list[dict], cwd: Path, label: str, wait_for_servers: tuple[str, ...]) -> list[str]:
+    model = FakeModel(ROOT / f"model-{label}", calls)
     proc = subprocess.Popen(
         [CX, "app-server", *model.flags()],
         cwd=str(cwd),
@@ -266,23 +169,12 @@ def scripted_turn(calls: list[str], cwd: Path, label: str, wait_for_servers: tup
     return outputs
 
 
-def mcp_call(server: str, tool: str, arguments: dict) -> str:
-    return (
-        f"const r = await tools.mcp__{server}__{tool}({json.dumps(arguments)});\n"
-        "text(JSON.stringify(r).slice(0, 4000));\n"
-    )
-
-
-def shell_call(command: str) -> str:
-    return f"const r = await tools.exec_command({json.dumps({'cmd': command})});\ntext(JSON.stringify(r).slice(0, 4000));\n"
-
-
 MARKETPLACE_ID = "e2e-market"
 PLUGIN_NAME = "e2e-demo"
 
 
 def seed_marketplace(seeded: dict) -> None:
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     from src.db import close_system_db, get_system_db
     from src.repositories.resource_grants import ResourceGrantsRepository
@@ -295,7 +187,7 @@ def seed_marketplace(seeded: dict) -> None:
     (plugin / "skills" / "e2e-demo-skill" / "SKILL.md").write_text(
         "---\nname: e2e-demo-skill\ndescription: Marker skill served by the end-to-end marketplace.\n---\n\nNothing to do.\n"
     )
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     raw = {"name": PLUGIN_NAME, "version": "1.0.0", "source": f"./plugins/{PLUGIN_NAME}"}
     conn = get_system_db()
     try:
@@ -364,6 +256,17 @@ def main() -> int:
         ab._grant_table_access(admin, seeded["everyone_group_id"], ab.MATERIALIZED_TABLE_ID)
         pat = ab._mint_pat(url, ab.ANALYST_EMAIL, ab.ANALYST_PASSWORD, name="codex-e2e")
         host = url.split("://", 1)[1]
+        sessions_dir = DATA / "user_sessions" / seeded["analyst_user_id"]
+        ledger_path = WS / ".claude" / "agnes-sessions-uploaded.txt"
+        policy_path = WS / ".claude" / "agnes" / "content-export.json"
+
+        def on_server_sessions() -> list[str]:
+            return sorted(p.name for p in sessions_dir.glob("*")) if sessions_dir.exists() else []
+
+        def set_export(enabled: bool) -> None:
+            body = json.loads(policy_path.read_text())
+            body["session_content_export"] = enabled
+            policy_path.write_text(json.dumps(body, indent=2) + "\n")
 
         init = agnes(
             "init",
@@ -389,6 +292,12 @@ def main() -> int:
             rc=init.returncode,
             tail=(init.stdout + init.stderr)[-300:],
             clients=manifest.get("clients"),
+        )
+        policy = json.loads(policy_path.read_text()) if policy_path.exists() else {}
+        record(
+            "export: init writes the content-export policy, on, in one place for both clients",
+            policy.get("session_content_export") is True and policy.get("recorded_by") == "agnes init",
+            policy=policy,
         )
         ws_cfg = tomllib.loads((WS / ".codex" / "config.toml").read_text()) if (WS / ".codex").exists() else {}
         record(
@@ -451,6 +360,15 @@ def main() -> int:
             "global: status reports the hooks as awaiting review and everything else ok",
             "awaiting_review" in flat and "drifted" not in flat and '"missing"' not in flat,
             status=rows,
+        )
+
+        update = agnes("update", "--quiet", cwd=WS, timeout=600)
+        record(
+            "export: init, global enable and an explicit update upload no session content",
+            update.returncode == 0 and on_server_sessions() == [] and not ledger_path.exists(),
+            rc=update.returncode,
+            on_server=on_server_sessions(),
+            ledger_exists=ledger_path.exists(),
         )
 
         project = WS / "projects" / "demo"
@@ -516,7 +434,12 @@ def main() -> int:
             output=outputs[4] if len(outputs) > 4 else "",
         )
 
-        sessions_dir = DATA / "user_sessions" / seeded["analyst_user_id"]
+        record(
+            "export: the sessions Codex ran so far (SessionStart hook ran update in each) uploaded nothing",
+            on_server_sessions() == [] and not ledger_path.exists(),
+            on_server=on_server_sessions(),
+            ledger_exists=ledger_path.exists(),
+        )
         model = FakeModel(ROOT / "model-session", [])
         session = codex(
             "exec",
@@ -553,12 +476,27 @@ def main() -> int:
                 usage=usage[:2],
             )
 
-        before = {p.name for p in sessions_dir.glob("codex-*.jsonl")} if sessions_dir.exists() else set()
+        first_id = uploaded[0].name[len("codex-") : -len(".jsonl")] if uploaded else ""
+        retract = agnes("mark-private", "--session", first_id, timeout=120) if first_id else None
+        retracted_log = WS / ".claude" / "agnes-sessions-retracted.txt"
+        record(
+            "private: marking an already uploaded session private removes its copy from the server",
+            retract is not None
+            and retract.returncode == 0
+            and uploaded[0].name not in on_server_sessions()
+            and retracted_log.exists()
+            and f"codex-{first_id}" in retracted_log.read_text(),
+            session=uploaded[0].name if uploaded else "",
+            on_server=on_server_sessions(),
+            tail=((retract.stdout + retract.stderr)[-300:] if retract else ""),
+        )
+        private_ids = private_ids + ([first_id] if first_id else [])
+
         late = FakeModel(
             ROOT / "model-late-private",
             [
-                {"type": "custom_tool_call", "name": "exec", "input": shell_call("sleep 25")},
-                {"type": "custom_tool_call", "name": "exec", "input": shell_call("agnes mark-private")},
+                shell_call("sleep 25"),
+                shell_call("agnes mark-private"),
             ],
         )
         late_run = codex(
@@ -575,31 +513,58 @@ def main() -> int:
             i for i in (WS / ".claude" / "agnes-sessions-private.txt").read_text().split() if i not in private_ids
         ]
         late_name = f"codex-{late_ids[0]}.jsonl" if late_ids else ""
-        ledger = (WS / ".claude" / "agnes-sessions-uploaded.txt").read_text()
         time.sleep(10)
-        on_server_now = {p.name for p in sessions_dir.glob("codex-*.jsonl")} if sessions_dir.exists() else set()
-        retracted_log = WS / ".claude" / "agnes-sessions-retracted.txt"
+        ledger = ledger_path.read_text() if ledger_path.exists() else ""
         record(
-            "private: a session uploaded at its start and marked private later is removed from the server",
+            "private: a session marked private mid-run is never uploaded",
             late_run.returncode == 0
             and bool(late_name)
-            and late_name[: -len(".jsonl")] in ledger
-            and late_name not in on_server_now
-            and late_name not in before
-            and retracted_log.exists()
-            and late_name[: -len(".jsonl")] in retracted_log.read_text(),
+            and late_name not in on_server_sessions()
+            and late_name[: -len(".jsonl")] not in ledger,
             rc=late_run.returncode,
             session=late_name,
-            uploaded_before_marking=late_name[: -len(".jsonl")] in ledger,
-            on_server=sorted(on_server_now),
+            uploaded_by_turn_end_push=late_name[: -len(".jsonl")] in ledger,
+            on_server=on_server_sessions(),
             tail=(late_run.stdout + late_run.stderr)[-300:],
         )
         private_ids = private_ids + late_ids
 
-        pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
-        on_server = sorted(p.name for p in sessions_dir.glob("codex-*.jsonl")) if sessions_dir.exists() else []
+        set_export(False)
+        off_model = FakeModel(ROOT / "model-export-off", [])
+        off_run = codex(
+            "exec",
+            "--skip-git-repo-check",
+            "--dangerously-bypass-hook-trust",
+            *off_model.flags(),
+            "say hello while export is off",
+            cwd=WS,
+            timeout=180,
+        )
+        off_model.stop()
+        time.sleep(15)
+        off_push = agnes("push", "--client", "codex", "--json", timeout=120)
+        try:
+            off_summary = json.loads(off_push.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            off_summary = {}
         record(
-            "private: a full push uploads the other Codex sessions and never the private one",
+            "export: with the policy off, the SessionEnd hook and a manual push upload no Codex session",
+            off_run.returncode == 0
+            and off_push.returncode == 0
+            and off_summary.get("sessions") == 0
+            and off_summary.get("content_export", {}).get("enabled") is False
+            and not any(name.startswith("codex-") for name in on_server_sessions()),
+            exec_rc=off_run.returncode,
+            push_rc=off_push.returncode,
+            summary=off_summary,
+            on_server=on_server_sessions(),
+        )
+        set_export(True)
+
+        pushed = agnes("push", "--quiet", "--client", "codex", timeout=120)
+        on_server = [name for name in on_server_sessions() if name.startswith("codex-")]
+        record(
+            "private: a full push with the policy on uploads the other Codex sessions and never a private one",
             pushed.returncode == 0
             and bool(private_ids)
             and bool(on_server)

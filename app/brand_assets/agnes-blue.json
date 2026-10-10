@@ -56,9 +56,9 @@
       "fontMono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
     },
     "radii": {
-      "sm": "4px",
-      "md": "6px",
-      "lg": "8px"
+      "sm": "6px",
+      "md": "8px",
+      "lg": "12px"
     },
     "shadows": {
       "sm": "0 1px 2px rgba(15, 27, 58, .05), 0 1px 3px rgba(15, 27, 58, .06)",
@@ -181,7 +181,7 @@
         "--ds-text-disabled": "#d1d5db",
         "--ds-text-inverse": "#ffffff",
         "--ds-text-link": "#0073d1",
-        "--ds-text-muted": "#788098",
+        "--ds-text-muted": "#646a7e",
         "--ds-text-primary": "#0e1525",
         "--ds-text-secondary": "#4a5168",
         "--ds-warn-bg": "#fff8e6",

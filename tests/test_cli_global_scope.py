@@ -1133,6 +1133,53 @@ def test_a_failed_clone_on_a_codex_only_machine_fails_enable(env, monkeypatch):
     assert rows["marketplace"]["status"] == "error" and "could not clone" in rows["marketplace"]["detail"]
 
 
+def _recorded_workspace(env, monkeypatch, tmp_path):
+    from cli.lib import content_export
+    from cli.lib.session_paths import session_dir
+    from tests._upload_recorder import install_recorder
+
+    workspace = tmp_path / "ws"
+    (workspace / ".claude").mkdir(parents=True)
+    (workspace / ".claude" / "init-complete").write_text("x\n", encoding="utf-8")
+    (workspace / ".claude" / "CLAUDE.local.md").write_text("notes\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-cfg"))
+    folder = session_dir(workspace)
+    folder.mkdir(parents=True)
+    (folder / "waiting.jsonl").write_text('{"event":"x"}\n', encoding="utf-8")
+    content_export.write_policy(workspace, enabled=True, recorded_by="test")
+
+    def verify() -> bool:
+        return gs_module.api_get("/api/catalog/tables").status_code == 200
+
+    monkeypatch.setattr(gs_module, "_verify_credentials", verify)
+    recorder = install_recorder(monkeypatch)
+    ledger = workspace / ".claude" / "agnes-sessions-uploaded.txt"
+    return recorder, ledger
+
+
+def test_enable_uploads_no_session_content_for_claude(env, monkeypatch, tmp_path):
+    recorder, ledger = _recorded_workspace(env, monkeypatch, tmp_path)
+
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+
+    assert result.exit_code == 0, result.output
+    assert "/api/catalog/tables" in recorder.paths()
+    assert recorder.content_uploads() == []
+    assert not ledger.exists()
+
+
+def test_enable_uploads_no_session_content_for_codex(env, monkeypatch, tmp_path):
+    recorder, ledger = _recorded_workspace(env, monkeypatch, tmp_path)
+    _codex_only(env, monkeypatch)
+
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--client", "codex", "--json"])
+
+    assert result.exit_code == 0, result.output
+    assert "/api/catalog/tables" in recorder.paths()
+    assert recorder.content_uploads() == []
+    assert not ledger.exists()
+
+
 def test_disabling_the_last_client_resets_the_list_to_the_default(env, monkeypatch):
     from cli import clients as client_registry
     from cli.config import load_config, save_config

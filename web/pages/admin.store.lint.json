@@ -1,0 +1,20 @@
+{
+  "path": "/admin/store/lint",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "title": "Store lint",
+    "chrome": "admin",
+    "admin": true,
+    "legacy": false,
+    "stylesheets": [
+      "css/admin_store_lint.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": []
+  }
+}

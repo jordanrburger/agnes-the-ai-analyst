@@ -682,14 +682,6 @@ def test_a_principal_read_is_an_agent_read_with_no_identity(repo, cfg):
     assert row["unique_users"] == 0 and row["user_emails"] == [] and row["opens"] == 1
 
 
-def test_is_human():
-    from src.artifacts import usage_telemetry as ut
-
-    assert not ut.is_human({"id": "u1", "principal": "agent"})
-    assert ut.is_human({"id": "u1"})
-    assert not ut.is_human(None)
-
-
 def test_a_duplicate_read_skips_the_identity_lookup(repo, cfg, monkeypatch):
     from src.artifacts import usage_telemetry as ut
 

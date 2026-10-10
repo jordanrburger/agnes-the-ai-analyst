@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 SCHEMA_VERSION = 1
 MAX_PAYLOAD_BYTES = 8192
@@ -19,6 +19,16 @@ MAX_SKILL_DESCRIPTION_CHARS = 300
 BANNED_PHRASE_MIN_CHARS = 2
 BANNED_PHRASE_MAX_CHARS = 80
 MAX_WORDS_LIMIT = 5000
+STYLE_KIND = "style"
+MAX_AVOID_ENTRIES = 150
+AVOID_TEXT_MAX_CHARS = 60
+MAX_STYLE_RULES = 25
+MAX_STYLE_EXAMPLES = 8
+MIN_SENTENCE_WORDS_LIMIT = 5
+MAX_SENTENCE_WORDS_LIMIT = 200
+MAX_PARAGRAPH_SENTENCES_LIMIT = 200
+ADVISORY_CHECKS = ("passive_voice", "progressive")
+LANGUAGE_RE = re.compile(r"^[a-z]{2}$")
 
 PRESENCE_VALUES = ("required", "optional", "when-earlier-version", "when-real-ask")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,39}$")
@@ -41,6 +51,26 @@ _TOP_KEYS = {
     "checklist",
     "variants",
 }
+_STYLE_TOP_KEYS = {
+    "schema",
+    "kind",
+    "skill",
+    "purpose",
+    "when_to_use",
+    "when_not_to_use",
+    "languages",
+    "sentence",
+    "paragraph",
+    "avoid",
+    "advisory",
+    "rules",
+    "examples",
+    "checklist",
+}
+_SENTENCE_KEYS = {"max_words_in_lists", "max_words_in_paragraphs"}
+_PARAGRAPH_KEYS = {"max_sentences"}
+_AVOID_KEYS = {"text", "use"}
+_EXAMPLE_KEYS = {"before", "after"}
 _SKILL_KEYS = {"name", "title", "description"}
 _METHOD_KEYS = {"step", "instruction"}
 _LEAD_KEYS = {"guidance", "max_words"}
@@ -131,15 +161,154 @@ def payload_digest(payload: dict) -> str:
     return hashlib.sha256(canonical_json(payload)).hexdigest()
 
 
-def selection_description(title: str, description: str) -> str:
-    prefix = f"{SELECTION_PREFIX}{title} content system for an artifact."
+def selection_description(title: str, description: str, *, style: bool = False) -> str:
+    noun = "writing style" if style else "content system"
+    prefix = f"{SELECTION_PREFIX}{title} {noun} for an artifact."
     rest = description.strip()
     if rest.startswith(SELECTION_PREFIX):
         return rest
     return f"{prefix} {rest}".strip()
 
 
+def content_kind(payload: dict) -> Literal["structure", "style"]:
+    return "style" if payload.get("kind") == STYLE_KIND else "structure"
+
+
 def validate_payload(raw: Any) -> dict:
+    if isinstance(raw, dict) and "kind" in raw:
+        if raw["kind"] != STYLE_KIND:
+            raise PayloadError([{"path": "kind", "message": f"must be '{STYLE_KIND}' when present", "code": "invalid"}])
+        return _validate_style(raw)
+    return _validate_structure(raw)
+
+
+def _integer_in_range(c: _Collector, value: Any, path: str, low: int, high: int) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        c.add(path, f"must be an integer from {low} to {high}")
+        return None
+    return value
+
+
+def _validate_style(raw: dict) -> dict:
+    c = _Collector()
+    c.unknown(raw, _STYLE_TOP_KEYS, "")
+    if raw.get("schema") != SCHEMA_VERSION:
+        c.add("schema", f"must be {SCHEMA_VERSION}")
+    out: dict[str, Any] = {"schema": SCHEMA_VERSION, "kind": STYLE_KIND}
+
+    skill = c.object(raw.get("skill"), "skill", required=True)
+    if skill is not None:
+        c.unknown(skill, _SKILL_KEYS, "skill")
+        name = c.text(skill.get("name"), "skill/name", required=True, max_chars=64)
+        if name is not None and not SKILL_NAME_RE.match(name):
+            c.add("skill/name", "must be lower-case letters, digits and dashes")
+        title = c.text(skill.get("title"), "skill/title", required=True, max_chars=80)
+        description = c.text(
+            skill.get("description"), "skill/description", required=True, max_chars=MAX_SKILL_DESCRIPTION_CHARS
+        )
+        out["skill"] = {"name": name, "title": title, "description": description}
+
+    out["purpose"] = c.text(raw.get("purpose"), "purpose", required=True)
+    for key in ("when_to_use", "when_not_to_use"):
+        value = c.text(raw.get(key), key, required=False)
+        if value:
+            out[key] = value
+
+    languages = c.array(raw.get("languages"), "languages", required=True, max_items=20, min_items=1)
+    if languages is not None:
+        cleaned_languages: list[str] = []
+        for i, code in enumerate(languages):
+            if not isinstance(code, str) or not LANGUAGE_RE.match(code):
+                c.add(f"languages/{i}", "must be an ISO 639-1 code such as 'en'")
+            elif code in cleaned_languages:
+                c.add(f"languages/{i}", "is not unique")
+            else:
+                cleaned_languages.append(code)
+        out["languages"] = cleaned_languages
+
+    sentence = c.object(raw.get("sentence"), "sentence", required=False)
+    if sentence is not None:
+        c.unknown(sentence, _SENTENCE_KEYS, "sentence")
+        sentence_out: dict[str, int] = {}
+        for key in sorted(_SENTENCE_KEYS):
+            limit = _integer_in_range(
+                c, sentence.get(key), f"sentence/{key}", MIN_SENTENCE_WORDS_LIMIT, MAX_SENTENCE_WORDS_LIMIT
+            )
+            if limit is not None:
+                sentence_out[key] = limit
+        if sentence_out:
+            out["sentence"] = sentence_out
+
+    paragraph = c.object(raw.get("paragraph"), "paragraph", required=False)
+    if paragraph is not None:
+        c.unknown(paragraph, _PARAGRAPH_KEYS, "paragraph")
+        limit = _integer_in_range(
+            c, paragraph.get("max_sentences"), "paragraph/max_sentences", 1, MAX_PARAGRAPH_SENTENCES_LIMIT
+        )
+        if limit is not None:
+            out["paragraph"] = {"max_sentences": limit}
+
+    avoid = c.array(raw.get("avoid"), "avoid", required=False, max_items=MAX_AVOID_ENTRIES)
+    if avoid:
+        avoid_out = []
+        for i, item in enumerate(avoid):
+            path = f"avoid/{i}"
+            entry = c.object(item, path, required=True)
+            if entry is None:
+                continue
+            c.unknown(entry, _AVOID_KEYS, path)
+            text = c.text(entry.get("text"), f"{path}/text", required=True, max_chars=AVOID_TEXT_MAX_CHARS)
+            use = c.text(entry.get("use"), f"{path}/use", required=False, max_chars=AVOID_TEXT_MAX_CHARS)
+            row = {"text": text}
+            if use:
+                row["use"] = use
+            avoid_out.append(row)
+        out["avoid"] = avoid_out
+
+    advisory = c.array(raw.get("advisory"), "advisory", required=False, max_items=len(ADVISORY_CHECKS))
+    if advisory:
+        for i, name in enumerate(advisory):
+            if name not in ADVISORY_CHECKS:
+                c.add(f"advisory/{i}", f"must be one of {', '.join(ADVISORY_CHECKS)}")
+        if len(set(map(str, advisory))) != len(advisory):
+            c.add("advisory", "must not repeat a check")
+        out["advisory"] = list(advisory)
+
+    rules = c.array(raw.get("rules"), "rules", required=True, max_items=MAX_STYLE_RULES, min_items=1)
+    out["rules"] = [c.text(r, f"rules/{i}", required=True, max_chars=300) for i, r in enumerate(rules or [])]
+
+    examples = c.array(raw.get("examples"), "examples", required=False, max_items=MAX_STYLE_EXAMPLES)
+    if examples:
+        examples_out = []
+        for i, item in enumerate(examples):
+            path = f"examples/{i}"
+            pair = c.object(item, path, required=True)
+            if pair is None:
+                continue
+            c.unknown(pair, _EXAMPLE_KEYS, path)
+            examples_out.append(
+                {
+                    "before": c.text(pair.get("before"), f"{path}/before", required=True, max_chars=400),
+                    "after": c.text(pair.get("after"), f"{path}/after", required=True, max_chars=400),
+                }
+            )
+        out["examples"] = examples_out
+
+    checklist = c.array(raw.get("checklist"), "checklist", required=True, max_items=MAX_CHECKLIST_ITEMS, min_items=1)
+    out["checklist"] = [
+        c.text(item, f"checklist/{i}", required=True, max_chars=300) for i, item in enumerate(checklist or [])
+    ]
+
+    if not c.findings and len(canonical_json(out)) > MAX_PAYLOAD_BYTES:
+        c.add("", f"the payload is larger than {MAX_PAYLOAD_BYTES} bytes", "too_large")
+    if c.findings:
+        raise PayloadError(c.findings)
+    return out
+
+
+def _validate_structure(raw: Any) -> dict:
     c = _Collector()
     if not isinstance(raw, dict):
         raise PayloadError([{"path": "", "message": "must be a JSON object", "code": "invalid"}])

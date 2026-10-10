@@ -147,7 +147,6 @@ def test_require_session_token_rejects_scheduler_secret(fresh_db, monkeypatch):
         asyncio.run(require_session_token(request=request, user=user))
     except HTTPException as exc:
         assert exc.status_code == 403
-        # Detail should signal "interactive only", flavor doesn't matter.
-        assert "interactive" in exc.detail.lower()
+        assert exc.detail["code"] == "interactive_session_required"
     else:
         raise AssertionError("require_session_token must reject scheduler secret")

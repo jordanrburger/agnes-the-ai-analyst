@@ -16,8 +16,9 @@ only points to it.
 - `CONTRIBUTING.md` → *Landing a PR*: how a PR actually lands (merge queue,
   approval, enqueue policy), and the rule that waiting on a gate is a `BLOCKER`
   with a named owner, re-pinged every two hours.
-- `CONTRIBUTING.md` → *Test lanes*: one full lane per machine at a time, and a
-  red is unproven until it reproduces on an idle machine.
+- `CONTRIBUTING.md` → *Test lanes*: the smoke lane is the local gate, a broad
+  local run stops before collection, and a red is unproven until it reproduces
+  on an idle machine.
 - `CONTRIBUTING.md` → [Parallel worktrees](../../../CONTRIBUTING.md#parallel-worktrees)
   and [Commits and attribution](../../../CONTRIBUTING.md#commits-and-attribution).
 - The `verify-agnes-change` skill: the gates, and quoting the lane summary line.

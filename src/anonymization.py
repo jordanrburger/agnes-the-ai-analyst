@@ -281,7 +281,9 @@ def find_contact_details(text: str) -> list[str]:
 
 def redact_contact_details(text: str) -> str:
     redacted = _EMAIL_RE.sub("[email]", text)
-    redacted = _PHONE_INTERNATIONAL_RE.sub(lambda m: "[phone]" + m.group(0)[len(m.group(0).rstrip(" .-\u00a0\u202f")) :], redacted)
+    redacted = _PHONE_INTERNATIONAL_RE.sub(
+        lambda m: "[phone]" + m.group(0)[len(m.group(0).rstrip(" .-\u00a0\u202f")) :], redacted
+    )
     return _PHONE_CZ_RE.sub("[phone]", redacted)
 
 
@@ -390,6 +392,25 @@ def _iban_prefix(candidate: str) -> str | None:
         if _iban_checksum_ok(head):
             return head
     return None
+
+
+def find_dialable_contact_details(text: str) -> list[str]:
+    found = []
+    if _EMAIL_RE.search(text):
+        found.append("email")
+
+    def _drop_iban(match: re.Match[str]) -> str:
+        whole = match.group(0)
+        prefix = _iban_prefix(whole)
+        return whole if prefix is None else " " + whole[len(prefix) :]
+
+    rest = _IBAN_RE.sub(_drop_iban, text)
+    international = (
+        _phone_canonical(m.group(0).rstrip(_NUMBER_SEPARATORS + ")")) for m in _PHONE_INTERNATIONAL_RE.finditer(rest)
+    )
+    if any(canonical is not None for canonical in international) or _PHONE_CZ_RE.search(rest):
+        found.append("phone")
+    return found
 
 
 #: Month field of a Czech birth number. +50 marks a woman; +20 and +70 are

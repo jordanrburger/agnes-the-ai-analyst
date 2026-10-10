@@ -37,6 +37,7 @@ resolution so it can never be shadowed; called out in both the group's
 
 from __future__ import annotations
 
+import html
 import json
 import queue
 import re
@@ -47,10 +48,12 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import quote
 
+import httpx
 import typer
 from typer.core import TyperGroup
 
@@ -58,9 +61,13 @@ from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
 from cli.client import api_delete as _sandbox_api_delete
-from cli.error_render import render_error
+from cli.config import conversation_link
+from cli.error_render import agent_not_found_access_hint, render_error
+from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
+from cli.session_handoff import announce_session
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
+from src.transcript_parts import fixed_interruption_notice as _fixed_interruption_notice
 
 try:
     # Importing the module is what engages GNU readline (or libedit's
@@ -141,7 +148,15 @@ chat_app = typer.Typer(
         "idle sandbox reclaimed in the background; the next message still "
         "works but loses any in-sandbox state.\n\n"
         "agnes chat --session <id> resumes an existing session instead of "
-        "opening a new one. agnes chat sessions lists your conversations."
+        'opening a new one; with --once "<prompt>" it sends that one message '
+        "to the session and exits, keeping the session. agnes chat sessions "
+        "lists your conversations.\n\n"
+        "Piped stdin (not a terminal) is sent as ONE message, then the command "
+        "exits: printf 'line one\\nline two' | agnes chat --session <id>\n\n"
+        "--jsonl is the machine mode for scripts and other clients: JSON "
+        "commands on stdin, JSON records on stdout, one per line, e.g. "
+        'echo \'{"op": "send", "op_id": "1", "input": "hi"}\' | agnes chat --session <id> --jsonl. '
+        "Protocol reference: docs/cli-chat-jsonl.md."
     ),
 )
 
@@ -322,6 +337,73 @@ def chat_cost(
         typer.echo(f"  note: {note}")
 
 
+_STOP_EXEC_STATES = ("reserved", "delivered", "ambiguous")
+_STOP_MAX_TURNS = 8
+
+
+@chat_app.command("stop")
+def chat_stop(
+    chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
+    turn: list[str] = typer.Option(
+        [], "--turn", help="Turn id to stop; repeat for several. Default: every turn running or queued now."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """Ask the server to stop the running answer of one of YOUR conversations.
+
+    Mirrors ``POST /api/chat/sessions/<chat_id>/turns/cancel``. Works without
+    a live socket. A turn reports ``requested`` until the server has proof its
+    execution is over, and only then ``stopped`` — run the command again, or
+    watch the page, to see the confirmation. 404 if the conversation isn't
+    yours (or doesn't exist).
+    """
+    base = f"/api/chat/sessions/{encode_segment(chat_id)}"
+    turn_ids = list(dict.fromkeys(turn))
+    if len(turn_ids) > _STOP_MAX_TURNS:
+        typer.echo(f"Error: at most {_STOP_MAX_TURNS} --turn ids per request, got {len(turn_ids)}.", err=True)
+        raise typer.Exit(2)
+    if not turn_ids:
+        status = api_get(f"{base}/status")
+        if status.status_code == 404:
+            typer.echo(f"Error (404): {chat_session_not_found_hint()}", err=True)
+            raise typer.Exit(1)
+        if status.status_code != 200:
+            _fail(status)
+        body = status.json()
+        turn_ids = [t["turn_id"] for t in (body.get("turns") or []) if t.get("exec_state") in _STOP_EXEC_STATES]
+        if not turn_ids and not body.get("durable") and body.get("state") in ("running", "possibly_running"):
+            typer.echo(
+                "Error: this instance does not track turns (durable chat turns are off), so the CLI cannot stop "
+                "this answer. Stop it from the web page.",
+                err=True,
+            )
+            raise typer.Exit(1)
+        if not turn_ids:
+            for item in status.json().get("turns") or []:
+                if item.get("stop") == "unconfirmed":
+                    typer.echo(f"  {item.get('turn_id')}: Stop not confirmed - the answer may still be running")
+            typer.echo("Nothing is running in this conversation.")
+            return
+    data: dict = {"turns": []}
+    for start in range(0, len(turn_ids), _STOP_MAX_TURNS):
+        resp = api_post(f"{base}/turns/cancel", json={"turn_ids": turn_ids[start : start + _STOP_MAX_TURNS]})
+        if resp.status_code == 404:
+            typer.echo(f"Error (404): {chat_session_not_found_hint()}", err=True)
+            raise typer.Exit(1)
+        if resp.status_code not in (200, 202):
+            _fail(resp)
+        part = resp.json()
+        data = {**part, "turns": [*data["turns"], *(part.get("turns") or [])]}
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    for item in data.get("turns") or []:
+        label = "Stop not confirmed" if item.get("state") == "unconfirmed" else item.get("state")
+        typer.echo(f"  {item.get('turn_id')}: {label}")
+    if any(item.get("state") == "requested" for item in data.get("turns") or []):
+        typer.echo("Stop requested — not confirmed until the server has proof the answer has ended.")
+
+
 @chat_app.command("upload")
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
@@ -383,7 +465,7 @@ def chat_upload(
     with file.open("rb") as fh:
         resp = api_post(
             "/api/chat/uploads",
-            files={"file": (file.name, fh, _guess_content_type(file))},
+            files={"file": (safe_upload_name(file.name), fh, _guess_content_type(file))},
             data=data,
         )
 
@@ -1229,6 +1311,32 @@ class TurnResult:
     http_error: tuple[int, Any] | None = None
     cancelled: bool = False
     transport_error: AgnesTransportError | None = None
+    admitted: bool = False
+    terminal_seen: bool = False
+    finished: bool = False
+    error_code: str | None = None
+
+
+class _TurnOutcome(Enum):
+    COMPLETED = "completed"
+    CANCELLED = "cancelled"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
+_STREAM_ONLY_ERROR_CODES = frozenset({"idle_timeout", "stream_overflow"})
+
+
+def _turn_outcome(result: TurnResult) -> _TurnOutcome:
+    if result.cancelled:
+        return _TurnOutcome.CANCELLED
+    if result.http_error is not None:
+        return _TurnOutcome.REJECTED
+    if result.finished:
+        return _TurnOutcome.COMPLETED
+    if result.terminal_seen and result.error_code not in _STREAM_ONLY_ERROR_CODES:
+        return _TurnOutcome.COMPLETED
+    return _TurnOutcome.UNKNOWN
 
 
 def _best_effort_cancel(session_id: str) -> None:
@@ -1262,6 +1370,16 @@ def _best_effort_delete_session(session_id: str) -> None:
         _sandbox_api_delete(f"/api/v1/sessions/{encode_segment(session_id)}", timeout=10.0)
     except Exception:
         pass
+
+
+def _close_owned_session(session_id: str, *, announce: bool = True, delete: bool = True) -> None:
+    if announce:
+        try:
+            announce_session(session_id, api_get)
+        except Exception:
+            pass
+    if delete:
+        _best_effort_delete_session(session_id)
 
 
 def _render_session_error(status: int, body: Any) -> str:
@@ -1505,7 +1623,26 @@ def _send_turn(
             return streamed
         return final_content or streamed
 
-    gen = _iter_turn_events(session_id, text, interactive=interactive)
+    admitted = False
+    finished = False
+    error_code: str | None = None
+
+    def _on_headers() -> None:
+        nonlocal admitted
+        admitted = True
+
+    def _result(**outcome: Any) -> TurnResult:
+        return TurnResult(
+            events=events,
+            answer=_answer(),
+            admitted=admitted,
+            terminal_seen=terminal_seen,
+            finished=finished,
+            error_code=error_code,
+            **outcome,
+        )
+
+    gen = _iter_turn_events(session_id, text, interactive=interactive, on_headers=_on_headers)
     try:
         for event in gen:
             events.append(event)
@@ -1720,10 +1857,12 @@ def _send_turn(
                     owner, owner_request_id, owner_decline, owner_submitted = None, None, None, None
             elif etype == "RUN_FINISHED":
                 terminal_seen = True
+                finished = True
                 break
             elif etype == "RUN_ERROR":
                 terminal_seen = True
                 error_message = event.get("message") or "run error"
+                error_code = event.get("code")
                 # Do NOT break, even though `RUN_ERROR` is terminal in the
                 # AG-UI vocabulary and every machine consumer (the `--jsonl`
                 # client, `app.api.agent_sse`) stops there.
@@ -1740,12 +1879,12 @@ def _send_turn(
                 # exhaust the generator (Devin review round 9, on the comment
                 # rather than the code).
     except ApiSseError as exc:
-        return TurnResult(events=events, answer=_answer(), http_error=(exc.status_code, exc.body))
+        return _result(http_error=(exc.status_code, exc.body))
     except AgnesTransportError as exc:
-        return TurnResult(events=events, answer=_answer(), transport_error=exc)
+        return _result(transport_error=exc)
     except KeyboardInterrupt:
         _best_effort_cancel(session_id)
-        return TurnResult(events=events, answer=_answer(), cancelled=True)
+        return _result(cancelled=True)
     finally:
         # Runs on every exit — clean finish, Ctrl-C, transport error — so
         # text the gate was still holding is never lost: a completed trailer
@@ -1761,11 +1900,38 @@ def _send_turn(
             close()
     if not terminal_seen:
         error_message = TRUNCATED_STREAM_MESSAGE
-    return TurnResult(events=events, answer=_answer(), error=error_message)
+    return _result(error=error_message)
 
 
-def _render_turn_error(result: TurnResult) -> None:
-    if result.http_error is not None:
+_UNKNOWN_COMPLETION_MESSAGE = (
+    "Turn completion could not be confirmed for session {session_id}. It may still be running. "
+    "Check saved output with `agnes chat transcript {session_id}` before resubmitting."
+)
+
+
+def _is_connect_phase_failure(exc: AgnesTransportError) -> bool:
+    return isinstance(exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+def _render_unknown_completion(result: TurnResult, session_id: str) -> None:
+    exc = result.transport_error
+    if exc is not None and not result.admitted and _is_connect_phase_failure(exc):
+        typer.echo(f"Error: could not connect to the server to stream the turn: {exc.user_message}", err=True)
+    elif exc is not None and not result.admitted:
+        typer.echo(f"Error: no response from the server; the turn may have started: {exc.user_message}", err=True)
+    elif exc is not None:
+        typer.echo(f"Error: the stream was interrupted: {exc.user_message}", err=True)
+    else:
+        typer.echo(f"Error: the stream was interrupted: {result.error}", err=True)
+    typer.echo(_UNKNOWN_COMPLETION_MESSAGE.format(session_id=session_id), err=True)
+    if exc is not None and exc.logfile_path is not None:
+        typer.echo(f"Full traceback: {exc.logfile_path}", err=True)
+
+
+def _render_turn_error(result: TurnResult, *, session_id: str | None = None) -> None:
+    if session_id is not None and _turn_outcome(result) is _TurnOutcome.UNKNOWN:
+        _render_unknown_completion(result, session_id)
+    elif result.http_error is not None:
         status, body = result.http_error
         msg = render_error(status, body)
         if status == 409:
@@ -1897,7 +2063,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
                 or result.error is not None
                 or result.transport_error is not None
             ):
-                _render_turn_error(result)
+                _render_turn_error(result, session_id=session_id)
             elif not result.answer:
                 typer.echo("(no answer)")
     finally:
@@ -1911,7 +2077,7 @@ def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[
         # that IS the documented disconnect-≠-cancel gap; the reaper
         # reclaims an owned session later.
         if owned:
-            _best_effort_delete_session(session_id)
+            _close_owned_session(session_id)
         # The stdin reader must not outlive the REPL (review round 1,
         # finding 4) — `close()` retires the shared `_LineSource` for both
         # the prompt above and any card owner still referencing it.
@@ -1971,6 +2137,9 @@ def _repl(
     freeing the sandbox immediately; a bare disconnect instead leaves it
     for the server's own idle/paused reaper to reclaim later. A resumed
     session (`--session`) is never deleted on exit — you did not open it.
+    `--once` and piped input also delete their own session, except when the
+    turn's completion could not be confirmed (connection lost, stream cut):
+    the session is kept so `agnes chat transcript <id>` can show what it saved.
     """
     if (slug is None) == (session is None):
         typer.echo("Error: give exactly one of an agent slug or --session <id>.", err=True)
@@ -1984,9 +2153,6 @@ def _repl(
     if as_json and once is None:
         typer.echo("Error: --json only applies together with --once.", err=True)
         raise typer.Exit(2)
-    if session is not None and once is not None:
-        typer.echo("Error: --once cannot be combined with --session.", err=True)
-        raise typer.Exit(2)
 
     if jsonl:
         from cli.commands.chat_jsonl import (
@@ -1995,12 +2161,20 @@ def _repl(
 
         raise typer.Exit(run_jsonl(slug=slug, session_id=session, expected_protocol=protocol))
 
+    piped = once is None and _stdin_is_piped()
+
     if session is not None:
         body, err = _resume_session(session)
         if err is not None:
             typer.echo(err[2], err=True)
             raise typer.Exit(1)
         assert body is not None
+        if once is not None:
+            _send_once(session, once, as_json=as_json, owned=False)
+            return
+        if piped:
+            _send_piped(session, owned=False)
+            return
         _run_interactive(session, f"session {session}", owned=False, history=body["messages"])
         return
 
@@ -2008,44 +2182,86 @@ def _repl(
     session_id, err = _open_session(slug)
     if err is not None:
         typer.echo(err[2], err=True)
+        hint = agent_not_found_access_hint(err[0], err[1])
+        if hint is not None:
+            typer.echo(hint, err=True)
         raise typer.Exit(1)
     assert session_id is not None
+
+    if piped:
+        _send_piped(session_id, owned=True)
+        return
 
     if once is None:
         _run_interactive(session_id, slug, owned=True)
         return
 
+    _send_once(session_id, once, as_json=as_json, owned=True)
+
+
+def _send_once(session_id: str, text: str, *, as_json: bool, owned: bool) -> None:
+    result: TurnResult | None = None
     try:
-        result = _send_turn(session_id, once, live_render=not as_json)
-        if as_json:
-            typer.echo(json.dumps(result.events, indent=2))
-        else:
-            typer.echo("")  # newline after streamed text (or nothing, if none arrived)
-
-        exit_code = 0
-        if result.http_error is not None:
-            _render_turn_error(result)
-            exit_code = 1
-        elif result.cancelled:
-            _render_turn_error(result)
-            exit_code = 130
-        elif result.transport_error is not None:
-            # M2: --once still exits non-zero on a transport error (unlike
-            # the interactive REPL, there's no next prompt to keep alive
-            # for) — rendered only outside --json so it can't corrupt the
-            # JSON dumped above.
-            if not as_json:
-                _render_turn_error(result)
-            exit_code = 1
-        elif result.error is not None:
-            if not as_json:
-                _render_turn_error(result)
-            exit_code = 1
-        elif not as_json and not result.answer:
-            typer.echo("(no answer)")
+        result = _send_turn(session_id, text, live_render=not as_json)
+        exit_code = _single_turn_exit_code(result, as_json=as_json, session_id=session_id)
     finally:
-        _best_effort_delete_session(session_id)
+        if owned:
+            _close_owned_session(
+                session_id,
+                announce=not as_json,
+                delete=result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN,
+            )
+    if exit_code:
+        raise typer.Exit(exit_code)
 
+
+def _stdin_is_piped() -> bool:
+    return not sys.stdin.isatty()
+
+
+def _single_turn_exit_code(result: TurnResult, *, as_json: bool, session_id: str) -> int:
+    if as_json:
+        typer.echo(json.dumps(result.events, indent=2))
+    else:
+        typer.echo("")
+    if result.http_error is not None:
+        _render_turn_error(result)
+        return 1
+    if result.cancelled:
+        _render_turn_error(result)
+        return 130
+    if result.transport_error is not None or result.error is not None:
+        if not as_json or _turn_outcome(result) is _TurnOutcome.UNKNOWN:
+            _render_turn_error(result, session_id=session_id)
+        return 1
+    if not as_json and not result.answer:
+        typer.echo("(no answer)")
+    return 0
+
+
+def _without_one_trailing_newline(text: str) -> str:
+    for ending in ("\r\n", "\n"):
+        if text.endswith(ending):
+            return text[: -len(ending)]
+    return text
+
+
+def _send_piped(session_id: str, *, owned: bool) -> None:
+    result: TurnResult | None = None
+    try:
+        text = _without_one_trailing_newline(sys.stdin.read())
+        if text.strip():
+            result = _send_turn(session_id, text, live_render=True)
+            exit_code = _single_turn_exit_code(result, as_json=False, session_id=session_id)
+        else:
+            typer.echo("Nothing to send: stdin was empty.", err=True)
+            exit_code = 2
+    finally:
+        if owned:
+            _close_owned_session(
+                session_id,
+                delete=result is None or _turn_outcome(result) is not _TurnOutcome.UNKNOWN,
+            )
     if exit_code:
         raise typer.Exit(exit_code)
 
@@ -2176,9 +2392,10 @@ def _render_sessions_table(rows: list[dict]) -> None:
             ]
         )
         agent = row.get("agent_label") or "Default agent"
+        link = conversation_link(row.get("url"), row.get("id"))
         typer.echo(
             f"{flags}  {row.get('id', ''):20s} {row.get('title') or '(untitled)':40.40s} "
-            f"{agent:20.20s} msgs={row.get('message_count', 0)}"
+            f"{agent:20.20s} msgs={row.get('message_count', 0)}" + (f"  {link}" if link else "")
         )
 
 
@@ -2590,6 +2807,52 @@ def _format_tool_call(tc: dict) -> tuple[str, str, str] | None:
 _TRANSCRIPT_ROLE_LABELS = {"user": "You", "assistant": "Agnes"}
 
 
+def _code_fence(body: str) -> str:
+    longest = max((len(run) for run in re.findall(r"`+", body)), default=0)
+    return "`" * max(3, longest + 1)
+
+
+def _transcript_fenced(lang: str, body: str) -> list[str]:
+    fence = _code_fence(body)
+    return [f"{fence}{lang}", body, fence]
+
+
+def _transcript_tool_part(part: dict) -> list[str]:
+    tool = str(part.get("tool") or "tool")
+    args = part.get("args")
+    args_text = args if isinstance(args, str) else json.dumps(args, indent=2, ensure_ascii=False)
+    label = _tool_label(tool, args if isinstance(args, dict) else {})
+    out = [f"**tool: {html.escape(label, quote=False)} ({html.escape(tool, quote=False)})**", ""]
+    out += [*_transcript_fenced("json", args_text), ""]
+    if part.get("args_truncated"):
+        out += [f"… truncated ({part.get('args_original_chars')} chars)", ""]
+    if "result" in part:
+        result = part.get("result")
+        result_text = result if isinstance(result, str) else json.dumps(result, indent=2, ensure_ascii=False)
+        out += ["Error:" if part.get("is_error") else "Result:", "", *_transcript_fenced("", result_text), ""]
+        if part.get("result_truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    return out
+
+
+def _transcript_parts_lines(msg: dict) -> list[str]:
+    from src.transcript_parts import bound_parts, synthesize_parts
+
+    parts = synthesize_parts(content=msg.get("content"), parts=msg.get("parts"), tool_calls=msg.get("tool_calls"))
+    bounded, omitted = bound_parts(parts)
+    out: list[str] = []
+    for part in bounded:
+        if part.get("type") == "tool":
+            out += _transcript_tool_part(part)
+            continue
+        out += [_strip_next_actions((part.get("text") or "").strip()), ""]
+        if part.get("truncated"):
+            out += [f"… truncated ({part.get('original_chars')} chars)", ""]
+    if omitted:
+        out += [f"… {omitted} more parts not shown", ""]
+    return out
+
+
 #: The web's own fallback for a session with no title (`app/web/router.py`,
 #: `chat.js`'s `wireCopyTranscript`) — `chat_transcript` uses the same
 #: string so a title-less conversation's export reads identically either
@@ -2639,6 +2902,10 @@ def render_transcript(
         content = _strip_next_actions((msg.get("content") or "").strip())
         out.append(f"## {who} · {msg.get('created_at', '')}")
         out.append("")
+        parts = msg.get("parts")
+        if isinstance(parts, list) and parts:
+            out += _transcript_parts_lines(msg)
+            continue
         out.append(content)
         out.append("")
         for tc in msg.get("tool_calls") or []:
@@ -2654,6 +2921,9 @@ def render_transcript(
             out.append("")
             out.append("</details>")
             out.append("")
+        notice = _fixed_interruption_notice(msg.get("content"), msg.get("tool_calls"))
+        if notice:
+            out += [notice, ""]
     return "\n".join(out).rstrip() + "\n"
 
 

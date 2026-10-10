@@ -1,6 +1,17 @@
-import { Button, setServerFieldErrors, setSubmitError, useAppForm } from '@keboola/design'
+import {
+  Button,
+  ButtonInline,
+  FileUpload,
+  FormGroup,
+  Label,
+  setServerFieldErrors,
+  setSubmitError,
+  useAppForm,
+  type FileUploadRejection,
+  type FileUploadRejectionCode,
+} from '@keboola/design'
 import { useBlocker } from '@tanstack/react-router'
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import { ConfirmAction } from './ConfirmAction'
 import type { QueryLike } from './IndexPage'
@@ -8,28 +19,92 @@ import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SectionCard } from './SectionCard'
 import './patterns.css'
 
+export type ComputedNode = ReactNode | ((values: FormValues) => ReactNode)
+
 interface FieldBase {
   name: string
   label: string
-  help?: ReactNode
+  help?: ComputedNode
+  visibleWhen?: (values: FormValues) => boolean
 }
 
-export type FormField =
-  | (FieldBase & { kind: 'text'; required?: boolean; placeholder?: string })
-  | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
-  | (FieldBase & { kind: 'multiline'; required?: boolean; placeholder?: string })
-  | (FieldBase & { kind: 'toggle' })
+export interface FieldPattern {
+  regex: string
+  message: string
+}
 
-export type FormValue = string | number | boolean | null
+export interface TextLimits {
+  maxLength?: number
+  pattern?: FieldPattern
+}
+
+export type FileAccept = Record<string, string[]>
+
+export type FormField =
+  | (FieldBase & TextLimits & { kind: 'text'; required?: boolean; placeholder?: string })
+  | (FieldBase & { kind: 'number'; required?: boolean; min?: number; max?: number })
+  | (FieldBase &
+      TextLimits & {
+        kind: 'multiline'
+        required?: boolean
+        placeholder?: string
+        minRows?: number
+        action?: FieldAction
+      })
+  | (FieldBase & { kind: 'toggle' })
+  | (FieldBase & { kind: 'select'; required?: boolean; options: SelectOption[] })
+  | (FieldBase & {
+      kind: 'secret'
+      state: SecretState
+      input?: 'password' | 'text' | 'multiline'
+      placeholder?: string
+      pinned?: ReactNode
+    })
+  | (FieldBase & {
+      kind: 'file'
+      required?: boolean
+      accept?: FileAccept
+      maxSize?: number
+      current?: ReactNode
+    })
+  | (FieldBase & { kind: 'readonly'; value: ComputedNode })
+
+export interface FieldAction {
+  label: string
+  run: () => Promise<string | null>
+}
+
+export interface SelectOption {
+  value: string
+  label: string
+}
+
+export type SecretState = 'set' | 'unset' | 'pinned'
+
+export type FormValue = string | number | boolean | File | null
 export type FormValues = Record<string, FormValue>
+
+export interface TestResult {
+  ok: boolean
+  message: string
+}
+
+export interface SectionTest {
+  label: string
+  run: (values: FormValues) => Promise<TestResult>
+}
 
 export interface FormSection {
   id: string
   title: string
   description?: ReactNode
+  badges?: ReactNode
+  intro?: ReactNode
   fields: FormField[]
   values: FormValues
   submitLabel?: string
+  submitDisabled?: boolean
+  test?: SectionTest
   onSubmit: (values: FormValues) => Promise<unknown>
 }
 
@@ -42,6 +117,7 @@ export interface DangerAction {
   confirmBody?: ReactNode
   confirmLabel: string
   busyLabel?: string
+  resetSections?: string[]
   onConfirm: () => Promise<unknown>
 }
 
@@ -60,25 +136,304 @@ function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
+function ReadonlyRow({
+  label,
+  value,
+  help,
+}: {
+  label: string
+  value: ReactNode
+  help?: ReactNode
+}) {
   return (
-    <form.AppField name={spec.name}>
+    <div className="form-page__readonly" role="group" aria-label={label}>
+      <span className="form-page__readonly-label">{label}</span>
+      <div className="form-page__readonly-value">{value}</div>
+      {help && <p className="form-page__readonly-help">{help}</p>}
+    </div>
+  )
+}
+
+type SecretField = Extract<FormField, { kind: 'secret' }>
+
+function secretPlaceholder(spec: SecretField): string | undefined {
+  if (spec.state === 'set') return 'Stored — enter a new value to replace it'
+  return spec.placeholder
+}
+
+function isEditable(spec: FormField): boolean {
+  if (spec.kind === 'readonly') return false
+  return !(spec.kind === 'secret' && spec.state === 'pinned')
+}
+
+function editableNames(fields: FormField[]): Set<string> {
+  return new Set(fields.filter(isEditable).map((f) => f.name))
+}
+
+function namesOfKind(fields: FormField[], kind: FormField['kind']): Set<string> {
+  return new Set(fields.filter((f) => f.kind === kind).map((f) => f.name))
+}
+
+function resolve(node: ComputedNode, values: FormValues): ReactNode {
+  return typeof node === 'function' ? node(values) : node
+}
+
+function isVisible(spec: FormField, values: FormValues): boolean {
+  return spec.visibleWhen?.(values) ?? true
+}
+
+function isComputed(spec: FormField): boolean {
+  return (
+    spec.visibleWhen !== undefined ||
+    typeof spec.help === 'function' ||
+    (spec.kind === 'readonly' && typeof spec.value === 'function')
+  )
+}
+
+function clearedValue(spec: FormField | undefined, value: FormValue): FormValue {
+  if (spec?.kind === 'secret') return ''
+  if (spec?.kind === 'file') return null
+  return value
+}
+
+function initialValues(section: FormSection): FormValues {
+  const values: FormValues = {}
+  for (const spec of section.fields.filter(isEditable)) {
+    values[spec.name] = clearedValue(spec, section.values[spec.name] ?? null)
+  }
+  return values
+}
+
+function submittedValues(fields: FormField[], value: FormValues): FormValues {
+  const secrets = namesOfKind(fields, 'secret')
+  const files = namesOfKind(fields, 'file')
+  const hidden = new Set(fields.filter((f) => !isVisible(f, value)).map((f) => f.name))
+  return Object.fromEntries(
+    Object.entries(value).filter(([name, v]) => {
+      if (hidden.has(name)) return false
+      if (secrets.has(name)) return typeof v === 'string' && v.trim() !== ''
+      if (files.has(name)) return v instanceof File
+      return true
+    }),
+  )
+}
+
+function characterCount(value: FormValue): number {
+  return typeof value === 'string' ? Array.from(value).length : 0
+}
+
+function textError(limits: TextLimits, value: FormValue): string | undefined {
+  if (typeof value !== 'string' || value === '') return undefined
+  if (limits.maxLength !== undefined && characterCount(value) > limits.maxLength) {
+    return `Use at most ${limits.maxLength} characters.`
+  }
+  if (limits.pattern && !new RegExp(limits.pattern.regex).test(value)) {
+    return limits.pattern.message
+  }
+  return undefined
+}
+
+function hasLimits(spec: FormField): spec is Extract<FormField, { kind: 'text' | 'multiline' }> {
+  return (
+    (spec.kind === 'text' || spec.kind === 'multiline') &&
+    (spec.maxLength !== undefined || spec.pattern !== undefined)
+  )
+}
+
+function LengthCounter({ value, max }: { value: FormValue; max: number }) {
+  const count = characterCount(value)
+  return (
+    <span className={`form-page__counter${count > max ? ' form-page__counter--over' : ''}`}>
+      {count} / {max}
+    </span>
+  )
+}
+
+const MEBIBYTE = 1024 * 1024
+
+function formatSize(bytes: number): string {
+  if (bytes >= MEBIBYTE) {
+    return `${Math.floor((bytes / MEBIBYTE) * 10) / 10} MB`
+  }
+  if (bytes >= 1024) {
+    return `${Math.floor(bytes / 1024)} KB`
+  }
+  return `${bytes} bytes`
+}
+
+function formatTypes(accept: FileAccept): string {
+  const extensions = [
+    ...new Set(
+      Object.values(accept).flatMap((list) => list.map((e) => e.replace(/^\./, '').toUpperCase())),
+    ),
+  ]
+  if (extensions.length <= 1) return extensions.join('')
+  return `${extensions.slice(0, -1).join(', ')} or ${extensions[extensions.length - 1]}`
+}
+
+function fileConstraints(spec: FileField): string | null {
+  const types = spec.accept ? formatTypes(spec.accept) : ''
+  const size = spec.maxSize !== undefined ? formatSize(spec.maxSize) : ''
+  if (types && size) return `${types}, up to ${size}.`
+  if (types) return `${types}.`
+  if (size) return `Up to ${size}.`
+  return null
+}
+
+function rejectionMessage(spec: FileField, rejection: FileUploadRejection): string {
+  const name = rejection.file.name
+  const copy: Record<FileUploadRejectionCode, string> = {
+    'file-invalid-type': `${name} is not an accepted file type.`,
+    'file-too-large': `${name} is larger than ${spec.maxSize !== undefined ? formatSize(spec.maxSize) : 'the limit'}.`,
+    'file-too-small': `${name} is empty.`,
+    'too-many-files': 'Choose one file.',
+  }
+  const code = rejection.errors[0]?.code
+  return code !== undefined && code in copy
+    ? copy[code as FileUploadRejectionCode]
+    : `${name} cannot be used.`
+}
+
+function errorText(error: unknown): string | undefined {
+  if (typeof error === 'string') return error
+  if (error && typeof error === 'object' && 'message' in error) return String(error.message)
+  return undefined
+}
+
+type FileField = Extract<FormField, { kind: 'file' }>
+
+function FileInput({
+  spec,
+  help,
+  value,
+  errors,
+  onChange,
+}: {
+  spec: FileField
+  help: ReactNode
+  value: FormValue
+  errors: readonly unknown[]
+  onChange: (file: File | null) => void
+}) {
+  const inputId = useId()
+  const [rejected, setRejected] = useState<string[]>([])
+  const file = value instanceof File ? value : null
+  const messages = [
+    ...rejected,
+    ...errors.map(errorText).filter((e): e is string => e !== undefined),
+  ]
+  const constraints = fileConstraints(spec)
+  return (
+    <FormGroup state={messages.length > 0 ? 'error' : 'default'}>
+      <Label htmlFor={inputId}>
+        {spec.label}
+        {spec.required && <Label.Required />}
+      </Label>
+      {spec.current && <p className="form-page__file-current">Current file: {spec.current}</p>}
+      <FileUpload
+        accept={spec.accept}
+        maxSize={spec.maxSize}
+        maxFiles={1}
+        multiple={false}
+        onFilesChange={(files) => {
+          if (files.length === 0) return
+          setRejected([])
+          onChange(files[0] ?? null)
+        }}
+        onFilesRejected={(rejections) => {
+          setRejected(rejections.map((rejection) => rejectionMessage(spec, rejection)))
+          onChange(null)
+        }}
+      >
+        <FileUpload.DropZone inputId={inputId} />
+        {file && (
+          <FileUpload.FileList
+            files={[file]}
+            invalid={messages.length > 0}
+            onRemove={() => onChange(null)}
+          />
+        )}
+      </FileUpload>
+      {constraints && <FormGroup.Help>{constraints}</FormGroup.Help>}
+      {help && <FormGroup.Help>{help}</FormGroup.Help>}
+      <FormGroup.Error errors={messages} />
+    </FormGroup>
+  )
+}
+
+function FieldActionButton({
+  action,
+  onValue,
+}: {
+  action: FieldAction
+  onValue: (value: string) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const run = async () => {
+    setBusy(true)
+    try {
+      const value = await action.run()
+      if (value !== null) onValue(value)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <ButtonInline type="button" disabled={busy} onClick={() => void run()}>
+      {action.label}
+    </ButtonInline>
+  )
+}
+
+function FieldControl({
+  spec,
+  form,
+  values,
+}: {
+  spec: FormField
+  form: SectionForm
+  values: FormValues
+}) {
+  const help = resolve(spec.help, values)
+  if (spec.kind === 'readonly') {
+    return <ReadonlyRow label={spec.label} value={resolve(spec.value, values)} help={help} />
+  }
+  if (spec.kind === 'secret' && spec.state === 'pinned') {
+    return <ReadonlyRow label={spec.label} value={spec.pinned ?? 'Set on the server'} help={help} />
+  }
+  return (
+    <form.AppField
+      name={spec.name}
+      validators={
+        hasLimits(spec)
+          ? {
+              onChange: ({ value, fieldApi }) =>
+                isVisible(spec, fieldApi.form.state.values) ? textError(spec, value) : undefined,
+            }
+          : undefined
+      }
+    >
       {(field) => {
         switch (spec.kind) {
           case 'text':
             return (
               <field.TextField
                 label={spec.label}
-                help={spec.help}
+                help={help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                action={
+                  spec.maxLength !== undefined && (
+                    <LengthCounter value={field.state.value} max={spec.maxLength} />
+                  )
+                }
               />
             )
           case 'number':
             return (
               <field.NumberField
                 label={spec.label}
-                help={spec.help}
+                help={help}
                 required={spec.required}
                 min={spec.min}
                 max={spec.max}
@@ -88,13 +443,81 @@ function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
             return (
               <field.TextareaField
                 label={spec.label}
-                help={spec.help}
+                help={help}
                 required={spec.required}
                 placeholder={spec.placeholder}
+                minRows={spec.minRows}
+                maxRows={spec.minRows}
+                action={
+                  (spec.action || spec.maxLength !== undefined) && (
+                    <span className="form-page__field-tools">
+                      {spec.maxLength !== undefined && (
+                        <LengthCounter value={field.state.value} max={spec.maxLength} />
+                      )}
+                      {spec.action && (
+                        <FieldActionButton
+                          action={spec.action}
+                          onValue={(value) => field.handleChange(value)}
+                        />
+                      )}
+                    </span>
+                  )
+                }
               />
             )
           case 'toggle':
-            return <field.SwitchField description={spec.help}>{spec.label}</field.SwitchField>
+            return <field.SwitchField description={help}>{spec.label}</field.SwitchField>
+          case 'file':
+            return (
+              <FileInput
+                spec={spec}
+                help={help}
+                value={field.state.value}
+                errors={field.state.meta.errors}
+                onChange={(file) => field.handleChange(file)}
+              />
+            )
+          case 'select':
+            return (
+              <field.SelectField
+                label={spec.label}
+                help={help}
+                required={spec.required}
+                items={spec.options}
+              />
+            )
+          case 'secret':
+            if (spec.input === 'multiline') {
+              return (
+                <field.TextareaField
+                  label={spec.label}
+                  help={help}
+                  placeholder={secretPlaceholder(spec)}
+                  spellCheck={false}
+                />
+              )
+            }
+            if (spec.input === 'text') {
+              return (
+                <field.TextField
+                  label={spec.label}
+                  help={help}
+                  placeholder={secretPlaceholder(spec)}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+              )
+            }
+            return (
+              <field.PasswordField
+                label={spec.label}
+                help={help}
+                placeholder={secretPlaceholder(spec)}
+                autoComplete="new-password"
+                allowPasswordToggle
+                passwordToggleLabel={spec.label}
+              />
+            )
         }
       }}
     </form.AppField>
@@ -103,18 +526,22 @@ function FieldControl({ spec, form }: { spec: FormField; form: SectionForm }) {
 
 function useSectionForm(section: FormSection) {
   return useAppForm({
-    defaultValues: section.values,
+    defaultValues: initialValues(section),
     canSubmitWhenInvalid: true,
     onSubmit: async ({ value, formApi }) => {
       try {
-        await section.onSubmit(value)
+        await section.onSubmit(submittedValues(section.fields, value))
+        const specs = new Map(section.fields.map((spec) => [spec.name, spec]))
         const current = formApi.state.values
-        formApi.reset(value)
+        const baseline = Object.fromEntries(
+          Object.entries(value).map(([name, v]) => [name, clearedValue(specs.get(name), v)]),
+        )
+        formApi.reset(baseline)
         for (const [name, newer] of Object.entries(current)) {
           if (newer !== value[name]) formApi.setFieldValue(name, newer)
         }
       } catch (error) {
-        const names = new Set(section.fields.map((f) => f.name))
+        const names = editableNames(section.fields)
         const mapped =
           error instanceof ApiError ? error.fieldErrors.filter((e) => names.has(e.field)) : []
         const reported = error instanceof ApiError ? error.fieldErrors.length : 0
@@ -143,7 +570,51 @@ function DirtyReporter({
   return null
 }
 
-function Section({
+function testedState(state: SectionForm['state']): string {
+  return JSON.stringify([state.values, state.submissionAttempts], (_key, value: unknown) =>
+    value instanceof File
+      ? { name: value.name, size: value.size, type: value.type, lastModified: value.lastModified }
+      : value,
+  )
+}
+
+function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<{ tested: string; outcome: TestResult } | null>(null)
+  const run = async () => {
+    const tested = testedState(form.state)
+    setBusy(true)
+    setResult(null)
+    try {
+      setResult({ tested, outcome: await test.run(form.state.values) })
+    } catch (error) {
+      setResult({ tested, outcome: { ok: false, message: message(error) } })
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <>
+      <form.Subscribe selector={testedState}>
+        {(current) =>
+          result?.tested === current && (
+            <span
+              role="status"
+              className={`form-page__test-result form-page__test-result--${result.outcome.ok ? 'ok' : 'fail'}`}
+            >
+              {result.outcome.message}
+            </span>
+          )
+        }
+      </form.Subscribe>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void run()}>
+        {test.label}
+      </Button>
+    </>
+  )
+}
+
+function SectionForm({
   section,
   onDirtyChange,
 }: {
@@ -153,26 +624,69 @@ function Section({
   const form = useSectionForm(section)
   const formId = `${section.id}-form`
   return (
-    <SectionCard id={section.id} title={section.title} meta={section.description}>
+    <>
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
       </form.Subscribe>
       <form.AppForm>
         <form.FormBody id={formId} aria-label={section.title}>
-          {section.fields.map((spec) => (
-            <FieldControl key={spec.name} spec={spec} form={form} />
-          ))}
+          {section.fields.map((spec) =>
+            isComputed(spec) ? (
+              <form.Subscribe key={spec.name} selector={(state) => state.values}>
+                {(values) =>
+                  isVisible(spec, values) && (
+                    <FieldControl spec={spec} form={form} values={values} />
+                  )
+                }
+              </form.Subscribe>
+            ) : (
+              <FieldControl key={spec.name} spec={spec} form={form} values={section.values} />
+            ),
+          )}
           <form.SubmitErrorAlert />
           <div className="form-page__actions">
-            <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+            {section.test && <TestAction test={section.test} form={form} />}
+            {section.submitDisabled ? (
+              <Button type="button" disabled>
+                {section.submitLabel ?? 'Save'}
+              </Button>
+            ) : (
+              <form.SubmitButton form={formId}>{section.submitLabel ?? 'Save'}</form.SubmitButton>
+            )}
           </div>
         </form.FormBody>
       </form.AppForm>
+    </>
+  )
+}
+
+function Section({
+  section,
+  onDirtyChange,
+}: {
+  section: FormSection
+  onDirtyChange: (id: string, dirty: boolean) => void
+}) {
+  return (
+    <SectionCard
+      id={section.id}
+      title={section.title}
+      badges={section.badges}
+      meta={section.description}
+    >
+      <SectionForm section={section} onDirtyChange={onDirtyChange} />
     </SectionCard>
   )
 }
 
-function DangerZone({ actions }: { actions: DangerAction[] }) {
+function DangerZone({
+  actions,
+  onDone,
+}: {
+  actions: DangerAction[]
+  onDone: (action: DangerAction) => void
+}) {
   const [pending, setPending] = useState<DangerAction | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -187,6 +701,7 @@ function DangerZone({ actions }: { actions: DangerAction[] }) {
     setError(null)
     try {
       await pending.onConfirm()
+      onDone(pending)
       setPending(null)
     } catch (e) {
       setError(message(e))
@@ -243,6 +758,41 @@ function LeaveGuard({ dirty }: { dirty: boolean }) {
   )
 }
 
+function useDirtySections() {
+  const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
+  const onDirtyChange = useCallback((id: string, dirty: boolean) => {
+    setDirtySections((prev) => {
+      if (prev.has(id) === dirty) return prev
+      const next = new Set(prev)
+      if (dirty) next.add(id)
+      else next.delete(id)
+      return next
+    })
+  }, [])
+  return { dirty: dirtySections.size > 0, onDirtyChange }
+}
+
+export interface FormSections {
+  body: (section: FormSection, recordKey: string) => ReactNode
+  guard: ReactNode
+  onDirtyChange: (id: string, dirty: boolean) => void
+}
+
+export function useFormSections(): FormSections {
+  const { dirty, onDirtyChange } = useDirtySections()
+  return {
+    body: (section, recordKey) => (
+      <SectionForm
+        key={`${recordKey}:${section.id}`}
+        section={section}
+        onDirtyChange={onDirtyChange}
+      />
+    ),
+    guard: <LeaveGuard dirty={dirty} />,
+    onDirtyChange,
+  }
+}
+
 export function FormPage<T>({
   query,
   header,
@@ -253,13 +803,14 @@ export function FormPage<T>({
   failed,
   children,
 }: FormPageProps<T>) {
-  const [dirtySections, setDirtySections] = useState<ReadonlySet<string>>(() => new Set())
-  const onDirtyChange = useCallback((id: string, dirty: boolean) => {
-    setDirtySections((prev) => {
-      if (prev.has(id) === dirty) return prev
-      const next = new Set(prev)
-      if (dirty) next.add(id)
-      else next.delete(id)
+  const { dirty, onDirtyChange } = useDirtySections()
+  const [generations, setGenerations] = useState<Readonly<Record<string, number>>>({})
+  const resetSections = useCallback((action: DangerAction) => {
+    const ids = action.resetSections ?? []
+    if (ids.length === 0) return
+    setGenerations((prev) => {
+      const next = { ...prev }
+      for (const id of ids) next[id] = (next[id] ?? 0) + 1
       return next
     })
   }, [])
@@ -273,11 +824,15 @@ export function FormPage<T>({
         <PageHeader {...header(data)} />
         {notes?.(data)}
         {sections(data).map((section) => (
-          <Section key={section.id} section={section} onDirtyChange={onDirtyChange} />
+          <Section
+            key={`${section.id}:${generations[section.id] ?? 0}`}
+            section={section}
+            onDirtyChange={onDirtyChange}
+          />
         ))}
-        {dangerActions.length > 0 && <DangerZone actions={dangerActions} />}
+        {dangerActions.length > 0 && <DangerZone actions={dangerActions} onDone={resetSections} />}
       </div>
-      <LeaveGuard dirty={dirtySections.size > 0} />
+      <LeaveGuard dirty={dirty} />
       {children}
     </>
   )

@@ -9,11 +9,6 @@
 // other page chat.js isn't loaded, so we fetch the caller's sessions and render
 // the same rows, wiring each to a /chat?session=<id> navigation.
 //
-// The recent feed is CAPPED (RAIL_RECENT_LIMIT); the Chats row ABOVE the lists
-// is the way to the rest of them (/chats). Pins are never capped. See the note
-// further down for why this is not the five-row cap that was deliberately
-// removed.
-//
 // Pinning is server-side state (`chat_sessions.pinned_at`, PUT
 // /api/chat/sessions/{id}/pin). Pinned rows go into their OWN section — the
 // <ul id="pinned-chat-list"> above the feed — on BOTH paths, which is why
@@ -57,34 +52,8 @@
   // the rail's job narrows to "put me back into what I was doing", which is a
   // handful of rows and the pins — and an uncapped scroll box full of a hundred
   // titles actively works against it, because it reads as the only list there
-  // is. So: this many recent rows, under a Chats row that goes to all of them.
-  // (That row is why the cap needs no "View all chats" link at the foot of the
-  // list any more — see railSectionsSync below.)
   //
-  // Pins are NOT capped. The shelf is hand-curated and small by construction,
-  // and hiding a pin would break the one promise pinning makes.
-  //
-  // Date group headers are gone with the long feed — "Older" over a five-row
-  // list bounded at the top by "Recent" was labelling a boundary the list is too
-  // short to have. chat.js keeps the full five-bucket set for the TOPNAV
-  // sidebar, which is a full-height column that genuinely needs them.
-  const RAIL_RECENT_LIMIT = 5;
-
-  // ---- Mobile/tablet nav collapse (row layout, ≤1024px) --------------
-  // Below 1024px the rail becomes a wrapping top bar with nowhere to collapse
-  // to — this toggle shows/hides both nav zones + recents + Admin
-  // (.rail-collapsible); the foot (the profile row) stays reachable
-  // regardless of its state. Inert above the breakpoint (the
-  // button is display:none there, rail.css) — no harm wiring it always.
-  const navToggle = document.getElementById("rail-collapse-toggle");
-  const railEl = document.querySelector("html[data-ui-layout='rail'] .rail");
-  if (navToggle && railEl) {
-    navToggle.addEventListener("click", () => {
-      const open = !railEl.classList.contains("is-nav-open");
-      railEl.classList.toggle("is-nav-open", open);
-      navToggle.setAttribute("aria-expanded", open ? "true" : "false");
-    });
-  }
+  const RAIL_RECENT_LIMIT = 20;
 
   // ---- Onboarding card popover ("Set up Agnes") -----------------------
   // Reveals on hover via CSS, but ALSO opens on click and stays pinned, with
@@ -116,9 +85,6 @@
   // instead of ending in a hard cut through a title. Only the state lives here
   // — the pixels are the stylesheet's.
   //
-  // Wired BEFORE the /chat bail, like the nav collapse and the onboarding
-  // popover above: chat.js owns the ROWS on /chat, but the scroll container is
-  // the same element on every rail page and no other script touches it.
   // Assigned inside the block below and called from the section-collapse
   // handler too: collapsing or opening a section changes what is scrollable, so
   // the fade flags have to be recomputed immediately rather than waiting for the
@@ -155,46 +121,26 @@
     syncFade();
   }
 
-  // ---- Chat sections (Pinned · Recent) --------------------------------
-  // Wired BEFORE the /chat bail, like the nav collapse, the onboarding popover
-  // and the scroll fade: chat.js owns the ROWS on /chat, but the sections are
-  // rail chrome and have exactly one owner on every rail page. chat.js reaches
-  // this through `window.railChatSections.sync()` after it re-renders.
-  //
-  // Neither section collapses any more, so there is no per-section open/closed
-  // state and nothing in localStorage: the labels are inert <h2>s (see
-  // _app_rail.html), and the ONLY thing decided here is which of the two
-  // sections renders at all, from how many rows each holds. `body` is still
-  // addressed because the fade observer above watches it.
-  const SECTIONS = [
-    { key: "pinned", sec: "rail-pinned", body: "rail-pinned-body", list: "pinned-chat-list" },
-    { key: "chats", sec: "rail-chats", body: "rail-chats-body", list: "chat-list" },
-  ];
+  function capChats() {
+    let shown = 0;
+    for (const id of ["pinned-chat-list", "chat-list"]) {
+      const list = document.getElementById(id);
+      if (!list) continue;
+      list.querySelectorAll(":scope > li[data-id]").forEach((li) => {
+        li.classList.toggle("is-over-limit", shown >= RAIL_RECENT_LIMIT);
+        shown += 1;
+      });
+    }
+  }
 
   function railSectionsSync() {
-    // Row counts first: whether a section renders at all depends on the OTHER
-    // one. A "Pinned" header over nothing is dead chrome, so Pinned appears only
-    // once it has rows; and Chats hides when its feed is empty but pins exist,
-    // because its header would then stand over nothing while its empty state
-    // ("No conversations yet.") would be plainly false. With nothing pinned and
-    // nothing in the feed, Chats stays and shows that empty state — the one
-    // thing a first-run rail should say.
     const rowsIn = (id) => {
       const el = document.getElementById(id);
       return el ? el.querySelectorAll("li[data-id]").length : 0;
     };
-    const pinnedRows = rowsIn("pinned-chat-list");
-    // The "View all chats" link at the foot of the region is NOT touched here.
-    // It used to be revealed only once the caller had a conversation to view —
-    // sound for a footer link, fatal for a way to a page: it meant /chats had no
-    // entry point at all on a first run. It is static markup now, so emptiness
-    // is the only thing this function still decides.
-    for (const s of SECTIONS) {
-      const sec = document.getElementById(s.sec);
-      if (!sec) continue;
-      const rows = rowsIn(s.list);
-      sec.hidden = s.key === "pinned" ? rows === 0 : rows === 0 && pinnedRows > 0;
-    }
+    const empty = document.getElementById("cloud-chat-empty-state");
+    if (empty && rowsIn("pinned-chat-list") > 0) empty.hidden = true;
+    capChats();
     syncHistoryFade();
   }
 
@@ -202,12 +148,37 @@
   // the chrome). Published unconditionally so load order between the two scripts
   // cannot matter: chat.js guards the call.
   window.railChatSections = { sync: railSectionsSync };
+
+  const chatsToggle = document.getElementById("rail-chats-toggle");
+  const chatsSection = document.getElementById("rail-chats");
+  if (chatsToggle && chatsSection) {
+    const stripQuery = window.matchMedia("(min-width: 1025px)");
+    const syncChatsToggle = () => {
+      const strip = !!chatsToggle.closest(".rail-icon-mode") && stripQuery.matches;
+      chatsToggle.tabIndex = strip ? -1 : 0;
+      if (strip) chatsToggle.removeAttribute("aria-expanded");
+      else chatsToggle.setAttribute("aria-expanded", chatsSection.classList.contains("is-collapsed") ? "false" : "true");
+    };
+    const railNav = chatsToggle.closest("nav.rail");
+    if (railNav) railNav.addEventListener("agnes:rail-collapse", syncChatsToggle);
+    stripQuery.addEventListener("change", syncChatsToggle);
+    syncChatsToggle();
+    chatsToggle.addEventListener("click", () => {
+      if (chatsToggle.closest(".rail-icon-mode") && window.matchMedia("(min-width: 1025px)").matches) return;
+      const collapsed = !chatsSection.classList.contains("is-collapsed");
+      chatsSection.classList.toggle("is-collapsed", collapsed);
+      chatsToggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      try {
+        if (collapsed) localStorage.setItem("agnes.rail.chats.collapsed", "1");
+        else localStorage.removeItem("agnes.rail.chats.collapsed");
+      } catch (_) {}
+      syncHistoryFade();
+    });
+  }
   // Apply the persisted state before any rows arrive, so a collapsed section
   // never flashes open on load.
   railSectionsSync();
 
-  // /chat is chat.js's turf for the LIST — bail so we never double-render or
-  // fight it (the nav collapse + onboarding popover above are wired for both).
   if (document.body.classList.contains("chat-page-body")) return;
 
   // Looked up here, NOT hoisted to the top of the IIFE. It used to be a
@@ -218,9 +189,6 @@
   const list = document.getElementById("chat-list");
   if (!list) return; // no chat grant / history section not rendered
 
-  // The Pinned section's own list. Absent only if this partial ever renders
-  // without it — the renderer then falls back to putting pinned rows at the head
-  // of the feed, which is where they used to live.
   const pinnedList = document.getElementById("pinned-chat-list");
 
   const emptyEl = document.getElementById("cloud-chat-empty-state");
@@ -268,35 +236,24 @@
     // so this is where a monogram becomes a name — on hover, and for AT.
     const describe =
       (window.agentMark && window.agentMark.describe) || ((_s, t) => t);
-    li.title = describe(s, s.title || `Untitled · ${s.id}`);
-    li.setAttribute("role", "button");
-    li.tabIndex = 0;
-    li.setAttribute(
-      "aria-label",
-      `Open ${describe(s, s.title || "untitled conversation")}`,
-    );
-    const go = () => {
-      window.location.href = `/chat?session=${encodeURIComponent(s.id)}`;
-    };
-    li.addEventListener("click", go);
-    li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        go();
-      }
-    });
+    const link = document.createElement("a");
+    link.className = "cloud-chat-list-link";
+    link.href = `/chat?session=${encodeURIComponent(s.id)}`;
+    link.title = describe(s, s.title || `Untitled · ${s.id}`);
+    link.setAttribute("aria-label", describe(s, s.title || "Untitled chat"));
+    li.appendChild(link);
 
     // WHO answered. Same component chat.js uses, so the row this file draws on
     // /library and the row chat.js draws on /chat are the same row — which is
     // the whole reason the mark is a shared component and the monogram is
     // derived on the server (js/components/agent_mark.js).
     const mark = window.agentMark && window.agentMark.el(s);
-    if (mark) li.appendChild(mark);
+    if (mark) link.appendChild(mark);
 
     const label = document.createElement("span");
     label.className = "cloud-chat-list-label";
     label.textContent = s.title || "Untitled chat";
-    li.appendChild(label);
+    link.appendChild(label);
 
     // Live status dot, from the same owner chat.js's copy of this renderer
     // calls (js/chat_session_status.js) — the whole point of having one owner
@@ -310,7 +267,7 @@
       badge.className = "cloud-chat-surface-badge";
       badge.textContent = "Slack";
       badge.setAttribute("aria-hidden", "true");
-      li.appendChild(badge);
+      link.appendChild(badge);
     } else if (s.unattended) {
       // "You didn't start this" — a scheduled run or a delegation. These are
       // filtered out of the recent feed below; the pill is for the ones that
@@ -319,7 +276,7 @@
       badge.className = "chat-origin-badge";
       badge.textContent = "Automated";
       badge.setAttribute("aria-hidden", "true");
-      li.appendChild(badge);
+      link.appendChild(badge);
     }
 
     // Pinned-state indicator. NOT a control — the pin ACTION lives in the row
@@ -331,7 +288,7 @@
       flag.className = "cloud-chat-pin-flag";
       flag.setAttribute("aria-hidden", "true");
       flag.innerHTML = PIN_SVG;
-      li.appendChild(flag);
+      link.appendChild(flag);
     }
 
     // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive). Inline
@@ -385,13 +342,14 @@
       pinnedList.innerHTML = "";
       for (const s of pinned) pinnedList.appendChild(makeRow(s));
     }
-    // The server already sorts pinned-first then most-recent-first, so the head
-    // of this list IS the most recent work — no grouping, no headers, and the
-    // rest is one click away in /chats (see RAIL_RECENT_LIMIT above).
     for (const s of dated.slice(0, RAIL_RECENT_LIMIT)) list.appendChild(makeRow(s));
     if (emptyEl) emptyEl.hidden = shown.length > 0;
     // Reveal/hide each section for what it now holds, and re-apply its state.
     railSectionsSync();
+  }
+
+  function announceChange(change) {
+    document.dispatchEvent(new CustomEvent("agnes:chat-session-changed", { detail: change }));
   }
 
   async function setPinned(id, pinned) {
@@ -403,6 +361,7 @@
     } catch (_) {
       return; // silent on the rail — no toast surface off /chat
     }
+    announceChange({ id, pinned });
     await load(); // re-fetch so the row moves into (or out of) the Pinned group
   }
 
@@ -410,7 +369,7 @@
     if (typeof window.promptModal !== "function") return;
     const next = await window.promptModal({
       title: "Rename conversation",
-      message: "This is the name shown in the history panel.",
+      message: "This is the name shown in your Chats list.",
       defaultValue: s.title || "",
       placeholder: "Conversation name",
       confirmText: "Rename",
@@ -428,6 +387,7 @@
     } catch (_) {
       return; // silent on the rail — no toast surface off /chat
     }
+    announceChange({ id: s.id, title });
     await load();
   }
 
@@ -453,6 +413,7 @@
     } catch (_) {
       return; // silent on the rail — no toast surface off /chat
     }
+    announceChange({ id, archived: true });
     await load();
   }
 

@@ -4,7 +4,7 @@ import csv
 import io
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
@@ -47,8 +47,14 @@ from src.repositories.wallet_finance_pg import InvalidFinanceQuery, PurchaseFilt
 from src.repositories.wallet_pg import NOTICE_STATUS_SQL
 from src.wallet.attention import (
     ACTION_NOTICE_KINDS,
+    FOLDED_WHILE_STALLED,
+    STALLED_KINDS,
+    AttentionSettings,
     LiveCondition,
+    ScanFailure,
+    ScanView,
     attention_queue,
+    is_folded_while_stalled,
     live_conditions,
     notice_incident_key,
     notice_severity,
@@ -63,6 +69,7 @@ from src.wallet.networks import BASE
 from src.wallet.notices import render_notice
 from src.wallet.purchase_semantics import DeliveryOutcome, PaymentState, delivery_outcome
 from src.wallet.refusals import WalletRefused
+from src.wallet.shortfall import UnknownReason, observe_balance
 from src.wallet.units import atomic_to_usd, usd_to_atomic
 
 logger = logging.getLogger(__name__)
@@ -96,6 +103,9 @@ _CSV_COLUMNS = (
     "kind",
     "response_size",
     "response_sha256",
+    "spent_by_user_id",
+    "spent_by_email",
+    "spent_by_name",
     "export_filters",
     "export_as_of",
 )
@@ -120,11 +130,23 @@ class ChainObservation(BaseModel):
     observed_at: datetime | None
 
 
+class BalanceCheck(BaseModel):
+    status: Literal["ok", "shortfall", "unknown"]
+    shortfall_usd: str | None
+    block: int | None
+    observed_at: datetime
+    unknown_reason: UnknownReason | None
+
+
 class ReconciliationState(BaseModel):
     status: Literal["current", "delayed", "halted"]
     checked_at: datetime | None
     cursor_block: int | None
     halted_reason: str | None
+    checked_through: datetime | None
+    failure: ScanFailure | None
+    failure_detail: str | None
+    failed_at: datetime | None
 
 
 class LastDeposit(BaseModel):
@@ -145,6 +167,7 @@ class WalletOverview(BaseModel):
     status_reason: str | None
     current: CurrentFigures
     chain: ChainObservation
+    balance_check: BalanceCheck
     reconciliation: ReconciliationState
     settled_today_usd: str
     settled_month_usd: str
@@ -197,6 +220,7 @@ class FinancePurchaseView(BaseModel):
     reserved_at: datetime
     resolved_at: datetime | None
     funding_user: PersonRef
+    spent_by: PersonRef
     agent: AgentRef
     mandate_id: str
     merchant: MerchantRef | None
@@ -377,6 +401,12 @@ def _purchase_view(row: dict[str, Any]) -> dict[str, Any]:
             name=row["funding_user_name"],
             email=row["funding_user_email"],
             exists=row["funding_user_exists"],
+        ),
+        "spent_by": person_ref(
+            row["spent_by_user_id"],
+            name=row["spent_by_name"],
+            email=row["spent_by_email"],
+            exists=row["spent_by_exists"],
         ),
         "agent": agent_ref(row["agent_id"], name=row["agent_name"], exists=row["agent_exists"]),
         "mandate_id": row["mandate_id"],
@@ -618,6 +648,9 @@ def _csv_record(row: dict[str, Any], export_filters: str, as_of: str) -> list[An
         view["kind"],
         view["response_size"],
         view["response_sha256"],
+        row["spent_by_user_id"],
+        row["spent_by_email"],
+        row["spent_by_name"],
         export_filters,
         as_of,
     ]
@@ -842,6 +875,7 @@ def _transition(
 _MAX_NOTE = 1000
 _NOTICE_CONTROL_FIELDS = ("acknowledged_by", "acknowledged_at", "resolved_by", "resolved_at", "resolution_note")
 _ATTENTION_NOTICE_LIMIT = 200
+_FOLDED_SCAN_PAGES = 5
 _ACTIVITY_NOTICE_LIMIT = 50
 
 
@@ -915,22 +949,47 @@ class _NoticeContext:
         ).model_dump()
 
 
+def _unlinked_purchase_notices(repo: Any, wanted: int) -> tuple[list[dict[str, Any]], bool]:
+    found: list[dict[str, Any]] = []
+    cursor: dict[str, Any] | None = None
+    for _ in range(_FOLDED_SCAN_PAGES):
+        page = repo.list_notices(
+            limit=_ATTENTION_NOTICE_LIMIT,
+            status="unresolved",
+            kinds=FOLDED_WHILE_STALLED,
+            before=cursor["created_at"] if cursor else None,
+            before_id=cursor["id"] if cursor else None,
+        )
+        context = _NoticeContext(repo, page)
+        found += [item for item in (context.attention_item(r) for r in page) if not is_folded_while_stalled(item)]
+        if len(found) >= wanted or len(page) < _ATTENTION_NOTICE_LIMIT:
+            return found, True
+        cursor = page[-1]
+    return found, False
+
+
 def _action_lane(repo: Any, conditions: list[LiveCondition]) -> tuple[list[Any], bool]:
     limit = _ATTENTION_NOTICE_LIMIT
-    rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=ACTION_NOTICE_KINDS)
-    shown = rows[:limit]
-    context = _NoticeContext(repo, shown)
-    notices = [context.attention_item(r) for r in shown]
+    stalled = any(c.kind in STALLED_KINDS for c in conditions)
+    kinds = ACTION_NOTICE_KINDS - FOLDED_WHILE_STALLED if stalled else ACTION_NOTICE_KINDS
+    rows = repo.list_notices(limit=limit + 1, status="unresolved", kinds=kinds)
+    context = _NoticeContext(repo, rows)
+    candidates = [context.attention_item(r) for r in rows]
+    complete = True
+    if stalled:
+        unlinked, complete = _unlinked_purchase_notices(repo, limit + 1)
+        candidates += unlinked
+    candidates.sort(key=lambda item: item["created_at"], reverse=True)
     items = [
         live_condition_view(item) if isinstance(item, LiveCondition) else item
-        for item in attention_queue(conditions, notices)
+        for item in attention_queue(conditions, candidates[:limit])
     ]
-    return items, len(rows) > limit
+    return items, len(candidates) > limit or not complete
 
 
-def _activity_lane(repo: Any, since: datetime) -> tuple[list[dict[str, Any]], bool]:
+def _activity_lane(repo: Any, since: datetime, muted_kinds: Sequence[str] = ()) -> tuple[list[dict[str, Any]], bool]:
     limit = _ACTIVITY_NOTICE_LIMIT
-    rows = repo.list_notices(limit=limit + 1, exclude_kinds=ACTION_NOTICE_KINDS, since=since)
+    rows = repo.list_notices(limit=limit + 1, exclude_kinds=ACTION_NOTICE_KINDS | set(muted_kinds), since=since)
     shown = rows[:limit]
     context = _NoticeContext(repo, shown)
     return [context.attention_item(r) for r in shown], len(rows) > limit
@@ -954,6 +1013,14 @@ def _notice_control(
         "after": context.view(after),
         "after_is_current": _unchanged(repo.get_notice(notice_id), after, _NOTICE_CONTROL_FIELDS),
     }
+
+
+def _muted_kinds(repo: Any, actor: Any) -> list[str]:
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(actor, PRINCIPAL_TYPES):
+        return []
+    return repo.get_muted_kinds(actor["id"])
 
 
 def _can_manage_notices(request: Request, actor: dict) -> bool:
@@ -990,33 +1057,67 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
     activity never hides an item that needs action. Every notice item carries a plain-text `message` that may quote
     untrusted text. A notice that Agnes closed itself once the condition recovered has `resolved_automatically` true
     and no `resolved_by`. `can_manage_notices` is true when the caller may acknowledge and resolve notices.
+    `reconciliation.checked_through` is the time of the last block reconciliation has read; `status` is `delayed`
+    when the last check or that block is older than the stale threshold. `reconciliation.failure` is a short code
+    (`provider_refused_range`, `provider_capacity_insufficient`, `provider_unavailable`, `provider_rate_limited`,
+    `not_configured`, `other`) for why the last scan failed, with `failure_detail` the provider's sanitized answer
+    (plain text, for example `eth_getLogs: HTTP 429; RPC -32011; request limit reached`) and `failed_at` the first
+    failure of the streak; all three are null after a scan succeeds, which alone does not mean reconciliation has
+    caught up. `balance_check` compares the chain balance
+    at one recent block with what the ledger can account for (the ledger balance minus every signed Wallet Purchase)
+    and does not depend on reconciliation having caught up: `shortfall` means the wallet holds less than that, with
+    `shortfall_usd` the gap, `block` the block read and `observed_at` the time; `unknown` (with `unknown_reason`)
+    means no verdict was possible and is never a clean bill. A shortfall is a lower bound and does not attribute or
+    prove a loss.
     """
     repo = wallet_repo()
     wallet = _live_wallet(repo)
     now = datetime.now(UTC)
     finance = wallet_finance_repo()
-    snapshot = finance.finance_snapshot(wallet["id"], now)
+    observation = observe_balance(
+        wallet,
+        lambda network: chain_client(network),
+        lambda: finance.finance_snapshot(wallet["id"], now),
+        now,
+    )
+    snapshot = observation.snapshot
     if snapshot is None:
         raise HTTPException(status_code=404, detail={"code": "wallet_not_provisioned"})
-    chain_balance, chain_error = _chain_balance(wallet)
+    chain_balance = observation.chain_balance
+    chain_error = observation.chain_error or ("chain_unavailable" if chain_balance is None else None)
     observed_at = datetime.now(UTC) if chain_error is None else None
     threshold = _low_balance_threshold()
-    stale_after = _minutes("reconciliation_stale_minutes", 30)
+    settings = AttentionSettings(
+        stale_after=_minutes("reconciliation_stale_minutes", 30),
+        urgent_after=_minutes("reconciliation_urgent_minutes", 240),
+        alert_after=_minutes("unresolved_alert_minutes", 15),
+    )
     attention_since = now - timedelta(days=_setting_int("attention_window_days", 7))
+    scan = ScanView(
+        halted_reason=snapshot.halted_reason,
+        checked_at=snapshot.scan_checked_at,
+        checked_through=snapshot.cursor_time,
+        failure=snapshot.scan_failure,
+        started_at=snapshot.wallet_created_at,
+        failure_detail=snapshot.scan_failure_detail,
+    )
+    stall_point = snapshot.cursor_time or snapshot.wallet_created_at
     conditions = live_conditions(
         wallet_id=wallet["id"],
         balance_atomic=chain_balance if threshold is not None else None,
         low_balance_atomic=threshold or 0,
-        halted_reason=snapshot.halted_reason,
-        scan_checked_at=snapshot.scan_checked_at,
-        stale_after=stale_after,
-        overdue=finance.overdue_signed(wallet["id"], now - _minutes("unresolved_alert_minutes", 15)),
+        scan=scan,
+        settings=settings,
+        awaiting=finance.overdue_signed(wallet["id"], now),
+        overdue=finance.overdue_signed(wallet["id"], now - settings.alert_after),
+        overdue_before_stall=finance.overdue_signed(wallet["id"], stall_point - settings.alert_after)["count"],
         unexplained=finance.unexplained_since(wallet["id"], attention_since),
         now=now,
+        shortfall=observation,
     )
     deposit = snapshot.last_deposit
     action_items, action_truncated = _action_lane(repo, conditions)
-    activity_items, activity_truncated = _activity_lane(repo, attention_since)
+    activity_items, activity_truncated = _activity_lane(repo, attention_since, _muted_kinds(repo, actor))
     return {
         "address": wallet["address"],
         "network": wallet["network"],
@@ -1038,11 +1139,24 @@ def wallet_overview(request: Request, actor: dict = Depends(_wallet_reader)):
             "signed_count": snapshot.signed_count,
         },
         "chain": {"balance_usd": _usd_or_none(chain_balance), "error": chain_error, "observed_at": observed_at},
+        "balance_check": {
+            "status": observation.status,
+            "shortfall_usd": atomic_to_usd(observation.shortfall_atomic) if observation.status == "shortfall" else None,
+            "block": observation.block_number,
+            "observed_at": observation.observed_at,
+            "unknown_reason": observation.unknown_reason,
+        },
         "reconciliation": {
-            "status": reconciliation_status(snapshot.halted_reason, snapshot.scan_checked_at, stale_after, now),
+            "status": reconciliation_status(
+                snapshot.halted_reason, snapshot.scan_checked_at, settings.stale_after, now, snapshot.cursor_time
+            ),
             "checked_at": snapshot.scan_checked_at,
             "cursor_block": snapshot.cursor_block,
             "halted_reason": snapshot.halted_reason,
+            "checked_through": snapshot.cursor_time,
+            "failure": snapshot.scan_failure,
+            "failure_detail": snapshot.scan_failure_detail,
+            "failed_at": snapshot.scan_failed_at,
         },
         "settled_today_usd": atomic_to_usd(snapshot.settled_today),
         "settled_month_usd": atomic_to_usd(snapshot.settled_month),

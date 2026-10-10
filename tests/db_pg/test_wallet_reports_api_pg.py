@@ -102,6 +102,7 @@ def _reserve(env, *, amount=USD, reserved_at=None):
         },
         now=datetime.now(UTC),
         settings=SETTINGS,
+        expected_mandate_revision=None,
     )
     if reserved_at is not None:
         with env["repo"]._engine.begin() as conn:

@@ -774,8 +774,6 @@ Docker Compose service.
 |---------|---------|-----------------|-------------|
 | `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
-| `corporate_memory` | (driven by scheduler) | Every 17 min | Scans `CLAUDE.local.md` files in **both** layouts — `<HOME_BASE>/<user>/` (bare VM, analysts working on the server; root overridable via `CORPORATE_MEMORY_HOME_BASE`) and `${DATA_DIR}/user_local_md/` (laptop analysts, uploaded by `agnes push`) — extracts knowledge via LLM (Claude Haiku), writes to `knowledge_items` in system.duckdb. Inline contradiction detection runs after each new item: one batched Haiku structured-output call returns judgments + structured resolution suggestions for every same-domain candidate (no SQL keyword pre-filter — see [ADR Decision 4](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
-| `verification_detector` | (driven by scheduler) | Every 15 min | Scans unprocessed analyst session JSONLs, extracts corrections / confirmations / unprompted definitions via Haiku structured outputs. Confidence is computed in code from `(source_type, detection_type)` — never trusted from the LLM. Each verification persists a `verification_evidence` row carrying `user_quote` + `detection_type` ([ADR Decision 3](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
@@ -816,9 +814,7 @@ chat draws under an answer are measured — sending one records a
 /api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
 knowledge item's *follow-ups* (typed catalog refs, `app/chat/
 next_actions_memory.py`) become a third, badged chip under an answer whose
-`sources` block cites one of them, and the daily `next-action-mining` worker
-job proposes new follow-ups into the review queue from what readers actually
-sent. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+`sources` block cites one of them. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
 
 ### Per-user session status stream
 
@@ -949,6 +945,15 @@ app (the new
 `AGNES_TOKEN`) via `PATCH /api/data-apps/{slug}`, `agnes app set-identity`,
 or MCP `data_app_set_data_identity`. Full rationale:
 [`docs/superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md`](superpowers/specs/2026-09-09-data-app-viewer-identity-and-sharing-design.md).
+
+With a BigQuery table in `passthrough` enforcement mode, a viewer-identity
+app's reads of it run inside Agnes under the viewer's own delegated Google
+credential (`connectors/bigquery/delegated.py`); the credential never reaches the
+container, only result rows do. The app's code therefore receives exactly the
+rows the viewer may read, and the author's code decides where they go next.
+Under admin view-as the proxy mints no `X-Agnes-Viewer-Token` while any
+BigQuery table reads as passthrough (`403 principal_unresolvable`). See
+[`source-permissions.md`](source-permissions.md#limits-and-trade-offs).
 
 That token's `data-app:<slug>` scope is enforced fail-closed in
 `app/auth/pat_resolver.py`: it is admitted only on the app data surface —
@@ -1251,16 +1256,19 @@ Postgres — same dedup behavior, different mechanism per backend.
 
 **Worker loop** (`app/worker/runtime.py`, started from `app/main.py`'s
 lifespan when the process's `AGNES_ROLE` includes the worker plane): up to
-three lanes share one asyncio loop — heavy (concurrency 1), light
-(concurrency 2), and extraction (concurrency **configurable**, default 1 —
+four lanes share one asyncio loop — heavy (concurrency 1), light
+(concurrency 2), agent (concurrency 4, the long `agent_response` turns, kept
+apart so a 30-minute agent turn never holds up scheduled maintenance), and extraction (concurrency **configurable**, default 1 —
 `extraction.concurrency` / `AGNES_EXTRACTION_CONCURRENCY`, clamped to
 `[1, 8]`, resolved once at worker start; spec §7.5 — see below and
 `docs/DEPLOYMENT.md#multi-process`). Extraction's slot count is the only
-one of the three that isn't hardcoded — parallelism ACROSS connections
+one of the four that isn't hardcoded — parallelism ACROSS connections
 (the per-connection idempotency key still caps one in-flight job per
 connection), not sharding within one.
 Each lane slot repeats `claim_next()` → runs the kind's
-handler in a thread while a heartbeat extends the lease →
+handler on the worker's own thread pool (`agnes-worker-*` threads, one per
+slot, never the event loop's default executor that lease renewal and health
+probes share) while a heartbeat extends the lease →
 `complete()`/`fail()`. A fresh-per-claim `lease_token` (not just
 `worker_id`) guards every call so a stale slot can't clobber a fresh
 claim of the same job by another slot in the same process. A separate
@@ -1270,8 +1278,9 @@ them.
 
 **Which lanes a process spawns** is controlled by `AGNES_WORKER_LANES`
 (`app/worker/runtime.py::selected_lanes()`) — comma-separated lane names,
-unset defaulting to heavy+light exactly as before this env var existed
-(the extraction lane is opt-in; see below). Mirrors `AGNES_ROLE`'s
+unset defaulting to heavy+light+agent (the extraction lane is opt-in; see
+below). A process that lists lanes explicitly and omits `agent` never runs
+`agent_response` jobs. Mirrors `AGNES_ROLE`'s
 env-var convention, including failing loudly on an unknown token.
 
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
@@ -1412,6 +1421,13 @@ The `/api/query` endpoint enforces a strict SQL allowlist:
   `CREATE`, `ATTACH`, `DETACH`, `LOAD`, `INSTALL`, `COPY`, `PRAGMA`, file functions
   (`read_parquet`, `read_csv`, `glob`, etc.), URL schemes (`s3://`, `gcs://`, `http://`),
   and multi-statement separator (`;`).
+- Function calls are also refused by name on DuckDB's own parse tree
+  (`json_serialize_sql`), so spacing, quoting or case cannot hide one: file readers and
+  listers (`glob`, `read_*`, `parquet_*`, `sniff_csv`, `*_scan`), engine introspection
+  (`duckdb_*`, `pragma_*`, `which_secret`), attach/scan functions of the database
+  extensions, and SQL passed as a string (`query`, `json_execute_serialized_sql`). A
+  statement DuckDB will not serialize falls back to a text scan that tolerates any
+  separator between the name and its parenthesis. The hybrid engine runs the same check.
 - Table-level RBAC: forbidden views are detected by word-boundary regex match against
   the SQL text. Query is rejected if user lacks access to any referenced table.
 - Analytics DB opened in `read_only=True` mode per request.
@@ -1581,7 +1597,12 @@ keyed on `connection_id` alone.
 
 ### New Web Page
 
-Dashboard pages use the design-system page shell (see **Web UI** above). To add one:
+A new page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
+catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). No new
+Jinja page is added. The recipe below is how the existing Jinja pages are
+built, for changes to a page that has no React head yet.
+
+Jinja pages use the design-system page shell (see **Web UI** above):
 
 1. Add a route in `app/web/router.py` returning
    `templates.TemplateResponse(request, "<name>.html", ctx)`.

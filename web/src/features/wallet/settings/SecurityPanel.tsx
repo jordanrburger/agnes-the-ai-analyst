@@ -22,7 +22,7 @@ export function SecurityPanel({ overview }: { overview: WalletOverview }) {
       ]
     : []
   return (
-    <SectionCard id="security" title="Freeze the wallet">
+    <SectionCard id="security" title="Wallet status">
       <div className="tw:flex tw:flex-col tw:gap-3">
         <FactList
           facts={[{ label: 'Status', value: <StatusBadge value={overview.status} /> }, ...history]}

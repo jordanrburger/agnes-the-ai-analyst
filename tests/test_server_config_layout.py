@@ -1,0 +1,333 @@
+from __future__ import annotations
+
+import yaml
+
+from app.api import admin
+from app.api.server_config_layout import AREAS, CARDS, FIELDS, only_when
+from app.api.server_config_settings import ServerConfigUpdateResponse
+from app.instance_config import reset_cache
+from app.secrets import _state_dir
+
+SETTINGS_URL = "/api/admin/server-config/settings"
+
+
+def _auth(seeded_app) -> dict:
+    return {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+
+
+def _settings(seeded_app) -> dict[str, dict]:
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert response.status_code == 200, response.text
+    return {row["key"]: row for row in response.json()["settings"]}
+
+
+def _registry_leaf_keys() -> set[str]:
+    keys: set[str] = set()
+
+    def walk(prefix: list[str], fields: dict) -> None:
+        for name, spec in fields.items():
+            here = [*prefix, name]
+            if spec.get("kind") == "object" and isinstance(spec.get("fields"), dict):
+                walk(here, spec["fields"])
+            else:
+                keys.add(".".join(here))
+
+    for section, fields in admin._known_fields_resolved().items():
+        walk([section], fields)
+    return keys
+
+
+def _write_overlay(data: dict) -> None:
+    path = _state_dir() / "instance.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(data))
+    reset_cache()
+
+
+def test_every_registry_leaf_has_a_layout_entry():
+    missing = sorted(_registry_leaf_keys() - set(FIELDS))
+    assert not missing, f"registry leaves without a FIELDS entry in server_config_layout.py: {missing}"
+
+
+def test_layout_entries_point_at_real_areas_and_groups():
+    area_ids = {area["id"] for area in AREAS}
+    assert len(area_ids) == len(AREAS)
+    for key, meta in FIELDS.items():
+        assert meta["area"] in area_ids, key
+        assert meta["group"].strip(), key
+        assert meta["tier"] in ("basic", "advanced"), key
+        assert meta["label"].strip(), key
+        if "option_labels" in meta:
+            assert all(len(v) == 2 for v in meta["option_labels"].values()), key
+
+
+def test_essentials_are_ordered_uniquely_and_carry_a_control():
+    orders = [meta["essential"] for meta in FIELDS.values() if "essential" in meta]
+    assert len(orders) == len(set(orders))
+    for key, meta in FIELDS.items():
+        if "essential" in meta:
+            assert meta.get("control"), key
+
+
+def test_only_when_rules_name_a_real_visible_switch():
+    for key in FIELDS:
+        rule = only_when(key)
+        if rule is None:
+            continue
+        controller = FIELDS[rule["key"]]
+        assert rule["key"] != key
+        assert rule["values"], key
+        assert not controller.get("hidden"), key
+        assert only_when(rule["key"]) is None, f"{rule['key']} is itself folded"
+
+
+def test_only_when_reaches_the_settings_response(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["ai.vertex.project_id"]["only_when"] == {"key": "ai.provider", "values": ["vertex"]}
+    assert rows["voice.model"]["only_when"] == {"key": "voice.enabled", "values": [True]}
+    assert rows["voice.enabled"]["only_when"] is None
+    assert rows["ai.provider"]["only_when"] is None
+
+
+def test_cards_point_at_real_areas():
+    area_ids = {area["id"] for area in AREAS}
+    for card in CARDS:
+        assert card["area"] in area_ids, card["card_id"]
+        assert card["group"].strip(), card["card_id"]
+
+
+def test_settings_requires_auth_and_admin(seeded_app):
+    client = seeded_app["client"]
+    assert client.get(SETTINGS_URL).status_code == 401
+    analyst = {"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    assert client.get(SETTINGS_URL, headers=analyst).status_code == 403
+
+
+def test_settings_returns_every_shown_layout_entry_and_registry_leaf(seeded_app):
+    rows = _settings(seeded_app)
+    hidden = {key for key, meta in FIELDS.items() if meta.get("hidden")}
+    assert set(rows) == set(FIELDS) - hidden
+    assert _registry_leaf_keys() - hidden <= set(rows)
+
+
+def test_hidden_settings_say_why_and_never_lead_an_area():
+    for key, meta in FIELDS.items():
+        if "hidden" in meta:
+            assert meta["hidden"] in {"duplicate", "locked", "internal", "unused"}, key
+            assert "essential" not in meta, key
+
+
+def test_operator_settings_sit_in_the_operator_area():
+    operator_areas = {a["id"] for a in AREAS if a["operator"]}
+    assert FIELDS["wallet.request_timeout_seconds"]["area"] in operator_areas
+    assert FIELDS["features.agent_run_cancel"]["area"] in operator_areas
+
+
+def test_only_when_folds_by_a_switch_in_another_area():
+    assert FIELDS["chat.pdf_conversion.timeout_s"]["area"] != FIELDS["features.chat_pdf_conversion"]["area"]
+    assert only_when("chat.pdf_conversion.timeout_s") == {"key": "features.chat_pdf_conversion", "values": [True]}
+
+
+def test_settings_cards_carry_a_link(seeded_app):
+    body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
+    assert [c["card_id"] for c in body["cards"]] == [c["card_id"] for c in CARDS]
+    for card in body["cards"]:
+        assert card["href"].startswith(("/admin/server-config/classic#", "/admin/initial-workspace"))
+    assert [a["id"] for a in body["areas"]] == [a["id"] for a in AREAS]
+    assert "categories" not in body
+    for card in body["cards"]:
+        assert {"area", "group"} <= set(card)
+
+
+def test_settings_never_leak_secret_values(seeded_app):
+    _write_overlay(
+        {
+            "auth": {"keboola": {"client_secret": "LITERAL-SECRET-VALUE-1"}},
+            "ai": {"api_key": "LITERAL-SECRET-VALUE-2"},
+        }
+    )
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert response.status_code == 200
+    assert "LITERAL-SECRET-VALUE" not in response.text
+    rows = {row["key"]: row for row in response.json()["settings"]}
+    for key in ("auth.keboola.client_secret", "ai.api_key"):
+        assert rows[key]["kind"] == "secret"
+        assert rows[key]["value"] is None
+        assert rows[key]["secret_set"] is True
+
+
+def test_env_variable_names_are_shown_not_masked(seeded_app):
+    _write_overlay({"data_source": {"snowflake": {"token_env": "SNOWFLAKE_PASSWORD_PROD"}}})
+    rows = _settings(seeded_app)
+    assert rows["data_source.snowflake.token_env"]["value"] == "SNOWFLAKE_PASSWORD_PROD"
+    assert rows["data_source.snowflake.private_key_env"]["value"] == "SNOWFLAKE_PRIVATE_KEY"
+
+
+def test_env_leaf_never_shows_a_credential(seeded_app, monkeypatch, tmp_path):
+    _write_overlay({"data_source": {"snowflake": {"token_env": "sk-live-abc123def456"}}})
+    assert _settings(seeded_app)["data_source.snowflake.token_env"]["value"] != "sk-live-abc123def456"
+    monkeypatch.setenv("SNOWFLAKE_SECRET_FOR_TEST", "AKIAIOSFODNN7EXAMPLE")
+    _write_overlay({"data_source": {"snowflake": {"token_env": "${SNOWFLAKE_SECRET_FOR_TEST}"}}})
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert "AKIAIOSFODNN7EXAMPLE" not in response.text
+    rows = {row["key"]: row for row in response.json()["settings"]}
+    assert rows["data_source.snowflake.token_env"]["value"] == "${SNOWFLAKE_SECRET_FOR_TEST}"
+    config_dir = tmp_path / "static-config"
+    config_dir.mkdir()
+    (config_dir / "instance.yaml").write_text(
+        "data_source:\n  snowflake:\n    token_env: ${SNOWFLAKE_SECRET_FOR_TEST}\n"
+    )
+    monkeypatch.setattr("config.loader.CONFIG_DIR", config_dir)
+    _write_overlay({})
+    response = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app))
+    assert "AKIAIOSFODNN7EXAMPLE" not in response.text
+    rows = {row["key"]: row for row in response.json()["settings"]}
+    assert rows["data_source.snowflake.token_env"]["value"] == "${SNOWFLAKE_SECRET_FOR_TEST}"
+
+
+def test_secret_not_stored_reports_secret_set_false(seeded_app):
+    _write_overlay({})
+    assert _settings(seeded_app)["auth.keboola.client_secret"]["secret_set"] is False
+
+
+def test_overlay_key_reports_source_changed(seeded_app):
+    _write_overlay({"features": {"news_enabled": True}})
+    row = _settings(seeded_app)["features.news_enabled"]
+    assert row["source"] == "changed"
+    assert row["value"] is True
+    assert row["path"] == ["news_enabled"]
+    assert row["section"] == "features"
+
+
+def test_unset_key_reports_source_default(seeded_app):
+    _write_overlay({})
+    row = _settings(seeded_app)["features.news_enabled"]
+    assert row["source"] == "default"
+    assert row["locked"] is False
+
+
+def test_env_pinned_endpoint_leaf_is_locked(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_ENDPOINT_LOCKS", "observability.otlp.endpoint=https://pinned.example")
+    reset_cache()
+    row = _settings(seeded_app)["observability.otlp.endpoint"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "AGNES_CONFIG_ENDPOINT_LOCKS"
+    assert row["lock_reason"]
+    assert row["value"] == "https://pinned.example"
+
+
+def test_env_pinned_switch_is_locked(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
+    row = _settings(seeded_app)["sharepoint.enabled"]
+    assert row["source"] == "env"
+    assert row["locked"] is True
+    assert row["env_var"] == "AGNES_SHAREPOINT_ENABLED"
+    assert row["value"] is True
+    assert row["kind"] == "toggle"
+
+
+def test_auth_leaf_and_danger_field_need_confirmation(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["auth.allowed_domain"]["needs_confirmation"] is True
+    assert rows["server.public_url"]["needs_confirmation"] is True
+    assert rows["instance.logo_svg"]["needs_confirmation"] is True
+    assert rows["instance.name"]["needs_confirmation"] is False
+
+
+def test_effect_matches_the_save_classification(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["instance.name"]["effect"] == "live"
+    assert rows["auth.allowed_domain"]["effect"] == "restart"
+    assert rows["chat.enabled"]["effect"] == admin._effect_for_section("chat", {"enabled": True})
+
+
+def test_wildcard_and_unregistered_keys_get_sensible_kinds(seeded_app):
+    rows = _settings(seeded_app)
+    assert rows["theme.*"]["kind"] == "readonly"
+    assert rows["theme.*"]["locked"] is True
+    assert rows["auth.providers"]["kind"] == "list"
+    assert rows["ai.provider"]["kind"] == "select"
+    assert rows["ai.provider"]["options"]
+    assert rows["email.from_address"]["kind"] == "text"
+
+
+def test_select_options_are_plain_strings(seeded_app):
+    for row in _settings(seeded_app).values():
+        if row["kind"] == "select":
+            assert row["options"], row["key"]
+            assert all(isinstance(option, str) for option in row["options"]), row["key"]
+        else:
+            assert row["options"] is None, row["key"]
+
+
+def test_save_response_model_matches_the_real_response(seeded_app):
+    response = seeded_app["client"].post(
+        "/api/admin/server-config",
+        json={"sections": {"instance": {"name": "Layout Test Instance"}}},
+        headers=_auth(seeded_app),
+    )
+    assert response.status_code == 200, response.text
+    parsed = ServerConfigUpdateResponse.model_validate(response.json())
+    assert parsed.model_dump() == response.json()
+    assert parsed.sections_effect == {"instance": "live"}
+    assert parsed.restart_required is False
+
+
+def test_settings_mask_any_value_whose_key_looks_like_a_credential():
+    from app.api.server_config_settings import _safe_value
+
+    assert _safe_value("text", "abc123", "client_secret") != "abc123"
+    assert _safe_value("text", "${KEBOOLA_TOKEN}", "token_env") != "${KEBOOLA_TOKEN}"
+    assert _safe_value("text", "Acme", "name") == "Acme"
+    assert _safe_value("secret", "abc", "anything") is None
+
+
+def test_reset_goes_back_to_the_default_when_the_config_file_is_silent(seeded_app, monkeypatch):
+    monkeypatch.setattr("app.api.server_config_settings._load_static_config", dict)
+    _write_overlay({"features": {"news_enabled": True}})
+    row = _settings(seeded_app)["features.news_enabled"]
+    assert row["overridden"] is True
+    assert row["reset_source"] == "default"
+    assert row["reset_value"] == row["default"]
+
+
+def test_reset_goes_back_to_the_config_file_value_when_it_sets_one(seeded_app, monkeypatch):
+    monkeypatch.setattr(
+        "app.api.server_config_settings._load_static_config",
+        lambda: {"instance": {"name": "From the file"}},
+    )
+    _write_overlay({"instance": {"name": "From the page"}})
+    row = _settings(seeded_app)["instance.name"]
+    assert row["overridden"] is True
+    assert row["reset_source"] == "config_file"
+    assert row["reset_value"] == "From the file"
+
+
+def test_needs_confirmation_matches_the_servers_danger_rules(seeded_app):
+    for key, row in _settings(seeded_app).items():
+        section, path = row["section"], row["path"]
+        expected = section in admin._DANGER_SECTIONS or (
+            bool(path) and path[0] in admin._DANGER_FIELDS.get(section, ())
+        )
+        assert row["needs_confirmation"] is expected, key
+
+
+def test_settings_carry_area_group_and_presentation_hints(seeded_app):
+    rows = _settings(seeded_app)
+    name = rows["instance.name"]
+    assert (name["area"], name["group"]) == (FIELDS["instance.name"]["area"], FIELDS["instance.name"]["group"])
+    assert name["essential"] == FIELDS["instance.name"]["essential"]
+    assert name["control"] == "text"
+    assert rows["ai.provider"]["option_labels"]["anthropic"][0] == "Anthropic"
+    assert all("category" not in row and "subgroup" not in row for row in rows.values())
+    assert any(row["essential"] is None and row["control"] is None for row in rows.values())
+
+
+def test_operator_area_lists_its_own_groups_before_moved_ones_in_menu_order(seeded_app):
+    body = seeded_app["client"].get(SETTINGS_URL, headers=_auth(seeded_app)).json()
+    groups = list(dict.fromkeys(s["group"] for s in body["settings"] if s["area"] == "server"))
+    area_names = [a["name"] for a in AREAS]
+    moved = [g for g in groups if g in area_names]
+    assert groups[: len(groups) - len(moved)] == [g for g in groups if g not in area_names]
+    assert moved == sorted(moved, key=area_names.index)

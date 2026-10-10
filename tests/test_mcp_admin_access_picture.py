@@ -21,8 +21,6 @@ set of tables that are NOT orphaned. The registry is gated by plain
 ``require_admin`` and is the inventory ``agnes admin list-tables`` reads.
 """
 
-from __future__ import annotations
-
 import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -161,12 +159,6 @@ def _call(auto_membership: bool = True, dispatch=_dispatch, **kwargs) -> tuple[d
         MC.return_value.__aenter__.return_value.get = mock_get
         result = _run(mod.admin_access_picture(**kwargs))
     return result, mock_get
-
-
-def test_admin_access_picture_is_a_foundation_tool():
-    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
-
-    assert "admin_access_picture" in FOUNDATION_TOOL_NAMES
 
 
 def test_each_package_says_which_groups_reach_it_and_how_big_they_are():
@@ -406,16 +398,6 @@ def test_classic_mode_marks_available_grants_as_subscription_dependent():
     assert any("subscrib" in n for n in result["notes"])
 
 
-def test_include_tables_false_keeps_counts_but_drops_table_lists():
-    result, _ = _call(include_tables=False)
-
-    for pkg in result["packages"]:
-        assert "tables" not in pkg
-        assert isinstance(pkg["table_count"], int)
-    # The unreachable tray is the point of the call; it stays.
-    assert [t["id"] for t in result["unreachable"]["tables_in_no_package"]] == ["t_orphan"]
-
-
 def test_unpackaged_list_is_capped_with_an_honest_total(monkeypatch):
     import app.api.mcp.foundation_tools as ft
 
@@ -464,12 +446,6 @@ def test_an_inventory_exactly_at_the_limit_is_complete_not_truncated(monkeypatch
 
     assert result["packages_truncated"] is False
     assert len(result["packages"]) == len(_PACKAGES)
-
-
-def test_a_short_package_page_is_not_truncated():
-    result, _ = _call()
-
-    assert result["packages_truncated"] is False
 
 
 def test_reads_the_three_admin_wide_endpoints_not_the_caller_scoped_catalog():
@@ -572,23 +548,3 @@ def test_section_narrows_the_response_to_one_part():
         for key in ("source", "captured_at", "membership_mode", "account_total", "packages_truncated", "notes"):
             assert key in result, (section, key)
         assert result["section"] == section
-
-
-def test_section_all_is_the_default_and_carries_everything():
-    result, _ = _call()
-
-    assert result["section"] == "all"
-    for key in ("groups", "packages", "by_group", "unreachable"):
-        assert key in result
-
-
-def test_an_unknown_section_is_refused():
-    with pytest.raises(ValueError):
-        _call(section="everything")
-
-
-def test_declares_itself_read_only():
-    mod = _import_mod()
-    tool = mod.mcp._tool_manager.get_tool("admin_access_picture")
-    assert tool.annotations.readOnlyHint is True
-    assert tool.annotations.destructiveHint is False

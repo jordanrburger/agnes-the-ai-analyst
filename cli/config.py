@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Iterator, Optional
+from urllib.parse import quote
 
 
 # In-process override for `get_token()`. Used by `agnes init --token X` and
@@ -51,9 +52,20 @@ def _config_dir() -> Path:
     return profile_config_dir(active_profile(), create=True)
 
 
+DEFAULT_SERVER_URL = "http://localhost:8000"
+
+
 def get_server_url() -> str:
     config = load_config()
-    return os.environ.get("AGNES_SERVER", config.get("server", "http://localhost:8000"))
+    return os.environ.get("AGNES_SERVER", config.get("server", DEFAULT_SERVER_URL))
+
+
+def conversation_link(url: object, session_id: object) -> str | None:
+    if not isinstance(url, str) or not url.startswith("/"):
+        url = f"/chat?session={quote(str(session_id), safe='')}" if session_id else None
+    if url is None:
+        return None
+    return get_server_url().rstrip("/") + url
 
 
 def resolve_server_url(explicit: Optional[str] = None) -> Optional[str]:

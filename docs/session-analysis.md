@@ -328,31 +328,54 @@ pseudonymized mode for it.
 
 ## Memory signals
 
+While the switch is on, the legacy `corporate_memory` section is hidden from
+`/admin/server-config` (`app/instance_config.py::legacy_corporate_memory_enabled`).
+The legacy extraction pipeline it used to retire — the `CLAUDE.local.md`
+collector, the transcript verification detector, next-action mining and memory
+mining — has been removed (#3838).
+
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
-Postgres-only), facet extraction runs prompt version 2
-(`SIGNALS_PROMPT_VERSION`), which also asks the model for `knowledge_signals`:
-the moments in the conversation where knowledge about the user's organisation
-was taught, corrected, discovered, or found missing. Its transcript lines carry
+Postgres-only), facet extraction runs the signals prompt version
+(`SIGNALS_PROMPT_VERSION`, currently 3), which also asks the model for
+`knowledge_signals` of four kinds: `user_taught` and `user_corrected` (a person
+taught or corrected knowledge about the organization), `source_gap` (the
+assistant found that what is written down about the data, such as a semantic
+model, metric, glossary entry or skill, is wrong, out of date or silent about
+something the answer depended on) and `knowledge_missing` (the organization has
+not decided or written down something the conversation needed; its subject is
+the open question). The prompt also lists what is not knowledge: what the
+assistant read from a written source and used as written, the state of the
+workspace (what is registered, synced or permitted, how the tools work), the
+results of one analysis, one-off details of a deal, the assistant's unconfirmed
+assumptions, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
 so a signal can cite which turn it came from. With the switch off, extraction
 keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
 markers. The version is part of the facet cache key, so turning the switch on
 re-analyzes both corpora once (the chat walk restarts under its
-`session_facets:v2` watermark; the analyst processor's `version` moves to 2 and
+`session_facets:v3` watermark; the analyst processor's `version` moves to 3 and
 the runner re-offers every file), and turning it off re-analyzes nothing,
-because a version 2 row counts as current for version 1. The analyst processor
-declares `accepts_newer_versions`, so the runner's state check
+because a signals-version row counts as current for version 1. The analyst
+processor declares `accepts_newer_versions`, so the runner's state check
 (`scan_unprocessed_for`/`is_processed` with `accept_newer=True`) also treats a
-file processed at version 2 as done for version 1 and does not re-offer it. Each
+file processed at a newer version as done for version 1 and does not re-offer
+it. Raising `SIGNALS_PROMPT_VERSION` re-analyzes both corpora once more on an
+instance with the switch on, and only there. Each
 `knowledge_signals` entry of an excerptable kind gets one further LLM call
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never
 accepted on the model's word alone — plus a short `statement` and an
-`audience_hint`. A signal whose `audience_hint` is `personal` is discarded
+`audience_hint`. Three more checks run in code rather than in the prompt: a
+`user_taught` or `user_corrected` signal is dropped unless its quote comes from
+a user turn; a statement is dropped when it carries a number of 10 or more that
+the excerpt does not contain (so an invented fee or range cannot be stored);
+and a statement over 600 characters is dropped, not cut short. A signal whose `audience_hint` is `personal` is discarded
 rather than stored — it is a statement about one person, and this release has
 no hand-off to a personal-memory notebook for it yet. The remaining results
 are stored in `memory_signals`, admin-only via
-`GET /api/memory/signals` or `agnes admin memory signals list`. Email addresses
+`GET /api/memory/signals` or `agnes admin memory signals list`, which show only
+signals from the current signals prompt version. Storing a conversation's
+signals at a version replaces that conversation's signals from older versions. Email addresses
 and phone numbers in the `statement` and `evidence_quote` are replaced with
 `[email]` / `[phone]` before storage; `pii_findings` records which kinds were
 found.

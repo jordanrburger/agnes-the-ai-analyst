@@ -14,8 +14,9 @@ Both backend paths reuse ``_session_data_dir`` + the filename regex from
 
 from __future__ import annotations
 
+import json
 import logging
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -34,6 +35,7 @@ from src.models.session_saved_views import MAX_VIEW_NAME_LENGTH, MAX_VIEWS_PER_U
 from src.repositories import (
     RequiresPostgresBackend,
     audit_repo,
+    client_sessions_repo,
     session_annotations_repo,
     session_facets_repo,
     session_saved_views_repo,
@@ -41,6 +43,7 @@ from src.repositories import (
     usage_turns_repo,
     users_repo,
 )
+from src.repositories.client_sessions_pg import identity_of
 from src.repositories.session_annotations_pg import AnnotationVersionMismatch, canonical_tags
 from src.repositories.session_saved_views_pg import SavedViewLimitReached
 from src.session_listing import (
@@ -48,8 +51,12 @@ from src.session_listing import (
     MIN_SEARCH_TERM_LENGTH,
     SESSION_SORT_DIRECTIONS,
     SESSION_SORT_KEYS,
+    SESSION_SOURCE_PATTERN,
+    SESSION_SOURCES,
 )
 from src.session_search import scan as scan_transcripts
+from src.session_search import snippet_for
+from src.session_telemetry.stored import find_stored_session, stored_session_turns
 
 if TYPE_CHECKING:
     from app.chat.session_export import ChatTranscriptFreshness
@@ -476,6 +483,45 @@ def _outcome_filter_terms(store: Any | None, *, outcome: str | None, category: s
     return {"outcome": outcome, "facet_category": category}
 
 
+def _row_provenance(rows: list[dict]) -> tuple[dict[str, dict], dict[str, dict]]:
+    files = [
+        d["session_file"]
+        for d in rows
+        if d.get("session_file")
+        and not (
+            d.get("session_id") is not None and d["session_file"].rsplit("/", 1)[-1] == f"chat-{d['session_id']}.jsonl"
+        )
+    ]
+    stored = [d["session_file"] for d in rows if d.get("origin") and d.get("session_file")]
+    try:
+        turns = usage_turns_repo().session_facts(files) if files else {}
+    except RequiresPostgresBackend:
+        turns = {}
+    try:
+        owners = client_sessions_repo().owners_by_legacy_key(stored) if stored else {}
+    except RequiresPostgresBackend:
+        owners = {}
+    return turns, owners
+
+
+def _provenance(d: dict, turns: dict[str, dict], owners: dict[str, dict]) -> dict:
+    session_file = d.get("session_file") or ""
+    session_id = d.get("session_id")
+    facts = turns.get(session_file)
+    if session_id is not None and session_file.rsplit("/", 1)[-1] == f"chat-{session_id}.jsonl":
+        return {"source": "chat", "client": "chat", "identity": "verified", "subagent_tokens": None}
+    if d.get("origin"):
+        owner = owners.get(session_file) or {}
+        return {
+            "source": d["origin"],
+            "client": owner.get("client"),
+            "identity": identity_of(owner.get("owner_source"), owner.get("owner_user_id")),
+            "subagent_tokens": (facts or {}).get("subagent_tokens", 0),
+        }
+    client = None if facts is None else ("codex" if facts["codex"] else "claude_code")
+    return {"source": "upload", "client": client, "identity": "verified", "subagent_tokens": None}
+
+
 def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
     """The listing's row shape, derived once for every endpoint that serves it.
 
@@ -484,8 +530,11 @@ def _decorate_rows(rows: list[dict], repo: Any) -> list[dict]:
     — live here instead of in each endpoint.
     """
     splits = repo.sessions_model_split([d["session_file"] for d in rows if d.get("session_file")])
+    turn_facts, owners = _row_provenance(rows)
     out = []
     for d in rows:
+        d.setdefault("origin", None)
+        d.update(_provenance(d, turn_facts, owners))
         for k in ("started_at", "ended_at"):
             v = d.get(k)
             if isinstance(v, datetime):
@@ -556,10 +605,11 @@ def list_sessions(
     q: str | None = None,
     source: str | None = Query(
         default=None,
-        pattern="^(chat|cli)$",
-        description="Surface the session came from: `chat` (an exported web-chat "
-        "conversation) or `cli` (a Claude Code session pushed from a laptop). "
-        "Omit for both.",
+        pattern=SESSION_SOURCE_PATTERN,
+        description="Where the session came from: `chat` (an exported web-chat conversation), "
+        "`cli` (every coding-agent session: uploaded or received over telemetry), "
+        "`upload` (an uploaded transcript) or `telemetry` (received over OpenTelemetry). "
+        "Omit for all.",
     ),
     outcome: str | None = Query(
         default=None,
@@ -648,6 +698,35 @@ def list_sessions(
 _SEARCH_CANDIDATE_CAP = 500
 
 
+_STORED_ROLE = {
+    "prompt": "user",
+    "tool_result": "user",
+    "response": "assistant",
+    "thinking": "assistant",
+    "tool_call": "assistant",
+}
+
+
+def _stored_session_turns(session_dir: str, session_file: str) -> list[dict] | None:
+    session = find_stored_session(f"{session_dir}/{session_file}")
+    if session is None:
+        return None
+    return stored_session_turns(session)
+
+
+def _search_stored(keys: list[str], q: str) -> dict[str, tuple[str, str | None]] | None:
+    if not keys:
+        return {}
+    try:
+        found = client_sessions_repo().search_content(keys, q)
+    except RequiresPostgresBackend:
+        return None
+    except Exception:
+        logger.warning("session search: the session store could not be searched", exc_info=True)
+        return None
+    return {key: (snippet_for(text, q), _STORED_ROLE.get(kind)) for key, (kind, text) in found.items()}
+
+
 def _search_path(session_file: str) -> Path | None:
     """`<dir>/<name>.jsonl` from a listing row → a contained path, or None.
 
@@ -703,7 +782,7 @@ def search_sessions(
     username: str | None = None,
     model: str | None = None,
     only_errors: bool = False,
-    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    source: str | None = Query(default=None, pattern=SESSION_SOURCE_PATTERN),
     outcome: str | None = Query(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
@@ -784,6 +863,7 @@ def search_sessions(
     matched: list[dict] = []
     to_scan: list[tuple[str, Path]] = []
     by_key: dict[str, dict] = {}
+    stored: dict[str, dict] = {}
     unresolved = 0
     for d in rows:
         name_hay = f"{d.get('session_id') or ''} {d.get('session_file') or ''}".casefold()
@@ -797,6 +877,9 @@ def search_sessions(
             d["match"] = "summary"
             d["snippet"] = summary_hit
             matched.append(d)
+            continue
+        if d.get("origin") and d.get("session_file"):
+            stored[str(d["session_file"])] = d
             continue
         path = _search_path(d.get("session_file") or "")
         if path is None:
@@ -818,6 +901,14 @@ def search_sessions(
         d["snippet"] = hit.snippet
         d["match_role"] = hit.role
         matched.append(d)
+    stored_hits = _search_stored(list(stored), q)
+    stored_searched = 0 if stored_hits is None else len(stored)
+    for key, (snippet, role) in (stored_hits or {}).items():
+        d = stored[key]
+        d["match"] = "transcript"
+        d["snippet"] = snippet
+        d["match_role"] = role
+        matched.append(d)
 
     # Back into the listing's own order: the scan hands its hits back in the
     # order it read them, and a result set that reorders itself by HOW a row
@@ -832,7 +923,7 @@ def search_sessions(
         params={
             "chars": len(q),
             "candidates": int(candidates or 0),
-            "scanned": report.scanned_files,
+            "scanned": report.scanned_files + stored_searched,
             "matched": len(matched),
         },
     )
@@ -845,8 +936,10 @@ def search_sessions(
     # search that read 5 of 42 transcripts and reported "searched them all"
     # would turn 37 unanswered questions into a confident "not there".
     over_cap = (candidates or 0) > considered
-    unsearched = max(0, (candidates or 0) - considered) + max(
-        0, len(to_scan) - report.scanned_files - report.unreadable
+    unsearched = (
+        max(0, (candidates or 0) - considered)
+        + max(0, len(to_scan) - report.scanned_files - report.unreadable)
+        + (len(stored) - stored_searched)
     )
     return {
         "rows": matched[:limit],
@@ -858,7 +951,7 @@ def search_sessions(
             # looked at at all, and how many transcripts it actually read.
             "candidates": int(candidates or 0),
             "considered": considered,
-            "scanned": report.scanned_files,
+            "scanned": report.scanned_files + stored_searched,
             "scanned_bytes": report.scanned_bytes,
             # Files that would not open PLUS rows whose stored path could not
             # be resolved at all: one number, because they answer the reader's
@@ -896,7 +989,7 @@ def kpis(
     model: str | None = None,
     only_errors: bool = False,
     q: str | None = None,
-    source: str | None = Query(default=None, pattern="^(chat|cli)$"),
+    source: str | None = Query(default=None, pattern=SESSION_SOURCE_PATTERN),
     outcome: str | None = Query(
         default=None,
         pattern="^(succeeded|failed|unknown)$",
@@ -1391,7 +1484,7 @@ SAVED_VIEW_KEYS: tuple[str, ...] = (
 #: page's own URL whitelist already uses for a hand-edited link.
 _SAVED_VIEW_ENUMS: dict[str, tuple[str, ...]] = {
     "anchor": ("started", "uploaded"),
-    "source": ("chat", "cli"),
+    "source": SESSION_SOURCES,
     "outcome": ("succeeded", "failed", "unknown"),
     "review": ("needs_review", "reviewed", "unreviewed"),
     "rating": RATINGS,
@@ -1978,7 +2071,26 @@ def download(
     same way as ``/transcript``. Audit-logged."""
     from fastapi.responses import StreamingResponse
 
-    session_dir, path = _resolve_session_target(username, session_file)
+    try:
+        session_dir, path = _resolve_session_target(username, session_file)
+    except HTTPException as exc:
+        if exc.status_code != 404:
+            raise
+        stored_turns = _stored_session_turns(username, session_file)
+        if stored_turns is None:
+            raise
+        payload = "".join(json.dumps(t, ensure_ascii=False) + "\n" for t in stored_turns).encode("utf-8")
+        log_safe(
+            user_id=user.get("id"),
+            action="session_download",
+            resource=f"{username}/{session_file}",
+            params={"bytes": len(payload)},
+        )
+        return Response(
+            content=payload,
+            media_type="application/x-ndjson",
+            headers={"Content-Disposition": f'attachment; filename="{session_file}"'},
+        )
 
     def _iter():
         with path.open("rb") as fh:
@@ -2020,6 +2132,28 @@ def _turns_recorded_under_another_session(turns: list[dict], session_key: str, o
         )
     except RequiresPostgresBackend:
         return set()
+
+
+def _holds_merged_telemetry(session_key: str) -> bool:
+    try:
+        return client_sessions_repo().find_by_legacy_key(session_key) is not None
+    except RequiresPostgresBackend:
+        return False
+
+
+def _merged_tokens(session_key: str, summary: Mapping[str, Any], from_file: dict | None) -> dict | None:
+    if not summary or not _holds_merged_telemetry(session_key):
+        return from_file
+    merged = {
+        "input": summary.get("input_tokens") or 0,
+        "output": summary.get("output_tokens") or 0,
+        "cache_read": summary.get("cache_read_tokens") or 0,
+        "cache_creation": summary.get("cache_creation_tokens") or 0,
+    }
+    merged["total"] = sum(merged.values())
+    if from_file is not None and from_file["total"] >= merged["total"]:
+        return from_file
+    return merged
 
 
 def _sum_usage_from_turns(turns: list[dict], recorded_elsewhere: Collection[str] = ()) -> dict | None:
@@ -2283,36 +2417,28 @@ def transcript(
         except Exception:
             logger.warning("on-demand chat transcript refresh failed for %s", chat_id, exc_info=True)
 
+    stored_turns: list[dict] | None = None
     try:
         session_dir, path = _resolve_session_target(username, session_file)
     except HTTPException as exc:
-        if exc.status_code == 404 and chat_freshness is not None:
-            # 404 says "this does not exist". When the session store never
-            # answered we cannot say that, so a lookup failure goes out as a
-            # retryable 503 instead — the caller should come back, not go
-            # hunting for a typo in a correct id.
-            status = 503 if chat_freshness.lookup_failed else 404
-            raise HTTPException(
-                status_code=status,
-                detail=_chat_transcript_not_found_detail(chat_freshness),
-            ) from exc
-        raise
-    # Read the transcript ONCE and reason about those exact bytes. The
-    # freshness verdict above was made about one GENERATION of this file, and
-    # a file can be replaced between that check and this read -- an ordinary
-    # re-export by the sweep, or the narrow generation race
-    # `session_export._already_covered` leaves open. Opening the file a
-    # second time here would repeat a verdict about content nothing ever
-    # checked, which is exactly the "partial record reading as the whole
-    # one" this endpoint exists to end.
-    raw = path.read_text(encoding="utf-8")
-    turns = parse_jsonl_text(raw, source=path)
-
-    # A file resolved and we hold its content. Whether it is the CURRENT one
-    # is a separate question, and one we can only have answered for a
-    # chat-shaped filename: a legacy CLI-collector file is not ours to
-    # refresh, so we make no claim about it.
-    freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+        if exc.status_code == 404 and chat_id is None:
+            stored_turns = _stored_session_turns(username, session_file)
+        if stored_turns is None:
+            if exc.status_code == 404 and chat_freshness is not None:
+                status = 503 if chat_freshness.lookup_failed else 404
+                raise HTTPException(
+                    status_code=status,
+                    detail=_chat_transcript_not_found_detail(chat_freshness),
+                ) from exc
+            raise
+        session_dir = username
+    if stored_turns is None:
+        raw = path.read_text(encoding="utf-8")
+        turns = parse_jsonl_text(raw, source=path)
+        freshness_note = _chat_transcript_freshness_note(chat_freshness, served=raw) if chat_id is not None else None
+    else:
+        turns = stored_turns
+        freshness_note = None
 
     events = _render_transcript(turns)
     counts = _count_tools_from_events(events)
@@ -2331,7 +2457,11 @@ def transcript(
             if isinstance(v, datetime):
                 summary[k] = v.isoformat()
     recorded_elsewhere = _turns_recorded_under_another_session(turns, session_key, summary.get("user_id"))
-    tokens = _sum_usage_from_turns(turns, recorded_elsewhere)
+    tokens = (
+        _sum_usage_from_turns(turns, recorded_elsewhere)
+        if stored_turns is not None
+        else _merged_tokens(session_key, summary, _sum_usage_from_turns(turns, recorded_elsewhere))
+    )
     turn_costs = _turn_costs(turns, recorded_elsewhere)
 
     # Audit: looking at someone else's transcript is a privacy-sensitive

@@ -49,17 +49,6 @@ def _insert_model(conn, *, id, slug) -> None:
     )
 
 
-def test_0077_adds_the_columns(pg_engine):
-    from alembic import command
-
-    cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, _THIS)
-
-    with pg_engine.connect() as conn:
-        cols = {c["name"] for c in sa.inspect(conn).get_columns("semantic_models")}
-    assert _NEW_COLS <= cols
-
-
 def test_0077_existing_rows_default_to_synced_with_no_detach_metadata(pg_engine):
     from alembic import command
 

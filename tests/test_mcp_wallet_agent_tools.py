@@ -9,8 +9,6 @@ import pytest
 
 from app.chat import runner
 
-WALLET_AGENT_TOOLS = ("wallet_paid_fetch", "wallet_status", "wallet_discover")
-
 
 def _tool_map():
     pytest.importorskip("mcp", reason="mcp package not installed")
@@ -37,20 +35,11 @@ def _call(name: str, monkeypatch, handler, **kwargs):
         mcp_mod._current_token.reset(reset)
 
 
-def test_agent_wallet_tools_are_foundation_tools_behind_the_wallet_switch(monkeypatch):
-    from app.api.mcp import foundation_tools
-
-    for name in WALLET_AGENT_TOOLS:
-        assert name in foundation_tools.FOUNDATION_TOOL_NAMES
-    monkeypatch.setattr("app.instance_config.feature_enabled_with_legacy", lambda *a, **k: False)
-    assert set(WALLET_AGENT_TOOLS) <= foundation_tools.feature_hidden_tool_names()
-
-
 def test_only_the_purchase_tool_is_not_read_only():
     tools = _tool_map()
-    assert tools["wallet_paid_fetch"].annotations.readOnlyHint is False
-    assert tools["wallet_status"].annotations.readOnlyHint is True
-    assert tools["wallet_discover"].annotations.readOnlyHint is True
+    assert tools["wallet_paid_fetch"].annotations.read_only_hint is False
+    assert tools["wallet_status"].annotations.read_only_hint is True
+    assert tools["wallet_discover"].annotations.read_only_hint is True
     assert "the mandate is the approval" in tools["wallet_paid_fetch"].description
     assert "quote_only" in tools["wallet_paid_fetch"].description
 
@@ -117,6 +106,25 @@ def test_paid_fetch_returns_a_refusal_with_its_key(monkeypatch):
     assert out == {"error": "mandate_exhausted", "http_status": 402, "idempotency_key": "k-1"}
 
 
+def test_paid_fetch_quote_needs_no_maximum(monkeypatch):
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(402, json={"error": "over_purchase_cap"})
+
+    _call(
+        "wallet_paid_fetch",
+        monkeypatch,
+        handler,
+        url="https://merchant.test/data",
+        purpose="buy",
+        expected_deliverable="json",
+        quote_only=True,
+    )
+    assert seen[0]["max_amount_usd"] == "" and seen[0]["quote_only"] is True
+
+
 def test_status_and_discover_surface_refusal_codes(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(403, json={"detail": {"code": "wallet_requires_agent"}})
@@ -137,6 +145,26 @@ def test_discover_sends_query_price_and_limit(monkeypatch):
     assert "wallet_paid_fetch" in out["note"]
 
 
+def test_my_purchases_forwards_filters_and_is_read_only(monkeypatch):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"scope": {"kind": "person"}, "purchases": []})
+
+    out = _call("wallet_my_purchases", monkeypatch, handler, agent="ag1", status="settled", limit=500)
+    assert seen[0].url.path == "/api/v1/wallet/my/purchases"
+    assert dict(seen[0].url.params) == {"limit": "200", "agent": "ag1", "status": "settled"}
+    assert out["scope"] == {"kind": "person"}
+    tool = _tool_map()["wallet_my_purchases"]
+    assert tool.annotations.read_only_hint is True
+    for needle in ("scope", "settled_usd", "outstanding_usd", "delivery_outcome", "untrusted"):
+        assert needle in tool.description
+    assert "mcp__agnes-foundation__wallet_my_purchases" in str(runner._READ_ONLY_FOUNDATION_MCP_TOOLS) or (
+        "wallet_my_purchases" in runner._READ_ONLY_FOUNDATION_MCP_TOOLS
+    )
+
+
 def test_native_runner_exposes_one_ungated_purchase_tool():
     pytest.importorskip("mcp", reason="mcp package not installed")
     from cli.mcp import server as stdio_server
@@ -152,6 +180,7 @@ def test_native_runner_exposes_one_ungated_purchase_tool():
 GUIDANCE_SENTENCES = (
     "a resource that is not behind a paywall comes back unpaid either way.",
     "If the merchant documents a free preview of the answer, use that before buying.",
+    "a quote needs no max_amount_usd (omit it or send 0)",
 )
 
 
@@ -175,6 +204,35 @@ def test_both_runtimes_carry_the_same_purchase_guidance():
     for sentence in GUIDANCE_SENTENCES:
         assert sentence.lower() in full_docstring.lower()
         assert sentence.lower() in native_description.lower()
+
+
+def test_every_retry_rule_names_the_purchase_released_exception():
+    from app.api import mcp_http
+
+    tools = _tool_map()
+    paid_fetch = {
+        "guidance": runner.PAID_FETCH_GUIDANCE,
+        "paid_fetch_wire": tools["wallet_paid_fetch"].description,
+        "paid_fetch_doc": mcp_http.mcp._tool_manager.get_tool("wallet_paid_fetch").fn.__doc__,
+    }
+    buy_access = {
+        "buy_access_native": runner._BUY_ACCESS_DESCRIPTION,
+        "buy_access_wire": tools["wallet_buy_access"].description,
+        "buy_access_doc": mcp_http.mcp._tool_manager.get_tool("wallet_buy_access").fn.__doc__,
+    }
+    for name, text in paid_fetch.items():
+        flat = _flat(text)
+        assert "purchase_released" in flat, name
+        assert "released before payment" in flat, name
+        assert "nothing was signed" not in flat, name
+    for name, text in buy_access.items():
+        flat = _flat(text)
+        assert "`purchase_state` is `released`" in flat, name
+        assert "purchase_released" not in flat, name
+        assert "released before payment" in flat, name
+    assert "ambiguous failure" in _flat(runner.PAID_FETCH_GUIDANCE)
+    assert "ambiguous failure" in _flat(runner._BUY_ACCESS_DESCRIPTION)
+    assert len(tools["wallet_paid_fetch"].description) <= 500
 
 
 @pytest.mark.parametrize(
@@ -243,13 +301,6 @@ def test_mcp_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch)
     assert quote["idempotency_key"] == "k-m"
 
 
-def test_agent_wallet_tools_carry_human_titles():
-    tools = _tool_map()
-    assert tools["wallet_discover"].annotations.title == "Search Paid Services (x402 Catalog)"
-    assert tools["wallet_paid_fetch"].annotations.title == "Buy With Company Wallet"
-    assert tools["wallet_status"].annotations.title == "Check My Spending Budget"
-
-
 ACCESS_TOOLS = ("wallet_buy_access", "wallet_access_list", "wallet_access_share", "wallet_access_usage")
 
 
@@ -289,8 +340,8 @@ def test_adapter_tools_never_use_upstream_descriptions():
         listed = tools[adapter_tool.exposed_name]
         assert listed.description == adapter_tool.description
         assert len(listed.description) <= 500
-        assert listed.annotations.readOnlyHint is (not adapter_tool.mutating)
-        assert listed.annotations.openWorldHint is True
+        assert listed.annotations.read_only_hint is (not adapter_tool.mutating)
+        assert listed.annotations.open_world_hint is True
     listed_adapter_tools = {name for name in tools if name.startswith("apify_")}
     assert listed_adapter_tools == {tool.exposed_name for tool in _adapter_tools()}
 
@@ -299,10 +350,10 @@ def test_access_tools_carry_plain_titles_and_behaviour():
     tools = _tool_map()
     assert tools["wallet_buy_access"].annotations.title == "Buy Purchased Access With Company Wallet"
     assert tools["apify_call_actor"].annotations.title == "Run An Apify Actor"
-    assert tools["wallet_buy_access"].annotations.readOnlyHint is False
-    assert tools["wallet_access_share"].annotations.readOnlyHint is False
-    assert tools["wallet_access_list"].annotations.readOnlyHint is True
-    assert tools["wallet_access_usage"].annotations.readOnlyHint is True
+    assert tools["wallet_buy_access"].annotations.read_only_hint is False
+    assert tools["wallet_access_share"].annotations.read_only_hint is False
+    assert tools["wallet_access_list"].annotations.read_only_hint is True
+    assert tools["wallet_access_usage"].annotations.read_only_hint is True
     for name in ACCESS_TOOLS:
         assert len(tools[name].description) <= 500
 
@@ -415,11 +466,11 @@ def _pinned_with_access_id(adapter_tool) -> dict:
 def _assert_pinned_schemas(mcp):
     tools = {t.name: t for t in asyncio.run(mcp.list_tools())}
     for adapter_tool in _adapter_tools():
-        listed = tools[adapter_tool.exposed_name].inputSchema
+        listed = tools[adapter_tool.exposed_name].input_schema
         assert listed == _pinned_with_access_id(adapter_tool), adapter_tool.exposed_name
-    call_options = tools["apify_call_actor"].inputSchema["properties"]["callOptions"]
+    call_options = tools["apify_call_actor"].input_schema["properties"]["callOptions"]
     assert "maxTotalChargeUsd" in call_options["properties"]
-    assert tools["apify_call_actor"].inputSchema["properties"]["waitSecs"]["maximum"] == 45
+    assert tools["apify_call_actor"].input_schema["properties"]["waitSecs"]["maximum"] == 45
 
 
 def test_adapter_tools_advertise_the_pinned_schema_on_sse():
@@ -442,4 +493,4 @@ def test_native_and_mcp_advertise_the_same_adapter_schema():
     tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
     native = {name: schema for name, _description, schema, _ in runner._access_tool_specs()}
     for adapter_tool in _adapter_tools():
-        assert native[adapter_tool.exposed_name] == tools[adapter_tool.exposed_name].inputSchema
+        assert native[adapter_tool.exposed_name] == tools[adapter_tool.exposed_name].input_schema

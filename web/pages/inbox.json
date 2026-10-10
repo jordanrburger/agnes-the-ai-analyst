@@ -1,0 +1,25 @@
+{
+  "path": "/inbox",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Inbox",
+    "chrome": "app",
+    "admin": false,
+    "private": true,
+    "full_width": true,
+    "app_screen": true,
+    "sheet": true,
+    "stylesheets": [
+      "css/filter_toolbar.css"
+    ]
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only data: the notification inbox is a Postgres-only table (A3 PG-first ratchet), so on this DuckDB-backed gate server the page renders only the typed requires-Postgres error from its API. Covered by web/src/routes/inbox.test.tsx."
+  }
+}

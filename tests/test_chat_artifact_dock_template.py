@@ -77,3 +77,13 @@ def test_the_open_dock_makes_room_for_the_absolutely_positioned_thread_chrome():
     dock = css[css.index(".cloud-chat-artifact-dock {") :]
     dock = dock[: dock.index("}")]
     assert "position: fixed;" in dock
+
+
+@pytest.mark.parametrize("external_access, expected", [("allow", "true"), ("deny", "false")])
+def test_the_chat_page_tells_the_publish_dialog_whether_public_links_exist(monkeypatch, external_access, expected):
+    html = (
+        _client(monkeypatch, {"enabled": True, "host": "reader.example.com", "external_access": external_access})
+        .get("/chat")
+        .text
+    )
+    assert f"window.AGNES_ARTIFACT_PUBLIC_LINKS = {expected};" in html

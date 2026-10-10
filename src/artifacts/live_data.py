@@ -54,15 +54,26 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
+from src.artifacts import provenance, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
+from src.semantic.metric_compiler import CompileError
+from src.source_access import bq_references
 
 log = logging.getLogger(__name__)
 
 #: Worker job kind Task 4 implements; named here because
 #: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
 REFRESH_JOB_KIND = "artifacts-refresh"
+
+_LAPSE_TEXT = {
+    verified_metrics.APPROVAL_REVOKED: "the approval of this metric was revoked, so no rows are shown",
+    verified_metrics.DEFINITION_CHANGED: (
+        "this metric changed after it was approved; publish a new version to use the updated definition"
+    ),
+}
 
 
 def _aware(value: Any) -> datetime | None:
@@ -186,13 +197,17 @@ class LiveDataService:
             from src.artifacts.queries import EMPTY
 
             return EMPTY
-        return validate_manifest(raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog)
+        return validate_manifest(
+            raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog, trusted=True
+        )
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
         mode = artifact.get("data_mode") or "none"
         manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
         rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
+        withheld = mode == "shared" and bool(rows) and self._shared_bigquery_refused(artifact)
+        stale = self._stale_shared_rows(manifest, rows) if mode == "shared" and rows and not withheld else set()
         cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
         if cached is not None and viewer:
             cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
@@ -215,12 +230,13 @@ class LiveDataService:
             if mode == "shared" and query.name in rows:
                 row = rows[query.name]
                 refreshed = _aware(row.get("refreshed_at"))
+                hidden = withheld or query.name in stale
                 entry.update(
                     refreshed_at=_iso(refreshed),
                     stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
-                    row_count=row.get("row_count"),
-                    truncated=bool(row.get("truncated")),
-                    last_error=row.get("last_error"),
+                    row_count=None if hidden else row.get("row_count"),
+                    truncated=False if hidden else bool(row.get("truncated")),
+                    last_error=None if hidden else row.get("last_error"),
                     last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
                 )
             elif cached is not None:
@@ -270,6 +286,8 @@ class LiveDataService:
                 f"this artifact has no query named {name!r}",
                 hint="GET /p/{share_id}/data lists the queries this artifact publishes",
             )
+        if mode == "viewer" and viewer is not None:
+            self.refuse_view_as_passthrough(artifact, viewer)
         if mode == "viewer":
             cached = self._viewer_cached(artifact, viewer) if viewer else None
             if cached is None or viewer is None:
@@ -291,12 +309,30 @@ class LiveDataService:
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
                 "last_error": result.get("error"),
+                "verification": verified_metrics.evaluate(
+                    manifest.get(name), mode="viewer", row=None, has_object=True, now=now
+                ),
             }
-        row = self._current_rows(artifact, manifest).get(name)
+        self._refuse_shared_bigquery_in_passthrough(artifact)
+        rows = self._current_rows(artifact, manifest)
+        row = rows.get(name)
         if row is None:
             return None
+        if name in self._stale_shared_rows(manifest, {name: row}):
+            from src.source_access.refusals import SourceAccessRefusal
+            from src.source_access.stored_results import stored_result_hint
+
+            tables = self._tables_of(manifest.get(name))
+            raise SourceAccessRefusal(
+                "passthrough_path_unsupported",
+                hint=stored_result_hint(row.get("source_bases"), self._table_rows(tables or [])),
+            )
         refreshed = _aware(row.get("refreshed_at"))
         payload = self._read_object(row.get("object_key"))
+        query = manifest.get(name)
+        has_object = isinstance((payload or {}).get("rows"), list) and (
+            row.get("result_id") is None or (payload or {}).get("result_id") == row.get("result_id")
+        )
         if row.get("object_key") and not isinstance((payload or {}).get("rows"), list):
             # The row says there is a result, but its object is missing,
             # unreadable or malformed. Serving ``rows=[]`` next to the row's
@@ -311,16 +347,20 @@ class LiveDataService:
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": row.get("generation") or 0,
                 "last_error": "snapshot_unavailable",
+                "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
             }
+        verification = verified_metrics.evaluate(query, mode="shared", row=row, has_object=has_object, now=now)
+        withheld = verified_metrics.withholds_rows(verification)
         return {
             "columns": row.get("columns") or (payload or {}).get("columns") or [],
-            "rows": (payload or {}).get("rows") or [],
-            "row_count": row.get("row_count") or 0,
-            "truncated": bool(row.get("truncated")),
+            "rows": [] if withheld else (payload or {}).get("rows") or [],
+            "row_count": None if withheld else row.get("row_count") or 0,
+            "truncated": False if withheld else bool(row.get("truncated")),
             "refreshed_at": _iso(refreshed),
             "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
             "generation": row.get("generation") or 0,
-            "last_error": row.get("last_error"),
+            "last_error": (row.get("last_error") or verification["reason"]) if withheld else row.get("last_error"),
+            "verification": verification,
         }
 
     # ------------------------------------------------------------------
@@ -410,13 +450,38 @@ class LiveDataService:
 
         writes: list[dict[str, Any]] = []
         results: dict[str, Any] = {}
+        clock = datetime.now(UTC)
         for query in manifest.queries:
             key = self._object_key(pid, query.name, generation=generation, run=run)
             prior = previous.get(query.name)
+            resolution = None
+            tables: list[str] | None = None
             try:
-                result = self._run(query, identity)
-                payload = self._payload(query.name, result, generation)
+                sql = query.sql
+                if query.metric is not None:
+                    resolution = verified_metrics.resolve_for_run(query, clock)
+                    if resolution.lapse is not None:
+                        message = _LAPSE_TEXT[resolution.lapse]
+                        results[query.name] = {"error": message, "row_count": 0}
+                        writes.append(self._lapsed_write(query, resolution.lapse, message))
+                        continue
+                    assert resolution.compiled is not None
+                    sql = resolution.compiled.sql
+                    self._assert_executable_sql(sql)
+                    tables = self._query_tables(sql)
+                    registry_rows = self.catalog.list_all()
+                    before = provenance.read_versions(tables, registry_rows)
+                with bq_references.collect_source_bases() as bases:
+                    result = self._run(query, identity, shared_identity=True, sql=sql)
+                result_id = uuid4().hex
+                payload = self._payload(query.name, result, generation, result_id)
                 self._assert_result_size(payload)
+                evidence = None
+                if resolution is not None and tables is not None:
+                    after = provenance.read_versions(tables, registry_rows)
+                    evidence = verified_metrics.build_evidence(
+                        resolution, provenance.pinned_through_run(before, after), clock
+                    )
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
                 log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)
@@ -438,6 +503,9 @@ class LiveDataService:
                         "truncated": bool((prior or {}).get("truncated")),
                         "last_error": message,
                         "succeeded": False,
+                        "source_bases": (prior or {}).get("source_bases"),
+                        "result_id": (prior or {}).get("result_id"),
+                        "evidence": (prior or {}).get("evidence"),
                     }
                 )
                 continue
@@ -457,6 +525,9 @@ class LiveDataService:
                     "truncated": bool(result.truncated),
                     "last_error": None,
                     "succeeded": True,
+                    "source_bases": self._result_record(bases, sql, tables=tables),
+                    "result_id": result_id,
+                    "evidence": evidence,
                 }
             )
 
@@ -492,6 +563,7 @@ class LiveDataService:
                 # right move is to write nothing at all.
                 log.info("artifacts: refresh of %s at generation %s was superseded; discarding", pid, generation)
             else:
+                writes = self._recheck_pins(conn, manifest, writes, results)
                 for write in writes:
                     self.data_repo.upsert(
                         conn,
@@ -520,9 +592,10 @@ class LiveDataService:
             "refreshed": True,
         }
 
-    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
-        """Run every query AS ``viewer`` and cache it for that viewer alone."""
+    def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         self._require_mode(artifact, "viewer")
+        self.refuse_view_as_passthrough(artifact, viewer)
+        self.require_person_session(artifact, viewer, http_request)
         if not self.manifest(artifact).queries:
             raise _no_queries()
         pid = artifact["id"]
@@ -538,6 +611,7 @@ class LiveDataService:
                 "refreshed": False,
             }
         self._charge_daily(pid)
+        enforcement_mode = self._enforcement_mode(artifact)
         # The cache key carries the manifest hash, so this is always a prior
         # run of the SAME query set -- the only kind that may be carried
         # over a failure (same rule as shared mode's ``_current_rows``).
@@ -553,10 +627,15 @@ class LiveDataService:
         results: dict[str, Any] = {}
         for query in manifest.queries:
             try:
+                sql = self._executable_sql(query)
+            except ArtifactError as exc:
+                results[query.name] = _viewer_carry_forward(None, None, exc.message, attempt)
+                continue
+            try:
                 # Before the run: see ``_dependencies``. A statement whose
                 # tables cannot be resolved caches nothing -- rows nobody can
                 # re-check must not be kept.
-                dependencies = self._dependencies(query.sql, viewer)
+                dependencies = self._dependencies(sql, viewer)
             except Exception:
                 log.warning("artifacts: could not resolve the tables of viewer query %s of %s", query.name, pid)
                 results[query.name] = _viewer_carry_forward(
@@ -567,7 +646,8 @@ class LiveDataService:
                 )
                 continue
             try:
-                result = self._run(query, viewer)
+                with bq_references.collect_source_bases() as bases:
+                    result = self._run(query, viewer, http_request=http_request, sql=sql)
                 entry = {
                     "columns": list(result.columns),
                     "rows": [list(r) for r in result.rows],
@@ -584,7 +664,11 @@ class LiveDataService:
                 # those are bookkeeping, and the cap must mean the same result
                 # size in both modes whatever tables a query happens to read.
                 self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
-                entry.update(expires_at=expires_at, **dependencies)
+                entry.update(
+                    expires_at=expires_at,
+                    source_bases=self._result_record(bases, sql, tables=dependencies.get("tables")),
+                    **dependencies,
+                )
             except Exception as exc:
                 message = self._error_text(exc)
                 log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
@@ -600,7 +684,7 @@ class LiveDataService:
                 results[query.name] = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
                 continue
             results[query.name] = entry
-        payload = {"refreshed_at": attempt, "results": results}
+        payload = {"refreshed_at": attempt, "enforcement_mode": enforcement_mode, "results": results}
         key = self._viewer_cache_key(artifact, viewer)
         # A slower run that started earlier must not replace a newer one that
         # finished first: keep whichever run STARTED later (ISO-8601 UTC
@@ -640,6 +724,66 @@ class LiveDataService:
             "refreshed": True,
         }
 
+    def refuse_view_as_passthrough(self, artifact: dict, viewer: Any) -> None:
+        from src.source_access.principal import is_view_as, refuse_view_as
+
+        if is_view_as(viewer) and self._reads_passthrough_bigquery(artifact):
+            raise refuse_view_as(viewer)
+
+    def require_person_session(self, artifact: dict, viewer: Any, http_request: Any) -> None:
+        if http_request is None:
+            return
+        from app.auth.session_binding import request_chat_session_id
+        from src.source_access.session_origin import assert_session_reads_as_person
+
+        if request_chat_session_id(http_request, viewer) is None:
+            return
+        if self._reads_passthrough_bigquery(artifact):
+            assert_session_reads_as_person(http_request, viewer)
+
+    def _shared_bigquery_refused(self, artifact: dict) -> bool:
+        return self._reads_passthrough_bigquery(artifact)
+
+    def _refuse_shared_bigquery_in_passthrough(self, artifact: dict) -> None:
+        from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
+
+        if self._shared_bigquery_refused(artifact):
+            raise SourceAccessRefusal("passthrough_path_unsupported", hint=SHARED_IDENTITY_HINT)
+
+    def _reads_passthrough_bigquery(self, artifact: dict) -> bool:
+        return bool(self.passthrough_query_names(artifact))
+
+    def _enforcement_mode(self, artifact: dict) -> str:
+        return "passthrough" if self._reads_passthrough_bigquery(artifact) else "service"
+
+    def passthrough_query_names(self, artifact: dict) -> set[str]:
+        from src.source_access import modes
+
+        manifest = self.manifest(artifact)
+        if manifest is None or not manifest.queries:
+            return set()
+        candidates = [
+            row
+            for row in self.catalog.list_all()
+            if row.get("source_type") == "bigquery" and row.get("query_mode") in ("remote", "materialized")
+        ]
+        if not candidates:
+            return set()
+        resolver = modes.ModeResolver()
+        passthrough = {str(row.get("id") or "") for row in candidates if resolver.is_protected(row)}
+        if not passthrough:
+            return set()
+        names: set[str] = set()
+        for query in manifest.queries:
+            try:
+                tables = self._query_table_ids(query)
+            except Exception:  # noqa: BLE001
+                names.add(query.name)
+                continue
+            if any(table in passthrough for table in tables):
+                names.add(query.name)
+        return names
+
     def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
 
@@ -665,12 +809,114 @@ class LiveDataService:
     # internals
     # ------------------------------------------------------------------
 
-    def _run(self, query: Any, user: dict) -> Any:
+    def _query_table_ids(self, query: Any) -> list[str]:
+        if query.metric is not None:
+            table = (query.pin or {}).get("table")
+            if not table:
+                raise ValueError("a metric query without a pin names no table")
+            return [str(table)]
+        return self._query_tables(query.sql)
+
+    def _tables_of(self, query: Any) -> list[str] | None:
+        if query is None:
+            return None
+        try:
+            return list(self._query_table_ids(query))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _executable_sql(self, query: Any) -> str:
+        if query.metric is None:
+            return query.sql
+        try:
+            resolution = verified_metrics.resolve_for_run(query, datetime.now(UTC))
+        except CompileError as exc:
+            raise ArtifactError("invalid_queries", 422, exc.message) from exc
+        if resolution.lapse is not None:
+            raise ArtifactError("metric_lapsed", 409, _LAPSE_TEXT[resolution.lapse])
+        assert resolution.compiled is not None
+        sql = resolution.compiled.sql
+        self._assert_executable_sql(sql)
+        return sql
+
+    @staticmethod
+    def _assert_executable_sql(sql: str) -> None:
+        from src.artifacts.queries import _sql_error
+
+        error = _sql_error(sql)
+        if error is not None:
+            raise ArtifactError("invalid_queries", 422, error)
+
+    @staticmethod
+    def _lapsed_write(query: Any, reason: str, message: str) -> dict[str, Any]:
+        return {
+            "query_name": query.name,
+            "object_key": "",
+            "row_count": 0,
+            "bytes": 0,
+            "columns": None,
+            "truncated": False,
+            "last_error": message,
+            "succeeded": False,
+            "source_bases": None,
+            "result_id": None,
+            "evidence": verified_metrics.lapsed_evidence(query, reason),
+        }
+
+    def _recheck_pins(
+        self, conn: Any, manifest: Manifest, writes: list[dict[str, Any]], results: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        from src.repositories.metric_approvals_pg import lock_metrics
+
+        metric_queries = {q.name: q for q in manifest.queries if q.metric is not None}
+        pinned = [w for w in writes if w["succeeded"] and w["query_name"] in metric_queries]
+        if not pinned:
+            return writes
+        lock_metrics(conn, [metric_queries[w["query_name"]].metric_id for w in pinned])
+        checked: list[dict[str, Any]] = []
+        for write in writes:
+            query = metric_queries.get(write["query_name"])
+            if query is None or not write["succeeded"]:
+                checked.append(write)
+                continue
+            approval, metric = verified_metrics.load_pinned(query, conn)
+            reason = verified_metrics.lapse_reason(query, approval, metric)
+            if reason is None:
+                checked.append(write)
+                continue
+            message = _LAPSE_TEXT[reason]
+            results[query.name] = {"error": message, "row_count": 0}
+            checked.append(self._lapsed_write(query, reason, message))
+        return checked
+
+    def verification_detail(
+        self, artifact: dict, name: str, user: dict | None, result_id: str | None
+    ) -> dict | None:
+        manifest = self.manifest(artifact)
+        query = manifest.get(name)
+        if query is None or query.metric is None or user is None:
+            return None
+        row = self._current_rows(artifact, manifest).get(name)
+        if not result_id or (row or {}).get("result_id") != result_id:
+            return None
+        detail = verified_metrics.detail((row or {}).get("evidence"))
+        if detail is None:
+            return None
+        tables = [str(d.get("table_id")) for d in detail["dependencies"]]
+        if not tables or not all(self._can_read(user, table) for table in tables):
+            return None
+        return detail
+
+    def _run(
+        self, query: Any, user: dict, *, shared_identity: bool = False, http_request: Any = None, sql: str | None = None
+    ) -> Any:
         result = self.runner.run(
-            query.sql,
+            query.sql if sql is None else sql,
             user=user,
             max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
             timeout_s=int(self.limits.get("query_timeout_s", 60)),
+            shared_identity=shared_identity,
+            http_request=http_request,
         )
         # Normalized ONCE, here, so the size check, the stored object, the
         # viewer cache and the reader's JSON response all encode the same
@@ -683,10 +929,11 @@ class LiveDataService:
             truncated=bool(result.truncated),
         )
 
-    def _payload(self, name: str, result: Any, generation: int) -> bytes:
+    def _payload(self, name: str, result: Any, generation: int, result_id: str | None = None) -> bytes:
         return json.dumps(
             {
                 "name": name,
+                "result_id": result_id,
                 "generation": generation,
                 "columns": list(result.columns),
                 "rows": [list(row) for row in result.rows],
@@ -709,16 +956,23 @@ class LiveDataService:
     def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
         # Only what is servable now: a row from an earlier authority or query
         # set says nothing about this artifact's data.
-        rows = list(self._current_rows(artifact).values())
+        manifest = self.manifest(artifact)
+        current = self._current_rows(artifact, manifest)
+        withheld = bool(current) and self._shared_bigquery_refused(artifact)
+        hidden = set(current) if withheld else self._stale_shared_rows(manifest, current) if current else set()
         return {
             "generation": self.data_repo.latest_generation(artifact["id"]),
             "results": {
-                r["query_name"]: {
-                    "row_count": r.get("row_count") or 0,
-                    "truncated": bool(r.get("truncated")),
-                    "error": r.get("last_error"),
-                }
-                for r in rows
+                name: (
+                    {"row_count": None, "truncated": False, "error": None}
+                    if name in hidden
+                    else {
+                        "row_count": r.get("row_count") or 0,
+                        "truncated": bool(r.get("truncated")),
+                        "error": r.get("last_error"),
+                    }
+                )
+                for name, r in current.items()
             },
             "next_allowed_at": _iso(pending),
             "refreshed": False,
@@ -837,7 +1091,7 @@ class LiveDataService:
         stored = result.get("tables")
         if not isinstance(stored, list):
             return "your access to this query's tables could not be verified"
-        tables = list(dict.fromkeys([*stored, *self._query_tables(query.sql)]))
+        tables = list(dict.fromkeys([*stored, *self._query_table_ids(query)]))
         for table_id in tables:
             if not self._can_read(viewer, table_id):
                 from src.rbac import table_not_in_stack_message
@@ -1027,9 +1281,80 @@ class LiveDataService:
         if not raw:
             return None
         try:
-            return json.loads(raw)
+            cached = json.loads(raw)
         except ValueError:
             return None
+        if not isinstance(cached, dict):
+            return None
+        if cached.get("enforcement_mode") != "passthrough":
+            if self._enforcement_mode(artifact) == "passthrough":
+                return None
+            if self._stale_viewer_results(cached.get("results") or {}):
+                return None
+        return cached
+
+    def _stored_gate(self) -> Any:
+        from src.source_access.modes import current_snapshot, is_bigquery_row
+        from src.source_access.stored_results import StoredResultGate
+
+        if not any(is_bigquery_row(r) for r in self.catalog.list_all()):
+            return StoredResultGate([])
+        return current_snapshot().stored_gate()
+
+    def _reads_bigquery(self, tables: Any) -> bool:
+        if not isinstance(tables, list):
+            return True
+        from src.source_access.modes import is_bigquery_row
+
+        rows = {str(r.get("id") or ""): r for r in self.catalog.list_all()}
+        return any(is_bigquery_row(rows.get(str(t))) for t in tables)
+
+    def _sql_tables(self, sql: str) -> list[str] | None:
+        try:
+            return list(self._query_tables(sql))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _table_rows(self, tables: list[str]) -> list[dict]:
+        wanted = {str(t) for t in tables}
+        return [r for r in self.catalog.list_all() if str(r.get("id") or "") in wanted]
+
+    def _result_record(self, bases: Any, sql: str, *, tables: Any = None) -> Any:
+        from src.source_access.stored_results import result_record
+
+        if not isinstance(tables, list):
+            tables = self._sql_tables(sql)
+        if tables is None:
+            return None
+        return result_record(bases, self._table_rows(tables))
+
+    def _stored_withheld(self, gate: Any, record: Any, tables: Any) -> bool:
+        if not isinstance(tables, list):
+            return gate.withholds(record, bigquery_sourced=True)
+        if gate.withholds(record, bigquery_sourced=self._reads_bigquery(tables)):
+            return True
+        return any(gate.materialized_input_withheld(row) for row in self._table_rows(tables))
+
+    def _stale_shared_rows(self, manifest: Manifest, rows: dict[str, dict]) -> set[str]:
+        gate = self._stored_gate()
+        if not gate.active:
+            return set()
+        return {
+            name
+            for name, row in rows.items()
+            if self._stored_withheld(gate, row.get("source_bases"), self._tables_of(manifest.get(name)))
+        }
+
+    def _stale_viewer_results(self, results: dict[str, Any]) -> bool:
+        gate = self._stored_gate()
+        if not gate.active:
+            return False
+        return any(
+            isinstance(result, dict)
+            and (result.get("rows") or result.get("row_count"))
+            and self._stored_withheld(gate, result.get("source_bases"), result.get("tables"))
+            for result in results.values()
+        )
 
     @staticmethod
     def _error_text(exc: BaseException) -> str:
@@ -1228,6 +1553,7 @@ def _viewer_carry_forward(
         "expires_at": prior.get("expires_at"),
         "tables": prior.get("tables"),
         "policies": prior.get("policies"),
+        "source_bases": prior.get("source_bases"),
     }
 
 

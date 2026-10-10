@@ -59,12 +59,7 @@ _SANDBOX_NAME_RE = re.compile(rf"^{re.escape(SANDBOX_NAME_PREFIX)}[A-Za-z0-9][A-
 OWNER_LABEL = "agnes.chat-sandbox"
 SESSION_LABEL = "agnes.chat-session"
 
-#: A chat sandbox needs at most six binds: the session dir, plus EITHER the
-#: user's whole workspace (plain sessions) OR the individual data symlink
-#: targets a profile session is allowed to see (snapshots / scripts /
-#: scaffolds / CLAUDE.local.md — the settings originals stay unmounted).
-#: Anything beyond that is a malformed or hostile spec.
-_MAX_MOUNTS = 6
+_MAX_MOUNTS = 8
 _DENY_MOUNT_PREFIXES = ("/var/run", "/var/lib/docker", "/etc", "/proc", "/sys", "/dev", "/boot", "/root")
 
 #: Ceiling on a single ``op=read`` tar so a runaway file in the outputs dir
@@ -165,16 +160,14 @@ def _safe_abs_path(path: str) -> str:
     return path
 
 
-def _validate_mounts(mounts) -> dict:
-    """Turn the spec's mount list into docker-py's ``volumes`` dict.
-
-    Sources are host-namespace-translated (``_resolve_host_path``) because a
+def _validate_mounts(mounts) -> list[str]:
+    """Sources are host-namespace-translated (``_resolve_host_path``) because a
     containerized gateway computes them in *its* mount namespace, while the
     daemon resolves bind sources in the host's.
     """
     if not isinstance(mounts, list) or len(mounts) > _MAX_MOUNTS:
         raise HTTPException(status_code=400, detail="bad_mount")
-    volumes: dict = {}
+    volumes: list[str] = []
     for m in mounts:
         if not isinstance(m, dict):
             raise HTTPException(status_code=400, detail="bad_mount")
@@ -184,11 +177,11 @@ def _validate_mounts(mounts) -> dict:
         if mode not in ("rw", "ro"):
             raise HTTPException(status_code=400, detail="bad_mount")
         for p in (source, target):
-            if not p.startswith("/") or p == "/" or ".." in PurePosixPath(p).parts:
+            if not p.startswith("/") or p == "/" or ":" in p or ".." in PurePosixPath(p).parts:
                 raise HTTPException(status_code=400, detail="bad_mount")
         if any(source == d or source.startswith(d + "/") for d in _DENY_MOUNT_PREFIXES):
             raise HTTPException(status_code=400, detail="bad_mount")
-        volumes[_api()._resolve_host_path(source)] = {"bind": target, "mode": mode}
+        volumes.append(f"{_api()._resolve_host_path(source)}:{target}:{mode}")
     return volumes
 
 

@@ -42,6 +42,10 @@ class _AuthedClient:
         kw["headers"] = self._headers(kw.get("headers"))
         return self._client.get(url, **kw)
 
+    def post(self, url, **kw):
+        kw["headers"] = self._headers(kw.get("headers"))
+        return self._client.post(url, **kw)
+
     def patch(self, url, **kw):
         kw["headers"] = self._headers(kw.get("headers"))
         return self._client.patch(url, **kw)
@@ -338,13 +342,21 @@ def test_patch_approve_with_content_stores_the_edited_text(owner_client, env):
     assert resp.json()["content"] == "  New text  "
 
 
-def test_patch_content_with_another_action_is_refused(owner_client, env):
+@pytest.mark.parametrize(
+    ("action", "content", "code"),
+    [
+        pytest.param("archive", "x", "content_not_allowed", id="content_not_allowed"),
+        pytest.param("approve", "   ", "empty_content", id="empty_content"),
+        pytest.param("bogus", "x", "invalid_action", id="invalid_action"),
+    ],
+)
+def test_patch_is_refused(owner_client, env, action, content, code):
     memory_id = _create_memory(env["agent_id"], status="pending")
 
-    resp = _patch(owner_client, env, memory_id, {"action": "archive", "content": "x"})
+    resp = _patch(owner_client, env, memory_id, {"action": action, "content": content})
 
     assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "content_not_allowed"
+    assert resp.json()["detail"]["code"] == code
 
 
 def test_patch_approve_with_content_on_an_active_note_is_a_conflict(owner_client, env):
@@ -357,15 +369,6 @@ def test_patch_approve_with_content_on_an_active_note_is_a_conflict(owner_client
     from src.repositories import agent_memories_repo
 
     assert agent_memories_repo().get(memory_id)["content"] == "kept"
-
-
-def test_patch_approve_with_blank_content_is_refused(owner_client, env):
-    memory_id = _create_memory(env["agent_id"], status="pending")
-
-    resp = _patch(owner_client, env, memory_id, {"action": "approve", "content": "   "})
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "empty_content"
 
 
 def test_patch_approve_with_over_long_content_is_refused(owner_client, env):
@@ -415,15 +418,6 @@ def test_patch_revert_of_a_pending_note_is_a_conflict(owner_client, env):
     assert resp.json()["detail"]["code"] == "memory_not_active"
 
 
-def test_patch_unknown_action_with_content_is_still_invalid_action(owner_client, env):
-    memory_id = _create_memory(env["agent_id"], status="pending")
-
-    resp = _patch(owner_client, env, memory_id, {"action": "bogus", "content": "x"})
-
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "invalid_action"
-
-
 def test_a_revert_is_audited(owner_client, env):
     from src.repositories import audit_repo
 
@@ -432,27 +426,6 @@ def test_a_revert_is_audited(owner_client, env):
 
     rows, _ = audit_repo().query(action="agent.memory.revert", limit=50)
     assert any(r["resource"] == f"agent:{memory_id}" for r in rows)
-
-
-def test_validate_note_content_accepts_text_within_the_limit():
-    from app.api.agent_memory import validate_note_content
-    from app.chat.config import ChatConfig
-
-    assert validate_note_content("fine", ChatConfig(agent_memory_max_chars=10)) is None
-
-
-def test_validate_note_content_refuses_blank_text():
-    from app.api.agent_memory import validate_note_content
-    from app.chat.config import ChatConfig
-
-    assert validate_note_content("  \n", ChatConfig()) == "empty_content"
-
-
-def test_validate_note_content_refuses_text_over_the_limit():
-    from app.api.agent_memory import validate_note_content
-    from app.chat.config import ChatConfig
-
-    assert validate_note_content("x" * 11, ChatConfig(agent_memory_max_chars=10)) == "memory_too_large"
 
 
 def test_patch_invalid_action_returns_400(owner_client, env):
@@ -539,3 +512,163 @@ def test_delete_cross_owner_agent_returns_404(other_client, env):
     from src.repositories import agent_memories_repo
 
     assert agent_memories_repo().get(memory_id) is not None
+
+
+def test_list_memories_flags_a_note_with_contact_details(owner_client, env):
+    flagged = _create_memory(env["agent_id"], content="My phone is +420 777 123 456")
+
+    resp = owner_client.get(f"/api/v1/agents/{env['agent_id']}/memories")
+
+    row = next(r for r in resp.json()["data"] if r["id"] == flagged)
+    assert [flag["kind"] for flag in row["flags"]] == ["contact_details"]
+
+
+def test_owner_adds_a_note_that_is_active_at_once(owner_client, env):
+    r = owner_client.post(f"/api/v1/agents/{env['agent_id']}/memories", json={"content": "Report volumes in hectolitres"})
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert (body["status"], body["content"]) == ("active", "Report volumes in hectolitres")
+    assert body["origin"] in ("stated", None)
+    assert body["flags"] == []
+
+
+def test_adding_a_note_keeps_the_size_limit_and_the_flags(owner_client, env):
+    base = f"/api/v1/agents/{env['agent_id']}/memories"
+    assert owner_client.post(base, json={"content": "   "}).status_code == 400
+    assert owner_client.post(base, json={"content": "x" * 100_000}).status_code == 413
+    flagged = owner_client.post(base, json={"content": "Call me on +420 777 123 456"}).json()
+    assert [f["kind"] for f in flagged["flags"]] == ["contact_details"]
+
+
+def test_edit_changes_an_active_note_and_refuses_anything_else(owner_client, env):
+    active = _create_memory(env["agent_id"], content="old", status="active")
+    pending = _create_memory(env["agent_id"], content="p", status="pending")
+    url = f"/api/v1/agents/{env['agent_id']}/memories"
+
+    r = owner_client.patch(f"{url}/{active}", json={"action": "edit", "content": "new"})
+    assert r.status_code == 200 and r.json()["content"] == "new"
+    assert owner_client.patch(f"{url}/{pending}", json={"action": "edit", "content": "z"}).status_code == 409
+    assert owner_client.patch(f"{url}/{active}", json={"action": "edit"}).status_code == 400
+    assert owner_client.patch(f"{url}/{active}", json={"action": "edit", "content": " "}).status_code == 400
+    stored = {row["id"]: row["content"] for row in owner_client.get(url).json()["data"]}
+    assert stored[active] == "new"
+    assert stored[pending] == "p"
+
+
+def test_restore_brings_back_a_removed_note(owner_client, env):
+    note = _create_memory(env["agent_id"], content="x", status="archived")
+    url = f"/api/v1/agents/{env['agent_id']}/memories/{note}"
+
+    r = owner_client.patch(url, json={"action": "restore"})
+    assert r.status_code == 200 and r.json()["status"] == "active"
+    assert owner_client.patch(url, json={"action": "restore"}).status_code == 409
+
+
+def test_an_edit_that_loses_the_race_to_a_removal_is_a_conflict(owner_client, env, monkeypatch):
+    import app.api.agents_admin as agents_admin
+
+    note = _create_memory(env["agent_id"], content="old", status="active")
+    real_repo = agents_admin.agent_memories_repo()
+
+    class _RemovedMeanwhile:
+        def __getattr__(self, name):
+            return getattr(real_repo, name)
+
+        def update_content(self, id, content):
+            real_repo.archive(id)
+            return False
+
+    monkeypatch.setattr(agents_admin, "agent_memories_repo", lambda: _RemovedMeanwhile())
+    url = f"/api/v1/agents/{env['agent_id']}/memories/{note}"
+
+    r = owner_client.patch(url, json={"action": "edit", "content": "new"})
+
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "memory_not_active"
+    assert real_repo.get(note)["content"] == "old"
+
+
+def test_patch_suggest_hands_the_note_to_corporate_memory(owner_client, env, monkeypatch):
+    import app.api.agents_admin as admin
+
+    memory_id = _create_memory(env["agent_id"], status="pending")
+    seen = {}
+
+    def fake_suggest(*, note, user_id, content, cfg):
+        from src.repositories import agent_memories_repo
+
+        seen.update(note_id=note["id"], user_id=user_id, content=content)
+        agent_memories_repo().archive(note["id"])
+        return {"id": "msig_1"}
+
+    monkeypatch.setattr(admin, "suggest_memory_note", fake_suggest)
+    resp = _patch(owner_client, env, memory_id, {"action": "suggest"})
+    assert resp.status_code == 200, resp.text
+    assert seen == {"note_id": memory_id, "user_id": "owner1", "content": None}
+
+
+@pytest.mark.parametrize(
+    ("status_code", "code"),
+    [(409, "memory_not_pending"), (501, "organization_scope_unavailable"), (429, "memory_rate_limited")],
+)
+def test_patch_suggest_passes_refusals_through(owner_client, env, monkeypatch, status_code, code):
+    import app.api.agents_admin as admin
+    from src.corporate_memory.explicit_capture import SuggestRefused
+
+    memory_id = _create_memory(env["agent_id"], status="pending")
+
+    def refuse(**_kw):
+        raise SuggestRefused(status_code, code)
+
+    monkeypatch.setattr(admin, "suggest_memory_note", refuse)
+    resp = _patch(owner_client, env, memory_id, {"action": "suggest"})
+    assert resp.status_code == status_code
+    assert resp.json()["detail"]["code"] == code
+
+
+def test_patch_suggest_is_refused_for_a_chat_session_credential(env):
+    memory_id = _create_memory(env["agent_id"], status="pending")
+    token = create_access_token("owner1", "owner@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"})
+    resp = env["client"].patch(
+        f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}",
+        json={"action": "suggest"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"action": "archive"}, id="archive"),
+        pytest.param({"action": "restore"}, id="restore"),
+        pytest.param({"action": "approve"}, id="approve"),
+        pytest.param({"action": "edit", "content": "new"}, id="edit"),
+        pytest.param({"action": "revert"}, id="revert"),
+        pytest.param({"action": "suggest"}, id="suggest"),
+    ],
+)
+def test_a_suggested_note_refuses_every_management_action(owner_client, env, body):
+    from src.repositories import agent_memories_repo
+
+    memory_id = _create_memory(env["agent_id"], content="handed over", status="suggested")
+    before = agent_memories_repo().get(memory_id)
+
+    resp = _patch(owner_client, env, memory_id, body)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "memory_suggested"
+    assert agent_memories_repo().get(memory_id) == before
+
+
+def test_a_suggested_note_can_still_be_deleted(owner_client, env):
+    from src.repositories import agent_memories_repo
+
+    memory_id = _create_memory(env["agent_id"], status="suggested")
+    kept = _create_memory(env["agent_id"], status="active")
+
+    resp = owner_client.delete(f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}")
+
+    assert resp.status_code == 204
+    assert agent_memories_repo().get(memory_id) is None
+    assert agent_memories_repo().get(kept)["status"] == "active"

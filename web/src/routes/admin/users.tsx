@@ -1,0 +1,565 @@
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
+import { createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import { sectionTabsFor } from '../../bootstrap'
+import { ToastStack, useToasts } from '../../components/Toaster'
+import {
+  ConfirmAction,
+  IndexPage,
+  IndexSection,
+  Note,
+  RowActions,
+  SectionTabs,
+} from '../../patterns'
+import { adminUsersApi, PAGE_SIZE } from '../../features/admin-users/api'
+import {
+  serviceAccountColumns,
+  serviceAccountRowActions,
+  userColumns,
+  userRowActions,
+  userRowClass,
+} from '../../features/admin-users/columns'
+import {
+  AudienceDialog,
+  CreateServiceAccountDialog,
+  LinkDialog,
+  MintTokenDialog,
+  SetPasswordDialog,
+} from '../../features/admin-users/dialogs'
+import { ALL_GROUPS, AddButton, GroupFilter } from '../../features/admin-users/controls'
+import { plural } from '../../features/admin-users/format'
+import { InvitePanel, type InviteForm } from '../../features/admin-users/InvitePanel'
+import type {
+  AdminUser,
+  CreatedToken,
+  LinkResult,
+  ServiceAccount,
+  TokenKind,
+} from '../../features/admin-users/types'
+
+const SEARCH_DEBOUNCE_MS = 250
+const NO_GROUPS: string[] = []
+
+export const Route = createFileRoute('/admin/users')({
+  component: AdminUsersRoute,
+})
+
+function countText(shown: number, total: number | undefined, narrowed: boolean): string {
+  if (narrowed) {
+    return shown >= PAGE_SIZE
+      ? `${PAGE_SIZE}+ matches — narrow the search to see fewer`
+      : plural(shown, 'person matches', 'people match')
+  }
+  if (total !== undefined && shown < total) {
+    return `${shown} people of ${total} — most recent first; search to find the rest`
+  }
+  return plural(shown, 'person', 'people')
+}
+
+function AdminUsersRoute() {
+  const { api, bootstrap } = Route.useRouteContext()
+  const client = useMemo(() => adminUsersApi(api), [api])
+  const queryClient = useQueryClient()
+  const { toasts, toast } = useToasts()
+
+  const [searchText, setSearchText] = useState('')
+  const [search, setSearch] = useState('')
+  const [group, setGroup] = useState(ALL_GROUPS)
+  const [writing, setWriting] = useState<readonly string[]>([])
+  const [deactivating, setDeactivating] = useState<AdminUser | null>(null)
+  const [resetting, setResetting] = useState<AdminUser | null>(null)
+  const [settingPassword, setSettingPassword] = useState<AdminUser | null>(null)
+  const [deleting, setDeleting] = useState<AdminUser | null>(null)
+  const [linkResult, setLinkResult] = useState<LinkResult | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const [inviteError, setInviteError] = useState<string | null>(null)
+  const [deactivatingAccount, setDeactivatingAccount] = useState<ServiceAccount | null>(null)
+  const [creatingAccount, setCreatingAccount] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const [mintAccount, setMintAccount] = useState<ServiceAccount | null>(null)
+  const [mintError, setMintError] = useState<string | null>(null)
+  const [minted, setMinted] = useState<{
+    token: CreatedToken
+    kind: TokenKind
+    account: ServiceAccount
+  } | null>(null)
+  const [audienceAccount, setAudienceAccount] = useState<ServiceAccount | null>(null)
+  const [audienceError, setAudienceError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => setSearch(searchText.trim()), SEARCH_DEBOUNCE_MS)
+    return () => window.clearTimeout(handle)
+  }, [searchText])
+
+  const groupId = group === ALL_GROUPS ? '' : group
+  const users = useQuery({
+    queryKey: ['admin-users', 'list', search, groupId],
+    queryFn: () => client.list({ search, group_id: groupId }),
+    placeholderData: keepPreviousData,
+  })
+  const summary = useQuery({ queryKey: ['admin-users', 'summary'], queryFn: client.summary })
+  const groups = useQuery({ queryKey: ['admin-users', 'groups'], queryFn: client.groups })
+  const accounts = useQuery({
+    queryKey: ['admin-users', 'service-accounts'],
+    queryFn: client.serviceAccounts,
+  })
+  const audienceQueries = useQueries({
+    queries: (accounts.data ?? []).map((account) => ({
+      queryKey: ['admin-users', 'audience', account.id],
+      queryFn: () => client.audience(account.id),
+    })),
+  })
+
+  useEffect(() => {
+    if (users.error) toast('Failed to load users', 'error')
+  }, [users.error, toast])
+
+  const invalidate = (...key: string[]) =>
+    queryClient.invalidateQueries({ queryKey: ['admin-users', ...key] })
+  const beginWrite = (id: string) => setWriting((current) => [...current, id])
+  const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
+  const failed = (e: Error) => toast('Failed: ' + e.message, 'error')
+
+  const setActive = useMutation({
+    mutationFn: ({ user, active }: { user: AdminUser; active: boolean }) =>
+      client.setActive(user.id, active),
+    onMutate: ({ user }) => beginWrite(user.id),
+    onSettled: (_r, _e, { user }) => endWrite(user.id),
+    onSuccess: (_r, { active }) => {
+      toast(active ? 'User activated' : 'User deactivated', 'success')
+      setDeactivating(null)
+      return invalidate('list')
+    },
+    onError: (e: Error) => {
+      failed(e)
+      setDeactivating(null)
+      return invalidate('list')
+    },
+  })
+
+  const resetPassword = useMutation({
+    mutationFn: (user: AdminUser) => client.resetPassword(user.id),
+    onSuccess: (result, user) => {
+      setResetting(null)
+      setLinkResult({
+        title: 'Password reset link',
+        email: user.email,
+        url: result.reset_url,
+        emailSent: result.email_sent,
+        kind: 'reset',
+      })
+    },
+    onError: (e: Error) => {
+      setResetting(null)
+      failed(e)
+    },
+  })
+
+  const setPassword = useMutation({
+    mutationFn: ({ user, password }: { user: AdminUser; password: string }) =>
+      client.setPassword(user.id, password),
+    onSuccess: () => {
+      setSettingPassword(null)
+      toast('Password updated', 'success')
+    },
+    onError: failed,
+  })
+
+  const remove = useMutation({
+    mutationFn: (user: AdminUser) => client.remove(user.id),
+    onSuccess: () => {
+      setDeleting(null)
+      toast('User deleted', 'success')
+      return Promise.all([invalidate('list'), invalidate('summary')])
+    },
+    onError: (e: Error) => {
+      setDeleting(null)
+      failed(e)
+    },
+  })
+
+  const invite = useMutation({
+    mutationFn: async (form: InviteForm) => {
+      const user = await client.invite({
+        email: form.email,
+        name: form.name,
+        send_invite: form.sendInvite,
+      })
+      const missed: string[] = []
+      for (const id of form.groupIds) {
+        try {
+          await client.addMembership(user.id, id)
+        } catch {
+          missed.push(id)
+        }
+      }
+      return { user, form, missed }
+    },
+    onMutate: () => setInviteError(null),
+    onSuccess: ({ user, form, missed }) => {
+      setInviting(false)
+      const joined = form.groupIds.length - missed.length
+      toast(
+        joined > 0
+          ? `${form.email} invited — in ${plural(joined, 'group', 'groups')}`
+          : `${form.email} invited`,
+        'success',
+      )
+      if (missed.length > 0) {
+        const names = missed
+          .map((id) => (groups.data ?? []).find((g) => g.id === id)?.name ?? id)
+          .join(', ')
+        toast(`Not added to ${names} — do it on their page`, 'error')
+      }
+      if (user.domain_warning) toast(user.domain_warning, 'error')
+      if (user.invite_url) {
+        setLinkResult({
+          title: 'Invitation link',
+          email: form.email,
+          url: user.invite_url,
+          emailSent: user.invite_email_sent === true,
+          kind: 'invite',
+        })
+      }
+      return Promise.all([invalidate('list'), invalidate('summary'), invalidate('groups')])
+    },
+    onError: (e: Error, form) => setInviteError(`Could not invite ${form.email}: ${e.message}`),
+  })
+
+  const toggleAccount = useMutation({
+    mutationFn: ({ account, active }: { account: ServiceAccount; active: boolean }) =>
+      client.setServiceAccountActive(account.id, active),
+    onMutate: ({ account }) => beginWrite(account.id),
+    onSettled: (_r, _e, { account }) => endWrite(account.id),
+    onSuccess: (_r, { active }) => {
+      toast(active ? 'Service account activated' : 'Service account deactivated', 'success')
+      setDeactivatingAccount(null)
+      return invalidate('service-accounts')
+    },
+    onError: (e: Error) => {
+      failed(e)
+      setDeactivatingAccount(null)
+      return invalidate('service-accounts')
+    },
+  })
+
+  const createAccount = useMutation({
+    mutationFn: client.createServiceAccount,
+    onMutate: () => setCreateError(null),
+    onSuccess: () => {
+      setCreatingAccount(false)
+      toast('Service account created', 'success')
+      return invalidate('service-accounts')
+    },
+    onError: (e: Error) => setCreateError(e.message),
+  })
+
+  const mint = useMutation({
+    mutationFn: ({
+      account,
+      name,
+      kind,
+    }: {
+      account: ServiceAccount
+      name: string
+      kind: TokenKind
+    }) => client.mintToken(account.id, name, kind),
+    onMutate: () => setMintError(null),
+    onSuccess: (token, { account, kind }) => {
+      setMinted({ token, kind, account })
+      return invalidate('service-accounts')
+    },
+    onError: (e: Error) => setMintError(e.message),
+  })
+
+  const saveAudience = useMutation({
+    mutationFn: (groupIds: string[] | null) =>
+      client.saveAudience((audienceAccount as ServiceAccount).id, groupIds),
+    onMutate: () => setAudienceError(null),
+    onSuccess: () => {
+      setAudienceAccount(null)
+      toast('Artifact audience saved', 'success')
+      return invalidate('audience')
+    },
+    onError: (e: Error) => setAudienceError(e.message),
+  })
+
+  const createGroup = async (name: string) => {
+    const created = await client.createGroup(name)
+    await invalidate('groups')
+    return created
+  }
+
+  const openInvite = () => {
+    setInviteError(null)
+    void groups.refetch()
+    setInviting(true)
+  }
+
+  const audienceFor = (id: string) =>
+    audienceQueries[(accounts.data ?? []).findIndex((a) => a.id === id)]?.data
+  const groupNames = new Map((groups.data ?? []).map((g) => [g.id, g.name]))
+  const audiences: Record<string, string[]> = {}
+  ;(accounts.data ?? []).forEach((account, index) => {
+    const ids = audienceQueries[index]?.data?.group_ids ?? []
+    audiences[account.id] = ids.map((id) => groupNames.get(id) ?? id)
+  })
+
+  const audienceData = audienceAccount ? audienceFor(audienceAccount.id) : undefined
+  const audienceInitial = audienceData ? (audienceData.group_ids ?? NO_GROUPS) : undefined
+  const rows = users.data ?? []
+  const narrowed = search !== '' || groupId !== ''
+  const domains = summary.data?.allowed_domains ?? []
+  const googleGroups = summary.data?.google_synced_group_count ?? 0
+
+  const closeMint = () => {
+    setMintAccount(null)
+    setMinted(null)
+    setMintError(null)
+  }
+
+  return (
+    <IndexPage
+      header={{
+        title: 'People',
+        subtitle: (
+          <>
+            Every account on this instance, whether the data is reaching it, and the credentials
+            issued to it. The groups themselves — and what each one can use — live in{' '}
+            <a href="/admin/access">Access</a>.
+          </>
+        ),
+      }}
+      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/users')} />}
+      notice={
+        domains.length > 0 ? (
+          <Note tone="neutral">
+            Google Workspace is the identity provider — people sign in with{' '}
+            {domains.map((d) => `@${d}`).join(', ')}, and{' '}
+            {googleGroups > 0
+              ? `${plural(googleGroups, 'group is', 'groups are')} synced from it.`
+              : 'no groups are synced from it yet.'}{' '}
+            <a href="/admin/datasource-credentials">Credentials →</a>{' '}
+            <a href="/admin/access">Groups →</a>
+          </Note>
+        ) : undefined
+      }
+      sections={
+        <>
+          <IndexSection
+            title="People"
+            actions={<AddButton label="+ Invite person" onClick={openInvite} />}
+            query={{
+              data: users.data,
+              isPending: users.isPending,
+              isError: users.isError,
+              error: users.error,
+            }}
+            toolbarLabel="Search and filter people"
+            search={{
+              label: 'Search people',
+              placeholder: 'Search people…',
+              value: searchText,
+              onChange: setSearchText,
+            }}
+            filter={{
+              active: groupId !== '',
+              control: <GroupFilter groups={groups.data ?? []} value={group} onChange={setGroup} />,
+            }}
+            count={{ text: countText(rows.length, summary.data?.total, narrowed) }}
+            empty={
+              <>
+                No people yet.
+                <br />
+                Click + Invite person to add the first one.
+              </>
+            }
+            body={{
+              columns: userColumns({
+                now: Date.now(),
+                writing,
+                onToggle: (user, active) =>
+                  active ? setActive.mutate({ user, active }) : setDeactivating(user),
+              }),
+              rowKey: (user) => user.id,
+              rowClassName: userRowClass,
+              rowActions: (user) => (
+                <RowActions
+                  actions={userRowActions(user, {
+                    onResetLink: setResetting,
+                    onSetPassword: setSettingPassword,
+                    onDelete: setDeleting,
+                  })}
+                />
+              ),
+              messages: {
+                loading: 'Loading people…',
+                empty: 'No people yet.',
+                nothingFound: search ? `No matches for "${search}"` : 'No matches',
+                failed: users.error ? 'Failed to load people: ' + users.error.message : undefined,
+              },
+            }}
+          />
+          <IndexSection
+            title="Service accounts"
+            meta={plural((accounts.data ?? []).length, 'service account', 'service accounts')}
+            actions={
+              <AddButton
+                label="+ New service account"
+                onClick={() => {
+                  setCreateError(null)
+                  setCreatingAccount(true)
+                }}
+              />
+            }
+            query={{
+              data: accounts.data,
+              isPending: accounts.isPending,
+              isError: accounts.isError,
+              error: accounts.error,
+            }}
+            empty={
+              <>
+                No service accounts yet.
+                <br />
+                Click + New service account to add the first one.
+              </>
+            }
+            body={{
+              columns: serviceAccountColumns({
+                writing,
+                audiences,
+                onToggle: (account, active) =>
+                  active
+                    ? toggleAccount.mutate({ account, active })
+                    : setDeactivatingAccount(account),
+              }),
+              rowKey: (account) => account.id,
+              rowActions: (account) => (
+                <RowActions
+                  actions={serviceAccountRowActions(account, {
+                    onMint: (a) => {
+                      setMintError(null)
+                      setMinted(null)
+                      setMintAccount(a)
+                    },
+                    onAudience: (a) => {
+                      setAudienceError(null)
+                      setAudienceAccount(a)
+                    },
+                  })}
+                />
+              ),
+              messages: {
+                loading: 'Loading service accounts…',
+                empty: 'No service accounts yet.',
+                failed: accounts.error
+                  ? 'Failed to load service accounts: ' + accounts.error.message
+                  : undefined,
+              },
+            }}
+          />
+        </>
+      }
+    >
+      <ConfirmAction
+        open={deactivating !== null}
+        title="Deactivate this person?"
+        body={
+          deactivating
+            ? `Deactivate ${deactivating.email}? They will no longer be able to sign in.`
+            : undefined
+        }
+        confirmLabel="Deactivate"
+        busy={setActive.isPending}
+        onCancel={() => setDeactivating(null)}
+        onConfirm={() => deactivating && setActive.mutate({ user: deactivating, active: false })}
+      />
+      <ConfirmAction
+        open={resetting !== null}
+        title="Send a reset link?"
+        body={resetting ? `Generate a password-reset link for ${resetting.email}?` : undefined}
+        confirmLabel="Generate link"
+        tone="primary"
+        busy={resetPassword.isPending}
+        onCancel={() => setResetting(null)}
+        onConfirm={() => resetting && resetPassword.mutate(resetting)}
+      />
+      <ConfirmAction
+        open={deleting !== null}
+        title="Delete this account?"
+        body={deleting ? `Delete ${deleting.email}? This cannot be undone.` : undefined}
+        confirmLabel="Delete account"
+        tone="danger"
+        busy={remove.isPending}
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => deleting && remove.mutate(deleting)}
+      />
+      <ConfirmAction
+        open={deactivatingAccount !== null}
+        title="Deactivate this service account?"
+        body={
+          deactivatingAccount
+            ? `Deactivate ${deactivatingAccount.email}? Every token it holds stops authenticating immediately.`
+            : undefined
+        }
+        confirmLabel="Deactivate"
+        busy={toggleAccount.isPending}
+        onCancel={() => setDeactivatingAccount(null)}
+        onConfirm={() =>
+          deactivatingAccount &&
+          toggleAccount.mutate({ account: deactivatingAccount, active: false })
+        }
+      />
+      <SetPasswordDialog
+        user={settingPassword}
+        busy={setPassword.isPending}
+        onCancel={() => setSettingPassword(null)}
+        onInvalid={(message) => toast(message, 'error')}
+        onSubmit={(user, password) => setPassword.mutate({ user, password })}
+      />
+      <LinkDialog result={linkResult} onClose={() => setLinkResult(null)} />
+      <InvitePanel
+        open={inviting}
+        onOpenChange={setInviting}
+        groups={{ data: groups.data, isPending: groups.isPending, isError: groups.isError }}
+        busy={invite.isPending}
+        error={inviteError}
+        onSubmit={(form) => invite.mutate(form)}
+        onCreateGroup={createGroup}
+      />
+      <CreateServiceAccountDialog
+        open={creatingAccount}
+        busy={createAccount.isPending}
+        error={createError}
+        onCancel={() => setCreatingAccount(false)}
+        onSubmit={(body) => createAccount.mutate(body)}
+      />
+      <MintTokenDialog
+        account={minted?.account ?? mintAccount}
+        busy={mint.isPending}
+        error={mintError}
+        minted={minted?.token ?? null}
+        kind={minted?.kind ?? 'general'}
+        onCancel={closeMint}
+        onSubmit={(name, kind) => mintAccount && mint.mutate({ account: mintAccount, name, kind })}
+      />
+      <AudienceDialog
+        account={audienceAccount}
+        groups={groups.data}
+        initial={audienceInitial}
+        busy={saveAudience.isPending}
+        error={audienceError}
+        onCancel={() => setAudienceAccount(null)}
+        onSubmit={(ids) => saveAudience.mutate(ids)}
+      />
+      <ToastStack toasts={toasts} />
+    </IndexPage>
+  )
+}

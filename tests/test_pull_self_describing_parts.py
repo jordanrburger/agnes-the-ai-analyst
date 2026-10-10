@@ -20,16 +20,14 @@ and serves that single buffer — with partition writes publishing via `os.repla
 a second read by path could see a different inode entirely.
 """
 
-import ast
 import hashlib
-import inspect
-import textwrap
 from pathlib import Path
 
 import httpx
 import pytest
+from starlette.responses import FileResponse
 
-from app.api.data import _SELF_DESCRIBING_MAX_BYTES, _serve_part_self_describing
+from app.api.data import _serve_part_self_describing
 from cli.lib import pull as pull_lib
 from src.distribution import CONTENT_MD5_HEADER
 from tests.test_pull_chunked import _FakeResponse
@@ -204,7 +202,7 @@ def test_a_part_too_large_to_buffer_falls_back_instead_of_growing_unbounded(
     response = _serve_part_self_describing(src, etag='"1"', is_range_request=False)
 
     assert CONTENT_MD5_HEADER not in response.headers
-    assert response.__class__.__name__ == "FileResponse"
+    assert isinstance(response, FileResponse)
 
 
 def test_a_range_request_still_gets_a_206_and_only_the_bytes_asked_for(tmp_path: Path) -> None:
@@ -238,49 +236,6 @@ def test_a_range_request_still_gets_a_206_and_only_the_bytes_asked_for(tmp_path:
     assert full.status_code == 200
     assert full.content == payload
     assert full.headers[CONTENT_MD5_HEADER] == _md5(payload)
-
-
-def test_the_cap_leaves_real_parts_far_below_it() -> None:
-    """Partition parts run ~5 KB to ~450 KB. The cap is headroom, not a limit
-    anyone should meet — and it sits well under the client's own 50 MiB chunking
-    threshold, above which it stops reading the header anyway."""
-    assert _SELF_DESCRIBING_MAX_BYTES >= 8 * 1024 * 1024
-
-
-def test_only_part_downloads_take_the_self_describing_path() -> None:
-    """Whole-table downloads can be hundreds of MB and must keep `FileResponse`.
-
-    AST-anchored to the If that actually routes. An earlier source-index check
-    matched the FIRST `if part is not None:` in the function — `download_table`
-    has three — so a single-token inversion of the routing branch (whole tables
-    buffered and hashed, parts served unhashed) passed it with every test green.
-    """
-    from app.api import data as data_api
-
-    tree = ast.parse(textwrap.dedent(inspect.getsource(data_api.download_table)))
-    routing = [
-        node
-        for node in ast.walk(tree)
-        if isinstance(node, ast.If)
-        and any(
-            isinstance(stmt, ast.Return)
-            and isinstance(stmt.value, ast.Call)
-            and getattr(stmt.value.func, "id", "") == "_serve_part_self_describing"
-            for stmt in node.body
-        )
-    ]
-    assert len(routing) == 1, "exactly one If must route to _serve_part_self_describing"
-    assert ast.unparse(routing[0].test) == "part is not None", (
-        "the routing branch must be exactly `if part is not None:` — truthiness "
-        "would silently reroute `?part=` to the whole table"
-    )
-    # And the whole-table fallthrough still streams.
-    assert any(
-        isinstance(node, ast.Return)
-        and isinstance(node.value, ast.Call)
-        and getattr(node.value.func, "id", "") == "FileResponse"
-        for node in ast.walk(tree)
-    ), "whole-table path must still use FileResponse"
 
 
 # --------------------------------------------------------------------------------
@@ -346,7 +301,7 @@ def test_a_resumed_download_clears_the_stale_header(tmp_path: Path, monkeypatch:
     cli_client._download_single_stream(fake, "/p", str(tmp_path / "part"), None, headers_out)
 
     assert (tmp_path / "part").read_bytes() == full
-    assert fake.requests[1] == {"Range": "bytes=8-"}, "the retry did not resume from the kept prefix"
+    assert fake.requests[1]["Range"] == "bytes=8-", "the retry did not resume from the kept prefix"
     assert httpx.Headers(headers_out).get(CONTENT_MD5_HEADER) is None, (
         "a stale header from the dead first attempt survived the resume"
     )

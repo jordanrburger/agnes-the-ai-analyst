@@ -43,19 +43,29 @@ class SessionEvent:
     content: str | None = None
 
 
+def without_nul(value: Any) -> Any:
+    if isinstance(value, str):
+        return value.replace("\x00", "")
+    if isinstance(value, Mapping):
+        return {without_nul(k): without_nul(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [without_nul(v) for v in value]
+    return value
+
+
 def make_event(
     client: str, client_session_id: str, event_key: str, kind: str, occurred_at: datetime, **fields: Any
 ) -> SessionEvent:
     if kind not in RANK:
         raise ValueError(f"unknown event kind {kind!r}")
     return SessionEvent(
-        client=client,
-        client_session_id=client_session_id,
-        event_key=event_key,
+        client=without_nul(client),
+        client_session_id=without_nul(client_session_id),
+        event_key=without_nul(event_key),
         kind=kind,
         occurred_at=occurred_at,
         rank=RANK[kind],
-        **fields,
+        **{name: without_nul(value) for name, value in fields.items()},
     )
 
 
@@ -88,7 +98,7 @@ def as_id(value: Any) -> str | None:
     if isinstance(value, bool):
         return None
     if isinstance(value, str):
-        return value or None
+        return without_nul(value) or None
     if isinstance(value, int):
         return str(value)
     return None

@@ -4,20 +4,23 @@ import asyncio
 import base64
 import binascii
 import logging
-from datetime import UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from app.api.wallet_caller import CallerNotResolved, resolve
+from app.api.wallet_caller import CallerNotResolved, WalletCaller, resolve, resolve_wallet_caller
+from app.api.wallet_refs import FundingView
 from app.auth.dependencies import get_current_user
 from app.instance_config import get_value
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend, wallet_repo
+from src.wallet.catalog import catalog_freshness
 from src.wallet.chain import ChainUnavailable
-from src.wallet.discovery import MAX_QUERY_WORDS, catalog_synced_at, discover
+from src.wallet.discovery import MAX_QUERY_WORDS, catalog_status, discover
+from src.wallet.funding import resolve_funding
 from src.wallet.networks import Network, network_for
 from src.wallet.refusals import Refusal, WalletRefused
 from src.wallet.service import (
@@ -28,8 +31,10 @@ from src.wallet.service import (
     PurchaseRequest,
     Spender,
     WalletService,
+    funding_view,
     validate_purchase_request,
 )
+from src.wallet.runnable import can_run_agent
 from src.wallet.signer import SignerMismatch
 from src.wallet.units import usd_to_atomic
 
@@ -43,7 +48,10 @@ class PurchaseBody(BaseModel):
     method: str = "GET"
     body_base64: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
-    max_amount_usd: str
+    max_amount_usd: str = Field(
+        default="",
+        description="Most this call may pay, in USD. Required and positive to buy; a quote_only call may omit it or send 0.",
+    )
     purpose: str = Field(min_length=1, max_length=2000)
     expected_deliverable: str = Field(min_length=1, max_length=2000)
     idempotency_key: str = Field(min_length=1, max_length=200)
@@ -58,6 +66,7 @@ class PurchaseQuoteView(BaseModel):
     network: str
     asset: str
     resource: str
+    funding: FundingView | None = None
 
 
 class PurchaseOutcomeView(BaseModel):
@@ -73,6 +82,7 @@ class PurchaseOutcomeView(BaseModel):
     response_available: bool
     delivered: bool
     refusal: str | None = None
+    funding: FundingView | None = None
 
 
 class WalletPurchaseSummary(BaseModel):
@@ -86,11 +96,32 @@ class WalletPurchaseSummary(BaseModel):
 
 
 class WalletStatusView(BaseModel):
+    network: str | None = Field(None, description="The instance wallet's network key: `base` or `base-sepolia`.")
+    network_caip2: str | None = Field(None, description="The same network as a CAIP-2 id, e.g. `eip155:8453`.")
+    network_label: str | None = Field(None, description="Human-readable network, e.g. `Base mainnet`.")
+    funds: str | None = Field(None, description="`real` when purchases spend real USDC (mainnet), `test` on a testnet.")
+    funding: FundingView = Field(description="Whose budget pays the calling agent's purchases.")
     mandate_id: str | None
     task: str | None
-    remaining_usd: str
-    outstanding_usd: str
+    remaining_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
+    outstanding_usd: str | None = Field(None, description="`null` when the budget is shared with you by the agent owner.")
     recent: list[WalletPurchaseSummary]
+    authorization_ceiling_seconds: int | None = Field(
+        None,
+        description=(
+            "Payment window for newly signed payments: the longest time, in seconds, a merchant can collect a payment"
+            " the wallet signs from now on. The wallet uses the merchant's `maxTimeoutSeconds` (60 if unset), up to"
+            " this value. Payments signed earlier keep their own window. `null` when the instance setting is invalid."
+        ),
+    )
+    authorization_ceiling_error: str | None = Field(
+        None,
+        description="Why the payment window is unavailable: the instance setting is invalid and nothing is signed.",
+    )
+
+
+class WalletFundingView(FundingView):
+    mandate_id: str | None = Field(None, description="Your own mandate's id; `null` for shared or none.")
 
 
 class DiscoveredService(BaseModel):
@@ -107,6 +138,8 @@ class DiscoveryView(BaseModel):
     network: str
     services: list[DiscoveredService]
     catalog_synced_at: str | None
+    catalog_stale: bool
+    catalog_refresh_interval_seconds: int
 
 
 class WalletError(BaseModel):
@@ -145,9 +178,9 @@ def require_wallet_spender(request: Request, user=Depends(get_current_user)) -> 
         caller = resolve(request, user)
     except CallerNotResolved as exc:
         raise _refuse(exc.code) from None
-    if not caller.agent_id or not caller.funding_user_id:
+    if not caller.agent_id or not caller.spender_user_id:
         raise _refuse("wallet_requires_agent")
-    spender = Spender(agent_id=caller.agent_id, session_id=caller.session_id, funding_user_id=caller.funding_user_id)
+    spender = Spender(agent_id=caller.agent_id, session_id=caller.session_id, spender_user_id=caller.spender_user_id)
     return spender, caller.user_id
 
 
@@ -172,6 +205,7 @@ def _view(outcome: PurchaseOutcome) -> dict[str, Any]:
         "response_available": outcome.response_available,
         "delivered": outcome.status is not None and 200 <= outcome.status < 300,
         "refusal": outcome.refusal.value if outcome.refusal is not None else None,
+        "funding": outcome.funding,
     }
 
 
@@ -184,6 +218,7 @@ def _quote_view(quote: PurchaseQuote) -> dict[str, Any]:
         "network": quote.network,
         "asset": quote.asset,
         "resource": quote.resource,
+        "funding": quote.funding,
     }
 
 
@@ -225,7 +260,9 @@ async def create_purchase(
 
     With `quote_only` the merchant is asked once and its x402 terms come back (`quoted: true`, price, payee,
     network, asset) with nothing reserved, signed or paid; a resource that is not behind a paywall comes back
-    unpaid as usual."""
+    unpaid as usual. A quote needs no `max_amount_usd` (omit it or send 0), and it is refused with the same
+    per-purchase code the purchase would get: `over_purchase_cap` above the mandate's per-purchase cap or the
+    merchant's published maximum, `over_instance_ceiling` above the instance ceiling."""
     spender, caller_user_id = resolved
     try:
         request = PurchaseRequest(
@@ -291,10 +328,33 @@ async def create_purchase(
 
 @router.get("/status", response_model=WalletStatusView)
 async def wallet_status(resolved: tuple[Spender, str] = Depends(require_wallet_spender)):
-    """The calling agent's Spending Mandate: task, remaining and outstanding USD, and recent Wallet
-    Purchases. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`)."""
+    """The calling agent's Spending Mandate: task, remaining and outstanding USD, recent Wallet
+    Purchases, and the wallet's network with whether it spends real or test funds. Read by the `wallet_status` tool (in-sandbox or MCP) or with an agent PAT (`agnes wallet status`)."""
     spender, _caller = resolved
     return await wallet_service().status(spender)
+
+
+@router.get(
+    "/funding",
+    response_model=WalletFundingView,
+    responses={404: {"model": WalletError, "description": "`agent_not_found`: no agent you can run has this id."}},
+)
+def wallet_funding(
+    agent_id: str = Query(..., min_length=1, max_length=200, description="The agent's id"),
+    caller: WalletCaller = Depends(resolve_wallet_caller),
+):
+    """Whose Spending Mandate pays for your runs of an agent: `own` (your mandate, with its id), `shared` (the
+    agent owner's budget, with the owner's name) or `none`. A shared answer carries no balance and no
+    mandate id. `switched_from` names your own mandate when it lapsed and the shared budget took over. An
+    unknown agent and an agent you cannot run both answer `404 agent_not_found`. Read-only. Reached with a
+    person's own token (stack-surface CLI login included) or an agent run, which can only ask about its own agent."""
+    person_id = caller.spender_user_id
+    if not person_id or (caller.agent_id and caller.agent_id != agent_id) or not can_run_agent(person_id, agent_id):
+        return _error(404, "agent_not_found")
+    decision = resolve_funding(wallet_repo(), agent_id, caller.session_id, person_id, datetime.now(UTC))
+    view = funding_view(decision, wallet_repo())
+    view["mandate_id"] = decision.mandate["id"] if decision.source == "own" and decision.mandate else None
+    return view
 
 
 def _discovery_network() -> Network:
@@ -320,7 +380,9 @@ async def discover_services(
 ):
     """Find x402 services the Agent Wallet can pay: a search of this instance's copy of the public x402 Bazaar
     discovery catalog (synced hourly while the `wallet` switch is on), filtered to the wallet's network, USDC
-    and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed.
+    and the `exact` scheme, cheapest first. `catalog_synced_at` is when the copy was last fully refreshed;
+    `catalog_stale` is true when that is more than twice `catalog_refresh_interval_seconds` ago, so results may be
+    outdated (an admin checks it at `GET /api/admin/wallet/catalog`).
 
     The catalog lists services others have paid; a listing is not an endorsement. Quote a service before
     buying it. Read-only: nothing is reserved, signed or paid. Reached by people, by agent sessions through
@@ -341,9 +403,13 @@ async def discover_services(
         services = await asyncio.to_thread(discover, query, network, max_price_atomic, limit)
     except WalletRefused as exc:
         return _error(503, exc.code.value, exc.detail or None)
-    synced_at = await asyncio.to_thread(catalog_synced_at)
+    status = await asyncio.to_thread(catalog_status)
+    synced_at = status["last_success_at"] if status else None
+    stale, interval_seconds = catalog_freshness(status, datetime.now(UTC))
     return {
         "network": network.caip2,
         "services": [service.__dict__ for service in services],
         "catalog_synced_at": synced_at.astimezone(UTC).isoformat() if synced_at else None,
+        "catalog_stale": stale,
+        "catalog_refresh_interval_seconds": interval_seconds,
     }

@@ -1,6 +1,6 @@
 ---
 name: agnes-conventions
-description: Agnes implementation playbooks + non-negotiables. Use when implementing a feature in this repo — adding a data-source connector, REST API endpoint, HTML dashboard page, repository method/repo, or schema migration. Routes to per-task reference playbooks verified against the codebase.
+description: Agnes implementation playbooks + non-negotiables. Use when implementing a feature in this repo — adding a data-source connector, REST API endpoint, web page or UI (a React list, detail, form or settings page, or a change to a Jinja page), repository method/repo, or schema migration. Routes to per-task reference playbooks verified against the codebase.
 ---
 
 # Agnes conventions
@@ -11,12 +11,12 @@ first, then load the one playbook matching your task:
 
 - `references/connector.md` — new data-source connector (the `extract.duckdb` contract)
 - `references/endpoint-rbac.md` — new REST endpoint + the correct RBAC gate
-- `references/web-page.md` — new HTML dashboard page (design-system page shell), or a React SPA page (archetypes, mirrors, `legacy: false`)
-- `references/design-system.md` — visual standard for ANY UI work: `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
+- `references/web-page.md` — new web page (React: one archetype, slots from the pattern catalogue `web/src/patterns/README.md`), migrating a Jinja page, or changing a page that is still Jinja
+- `references/design-system.md` — visual standard for Jinja pages and shared CSS (a React page gets its look from the patterns): `--ds-*` tokens, theme switch (`paper` default, `blue` etc. still supported), the rail chrome (the only layout), accent vocabularies, scoping rules
 - `references/repo-parity.md` — new repository (Postgres-only) or a method on an existing DuckDB↔Postgres pair
 - `references/migration.md` — schema migration: an Alembic revision (the DuckDB ladder is frozen)
 - `references/command-ux.md` — new/changed CLI command, MCP tool, or search surface (scope model, flag vocabulary, error hints, transport parity)
-- `references/audit.md` — audit coverage: posture declaration for any new route/job/tool/bot command, action naming, what is exempt, and the seven places a new `/api/*` route must touch. **Read whenever a change adds or changes a surface a user or admin can reach.**
+- `references/audit.md` — audit coverage: posture declaration for any new route/job/tool/bot command, action naming, what is exempt, and the six places a new `/api/*` route must touch. **Read whenever a change adds or changes a surface a user or admin can reach.**
 - `references/security.md` — handling untrusted input (SQL identifiers, HTML/`innerHTML`, Jinja2 sandboxing, ReDoS, path traversal, secrets on argv/URLs, credential egress, XFF trust, CSRF, infra blast radius). **Read whenever a change touches request/upload/connector/marketplace/message input.**
 
 Three rules apply whatever the playbook — each is blocking in review. They
@@ -35,5 +35,9 @@ value or secret*:
 - **Configuration and secrets** — a setting is an `instance.yaml` overlay key
   editable in `/admin/server-config`, a secret is a vault row; both read on
   every call, never a new env var.
+
+A fourth rule, *Tests are the exception, not the default* (`CONTRIBUTING.md`), is
+guidance: no new test unless an exception applies; reviewers recommend,
+nothing blocks on it.
 
 Each playbook cites `file:line` anchors verified against the current codebase.

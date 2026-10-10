@@ -26,8 +26,8 @@ describe('tw: utilities', () => {
     const missing: string[] = []
     for (const file of sources(join(WEB, 'src'))) {
       const text = readFileSync(file, 'utf8')
-      for (const match of text.matchAll(/tw:[\w:./[\](),%#-]+/g)) {
-        const escaped = match[0].replace(/[:./[\](),%#]/g, (ch) => `\\${ch}`)
+      for (const match of text.matchAll(/tw:[\w:./[\](),%#!-]+/g)) {
+        const escaped = match[0].replace(/[:./[\](),%#!]/g, (ch) => `\\${ch}`)
         if (!selectors.has(escaped)) missing.push(`${relative(WEB, file)}: ${match[0]}`)
       }
     }

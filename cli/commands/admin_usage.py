@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Optional
+from urllib.parse import quote
 
 import typer
 
@@ -728,3 +730,93 @@ def otlp_status(
     )
     for warning in ce.get("warnings") or []:
         typer.echo(f"warning: {warning}")
+
+
+_IDENTITIES_PATH = "/api/admin/telemetry/identities"
+
+
+def _identity_error(resp, context: str) -> None:
+    if resp.status_code == 404:
+        try:
+            code = (resp.json().get("detail") or {}).get("code")
+        except Exception:
+            code = None
+        if code == "identity_not_found":
+            typer.echo(
+                "[err] identity not found — list ids with `agnes admin telemetry identities`",
+                err=True,
+            )
+            raise typer.Exit(1)
+        if code == "user_not_found":
+            typer.echo(
+                "[err] user not found — pass an existing account e-mail or user id",
+                err=True,
+            )
+            raise typer.Exit(1)
+    if resp.status_code == 422:
+        try:
+            code = (resp.json().get("detail") or {}).get("code")
+        except Exception:
+            code = None
+        if code == "user_not_assignable":
+            typer.echo("[err] that account cannot own telemetry sessions — assign a human account", err=True)
+            raise typer.Exit(1)
+    _handle_llm_error(resp, context)
+
+
+@app.command("ingest-status")
+def ingest_status(
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
+):
+    """Show session telemetry ingest: last batch, counts, unassigned and claimed sessions, identities."""
+    resp = api_get("/api/admin/telemetry/ingest")
+    _identity_error(resp, "telemetry ingest-status")
+    data = resp.json()
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    typer.echo(f"last batch: {data.get('last_received_at') or 'never'}")
+    typer.echo(
+        f"sessions: {data['sessions']['total']} ({data['sessions']['last_24h']} in 24 h), "
+        f"unassigned {data['unassigned_sessions']}, claimed {data['claimed_sessions']}"
+    )
+    typer.echo(f"identities: {data['identities']['total']} ({data['identities']['unassigned']} unassigned)")
+
+
+@app.command("identities")
+def identities(
+    unassigned: bool = typer.Option(False, "--unassigned", help="Only identities without an account."),
+    limit: int = typer.Option(100, "--limit", min=1, max=500, help="Maximum rows."),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a list."),
+):
+    """List client identities seen through shared tokens."""
+    resp = api_get(_IDENTITIES_PATH, params={"unassigned": unassigned, "limit": limit})
+    _identity_error(resp, "telemetry identities")
+    rows = resp.json()["identities"]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, default=str))
+        return
+    for r in rows:
+        typer.echo(
+            f"{r['id']}  {r['kind']:8s} {r['value']}  -> {r.get('user_email') or 'unassigned'}  "
+            f"({r.get('sessions', 0)} sessions)"
+        )
+
+
+@app.command("assign")
+def assign(
+    identity_id: str = typer.Argument(..., help="Identity id from `identities`"),
+    user: str = typer.Argument(..., help="Account e-mail or user id"),
+):
+    """Assign a client identity to an account."""
+    resp = api_put(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}", json={"user": user})
+    _identity_error(resp, "telemetry assign")
+    typer.echo(f"assigned; {resp.json()['reowned_sessions']} sessions moved")
+
+
+@app.command("unassign")
+def unassign(identity_id: str = typer.Argument(..., help="Identity id from `identities`")):
+    """Remove a client identity's assignment."""
+    resp = api_delete(f"{_IDENTITIES_PATH}/{quote(identity_id, safe='')}")
+    _identity_error(resp, "telemetry unassign")
+    typer.echo("unassigned")

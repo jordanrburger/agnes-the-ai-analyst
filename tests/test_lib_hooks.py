@@ -55,7 +55,8 @@ def test_install_creates_settings_file(tmp_path):
     assert not any("agnes push" in c for c in starts), starts
     ends = _commands_for(cfg, "SessionEnd")
     assert len(ends) == 1
-    assert "agnes push --quiet" in ends[0]
+    assert "agnes push --quiet --client claude-code" in ends[0]
+    assert "--workspace . " in ends[0] and "$" not in ends[0]
 
 
 def test_session_end_has_no_capture_prefix(tmp_path):
@@ -211,11 +212,6 @@ def test_install_preserves_third_party_hooks(tmp_path):
     assert any("agnes update" in c for c in starts)
     assert not any("agnes push" in c for c in starts)
     assert cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == "echo pre"
-
-
-def test_install_handles_missing_settings_file(tmp_path):
-    install_claude_hooks(tmp_path)
-    assert (tmp_path / ".claude" / "settings.json").exists()
 
 
 def test_install_handles_invalid_json(tmp_path, capsys):
@@ -665,3 +661,14 @@ def test_workspace_installer_replaces_profile_prefixed_entries(tmp_path):
     cmds = [h["command"] for e in cfg["hooks"]["SessionStart"] for h in e["hooks"]]
     assert "echo third-party" in cmds
     assert not any("--profile" in c for c in cmds)
+
+
+def test_an_older_session_end_push_is_replaced_by_the_workspace_aware_one(tmp_path):
+    from cli.lib.hooks import SESSION_END_PUSH_HOOK_CMD
+
+    old = 'bash -c "( nohup agnes push --quiet --client claude-code </dev/null >/dev/null 2>&1 & ) ; true"'
+    settings = tmp_path / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"hooks": {"SessionEnd": [{"hooks": [{"type": "command", "command": old}]}]}}))
+    install_claude_hooks(tmp_path)
+    assert _commands_for(json.loads(settings.read_text()), "SessionEnd") == [SESSION_END_PUSH_HOOK_CMD]

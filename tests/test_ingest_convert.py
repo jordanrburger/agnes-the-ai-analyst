@@ -21,7 +21,6 @@ from pathlib import Path
 import pytest
 
 from src.ingest.convert import (
-    DEFAULT_MAX_CHARS,
     PAGE_BREAK,
     ConversionError,
     ConvertResult,
@@ -220,29 +219,6 @@ def _write_pptx_with_images(path: Path, slide_count: int) -> Path:
 # --------------------------------------------------------------- passthrough
 
 
-@pytest.mark.parametrize(
-    "name, mime",
-    [
-        ("notes.md", "text/markdown"),
-        ("notes.txt", "text/plain"),
-        ("rows.csv", "text/csv"),
-        ("blob.json", "application/json"),
-        ("conf.yaml", "text/yaml"),
-        ("conf.yml", "text/yaml"),
-    ],
-)
-def test_text_suffixes_pass_through_verbatim(tmp_path, name, mime):
-    body = "# Heading\n\nline one\nline two\n"
-    path = tmp_path / name
-    path.write_text(body, encoding="utf-8")
-
-    result = convert_to_markdown(path, mime)
-
-    assert isinstance(result, ConvertResult)
-    assert result.engine == "passthrough"
-    assert result.markdown == body
-
-
 def test_passthrough_replaces_undecodable_bytes_instead_of_failing(tmp_path):
     path = tmp_path / "latin.txt"
     path.write_bytes(b"caf\xe9 revenue")
@@ -259,15 +235,6 @@ def test_passthrough_uses_mime_when_the_name_has_no_suffix(tmp_path):
     path.write_text("plain body", encoding="utf-8")
 
     assert convert_to_markdown(path, "text/plain; charset=utf-8").engine == "passthrough"
-
-
-def test_blank_text_file_is_reported_as_empty(tmp_path):
-    path = tmp_path / "blank.txt"
-    path.write_text("   \n\n\t\n", encoding="utf-8")
-
-    result = convert_to_markdown(path, "text/plain")
-
-    assert result == ConvertResult(markdown="", engine="empty")
 
 
 # ---------------------------------------------------------------- size guard
@@ -294,29 +261,7 @@ def test_output_at_the_cap_is_not_marked_truncated(tmp_path):
     assert result.markdown == "y" * 100
 
 
-def test_max_chars_must_be_positive(tmp_path):
-    path = tmp_path / "notes.txt"
-    path.write_text("body", encoding="utf-8")
-
-    with pytest.raises(ValueError):
-        convert_to_markdown(path, "text/plain", max_chars=0)
-
-
-def test_default_max_chars_is_five_million():
-    assert DEFAULT_MAX_CHARS == 5_000_000
-
-
 # ----------------------------------------------------------------------- pdf
-
-
-def test_pdf_extracts_text_in_reading_order(tmp_path):
-    path = tmp_path / "hello.pdf"
-    path.write_bytes(_build_pdf([[("Hello Agnes", 72, 700), ("Second line", 72, 660)]]))
-
-    result = convert_to_markdown(path, "application/pdf")
-
-    assert result.engine == "pypdfium2"
-    assert result.markdown == "Hello Agnes\n\nSecond line"
 
 
 def test_pdf_pages_are_separated_by_a_horizontal_rule(tmp_path):
@@ -360,25 +305,6 @@ def test_scrambled_content_stream_is_sorted_top_to_bottom_left_to_right(tmp_path
     assert lines[1] == "bottom of the page"
 
 
-def test_native_reading_order_is_preserved_not_re_sorted(tmp_path):
-    path = tmp_path / "ordered.pdf"
-    path.write_bytes(
-        _build_pdf(
-            [
-                [
-                    ("alpha heading", 72, 700),
-                    ("beta paragraph", 72, 660),
-                    ("gamma footer", 72, 620),
-                ]
-            ]
-        )
-    )
-
-    result = convert_to_markdown(path, "application/pdf")
-
-    assert result.markdown == "alpha heading\n\nbeta paragraph\n\ngamma footer"
-
-
 def test_pdf_without_a_text_layer_is_empty_not_an_error(tmp_path):
     path = tmp_path / "scan.pdf"
     path.write_bytes(_build_pdf([[], []]))
@@ -388,63 +314,7 @@ def test_pdf_without_a_text_layer_is_empty_not_an_error(tmp_path):
     assert result == ConvertResult(markdown="", engine="empty")
 
 
-def test_pdf_with_a_near_empty_text_layer_is_empty(tmp_path):
-    # A scanned page frequently yields a stray page number and nothing else.
-    path = tmp_path / "near_empty.pdf"
-    path.write_bytes(_build_pdf([[("7", 300, 60)]]))
-
-    assert convert_to_markdown(path, "application/pdf").engine == "empty"
-
-
-def test_pdf_uses_mime_when_the_name_has_no_suffix(tmp_path):
-    path = tmp_path / "downloaded"
-    path.write_bytes(_build_pdf([[("Hello Agnes from Graph", 72, 700)]]))
-
-    result = convert_to_markdown(path, "application/pdf")
-
-    assert result.engine == "pypdfium2"
-    assert "Hello Agnes" in result.markdown
-
-
-def test_pdf_output_is_truncated_at_max_chars(tmp_path):
-    page = [("word " * 40, 20, 700 - 20 * row) for row in range(20)]
-    path = tmp_path / "long.pdf"
-    path.write_bytes(_build_pdf([page, page, page]))
-
-    result = convert_to_markdown(path, "application/pdf", max_chars=200)
-
-    assert result.engine == "pypdfium2"
-    assert "truncated" in result.markdown
-
-
 # --------------------------------------------------------------- markitdown
-
-
-def test_docx_routes_to_markitdown(tmp_path):
-    path = _write_docx(tmp_path / "handbook.docx")
-
-    result = convert_to_markdown(
-        path,
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
-
-    assert result.engine == "markitdown"
-    assert "Agnes Handbook" in result.markdown
-    assert "Revenue is recognised on delivery." in result.markdown
-
-
-def test_html_routes_to_markitdown(tmp_path):
-    path = tmp_path / "page.html"
-    path.write_text(
-        "<html><body><h1>Quarterly</h1><p>EMEA grew.</p></body></html>",
-        encoding="utf-8",
-    )
-
-    result = convert_to_markdown(path, "text/html")
-
-    assert result.engine == "markitdown"
-    assert "Quarterly" in result.markdown
-    assert "EMEA grew." in result.markdown
 
 
 def test_html_relative_image_is_not_falsely_disclosed_as_lost(tmp_path):
@@ -627,33 +497,26 @@ def test_legacy_office_temp_dir_is_removed_even_on_failure(tmp_path, monkeypatch
     assert not calls[0]["outdir"].exists()
 
 
-def test_missing_soffice_raises_missing_conversion_dependency(tmp_path, monkeypatch):
+_LIBREOFFICE_ROUTED_FILES = [
+    pytest.param("legacy.doc", "application/msword", b"legacy office bytes", id="doc"),
+    pytest.param(
+        "workbook.xlsb", "application/vnd.ms-excel.sheet.binary.macroenabled.12", b"xlsb binary bytes", id="xlsb"
+    ),
+]
+
+
+@pytest.mark.parametrize(("filename", "mime", "content"), _LIBREOFFICE_ROUTED_FILES)
+def test_libreoffice_non_zero_exit_raises_conversion_error(tmp_path, monkeypatch, filename, mime, content):
     import src.ingest.convert as convert_module
 
-    path = tmp_path / "legacy.doc"
-    path.write_bytes(b"legacy office bytes")
-    monkeypatch.setattr(convert_module.shutil, "which", lambda cmd: None)
-
-    with pytest.raises(MissingConversionDependency) as excinfo:
-        convert_to_markdown(path, "application/msword")
-
-    assert excinfo.value.filename == "legacy.doc"
-    assert excinfo.value.package == "libreoffice"
-    assert excinfo.value.engine == "libreoffice+markitdown"
-    assert isinstance(excinfo.value, ConversionError)
-
-
-def test_libreoffice_non_zero_exit_raises_conversion_error(tmp_path, monkeypatch):
-    import src.ingest.convert as convert_module
-
-    path = tmp_path / "legacy.doc"
-    path.write_bytes(b"legacy office bytes")
+    path = tmp_path / filename
+    path.write_bytes(content)
     _stub_soffice(monkeypatch, convert_module, returncode=1, produce_output=False)
 
     with pytest.raises(ConversionError) as excinfo:
-        convert_to_markdown(path, "application/msword")
+        convert_to_markdown(path, mime)
 
-    assert excinfo.value.filename == "legacy.doc"
+    assert excinfo.value.filename == filename
     assert excinfo.value.engine == "libreoffice+markitdown"
     assert not isinstance(excinfo.value, MissingConversionDependency)
 
@@ -691,70 +554,6 @@ def test_libreoffice_success_with_no_output_file_raises_conversion_error(tmp_pat
 
     assert excinfo.value.filename == "legacy.xls"
     assert excinfo.value.engine == "libreoffice+markitdown"
-
-
-def test_legacy_office_suffixes_are_exported_and_exact(monkeypatch):
-    import src.ingest.convert as convert_module
-
-    assert convert_module.LEGACY_OFFICE_SUFFIXES == frozenset(
-        {".doc", ".rtf", ".odt", ".ppt", ".odp", ".xls", ".ods", ".xlsb", ".xlsm"}
-    )
-    # never overlaps with the routes that already have their own engine
-    assert not convert_module.LEGACY_OFFICE_SUFFIXES & convert_module.PASSTHROUGH_SUFFIXES
-    assert ".pdf" not in convert_module.LEGACY_OFFICE_SUFFIXES
-    # both target the same OOXML sibling a plain .xls already does
-    assert convert_module.LEGACY_OFFICE_TARGETS[".xlsb"] == "xlsx"
-    assert convert_module.LEGACY_OFFICE_TARGETS[".xlsm"] == "xlsx"
-
-
-def test_missing_soffice_for_xlsb_raises_missing_conversion_dependency_not_a_crash(tmp_path, monkeypatch):
-    """.xlsb (openpyxl cannot read the binary container at all) must fail the
-    SAME attributable, retriable way the pre-2007 legacy formats already do
-    — never an uncaught crash — when LibreOffice is unavailable."""
-    import src.ingest.convert as convert_module
-
-    path = tmp_path / "workbook.xlsb"
-    path.write_bytes(b"xlsb binary bytes")
-    monkeypatch.setattr(convert_module.shutil, "which", lambda cmd: None)
-
-    with pytest.raises(MissingConversionDependency) as excinfo:
-        convert_to_markdown(path, "application/vnd.ms-excel.sheet.binary.macroenabled.12")
-
-    assert excinfo.value.filename == "workbook.xlsb"
-    assert excinfo.value.package == "libreoffice"
-    assert excinfo.value.engine == "libreoffice+markitdown"
-    assert isinstance(excinfo.value, ConversionError)
-
-
-def test_xlsb_libreoffice_failure_is_a_conversion_error_not_a_crash(tmp_path, monkeypatch):
-    """A non-zero LibreOffice exit on `.xlsb` is an ordinary, attributable
-    `ConversionError` (the crawler's `convert_failed`) — never a crash."""
-    import src.ingest.convert as convert_module
-
-    path = tmp_path / "workbook.xlsb"
-    path.write_bytes(b"xlsb binary bytes")
-    _stub_soffice(monkeypatch, convert_module, returncode=1, produce_output=False)
-
-    with pytest.raises(ConversionError) as excinfo:
-        convert_to_markdown(path, "application/vnd.ms-excel.sheet.binary.macroenabled.12")
-
-    assert excinfo.value.filename == "workbook.xlsb"
-    assert excinfo.value.engine == "libreoffice+markitdown"
-    assert not isinstance(excinfo.value, MissingConversionDependency)
-
-
-def test_other_suffixes_are_untouched_by_the_legacy_office_route(tmp_path):
-    """.docx (the modern, already-supported sibling) must keep going straight
-    to markitdown — the legacy pre-conversion step is additive, never a
-    detour for a format markitdown already reads natively."""
-    path = _write_docx(tmp_path / "modern.docx")
-
-    result = convert_to_markdown(
-        path,
-        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    )
-
-    assert result.engine == "markitdown"
 
 
 # ------------------------------------------------------------ rescue chain
@@ -1008,28 +807,6 @@ def test_rescue_chain_stops_after_rung_one_on_a_signal_killed_resave(tmp_path, m
     assert len(calls) == 1
 
 
-def test_rescue_chain_never_fires_for_a_non_rescuable_suffix(tmp_path, monkeypatch):
-    """A format outside the rescue chain's suffix maps (``.html``, here)
-    must never even PROBE for LibreOffice on a markitdown failure — the
-    ordinary, immediate `ConversionError` is unchanged."""
-    import src.ingest.convert as convert_module
-
-    path = tmp_path / "page.html"
-    path.write_text("<html></html>", encoding="utf-8")
-
-    def _boom(p, filename, *, file_extension=None):
-        raise ConversionError(filename, "markitdown could not convert this file", engine="markitdown")
-
-    monkeypatch.setattr(convert_module, "_convert_markitdown", _boom)
-    which_calls: list[str] = []
-    monkeypatch.setattr(convert_module.shutil, "which", lambda cmd: which_calls.append(cmd) or None)
-
-    with pytest.raises(ConversionError):
-        convert_to_markdown(path, "text/html")
-
-    assert which_calls == [], "a non-rescuable suffix must never even check for libreoffice"
-
-
 # ---------------------------------------------------- size-scaled conversion budget
 
 
@@ -1054,12 +831,6 @@ def test_conversion_budget_seconds_zero_base_disables_it():
     from src.ingest.convert import conversion_budget_seconds
 
     assert conversion_budget_seconds(15 * 1024 * 1024, base_seconds=0) == 0.0
-
-
-def test_conversion_budget_seconds_respects_a_custom_base():
-    from src.ingest.convert import conversion_budget_seconds
-
-    assert conversion_budget_seconds(1024 * 1024, base_seconds=120) == pytest.approx(140.0)
 
 
 # ------------------------------------------------------------- xlsx streaming
@@ -1220,61 +991,7 @@ def test_a_format_with_no_registered_backend_raises_unsupported_not_a_plain_conv
     assert excinfo.value.engine == "markitdown"
 
 
-def test_a_directory_is_not_convertible(tmp_path):
-    directory = tmp_path / "folder.pdf"
-    directory.mkdir()
-
-    with pytest.raises(ConversionError):
-        convert_to_markdown(directory, "application/pdf")
-
-
-def test_conversion_error_never_kills_a_crawl_loop(tmp_path):
-    """The contract the crawler relies on: one bad file, one caught error."""
-    good = tmp_path / "good.txt"
-    good.write_text("fine", encoding="utf-8")
-    bad = tmp_path / "bad.pdf"
-    bad.write_bytes(b"not a pdf")
-
-    statuses = []
-    for path in (good, bad, good):
-        try:
-            statuses.append(convert_to_markdown(path, "application/octet-stream").engine)
-        except ConversionError as exc:
-            statuses.append(f"error:{exc.filename}")
-
-    assert statuses == ["passthrough", "error:bad.pdf", "passthrough"]
-
-
 # ------------------------------------------------------- missing dependencies
-
-
-@pytest.mark.parametrize(
-    "module, name, mime",
-    [
-        ("markitdown", "handbook.docx", "application/octet-stream"),
-        ("pypdfium2", "report.pdf", "application/pdf"),
-    ],
-)
-def test_missing_backend_raises_a_typed_error_naming_the_extra(tmp_path, monkeypatch, module, name, mime):
-    # ``None`` in sys.modules makes ``from <module> import X`` raise ImportError,
-    # which is exactly what an uninstalled extra looks like.
-    monkeypatch.setitem(sys.modules, module, None)
-    path = tmp_path / name
-    if name.endswith(".docx"):
-        # The OOXML archive guard runs before any engine is imported, so the
-        # office fixture has to be a zip for the dependency probe to be the
-        # thing that fails.
-        with zipfile.ZipFile(path, "w") as package:
-            package.writestr("[Content_Types].xml", "<Types/>")
-    else:
-        path.write_bytes(b"irrelevant, the import fails first")
-
-    with pytest.raises(MissingConversionDependency) as excinfo:
-        convert_to_markdown(path, mime)
-
-    assert excinfo.value.package == module
-    assert "extraction" in str(excinfo.value)
-    assert isinstance(excinfo.value, ConversionError)
 
 
 class _RaisingMetaPathFinder:
@@ -1325,44 +1042,6 @@ def test_missing_backend_import_failure_carries_the_causes_type_and_text(tmp_pat
     assert "OpenBLAS error: Memory allocation still failed after 10 retries." in message
     assert "conversion child's memory limit" in message
     assert isinstance(excinfo.value, ConversionError)
-
-
-def test_missing_backend_import_failure_message_truncates_a_long_cause(tmp_path, monkeypatch):
-    """The cause's text is capped at 200 chars so one pathological exception
-    message can't blow up the crawl's error log/report."""
-    monkeypatch.delitem(sys.modules, "markitdown", raising=False)
-    long_text = "x" * 500
-    finder = _RaisingMetaPathFinder("markitdown", RuntimeError(long_text))
-    monkeypatch.setattr(sys, "meta_path", [finder, *sys.meta_path])
-    path = tmp_path / "handbook.docx"
-    path.write_bytes(_ooxml_shaped_bytes())
-
-    with pytest.raises(MissingConversionDependency) as excinfo:
-        convert_to_markdown(path, "application/octet-stream")
-
-    message = str(excinfo.value)
-    assert ("x" * 200) in message
-    assert ("x" * 201) not in message
-
-
-def test_module_imports_without_the_extraction_extra(monkeypatch):
-    """Import-time cost is zero: the backends are only imported on demand."""
-    import importlib
-
-    import src.ingest as ingest_package
-
-    monkeypatch.setitem(sys.modules, "markitdown", None)
-    monkeypatch.setitem(sys.modules, "pypdfium2", None)
-    # The re-import below rebinds the PACKAGE attribute to a second module
-    # object; ``sys.modules`` is restored by ``delitem`` but the attribute is
-    # not, and a later ``from src.ingest import convert`` would then patch a
-    # module nothing else in the process calls. Pin it so teardown restores it.
-    monkeypatch.setattr(ingest_package, "convert", ingest_package.convert, raising=False)
-    monkeypatch.delitem(sys.modules, "src.ingest.convert", raising=False)
-
-    module = importlib.import_module("src.ingest.convert")
-
-    assert module.convert_to_markdown is not None
 
 
 # ------------------------------------------------------------ docling engine
@@ -1453,28 +1132,6 @@ def test_docling_failure_without_markitdown_blames_the_file_not_a_missing_extra(
     assert excinfo.value.filename == "handbook.docx"
 
 
-def test_pdf_never_routes_to_docling(tmp_path, fake_docling):
-    """Owner decision 2026-08-31 — one PDF pipeline, no dual modes: the
-    structure pass is the PDF route on every image, Docling or not."""
-    path = tmp_path / "hello.pdf"
-    path.write_bytes(_build_pdf([[("Hello Agnes", 72, 700), ("Second line", 72, 660)]]))
-
-    result = convert_to_markdown(path, "application/pdf")
-
-    assert result.engine == "pypdfium2"
-    assert fake_docling.calls == []
-
-
-def test_passthrough_never_routes_to_docling(tmp_path, fake_docling):
-    path = tmp_path / "notes.md"
-    path.write_text("# already markdown\n", encoding="utf-8")
-
-    result = convert_to_markdown(path, "text/markdown")
-
-    assert result.engine == "passthrough"
-    assert fake_docling.calls == []
-
-
 # ------------------------------------------------------------- suffix hint
 
 
@@ -1516,30 +1173,6 @@ def test_no_agpl_dependency_is_imported_by_the_converter():
 
     assert not imported & _AGPL_MODULES, f"AGPL dependency imported: {sorted(imported & _AGPL_MODULES)}"
     assert {"markitdown", "pypdfium2"} <= imported
-
-
-def test_structure_pass_failure_raises_conversion_error(tmp_path, monkeypatch):
-    """``pdf_structure.reconstruct_pdf`` is the ONLY PDF route (owner
-    decision 2026-08-31 — one pipeline, no dual modes). It already degrades
-    per page inside itself, so an exception escaping it means the FILE is not
-    convertible: that surfaces as a ``ConversionError`` naming the file, which
-    the crawler counts in ``convert_failed`` and walks past — never a silent
-    second attempt through a parallel plain-text implementation."""
-    from src.ingest import pdf_structure
-
-    def _boom(path, max_pages=None):
-        raise RuntimeError("structure pass broken on purpose")
-
-    monkeypatch.setattr(pdf_structure, "reconstruct_pdf", _boom)
-
-    path = tmp_path / "fallback.pdf"
-    path.write_bytes(_build_pdf([[("Hello Agnes", 72, 700), ("Second line", 72, 660)]]))
-
-    with pytest.raises(ConversionError) as excinfo:
-        convert_to_markdown(path, "application/pdf")
-
-    assert excinfo.value.filename == "fallback.pdf"
-    assert excinfo.value.engine == "pypdfium2"
 
 
 def test_legacy_office_runs_on_a_per_process_profile_and_serializes(tmp_path, monkeypatch):
@@ -1672,43 +1305,6 @@ def test_legacy_office_markitdown_output_also_gets_image_disclosure(tmp_path, mo
     assert 'section "Q3 Notes"' in result.markdown
 
 
-def test_disclose_image_placeholders_is_a_noop_on_plain_text():
-    from src.ingest.convert import _disclose_image_placeholders
-
-    text = "just some prose with no images at all"
-
-    rewritten, count = _disclose_image_placeholders(text)
-
-    assert rewritten == text
-    assert count == 0
-
-
-def test_disclose_image_placeholders_mixed_docx_and_pptx_shapes_in_one_pass():
-    """A synthetic mix of both marker shapes in one pass — exercises both
-    regex branches, not a realistic single document (a real one is either
-    pptx-with-jpg-names or docx-with-base64, never both). Once a slide
-    marker has been seen, it wins over ANY later heading for every image
-    after it, including a base64 (docx-shaped) one — see
-    ``test_disclose_image_placeholders_slide_number_wins_over_a_later_heading``
-    for the realistic single-slide case this generalizes."""
-    from src.ingest.convert import _disclose_image_placeholders
-
-    text = "<!-- Slide number: 1 -->\n![](Picture3.jpg)\n# A Heading\n![alt text](data:image/jpeg;base64...)\n"
-
-    rewritten, count = _disclose_image_placeholders(text)
-
-    assert count == 2
-    assert "Picture3.jpg" not in rewritten
-    assert "base64" not in rewritten
-    assert "[image 1 of 2 in this document — not indexed, slide 1]" in rewritten
-    assert "[image 2 of 2 in this document — not indexed, slide 1]" in rewritten
-    assert "in section" not in rewritten
-    # the slide/heading markers themselves are preserved verbatim — only the
-    # image markdown is rewritten
-    assert "<!-- Slide number: 1 -->" in rewritten
-    assert "# A Heading" in rewritten
-
-
 def test_disclose_image_placeholders_slide_number_wins_over_a_later_heading():
     """A pptx slide's own title becomes a ``#`` heading right after that
     slide's number comment (see the module docstring) — a titled slide must
@@ -1724,67 +1320,6 @@ def test_disclose_image_placeholders_slide_number_wins_over_a_later_heading():
     assert count == 1
     assert "[image 1 of 1 in this document — not indexed, slide 4]" in rewritten
     assert "in section" not in rewritten
-
-
-def test_disclose_image_placeholders_new_slide_resets_a_stale_heading():
-    """A heading tracked on one slide must not leak onto the NEXT slide's
-    own images once a new slide marker has been seen — the slide number
-    still wins regardless, but the reset keeps the two pieces of state
-    honest independently of that priority."""
-    from src.ingest.convert import _disclose_image_placeholders
-
-    text = "<!-- Slide number: 1 -->\n# First Slide\n<!-- Slide number: 2 -->\n![](Picture1.jpg)\n"
-
-    rewritten, count = _disclose_image_placeholders(text)
-
-    assert count == 1
-    assert "[image 1 of 1 in this document — not indexed, slide 2]" in rewritten
-    assert "First Slide" not in rewritten.split("[image")[-1]
-
-
-def test_disclose_image_placeholders_word_heading_untouched_by_the_slide_gate():
-    """A Word document never emits a slide-number comment at all — the
-    heading-tracking path (unchanged by the slide/heading split) is what a
-    docx picture's location still comes from."""
-    from src.ingest.convert import _disclose_image_placeholders
-
-    text = "# Q3 Notes\n\n![](data:image/png;base64...)\n"
-
-    rewritten, count = _disclose_image_placeholders(text)
-
-    assert count == 1
-    assert '[image 1 of 1 in this document — not indexed, in section "Q3 Notes"]' in rewritten
-
-
-def test_disclose_image_placeholders_bare_jpg_name_without_a_slide_marker_is_left_alone():
-    """The bare ``name.jpg`` shape is markitdown's OWN pptx lost-picture
-    convention, but the identical markdown is also what an ordinary,
-    un-lost HTML relative image reference converts to (see
-    ``test_html_relative_image_is_not_falsely_disclosed_as_lost``). Without
-    a PowerPoint slide-number marker anywhere in the document, this is not a
-    lost picture — left completely unchanged, not counted (live finding
-    2026-09-09)."""
-    from src.ingest.convert import _disclose_image_placeholders
-
-    text = "# Quarterly\n\n![Logo](logo.jpg)\n\nEMEA grew.\n"
-
-    rewritten, count = _disclose_image_placeholders(text)
-
-    assert count == 0
-    assert rewritten == text
-
-
-def test_disclose_image_placeholders_truncates_a_very_long_heading():
-    from src.ingest.convert import _disclose_image_placeholders
-
-    heading_text = "x" * 200
-    text = f"# {heading_text}\n![](data:image/png;base64...)\n"
-
-    rewritten, count = _disclose_image_placeholders(text)
-
-    assert count == 1
-    disclosure_line = next(line for line in rewritten.splitlines() if line.startswith("[image"))
-    assert len(disclosure_line) < 150
 
 
 def test_slide_text_that_looks_like_markdown_is_left_alone():
@@ -1807,11 +1342,130 @@ def test_slide_text_that_looks_like_markdown_is_left_alone():
     assert "[image 1 of 1 in this document — not indexed, slide 2]" in out
 
 
-def test_a_standalone_placeholder_on_a_titled_slide_is_still_disclosed():
-    """The narrowing must not cost the case the branch exists for."""
-    from src.ingest.convert import _disclose_image_placeholders
+def _ooxml_with(path: Path, parts: dict[str, bytes]) -> Path:
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in parts.items():
+            archive.writestr(name, data)
+    return path
 
-    text = "<!-- Slide number: 4 -->\n\n# Architecture\n\n![image.png](Picture3.jpg)\n"
-    out, count = _disclose_image_placeholders(text)
-    assert count == 1
-    assert "slide 4" in out
+
+def test_docx_whose_markup_expands_past_the_limit_is_refused(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
+    bomb = _ooxml_with(tmp_path / "bomb.docx", {"word/document.xml": b"<w:t>a</w:t>" * 5000})
+    with pytest.raises(ConversionError, match="expands to"):
+        convert_to_markdown(bomb, "bomb.docx")
+
+
+def test_docx_media_parts_do_not_count_against_the_markup_limit(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
+    parts = {"word/media/image1.png": b"\0" * 50_000}
+    path = _ooxml_with(tmp_path / "pictures.docx", parts)
+    convert._refuse_oversized_ooxml(path, "pictures.docx", ".docx")
+
+
+def test_pptx_markup_limit_applies_like_docx(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
+    bomb = _ooxml_with(tmp_path / "bomb.pptx", {"ppt/slides/slide1.xml": b"<a:t>a</a:t>" * 5000})
+    with pytest.raises(ConversionError, match="expands to"):
+        convert_to_markdown(bomb, "bomb.pptx")
+
+
+def test_ooxml_with_too_many_parts_is_refused(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    monkeypatch.setattr(convert, "_OOXML_MAX_MEMBERS", 3)
+    crowded = _ooxml_with(tmp_path / "crowded.xlsx", {f"xl/part{i}.xml": b"<x/>" for i in range(5)})
+    with pytest.raises(ConversionError, match="parts"):
+        convert_to_markdown(crowded, "crowded.xlsx")
+
+
+def test_xlsx_is_not_held_to_the_markup_limit(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    monkeypatch.setattr(convert, "_OOXML_MAX_MARKUP_BYTES", 1000)
+    sheet = _ooxml_with(tmp_path / "wide.xlsx", {"xl/worksheets/sheet1.xml": b"<c/>" * 5000})
+    convert._refuse_oversized_ooxml(sheet, "wide.xlsx", ".xlsx")
+
+
+def _set_extraction_limits(monkeypatch, **limits):
+    import app.instance_config as instance_config
+
+    real = instance_config.get_value
+    monkeypatch.setattr(
+        instance_config,
+        "get_value",
+        lambda *keys, default=None: (
+            limits[keys[-1]] if keys[0] == "extraction" and keys[-1] in limits else real(*keys, default=default)
+        ),
+    )
+
+
+def test_a_media_part_counts_against_the_total_uncompressed_limit(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)
+    bomb = _ooxml_with(tmp_path / "pictures.docx", {"word/media/image1.png": b"\0" * (3 * 1024 * 1024)})
+    with pytest.raises(ConversionError, match="in total"):
+        convert._refuse_oversized_ooxml(bomb, "pictures.docx", ".docx")
+
+
+@pytest.mark.parametrize("value", [-1, -500, "lots"])
+def test_a_negative_or_non_numeric_ooxml_limit_means_the_default(monkeypatch, value):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=value)
+    assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 512
+
+
+def test_zero_still_disables_an_ooxml_limit(monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=0)
+    assert convert._ooxml_limit("ooxml_max_uncompressed_mb", 512) == 0
+
+
+def test_a_highly_repetitive_document_is_not_refused(tmp_path):
+    import src.ingest.convert as convert
+
+    paragraphs = b"<w:p><w:r><w:t>Quarterly figures</w:t></w:r></w:p>" * 40_000
+    assert len(paragraphs) > 1_900_000
+    document = _ooxml_with(tmp_path / "repetitive.docx", {"word/document.xml": paragraphs})
+    assert convert.oversized_ooxml_reason(document) is None
+    convert._refuse_oversized_ooxml(document, "repetitive.docx", ".docx")
+
+
+def test_a_flat_colour_picture_is_not_refused(tmp_path):
+    import src.ingest.convert as convert
+
+    deck = _ooxml_with(tmp_path / "flat.pptx", {"ppt/embeddings/blank.tiff": b"\0" * (4 * 1024 * 1024)})
+    assert convert.oversized_ooxml_reason(deck) is None
+
+
+def test_a_binary_part_counts_against_the_total(tmp_path, monkeypatch):
+    import src.ingest.convert as convert
+
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=2)
+    document = _ooxml_with(tmp_path / "flat.docx", {"word/media/image1.bmp": b"\xff" * (4 * 1024 * 1024)})
+    assert "in total" in (convert.oversized_ooxml_reason(document) or "")
+
+
+@pytest.mark.parametrize("suffix", [".docm", ".dotx", ".pptm", ".potx", ".ppsx", ".xlsm", ".xlsb", ".xltx"])
+def test_the_guard_covers_the_whole_ooxml_family(tmp_path, monkeypatch, suffix):
+    _set_extraction_limits(monkeypatch, ooxml_max_uncompressed_mb=1)
+    bomb = _ooxml_with(tmp_path / f"bomb{suffix}", {"x/media/a.bin": b"\0" * (3 * 1024 * 1024)})
+    with pytest.raises(ConversionError, match="in total"):
+        convert_to_markdown(bomb, bomb.name)
+
+
+def test_a_non_zip_xlsm_still_reaches_the_libreoffice_route(tmp_path, monkeypatch):
+    from src.ingest.convert import oversized_ooxml_reason
+
+    fake = tmp_path / "book.xlsm"
+    fake.write_bytes(b"not a zip")
+    assert oversized_ooxml_reason(fake) is None

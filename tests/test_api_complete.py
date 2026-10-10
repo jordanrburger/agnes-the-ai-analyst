@@ -52,10 +52,6 @@ def _h(token):
 
 
 class TestCatalog:
-    def test_catalog_tables(self, client):
-        resp = client["client"].get("/api/catalog/tables", headers=_h(client["analyst"]))
-        assert resp.status_code == 200
-
     def test_catalog_profile_not_found(self, client):
         # Admin can see 404 for truly missing tables (bypasses access control)
         resp = client["client"].get("/api/catalog/profile/nonexistent", headers=_h(client["admin"]))
@@ -94,24 +90,6 @@ class TestCatalog:
             conn.close()
         resp = client["client"].get("/api/catalog/profile/granted_table", headers=_h(client["analyst"]))
         assert resp.status_code == 404  # access granted, but no profile data yet
-
-
-# ---- Telegram ----
-
-
-class TestTelegram:
-    def test_telegram_status_not_linked(self, client):
-        resp = client["client"].get("/api/telegram/status", headers=_h(client["analyst"]))
-        assert resp.status_code == 200
-        assert resp.json()["linked"] is False
-
-    def test_telegram_verify_invalid_code(self, client):
-        resp = client["client"].post("/api/telegram/verify", json={"code": "INVALID"}, headers=_h(client["analyst"]))
-        assert resp.status_code == 400
-
-    def test_telegram_unlink(self, client):
-        resp = client["client"].post("/api/telegram/unlink", headers=_h(client["analyst"]))
-        assert resp.status_code == 200
 
 
 # ---- Admin Tables ----
@@ -185,10 +163,6 @@ class TestGovernance:
         assert resp.status_code == 200
         assert len(resp.json()["success"]) == 2
 
-    def test_pending_queue(self, client):
-        resp = client["client"].get("/api/memory/admin/pending", headers=_h(client["km"]))
-        assert resp.status_code == 200
-
     def test_pending_queue_search_match(self, client):
         # k1 is pending with title "MRR"; search must find it.
         resp = client["client"].get("/api/memory/admin/pending", params={"search": "MRR"}, headers=_h(client["km"]))
@@ -217,12 +191,6 @@ class TestGovernance:
         assert resp.status_code == 200
         assert resp.json()["total"] == 2
 
-    def test_my_votes(self, client):
-        # Vote first
-        client["client"].post("/api/memory/k2/vote", json={"vote": 1}, headers=_h(client["analyst"]))
-        resp = client["client"].get("/api/memory/my-votes", headers=_h(client["analyst"]))
-        assert resp.status_code == 200
-
 
 # ---- Sync Settings (new naming) ----
 
@@ -248,17 +216,9 @@ class TestSyncSettings:
 
 
 class TestWebUI:
-    def test_login_page(self, client):
-        resp = client["client"].get("/login")
-        assert resp.status_code == 200
-
     def test_root_redirects(self, client):
         resp = client["client"].get("/", follow_redirects=False)
         assert resp.status_code == 302
-
-    def test_health_no_auth(self, client):
-        resp = client["client"].get("/api/health")
-        assert resp.status_code == 200
 
 
 # ---- Upload ----

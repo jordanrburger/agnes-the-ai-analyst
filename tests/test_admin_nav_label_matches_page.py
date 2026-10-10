@@ -99,6 +99,9 @@ def test_sidebar_row_and_its_page_agree_on_the_name(seeded_app, monkeypatch, lab
     # every other row.
     monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
     from app import switches
+    from app.web import spa
+
+    monkeypatch.setitem(spa.GUARDS, "issue_reports", lambda: True)
 
     real_switch = switches.switch_value
     monkeypatch.setattr(switches, "switch_value", lambda name: True if name == "wallet" else real_switch(name))

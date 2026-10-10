@@ -98,9 +98,9 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
             data = base64.standard_b64encode(f.read()).decode("ascii")
         model = _MODEL
         if vertex is not None:
-            from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id
+            from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
 
-            client = create_vertex_client(project_id=vertex[0], region=vertex[1])
+            client = create_vertex_client(project_id=vertex[0], region=vertex_region_for_model(_MODEL, vertex[1]))
             model = to_vertex_model_id(_MODEL)
         else:
             client = anthropic.Anthropic(api_key=key)

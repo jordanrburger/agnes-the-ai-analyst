@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -8,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 PER_PAGE = 100
+EXIT_CODE_ANNOTATION = re.compile(r"^Process completed with exit code \d+\.?$")
 
 
 class GitHubError(Exception):
@@ -42,6 +44,18 @@ class GitHub:
         self._open = opener
 
     def get(self, path: str, params: dict[str, str | int] | None = None) -> dict[str, Any]:
+        data = self._read(path, params)
+        if not isinstance(data, dict):
+            raise GitHubError(f"GitHub answered a non-object for {path}")
+        return data
+
+    def get_list(self, path: str, params: dict[str, str | int] | None = None) -> list[dict[str, Any]]:
+        data = self._read(path, params)
+        if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+            raise GitHubError(f"GitHub answered no list of objects for {path}")
+        return data
+
+    def _read(self, path: str, params: dict[str, str | int] | None) -> Any:
         query = f"?{urllib.parse.urlencode(params)}" if params else ""
         request = urllib.request.Request(
             f"{self._api}{path}{query}",
@@ -58,8 +72,6 @@ class GitHub:
             raise GitHubStatusError(exc.code, path) from None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             raise GitHubError(f"GitHub could not be read for {path} ({type(exc).__name__})") from None
-        if not isinstance(data, dict):
-            raise GitHubError(f"GitHub answered a non-object for {path}")
         return data
 
     def pages(self, path: str, key: str, params: dict[str, str | int]) -> list[dict[str, Any]]:
@@ -74,3 +86,15 @@ class GitHub:
             if len(batch) < PER_PAGE:
                 return items
             page += 1
+
+
+def error_line(annotations: list[dict[str, Any]], limit: int) -> str:
+    failures = [
+        " ".join(str(note.get("message") or "").split())
+        for note in annotations
+        if note.get("annotation_level") == "failure"
+    ]
+    failures = [text for text in failures if text]
+    specific = [text for text in failures if not EXIT_CODE_ANNOTATION.match(text)]
+    text = (specific or failures or [""])[0]
+    return text if len(text) <= limit else text[: max(limit - 1, 0)] + "…"

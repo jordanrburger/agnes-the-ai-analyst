@@ -98,16 +98,19 @@ class TestCatalogListAudit:
         resp = c.get("/api/v2/catalog", headers=analyst_user)
         assert resp.status_code == 200
 
-    def test_catalog_list_error_path_has_audit(self):
-        """Source-level verification: catalog.list error path has audit logging."""
-        import inspect
-        from app.api.v2_catalog import catalog
-        src = inspect.getsource(catalog)
-        # Verify outer except clause for error path audit
-        assert "except Exception as exc:" in src
-        assert "error" in src.lower()
-        # Verify error audit is logged with error message
-        assert 'str(exc)[:200]' in src or "str(exc)" in src
+    def test_catalog_list_error_path_has_audit(self, seeded_app, analyst_user, monkeypatch):
+        def _boom(*a, **kw):
+            raise RuntimeError("catalog source down")
+
+        monkeypatch.setattr("app.api.v2_catalog.build_catalog", _boom)
+        c = seeded_app["client"]
+        before = _count_audit_rows("catalog.list")
+        with pytest.raises(RuntimeError):
+            c.get("/api/v2/catalog", headers=analyst_user)
+        assert _count_audit_rows("catalog.list") == before + 1
+        row = _last_audit_row("catalog.list")
+        assert row[0] == "analyst1"
+        assert row[3] == "error.RuntimeError"
 
 
 # ---------------------------------------------------------------------------
@@ -292,6 +295,7 @@ class TestQueryLocalAudit:
         # with the table so we don't need a full orchestrator rebuild.
         import duckdb as _duckdb
         from app.api import query as query_mod
+        from src.db import snapshot_local_views
 
         table_id = "qlocal_audit_tbl"
         mock_extract_factory("keboola", [{"name": table_id, "data": [{"n": "1"}]}])
@@ -300,6 +304,7 @@ class TestQueryLocalAudit:
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
         mem_conn.execute(f"INSERT INTO {table_id} VALUES ('1')")
 
+        snapshot_local_views(mem_conn)
         monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
         # No BQ path — ensure _bq_guardrail_inputs returns empty sets
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
@@ -325,11 +330,13 @@ class TestQueryLocalAudit:
         """Audit write failure must not 5xx POST /api/query."""
         import duckdb as _duckdb
         from app.api import query as query_mod
+        from src.db import snapshot_local_views
         from src.repositories.audit import AuditRepository
 
         table_id = "qlocal_audit_fail_tbl"
         mem_conn = _duckdb.connect(":memory:")
         mem_conn.execute(f"CREATE TABLE {table_id} (n VARCHAR)")
+        snapshot_local_views(mem_conn)
         monkeypatch.setattr(query_mod, "get_analytics_db_readonly", lambda: mem_conn)
         monkeypatch.setattr(query_mod, "_bq_guardrail_inputs",
                             lambda *a, **kw: ([], [], None))

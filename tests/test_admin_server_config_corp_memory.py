@@ -10,8 +10,7 @@ hand-editing YAML.
 Coverage:
 - editable section + registry exposure
 - top-level scalar fields (distribution_mode, approval_mode, …)
-- 4-level nested object access (sources.session_transcripts.detection_types)
-- map shapes with dotted-string data keys (confidence.base)
+- map shapes with dotted-string data keys
 - POST flow merges nested edits into the on-disk YAML.
 """
 
@@ -59,65 +58,6 @@ def test_corp_memory_top_level_fields_present(seeded_app):
     assert fields["notify_on_new_items"]["default"] is True
 
 
-def test_corp_memory_nested_sources_session_transcripts_detection_types(seeded_app):
-    """Deep schema: sources.session_transcripts.detection_types is an
-    array of strings. The registry must navigate object → object → array."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    fields = r.json()["known_fields"]["corporate_memory"]
-    sources = fields["sources"]
-    assert sources["kind"] == "object"
-    sess = sources["fields"]["session_transcripts"]
-    assert sess["kind"] == "object"
-    dt = sess["fields"]["detection_types"]
-    assert dt["kind"] == "array"
-    assert dt["item_kind"] == "string"
-    assert "correction" in dt["default"]
-    assert "confirmation" in dt["default"]
-    assert "unprompted_definition" in dt["default"]
-
-
-def test_corp_memory_session_transcripts_enabled_and_detection_types_are_live(seeded_app):
-    """#1957 interim hotfix: enabled + detection_types are now read on every
-    verification-processor run — the schema hint must say so (not "restart"),
-    so an admin doesn't bounce the server for nothing."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    sess = r.json()["known_fields"]["corporate_memory"]["sources"]["fields"]["session_transcripts"]
-    assert sess["fields"]["enabled"]["kind"] == "bool"
-    assert sess["fields"]["enabled"]["default"] is True
-    assert "Live" in sess["fields"]["enabled"]["hint"]
-    assert "Live" in sess["fields"]["detection_types"]["hint"]
-
-
-def test_corp_memory_session_transcripts_confidence_base_removed_max_turns_now_live(seeded_app):
-    """issue #1971 Part 6: confidence_base was a dead duplicate of
-    confidence.base['user_verification.<detection_type>'] and never read —
-    removed rather than left as a misleading knob. max_turns_per_session
-    WAS wired in the same pass — its hint must say "Live", not "#1971"."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    sess = r.json()["known_fields"]["corporate_memory"]["sources"]["fields"]["session_transcripts"]
-    assert "confidence_base" not in sess["fields"]
-    assert "Live" in sess["fields"]["max_turns_per_session"]["hint"]
-
-
-def test_corp_memory_claude_local_md_now_live(seeded_app):
-    """issue #1971 Part 6: sources.claude_local_md.enabled was documented
-    but never read — now wired (a False value skips the whole collector
-    run). confidence_base was a dead duplicate, removed."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    claude_local_md = r.json()["known_fields"]["corporate_memory"]["sources"]["fields"]["claude_local_md"]
-    assert "confidence_base" not in claude_local_md["fields"]
-    assert "Live" in claude_local_md["hint"]
-    assert "Live" in claude_local_md["fields"]["enabled"]["hint"]
-
-
 def test_corp_memory_distribution_mode_hint_describes_real_enforcement(seeded_app):
     """The hint used to say distribution_mode was NOT YET ENFORCED (#1573).
     It has been enforced since select_distributable_items landed — the hint
@@ -130,87 +70,26 @@ def test_corp_memory_distribution_mode_hint_describes_real_enforcement(seeded_ap
     assert "select_distributable_items" in hint
 
 
-def test_corp_memory_review_period_and_entity_resolution_still_marked_not_wired(seeded_app):
-    """The remaining known-inert corporate_memory knobs (#1971) must say so
-    rather than silently implying they already take effect."""
+def test_corp_memory_review_period_still_marked_not_wired(seeded_app):
+    """The remaining known-inert corporate_memory knob (#1971) must say so
+    rather than silently implying it already takes effect."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     r = c.get("/api/admin/server-config", headers=_auth(token))
     fields = r.json()["known_fields"]["corporate_memory"]
-    assert "#1971" in fields["review_period_months"]["hint"]
-    assert "#1971" in fields["entity_resolution"]["hint"]
-    assert "#1971" in fields["extraction"]["fields"]["contradiction_check"]["hint"]
-    assert "#1971" in fields["contradiction_detection"]["hint"]
+    assert "Not yet wired" in fields["review_period_months"]["hint"]
 
 
-def test_corp_memory_extraction_model_and_sensitivity_check_now_live(seeded_app):
-    """issue #1971 Part 6: extraction.model (a per-feature override of the
-    global ai.model, mirroring extraction.facts.model) and
-    extraction.sensitivity_check are now read; extraction.contradiction_check
-    stays unwired (see the dedicated 'still not wired' test above)."""
+def test_corp_memory_extraction_model_is_the_only_extraction_field(seeded_app):
+    """extraction.model still overrides the NER model; the collector-only
+    extraction knobs are gone with the collector."""
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
     r = c.get("/api/admin/server-config", headers=_auth(token))
     extraction = r.json()["known_fields"]["corporate_memory"]["extraction"]
     assert extraction["kind"] == "object"
-    assert "model" in extraction["fields"]
-    assert "Live" in extraction["fields"]["model"]["hint"]
-    assert "sensitivity_check" in extraction["fields"]
-    assert extraction["fields"]["sensitivity_check"]["kind"] == "bool"
-    assert extraction["fields"]["sensitivity_check"]["default"] is True
-    assert "Live" in extraction["fields"]["sensitivity_check"]["hint"]
-
-
-def test_corp_memory_confidence_base_is_map_of_floats(seeded_app):
-    """confidence.base is a map<string, float>. Keys preserve dotted
-    namespace (data, not path) — e.g. user_verification.correction is
-    one map key, not two nested levels."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    fields = r.json()["known_fields"]["corporate_memory"]
-    conf_base = fields["confidence"]["fields"]["base"]
-    assert conf_base["kind"] == "map"
-    assert conf_base["key_kind"] == "string"
-    assert conf_base["value_kind"] == "float"
-    # Dotted keys preserved as data keys (not path):
-    assert "user_verification.correction" in conf_base["default"]
-    assert conf_base["default"]["user_verification.correction"] == 0.90
-    assert conf_base["default"]["admin_mandate"] == 1.00
-
-
-def test_corp_memory_confidence_decay_is_4_level_nested(seeded_app):
-    """confidence.decay.floor goes object → object → object → map.
-    Pins down the renderer's ability to drill 4 levels deep."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    fields = r.json()["known_fields"]["corporate_memory"]
-    decay = fields["confidence"]["fields"]["decay"]
-    assert decay["kind"] == "object"
-    assert decay["fields"]["mode"]["kind"] == "select"
-    assert "exponential" in decay["fields"]["mode"]["options"]
-    assert "linear" in decay["fields"]["mode"]["options"]
-    assert decay["fields"]["mode"]["default"] == "exponential"
-    floor = decay["fields"]["floor"]
-    assert floor["kind"] == "map"
-    assert floor["value_kind"] == "float"
-    assert floor["default"]["admin_mandate"] == 0.50
-
-
-def test_corp_memory_entity_resolution_map_of_arrays(seeded_app):
-    """entity_resolution.entities is a map<string, array<string>>."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/api/admin/server-config", headers=_auth(token))
-    fields = r.json()["known_fields"]["corporate_memory"]
-    er = fields["entity_resolution"]
-    assert er["kind"] == "object"
-    entities = er["fields"]["entities"]
-    assert entities["kind"] == "map"
-    assert entities["value_kind"] == "array"
-    assert entities["value_item_kind"] == "string"
-    assert "MRR" in entities["default"]["metrics"]
+    assert set(extraction["fields"]) == {"model"}
+    assert "NER" in extraction["fields"]["model"]["hint"]
 
 
 def test_corp_memory_domain_owners_map_of_email_arrays(seeded_app):
@@ -259,7 +138,7 @@ def test_corp_memory_section_renders_in_html(seeded_app, monkeypatch, tmp_path):
         token = seeded_app["admin_token"]
         c.cookies.set("access_token", token)
         try:
-            r = c.get("/admin/server-config", headers={"Accept": "text/html"})
+            r = c.get("/admin/server-config/classic", headers={"Accept": "text/html"})
         finally:
             c.cookies.clear()
         assert r.status_code == 200, r.text

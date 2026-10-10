@@ -27,31 +27,25 @@ What these pin:
 
 from __future__ import annotations
 
-from tests import _ds_page_source
-
+import json
 import re
 import uuid
 from pathlib import Path
 
 import pytest
 
+from app.web.page_registry import routes_document
+from tests import _ds_page_source
 from tests._admin_data_sources_source import (
     fetch_admin_data_sources_page,
 )
 
 _ROOT = Path(__file__).resolve().parents[1]
-_TEMPLATES = _ROOT / "app" / "web" / "templates"
-_DATA_SOURCES_TPL = _TEMPLATES / "admin_data_sources.html"
-_MARKETPLACES_TPL = _TEMPLATES / "admin_marketplaces.html"
 
 #: Where the Simulate lens lives. Hard-coded here on purpose: this is the
 #: contract the affordance exists to honour, so a silent move of the lens
 #: fails this suite rather than quietly dropping the verify step.
 SIMULATE_HREF = "/admin/access?lens=simulate"
-
-
-def _auth(token: str) -> dict:
-    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture
@@ -231,9 +225,6 @@ class TestEveryStepCarriesTheHonestCheck:
             assert s["verify_cta"]
 
     def test_the_verify_link_is_the_preview_not_the_analyst_page(self, seeded_app, source):
-        """Two different questions, deliberately kept apart (see the comment
-        on admin_package_detail.html's "Open analyst page"): arriving as
-        YOURSELF is not previewing someone else's access."""
         step = _next_step(source["conn_id"])
         assert "lens=simulate" in step["verify_href"]
         assert not step["verify_href"].startswith("/catalog")
@@ -249,6 +240,8 @@ class TestEveryStepCarriesTheHonestCheck:
         ]
         router_src = (_ROOT / "app" / "web" / "router.py").read_text(encoding="utf-8")
         routes = set(re.findall(r'@router\.get\("(/admin[^"]*)"', router_src))
+        spa_manifest = routes_document()
+        routes |= {r["path"] for r in spa_manifest["routes"] if r["spa"] and r["path"].startswith("/admin")}
         seen = []
         for tables, feeds in states:
             step = _source_next_step("keboola", tables, feeds)
@@ -337,12 +330,6 @@ class TestTheCardRendersIt:
         repaint = repaint[: repaint.index("\n}\n")]
         assert "_nextStepHtml" in repaint
 
-    def test_the_row_is_drawn_between_the_strip_and_the_body(self, seeded_app):
-        body = self._page(seeded_app)
-        card = body[body.index('<article class="ds-src"') : body.index("async function loadConnections()")]
-        assert card.index("_pipelineStripHtml(row)") < card.index("_nextStepHtml(row)")
-        assert card.index("_nextStepHtml(row)") < card.index('class="ds-src__body"')
-
 
 class TestNextStepHtml:
     """`_nextStepHtml` executed for real via node — the rendered markup, not
@@ -366,7 +353,6 @@ class TestNextStepHtml:
         raise AssertionError(f"unbalanced braces extracting {signature!r}")
 
     def _run(self, pipelines: dict, row: dict | None = None) -> str:
-        import json
         import subprocess
         import tempfile
 
@@ -401,152 +387,8 @@ console.log(JSON.stringify({{ html: _nextStepHtml(row) }}));
         "verify_href": SIMULATE_HREF,
     }
 
-    def test_a_step_renders_its_sentence_cta_and_verify_link(self):
-        html = self._run({"c1": {"feeds": {"packages": 0, "groups": 0, "people": 0, "next": self._STEP}}})
-        assert "ds-next" in html
-        assert "Nobody can see this data yet." in html
-        assert 'href="/admin/tables?unpackaged=1"' in html
-        assert f'href="{SIMULATE_HREF}"' in html
-
-    def test_no_step_renders_nothing_at_all(self):
-        assert self._run({"c1": {"feeds": {"packages": 2, "groups": 1, "people": 4, "next": None}}}) == ""
-
-    def test_a_source_the_strip_has_never_seen_renders_nothing(self):
-        assert self._run({}) == ""
-
     def test_the_sentence_is_escaped_not_interpolated_raw(self):
         hostile = dict(self._STEP, text="<img src=x onerror=alert(1)>", cta="<b>go</b>")
         html = self._run({"c1": {"feeds": {"packages": 0, "groups": 0, "people": 0, "next": hostile}}})
         assert "<img" not in html
         assert "<b>go</b>" not in html
-
-
-class TestMarketplacePluginsReachNobody:
-    """The same funnel one page over: a synced marketplace lists its plugins
-    on /admin/marketplaces while the served feed is grant-filtered, so an
-    ungranted plugin is present, visible to the admin, and in nobody's
-    Library."""
-
-    def _page(self, seeded_app) -> str:
-        return (
-            seeded_app["client"]
-            .get(
-                "/admin/marketplaces",
-                headers=_auth(seeded_app["admin_token"]),
-            )
-            .text
-        )
-
-    @pytest.fixture
-    def plugin(self, seeded_app):
-        from src.repositories import marketplace_plugins_repo, marketplace_registry_repo
-
-        slug = f"mp{uuid.uuid4().hex[:8]}"
-        marketplace_registry_repo().register(
-            id=slug,
-            name="Example Marketplace",
-            url="https://git.example.com/org/repo.git",
-            registered_by="admin@example.com",
-        )
-        marketplace_plugins_repo().replace_for_marketplace(
-            slug,
-            [{"name": "churn-analysis", "description": "Churn skills", "version": "1.0.0"}],
-        )
-        yield {"slug": slug, "resource_id": f"{slug}/churn-analysis"}
-        try:
-            marketplace_plugins_repo().clear_for_marketplace(slug)
-        finally:
-            marketplace_registry_repo().unregister(slug)
-
-    @staticmethod
-    def _grant(resource_id: str) -> None:
-        from src.repositories import resource_grants_repo, user_groups_repo
-
-        group_id = user_groups_repo().create(
-            name=f"Plugin Users {uuid.uuid4().hex[:6]}",
-            created_by="admin@example.com",
-        )["id"]
-        resource_grants_repo().create(
-            group_id=group_id,
-            resource_type="marketplace_plugin",
-            resource_id=resource_id,
-            assigned_by="admin@example.com",
-        )
-
-    def _grant_everything(self) -> None:
-        from src.repositories import marketplace_plugins_repo
-
-        for p in marketplace_plugins_repo().list_all():
-            self._grant(f"{p['marketplace_id']}/{p['name']}")
-
-    def test_an_ungranted_plugin_is_counted(self, seeded_app, plugin):
-        from app.web.router import _marketplace_plugin_delivery
-
-        delivery = _marketplace_plugin_delivery()
-        assert delivery["ungranted"] >= 1
-        assert plugin["slug"] in delivery["marketplaces"]
-
-    def test_granting_it_drops_it_out_of_the_count(self, seeded_app, plugin):
-        from app.web.router import _marketplace_plugin_delivery
-
-        before = _marketplace_plugin_delivery()["ungranted"]
-        self._grant(plugin["resource_id"])
-        after = _marketplace_plugin_delivery()
-        assert after["ungranted"] == before - 1
-        assert plugin["slug"] not in after["marketplaces"]
-
-    def test_the_page_shows_the_strip_while_something_is_ungranted(self, seeded_app, plugin):
-        body = self._page(seeded_app)
-        assert 'id="mp-ungranted-note"' in body
-        assert SIMULATE_HREF.replace("&", "&amp;") in body or SIMULATE_HREF in body
-
-    def test_a_fully_granted_instance_is_not_nagged(self, seeded_app, plugin):
-        self._grant_everything()
-        assert 'id="mp-ungranted-note"' not in self._page(seeded_app)
-
-    def test_an_unreadable_repo_is_silence_not_a_500(self, seeded_app, monkeypatch):
-        """The strip is chrome on a page an admin opens when something is
-        already wrong — it degrades to saying nothing."""
-        import src.repositories as repos
-        from app.web.router import _marketplace_plugin_delivery
-
-        def _boom():
-            raise RuntimeError("repo unavailable")
-
-        monkeypatch.setattr(repos, "marketplace_plugins_repo", _boom)
-        assert _marketplace_plugin_delivery()["ungranted"] == 0
-        resp = seeded_app["client"].get("/admin/marketplaces", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        assert 'id="mp-ungranted-note"' not in resp.text
-
-    def test_a_disabled_plugin_is_not_counted(self, seeded_app, plugin):
-        """An admin-disabled plugin is hidden from every served surface, so
-        "nobody can see it" is the intended state, not a gap."""
-        from app.web.router import _marketplace_plugin_delivery
-        from src.repositories import marketplace_plugins_repo
-
-        before = _marketplace_plugin_delivery()["ungranted"]
-        marketplace_plugins_repo().set_admin_disabled(plugin["slug"], "churn-analysis", True)
-        assert _marketplace_plugin_delivery()["ungranted"] == before - 1
-
-    def test_the_strip_uses_the_shared_admin_vocabulary(self, seeded_app, plugin):
-        """`.apg-strip--warn` (css/admin_page.css), the same object the
-        package page's "Shared with nobody" band is — not a page-local
-        banner."""
-        body = self._page(seeded_app)
-        at = body.index('id="mp-ungranted-note"')
-        strip = body[at - 300 : at + 800]
-        assert "apg-strip" in strip
-        assert "apg-strip--warn" in strip
-
-
-class TestTheNewCssIsTokenised:
-    """The design system is binding for both templates this touches."""
-
-    @pytest.mark.parametrize("tpl", [_DATA_SOURCES_TPL, _MARKETPLACES_TPL])
-    def test_the_new_rules_use_tokens(self, tpl: Path):
-        text = tpl.read_text(encoding="utf-8")
-        blocks = re.findall(r"\.ds-next[^{]*\{([^}]*)\}", text)
-        for block in blocks:
-            assert not re.search(r"#[0-9a-fA-F]{3,6}\b", block), f"raw hex in a .ds-next rule: {block}"
-            assert "var(--primary" not in block

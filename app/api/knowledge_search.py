@@ -22,8 +22,9 @@ from typing import Any
 import duckdb
 import sqlalchemy as sa
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 
+from app.api.glossary import glossary_term_filter
 from app.auth.access import (
     can_access,
     can_access_session,
@@ -32,7 +33,9 @@ from app.auth.access import (
     require_resource_access,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.file_response import DisconnectAwareFileResponse
 from app.library_model import LIBRARY_DISPATCH, library_file_href
 from app.resource_types import ResourceType
 from src.audit_helpers import client_kind_from_user
@@ -60,6 +63,11 @@ from src.search.unified import unified_search
 _CHUNK_LEG_DEGRADED_NOTE = (
     "Document search is temporarily unavailable for this query; other results below "
     "are unaffected. Retry shortly, or narrow with a specific collection."
+)
+
+_MEMORY_LEG_DEGRADED_NOTE = (
+    "Corporate Memory search is temporarily unavailable for this query; other results below "
+    "are unaffected. Retry shortly."
 )
 
 logger = logging.getLogger(__name__)
@@ -297,6 +305,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 
 @router.get("/search")
 async def knowledge_search(
+    request: Request,
     q: str = Query(..., min_length=1, description="Search query"),
     k: int = Query(10, ge=1, le=50),
     user: dict = Depends(get_current_user),
@@ -418,6 +427,19 @@ async def knowledge_search(
     # surface, grants notwithstanding — the same post-filter /library applies.
     plugins = _accessible_plugins(user)
 
+    from src.corporate_memory.delivery import audience_for, delivery_enabled
+    from src.corporate_memory.search import search_items
+
+    memory_hits: list[dict[str, Any]] | None = None
+    memory_degraded = False
+    if delivery_enabled():
+        try:
+            memory_hits = await asyncio.to_thread(lambda: search_items(audience_for(user), q, k=k))
+        except Exception:
+            logger.exception("knowledge search: memory leg unavailable, degrading to empty")
+            memory_hits = []
+            memory_degraded = True
+
     results = unified_search(
         q,
         corpus_ids=corpus_ids,
@@ -427,8 +449,17 @@ async def knowledge_search(
         metrics=metrics,
         plugins=plugins,
         chunk_hits=chunk_hits,
+        glossary_visible=glossary_term_filter(user),
+        knowledge_hits=memory_hits,
         k=k,
     )
+    chat_session_id = request_chat_session_id(request, user)
+    if memory_hits and chat_session_id:
+        from src.audit_helpers import identity_for_audit
+        from src.corporate_memory.usage import record_retrieved
+
+        caller_id, _email = identity_for_audit(user)
+        await asyncio.to_thread(record_retrieved, chat_session_id, list(results), user_id=caller_id)
     # §5.9: every hit carries `open`, whether it opens natively (desktop) or
     # in the browser. A chunk hit's browser path needs its corpus's slug —
     # resolved ONCE per response (never per hit) over `corpus_ids`, which is
@@ -451,9 +482,17 @@ async def knowledge_search(
     # built above, so the flag survives unified_search's merge.
     if getattr(results, "capped", False):
         payload["candidates_capped"] = True
+    degraded: dict[str, str] = {}
+    degraded_notes: list[str] = []
     if chunk_degraded:
-        payload["degraded"] = {"chunk": chunk_degraded_reason}
-        payload["degraded_note"] = chunk_degraded_note
+        degraded["chunk"] = chunk_degraded_reason
+        degraded_notes.append(chunk_degraded_note)
+    if memory_degraded:
+        degraded["memory"] = "search_unavailable"
+        degraded_notes.append(_MEMORY_LEG_DEGRADED_NOTE)
+    if degraded:
+        payload["degraded"] = degraded
+        payload["degraded_note"] = " ".join(degraded_notes)
     if not results:
         payload["searched_collections"] = len(corpus_ids)
         payload["searched_tables"] = len(tables)
@@ -505,7 +544,7 @@ async def download_knowledge_artifact(
     except Exception:
         logger.exception("audit_log write failed for knowledge.artifact_download; continuing")
 
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=path,
         filename=f"{corpus_id}.duckdb",
         media_type="application/octet-stream",

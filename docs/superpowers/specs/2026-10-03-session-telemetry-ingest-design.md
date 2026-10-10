@@ -312,9 +312,9 @@ posture.
 - account purge removes the account's store sessions, their events and raw
   batches;
 - `retention.session_transcripts_days` applies to store sessions by last
-  activity: a month's partition is dropped when every session in it has
-  expired, and a month held back by a few long sessions has its expired
-  sessions deleted by row once it is 31 days past the window.
+  activity: an expired session and its events are deleted by row in any
+  month, the current one included, and a month that ended before the window
+  and holds no session any more is dropped as a whole partition.
 
 ### Limits and failures
 

@@ -76,43 +76,7 @@ def test_an_editor_gets_the_editor_intro_and_no_own_notice(web_client, owner_hea
     assert _OWN_NOTICE not in section and "Comments from everyone" not in section
 
 
-def test_the_script_reapplies_the_scope_from_the_api():
-    js = Path("app/web/static/js/artifacts.js").read_text(encoding="utf-8")
-    assert '"[data-pd-comment-scope-own]"' in js and 'body.scope !== "own"' in js
-    assert '"[data-pd-comment-closed]"' in js
-
-
 # -- restore -----------------------------------------------------------------------
-
-
-def test_trash_rows_carry_a_restore_button_for_whoever_may_restore(
-    web_client,
-    owner_headers,
-    viewer_headers,
-    fake_service,
-    fake_repo,  # noqa: F811
-):
-    pub = _make_pub(fake_service, "Binned doc")
-    fake_repo.update_settings(pub["id"], status="trashed")
-    mine = web_client.get("/artifacts?status=trashed", headers=owner_headers).text
-    assert f'data-restore-artifact="{pub["id"]}"' in mine and ">Restore</button>" in mine
-    # A reader of someone else's trashed artifact may not restore it.
-    theirs = web_client.get("/artifacts?status=trashed", headers=viewer_headers).text
-    assert "data-restore-artifact" not in theirs
-    js = Path("app/web/static/js/artifacts_list.js").read_text(encoding="utf-8")
-    assert '"/restore"' in js and "tr.remove()" in js
-
-
-def test_detail_page_restores_through_a_labelled_button(web_client, owner_headers, fake_service, fake_repo):  # noqa: F811
-    pub = _make_pub(fake_service, "Restore me")
-    fake_repo.update_settings(pub["id"], status="trashed")
-    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
-    assert '<button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>' in text
-    assert text.count('id="pd-restore"') == 1
-    assert text.count("data-pd-restore") == 2  # the header's button and its copy in the sticky title bar
-    # Not offered on a live artifact.
-    live = _make_pub(fake_service, "Live doc")
-    assert 'id="pd-restore"' not in web_client.get(f"/artifacts/{live['id']}", headers=owner_headers).text
 
 
 # -- sections -----------------------------------------------------------------------

@@ -80,9 +80,9 @@
     --app-header-height: 57px;
 
     /* Border radius */
-    --radius-sm: 4px;
-    --radius-md: 6px;
-    --radius-lg: 8px;
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
     --radius-xl: 12px;
     --radius-2xl: 16px;
     --radius-full: 9999px;
@@ -269,7 +269,13 @@ body {
 /* Width modifiers — opt-in alternatives to the default page shell. */
 .container--narrow { max-width: var(--width-narrow); }   /* 800px — long-form reading, setup flows */
 .container--wide   { max-width: var(--width-wide); }     /* 1400px — admin index lists, marketplace grids */
-.container--full   { max-width: none; padding-left: var(--space-4); padding-right: var(--space-4); }
+.container--full   { --page-gutter: var(--space-8); max-width: none; padding-left: var(--page-gutter); padding-right: var(--page-gutter); }
+@media (max-width: 640px) { .container--full { --page-gutter: var(--space-4); } }
+
+body:has(.container--app-screen) { overflow: hidden; }
+.container.container--app-screen { max-width: none; padding: 0; }
+.container.container--app-screen > footer { display: none; }
+.container.container--app-screen > main { margin: 0; padding: 0; }
 
 /* ── A content page as a white SHEET ──────────────────────────────────────
    `.idx` below (index pages) and `.container--full` in admin_page.css (every
@@ -615,18 +621,6 @@ html[data-ui-layout="rail"] body.detail-page footer {
     font-weight: 600;
     margin-bottom: 24px;
     color: var(--text);
-}
-
-/* Header */
-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 20px 0;
-    margin-bottom: 24px;
-    border-bottom: 1px solid var(--border);
-    flex-wrap: wrap;
-    gap: 16px;
 }
 
 a.logo { text-decoration: none; color: inherit; display: block; }
@@ -1692,12 +1686,6 @@ footer {
 @media (max-width: 600px) {
     .container {
         padding: 15px;
-    }
-
-    header {
-        flex-direction: column;
-        gap: 15px;
-        text-align: center;
     }
 
     .info-item {
@@ -3290,6 +3278,10 @@ a.slack-badge:hover {
     background: linear-gradient(135deg, #0f1b3a 0%, #0a1430 100%);
 }
 
+:root[data-theme="dark"] .login-features {
+    background: linear-gradient(135deg, var(--ds-hero-bg) 0%, var(--ds-hero-bg-deep) 100%);
+}
+
 .features-content {
     max-width: 480px;
 }
@@ -3362,7 +3354,7 @@ a.slack-badge:hover {
     text-transform: uppercase;
     vertical-align: middle;
     border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.2);
+    background: rgba(0, 0, 0, 0.25);
     color: white;
     border: 1px solid rgba(255, 255, 255, 0.35);
 }
@@ -3370,7 +3362,7 @@ a.slack-badge:hover {
 .feature-text p {
     font-size: var(--text-sm);
     line-height: 1.5;
-    color: rgba(255, 255, 255, 0.8);
+    color: white;
     margin: 0;
 }
 
@@ -3382,8 +3374,16 @@ a.slack-badge:hover {
     align-items: center;
     gap: var(--space-2);
     margin-top: var(--space-5);
-    color: rgba(255, 255, 255, 0.8);
+    color: white;
     font-size: var(--text-sm);
+}
+
+.pre-auth-privacy-link a {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    background: var(--ds-surface);
+    color: var(--ds-text-secondary);
 }
 
 .login-made-by .made-by-logo {
@@ -3819,8 +3819,6 @@ a.slack-badge:hover {
 .app-header {
     background: var(--surface, #fff);
     border-bottom: 1px solid var(--border, #e5e7eb);
-    /* Override the legacy generic `header { margin-bottom: 24px }` rule from
-       style.css — the .app-header sits flush against the page container. */
     margin-bottom: 0;
     padding: var(--space-2) var(--space-8);   /* 8px 32px — compact single row */
     display: flex;
@@ -3833,8 +3831,6 @@ a.slack-badge:hover {
     align-items: center;
     column-gap: var(--space-6);
     row-gap: var(--space-2);
-    /* Neutralize the legacy generic `header { text-align: center }`
-       (@media max-width:600px in this file) so the header never center-aligns. */
     text-align: left;
     min-height: var(--app-header-height);
     position: sticky;
@@ -4643,10 +4639,9 @@ a.news-cta:hover { background: #0056A3; }
     border-bottom: 1px solid var(--border-light, #f3f4f6);
 }
 .format-guide thead th {
-    background: var(--surface-alt, #f9fafb);
-    font-weight: 600; font-size: 12px;
-    text-transform: uppercase; letter-spacing: 0.4px;
-    color: var(--text-secondary, #6b7280);
+    background: var(--ds-surface);
+    font-weight: 500; font-size: 12px; line-height: 16px;
+    color: var(--ds-text-muted);
 }
 .format-guide ul, .format-guide ol {
     margin: 0 0 12px; padding-left: 24px;
@@ -4773,12 +4768,6 @@ a.news-cta:hover { background: #0056A3; }
    The 4 canonical variants (primary / secondary / ghost / danger) cover
    every honest CTA without inventing a 5th amber-fill axis. */
 
-/* `.btn-required` — amber-disabled affordance for the "already in stack,
-   mandated by your org" state on catalog_package_detail + memory_domain_detail.
-   Always paired with the `disabled` attribute, so the base `.btn:disabled`
-   rule below applies its opacity wash on top of the amber accent. Uses the
-   canonical --ds-accent-warn-* vocabulary so a future warn-palette tweak
-   propagates here. */
 .btn-required {
     background: var(--ds-accent-warn-bg);
     color: var(--ds-accent-warn-ink);
@@ -4846,6 +4835,21 @@ a.news-cta:hover { background: #0056A3; }
 
 .btn:focus { outline: none; }
 .btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn-primary:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
+@media (max-width: 640px) {
+    :is(
+        input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"],
+                  [type="file"], [type="button"], [type="submit"], [type="reset"], [type="image"]),
+        textarea,
+        select
+    ) {
+        font-size: 16px !important;
+    }
+}
 
 /* =====================================================
    Canonical form controls (Task 5)
@@ -5018,6 +5022,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     font-weight: var(--font-semibold);
     color: var(--text-primary);
     line-height: 1.2;
+    overflow-wrap: break-word;
 }
 
 .page-header__subtitle {
@@ -5028,12 +5033,11 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 }
 
 .page-header__eyebrow {
-    margin: 0 0 var(--space-2);
-    font-size: var(--text-xs);
-    font-weight: var(--font-semibold);
-    text-transform: uppercase;
-    letter-spacing: 0.8px;
-    color: var(--text-secondary);
+    margin: 0 0 var(--space-1);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: var(--font-medium);
+    color: var(--ds-text-muted);
 }
 
 .page-header__actions {
@@ -5092,31 +5096,13 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
    keeps. Layout a particular head needs (a flex row for a badge beside
    the name, `overflow-wrap` for a name that can be one long token)
    stays page-local: it is that page's anatomy, not the type scale. */
-/* ── The page eyebrow ─────────────────────────────────────────────────
-   The line ABOVE a page title, naming the named entry the reader came
-   through when the title itself cannot say it.
-
-   /library is the case it exists for: Marketplace, Data Packages and
-   Memory are three nav rows into one page, and `?section=` selects a tab
-   without filtering within it — so the h1 must keep saying "Library"
-   (heading it "Data packages" over a list that also holds Files and
-   Memory would claim a narrowing that never happened), while the reader
-   still needs some confirmation that the name they clicked and the page
-   they got are the same place. That confirmation is this line.
-
-   Same name/scale discipline as `.page-title` and `.page-lede` below:
-   one rule, opted into by name. Sized under the lede and set in the
-   secondary ink rather than the accent — it orients, it does not
-   announce, and an accent here would out-shout the title it introduces. */
 .page-eyebrow,
 .page-header--plain .page-header__eyebrow {
-    margin: 0 0 2px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 1.3;
-    letter-spacing: .07em;
-    text-transform: uppercase;
-    color: var(--ds-text-secondary);
+    margin: 0 0 4px;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    color: var(--ds-text-muted);
 }
 
 /* The Agents area head (macros/_agent_tabs.html `head`): shared by /agents
@@ -5221,10 +5207,9 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
        (default) or translucent white on blue. `--ds-hero-eyebrow`
        is set per-theme in design-tokens.css. */
     color: var(--ds-hero-eyebrow);
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 1.2px;
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 600;
     margin: 0 0 6px;
 }
 .page-header--hero .page-header__actions a,
@@ -5323,7 +5308,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .sub-table thead,
 .subs-table thead,
 .ud-table thead {
-    background: var(--border-light);
+    background: var(--ds-surface);
 }
 
 .data-table th,
@@ -5342,11 +5327,10 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .ud-table th {
     padding: var(--space-3) var(--space-4);
     text-align: left;
-    font-size: var(--text-xs);
-    font-weight: var(--font-semibold);
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
-    color: var(--text-secondary);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: var(--font-medium);
+    color: var(--ds-text-muted);
     border-bottom: 1px solid var(--border);
 }
 
@@ -5685,17 +5669,16 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
     .versions) thead th {
     position: sticky;
-    top: var(--app-header-height, 0px);
+    top: 0;
     z-index: 1;
     text-align: left;
     padding: var(--space-3) var(--space-4);
-    background: var(--ds-surface-dim);
+    background: var(--ds-surface);
     border-bottom: 1px solid var(--ds-border);
-    font-weight: var(--font-semibold);
-    color: var(--ds-text-secondary);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.4px;
+    font-weight: var(--font-medium);
+    color: var(--ds-text-muted);
+    font-size: 12px;
+    line-height: 16px;
     white-space: nowrap;
 }
 .ds-table tbody td,
@@ -5995,15 +5978,9 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     background: var(--ds-surface);
     --dtw-pin-bg: var(--ds-surface);
 }
-/* `--ds-surface-dim`, the token the header band itself uses — NOT
-   `--ds-border-light`. The two are the same only in the base `:root`; in
-   paper (the default) and in dark they differ, and this rule outranks the
-   band's own, so the wrong one shows as an off-tint block at the end of the
-   header row. Most visible on /admin/users, where that cell's label is
-   screen-reader-only and the tint is all there is to see. */
 .data-table--pinned-actions thead th:last-child {
-    background: var(--ds-surface-dim);
-    --dtw-pin-bg: var(--ds-surface-dim);
+    background: var(--ds-surface);
+    --dtw-pin-bg: var(--ds-surface);
 }
 /* The hovered row paints `--ds-surface-dim`, not the `--border-light` the
    rule further up this file declares — measured in the browser, because a
@@ -6633,6 +6610,8 @@ details.section-card > summary {
 .pv-note { margin-top: 30px; color: var(--ds-text-secondary); line-height: 1.65; }
 .pv-h2 { font-size: 17px; margin: 0 0 8px; color: var(--ds-text-primary); }
 .pv-note p { margin: 0 0 10px; }
+.pv-page { padding: 56px 20px 72px; }
+.pv-wrap { max-width: 68ch; margin: 0 auto; }
 /* In the popup, the content sits inside .modal-card--wide's own padding —
    the bare /privacy page's .pv-wrap max-width/centering does not apply, so
    nothing here assumes a fixed reading width. */

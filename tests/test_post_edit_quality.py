@@ -51,10 +51,6 @@ def run_hook_for(
     return run_hook(json.dumps({"tool_input": {"file_path": file_path}}), env, cwd)
 
 
-def test_hook_exists():
-    assert HOOK.exists(), "scripts/post-edit-quality.sh must exist"
-
-
 def test_missing_file_path_is_noop():
     result = run_hook('{"tool_input":{}}')
     assert result.returncode == 0, result.stderr

@@ -18,6 +18,7 @@ from src.wallet.limits import (
     day_bounds,
     first_violation,
     month_bounds,
+    per_purchase_checks,
 )
 from src.wallet.merchants import ManifestFacts, canonical_origin
 from src.wallet.networks import network_for
@@ -40,7 +41,7 @@ _MANDATE_FIELDS = frozenset(
         "expires_at",
     }
 )
-_MANDATE_FILTERS = frozenset({"wallet_id", "funding_user_id", "agent_id", "session_id", "status"})
+_MANDATE_FILTERS = frozenset({"id", "wallet_id", "funding_user_id", "agent_id", "session_id", "status"})
 
 
 _PURCHASE_FIELDS = frozenset(
@@ -214,10 +215,42 @@ def _insert_notice(conn: Connection, notice: NoticeDraft) -> bool:
     return row is not None
 
 
+def _upsert_open_notice(conn: Connection, notice: NoticeDraft) -> bool:
+    conn.execute(
+        sa.text(
+            "UPDATE wallet_notices SET dedupe_key = dedupe_key || :suffix || id"
+            " WHERE dedupe_key = :key AND resolved_at IS NOT NULL"
+        ),
+        {"key": notice.dedupe_key, "suffix": _RESOLVED_KEY_SUFFIX},
+    )
+    row = conn.execute(
+        sa.text(
+            "INSERT INTO wallet_notices AS n (id, dedupe_key, kind, recipients, payload)"
+            " VALUES (:id, :key, :kind, CAST(:recipients AS jsonb), CAST(:payload AS jsonb))"
+            " ON CONFLICT (dedupe_key) DO UPDATE SET"
+            " payload = n.payload || (EXCLUDED.payload - 'first_observed_at'), updated_at = CURRENT_TIMESTAMP"
+            " WHERE n.resolved_at IS NULL"
+            " AND COALESCE(CAST(n.payload->>'block_number' AS bigint), -1)"
+            " <= COALESCE(CAST(EXCLUDED.payload->>'block_number' AS bigint), -1)"
+            " RETURNING (xmax = 0) AS inserted"
+        ),
+        {
+            "id": _new_id(),
+            "key": notice.dedupe_key,
+            "kind": notice.kind,
+            "recipients": json.dumps(notice.recipients),
+            "payload": json.dumps(notice.payload),
+        },
+    ).first()
+    return row is not None and bool(row.inserted)
+
+
 AUTOMATIC_RESOLUTION_ACTOR = "system"
 AUTOMATIC_RESOLUTION_ACTION = "wallet.notice.auto_resolve"
 _RESOLVED_KEY_SUFFIX = "#resolved:"
-_NOTICE_PAYLOAD_KEYS = frozenset({"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id"})
+_NOTICE_PAYLOAD_KEYS = frozenset(
+    {"purchase_id", "wallet_id", "network", "chain_id", "credential_id", "access_id", "address"}
+)
 
 
 def _auto_resolve_rows(conn: Connection, where: str, params: dict[str, Any], reason: str) -> int:
@@ -259,15 +292,16 @@ def _usage(
         raise ValueError(f"invalid usage scope: {sorted(scope)}")
     clauses = [f"{k} = :{k}" for k in scope]
     params: dict[str, Any] = dict(scope)
+    window = ["state = 'settled'"]
     if since is not None:
-        clauses.append("reserved_at >= :since")
+        window.append("reserved_at >= :since")
         params["since"] = since
     if until is not None:
-        clauses.append("reserved_at < :until")
+        window.append("reserved_at < :until")
         params["until"] = until
     row = conn.execute(
         sa.text(
-            "SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE state = 'settled'), 0) AS settled,"
+            f"SELECT COALESCE(SUM(amount_atomic) FILTER (WHERE {' AND '.join(window)}), 0) AS settled,"
             " COALESCE(SUM(amount_atomic) FILTER (WHERE state IN ('reserved', 'signed')), 0) AS outstanding"
             f" FROM wallet_purchases WHERE {' AND '.join(clauses)}"
         ),
@@ -282,8 +316,8 @@ _SAME_ADDRESS_WALLETS = (
 )
 
 
-def _lock(conn: Connection, table: str, column: str, value: Any) -> dict[str, Any] | None:
-    return _row(conn.execute(sa.text(f"SELECT * FROM {table} WHERE {column} = :v FOR UPDATE"), {"v": value}).first())
+def _lock(conn: Connection, table: str, column: str, value: Any, mode: str = "FOR UPDATE") -> dict[str, Any] | None:
+    return _row(conn.execute(sa.text(f"SELECT * FROM {table} WHERE {column} = :v {mode}"), {"v": value}).first())
 
 
 def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str, chain_id: int, event: Any) -> bool:
@@ -302,17 +336,47 @@ def _seen_by_sibling(conn: Connection, siblings: dict[str, Any], wallet_id: str,
     )
 
 
+def _run_fence(conn: Connection, session_id: str | None) -> Refusal | None:
+    if not session_id:
+        return None
+    parent = conn.execute(
+        sa.text(
+            "SELECT c.delegated_from, EXISTS (SELECT 1 FROM chat_sessions p WHERE p.id = c.delegated_from) AS alive"
+            " FROM chat_sessions c WHERE c.id = :s"
+        ),
+        {"s": session_id},
+    ).first()
+    if parent is not None and parent.delegated_from is not None and not parent.alive:
+        return Refusal.run_cancelled
+    root = parent.delegated_from if parent is not None else None
+    rows = conn.execute(
+        sa.text(
+            "SELECT id, cancel_requested_at FROM agent_runs WHERE session_id IN (:s, :root)"
+            " AND trigger_kind <> 'chat' ORDER BY id FOR SHARE"
+        ),
+        {"s": session_id, "root": root or session_id},
+    ).all()
+    if any(row.cancel_requested_at is not None for row in rows):
+        return Refusal.run_cancelled
+    return None
+
+
 def _lock_chain(
-    conn: Connection, wallet_id: str, funding_user_id: str, mandate_id: str, merchant_id: str | None
+    conn: Connection,
+    wallet_id: str,
+    funding_user_id: str,
+    mandate_id: str,
+    merchant_id: str | None,
+    mode: str = "FOR UPDATE",
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None]:
-    wallet = _lock(conn, "wallets", "id", wallet_id)
-    allowance = _lock(conn, "wallet_allowances", "user_id", funding_user_id)
-    mandate = _lock(conn, "spending_mandates", "id", mandate_id)
+    wallet = _lock(conn, "wallets", "id", wallet_id, mode)
+    allowance = _lock(conn, "wallet_allowances", "user_id", funding_user_id, mode)
+    mandate = _lock(conn, "spending_mandates", "id", mandate_id, mode)
     if merchant_id is None:
         return wallet, allowance, mandate, None
     rows = conn.execute(
         sa.text(
-            "SELECT * FROM merchants WHERE origin = (SELECT origin FROM merchants WHERE id = :v) ORDER BY id FOR UPDATE"
+            f"SELECT * FROM merchants WHERE origin = (SELECT origin FROM merchants WHERE id = :v) ORDER BY id {mode}"
         ),
         {"v": merchant_id},
     ).all()
@@ -399,6 +463,120 @@ class WalletNotActive(Exception):
 
 class PurchasesInFlight(Exception):
     pass
+
+
+class MandateRevisionConflict(Exception):
+    def __init__(self, current_revision: int):
+        super().__init__(f"mandate is at revision {current_revision}")
+        self.current_revision = current_revision
+
+
+class MandateNotEditable(Exception):
+    def __init__(self, status: str):
+        super().__init__(f"mandate is {status}")
+        self.status = status
+
+
+class MandatePurchaseInFlight(Exception):
+    pass
+
+
+class AmountBelowUsage(Exception):
+    def __init__(self, floor_atomic: int):
+        super().__init__(f"amount is below the {floor_atomic} already used or outstanding")
+        self.floor_atomic = floor_atomic
+
+
+_MANDATE_EDITABLE_FIELDS = frozenset({"task", "amount_atomic", "per_purchase_cap_atomic", "expires_at"})
+
+
+def _mandate_audit_state(
+    row: dict[str, Any], task_changed: bool, spenders: Sequence[tuple[str, str]] = ()
+) -> dict[str, Any]:
+    return {
+        **row,
+        "task_length": len(row["task"]),
+        "task_changed": task_changed,
+        "spenders": [f"{kind}:{ident}" for kind, ident in sorted(spenders)],
+    }
+
+
+class MandateNoChange(Exception):
+    pass
+
+
+def _spender_pairs(conn: Connection, mandate_id: str) -> list[tuple[str, str]]:
+    rows = conn.execute(
+        sa.text(
+            "SELECT principal_type, principal_id FROM spending_mandate_spenders WHERE mandate_id = :m"
+            " ORDER BY principal_type, principal_id"
+        ),
+        {"m": mandate_id},
+    ).all()
+    return [(r.principal_type, r.principal_id) for r in rows]
+
+
+def _spender_diff(
+    current: Sequence[tuple[str, str]], wanted: Sequence[tuple[str, str]]
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    return sorted(set(wanted) - set(current)), sorted(set(current) - set(wanted))
+
+
+def _apply_spender_diff(
+    conn: Connection,
+    mandate_id: str,
+    added: Sequence[tuple[str, str]],
+    removed: Sequence[tuple[str, str]],
+    added_by: str,
+) -> None:
+    for kind, ident in removed:
+        conn.execute(
+            sa.text(
+                "DELETE FROM spending_mandate_spenders"
+                " WHERE mandate_id = :m AND principal_type = :t AND principal_id = :i"
+            ),
+            {"m": mandate_id, "t": kind, "i": ident},
+        )
+    for kind, ident in added:
+        conn.execute(
+            sa.text(
+                "INSERT INTO spending_mandate_spenders (mandate_id, principal_type, principal_id, added_by)"
+                " VALUES (:m, :t, :i, :by)"
+            ),
+            {"m": mandate_id, "t": kind, "i": ident, "by": added_by},
+        )
+
+
+def _shared_spend_refusal(conn: Connection, mandate: dict[str, Any], spender_id: str, payer_id: str) -> Refusal | None:
+    if mandate["session_id"] is not None:
+        return Refusal.no_active_mandate
+    listed = _spender_pairs(conn, mandate["id"])
+    if ("user", spender_id) not in listed:
+        groups = [ident for kind, ident in listed if kind == "group"]
+        if not groups:
+            return Refusal.no_active_mandate
+        member = conn.execute(
+            sa.text(
+                "SELECT 1 FROM user_group_members WHERE user_id = :u AND group_id = ANY(:groups) LIMIT 1 FOR SHARE"
+            ),
+            {"u": spender_id, "groups": groups},
+        ).first()
+        if member is None:
+            return Refusal.no_active_mandate
+    active = conn.execute(
+        sa.text("SELECT id FROM users WHERE id IN :ids AND active ORDER BY id FOR SHARE").bindparams(
+            sa.bindparam("ids", expanding=True)
+        ),
+        {"ids": [spender_id, payer_id]},
+    ).all()
+    if {row.id for row in active} != {spender_id, payer_id}:
+        return Refusal.no_active_mandate
+    agent = conn.execute(
+        sa.text("SELECT owner_user_id, deleted_at FROM agents WHERE id = :a FOR SHARE"), {"a": mandate["agent_id"]}
+    ).first()
+    if agent is None or agent.deleted_at is not None or agent.owner_user_id != payer_id:
+        return Refusal.no_active_mandate
+    return None
 
 
 _OPEN_PURCHASES_SQL = (
@@ -644,7 +822,12 @@ class WalletPgRepository:
         return dict(row._mapping)
 
     def create_mandate_exclusive(
-        self, now: datetime, *, mandate_id: str | None = None, **fields: Any
+        self,
+        now: datetime,
+        *,
+        mandate_id: str | None = None,
+        spenders: Sequence[tuple[str, str]] = (),
+        **fields: Any,
     ) -> dict[str, Any]:
         unknown = set(fields) - _MANDATE_FIELDS
         if unknown:
@@ -694,6 +877,8 @@ class WalletPgRepository:
             row = conn.execute(
                 sa.text(f"INSERT INTO spending_mandates ({columns}) VALUES ({params}) RETURNING *"), values
             ).first()
+            if spenders:
+                _apply_spender_diff(conn, values["id"], sorted(set(spenders)), [], values["funding_user_id"])
         return dict(row._mapping)
 
     def list_allowances(self) -> list[dict[str, Any]]:
@@ -731,6 +916,72 @@ class WalletPgRepository:
             ).first()
         return _row(row)
 
+    def person_label(self, user_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT name, email FROM users WHERE id = :u"), {"u": user_id}).first()
+        return (row.name or row.email) if row is not None else None
+
+    def agent_owner_id(self, agent_id: str) -> str | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT owner_user_id FROM agents WHERE id = :a AND deleted_at IS NULL"), {"a": agent_id}
+            ).first()
+        return row.owner_user_id if row is not None else None
+
+    def owner_shared_mandate_for(
+        self, agent_id: str, owner_user_id: str, caller_user_id: str, now: datetime
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT m.* FROM spending_mandates m WHERE m.agent_id = :agent AND m.funding_user_id = :owner"
+                    " AND m.session_id IS NULL AND m.status = 'active' AND m.expires_at > :now"
+                    " AND m.wallet_id IN (SELECT id FROM wallets WHERE status IN ('active', 'frozen'))"
+                    " AND EXISTS (SELECT 1 FROM spending_mandate_spenders s WHERE s.mandate_id = m.id AND"
+                    " ((s.principal_type = 'user' AND s.principal_id = :caller) OR (s.principal_type = 'group'"
+                    " AND s.principal_id IN (SELECT group_id FROM user_group_members WHERE user_id = :caller))))"
+                    " ORDER BY m.created_at DESC LIMIT 1"
+                ),
+                {"agent": agent_id, "owner": owner_user_id, "caller": caller_user_id, "now": now},
+            ).first()
+        return _row(row)
+
+    def latest_lapsed_mandate(
+        self, agent_id: str, session_id: str | None, funding_user_id: str, now: datetime
+    ) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text(
+                    "SELECT * FROM spending_mandates WHERE agent_id = :agent AND funding_user_id = :user"
+                    " AND (session_id IS NULL OR session_id = :session)"
+                    " AND (status IN ('revoked', 'expired') OR (status = 'active' AND expires_at <= :now))"
+                    " ORDER BY created_at DESC LIMIT 1"
+                ),
+                {"agent": agent_id, "user": funding_user_id, "now": now, "session": session_id},
+            ).first()
+        return _row(row)
+
+    def spenders_for(self, mandate_ids: Iterable[str]) -> dict[str, list[dict[str, Any]]]:
+        ids = list(mandate_ids)
+        if not ids:
+            return {}
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT mandate_id, principal_type, principal_id, added_by, added_at"
+                    " FROM spending_mandate_spenders WHERE mandate_id IN :ids"
+                    " ORDER BY mandate_id, principal_type, principal_id"
+                ).bindparams(sa.bindparam("ids", expanding=True)),
+                {"ids": ids},
+            ).all()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for r in rows:
+            grouped.setdefault(r.mandate_id, []).append(dict(r._mapping))
+        return grouped
+
+    def spenders_of(self, mandate_id: str) -> list[dict[str, Any]]:
+        return self.spenders_for([mandate_id]).get(mandate_id, [])
+
     def list_mandates(self, **filters: Any) -> list[dict[str, Any]]:
         unknown = set(filters) - _MANDATE_FILTERS
         if unknown:
@@ -741,6 +992,84 @@ class WalletPgRepository:
                 sa.text(f"SELECT * FROM spending_mandates WHERE {where} ORDER BY created_at DESC"), filters
             ).all()
         return [dict(r._mapping) for r in rows]
+
+    def update_mandate(
+        self,
+        mandate_id: str,
+        *,
+        funding_user_id: str,
+        expected_revision: int,
+        values: dict[str, Any],
+        now: datetime,
+        widening: bool,
+        audit: ControlAudit | None = None,
+        spenders: Sequence[tuple[str, str]] | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        unknown = set(values) - _MANDATE_EDITABLE_FIELDS
+        if unknown or (not values and spenders is None):
+            raise ValueError(f"invalid mandate edit fields: {sorted(unknown)}")
+        with self._engine.begin() as conn:
+            head = conn.execute(
+                sa.text("SELECT wallet_id, funding_user_id FROM spending_mandates WHERE id = :i"), {"i": mandate_id}
+            ).first()
+            if head is None or head.funding_user_id != funding_user_id:
+                return None
+            wallet, allowance, before, _ = _lock_chain(conn, head.wallet_id, head.funding_user_id, mandate_id, None)
+            if before is None or before["funding_user_id"] != funding_user_id:
+                return None
+            if before["revision"] != expected_revision:
+                raise MandateRevisionConflict(before["revision"])
+            if before["status"] != "active" or before["expires_at"] <= now:
+                raise MandateNotEditable("expired" if before["status"] == "active" else before["status"])
+            spenders_before = _spender_pairs(conn, mandate_id)
+            added: list[tuple[str, str]] = []
+            removed: list[tuple[str, str]] = []
+            if spenders is not None:
+                added, removed = _spender_diff(spenders_before, spenders)
+            if not values and not added and not removed:
+                raise MandateNoChange()
+            pure_removal = not values and not added
+            if widening or added:
+                if wallet is None or wallet["status"] != "active":
+                    raise WalletNotActive(head.wallet_id)
+                if allowance is None:
+                    raise AllowanceMissing(funding_user_id)
+                if allowance["frozen"]:
+                    raise AllowanceFrozen(funding_user_id)
+            in_flight = conn.execute(
+                sa.text("SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND state = 'reserved' LIMIT 1"),
+                {"m": mandate_id},
+            ).first()
+            if in_flight is not None and not pure_removal:
+                raise MandatePurchaseInFlight(mandate_id)
+            if "amount_atomic" in values and values["amount_atomic"] != before["amount_atomic"]:
+                scope = {"mandate_id": mandate_id}
+                if before["period"] == "monthly":
+                    start, end = month_bounds(now)
+                    windowed = _usage(conn, scope, start, end)
+                else:
+                    windowed = _usage(conn, scope)
+                floor = windowed.settled + _usage(conn, scope).outstanding
+                if values["amount_atomic"] < floor:
+                    raise AmountBelowUsage(floor)
+            sets = [f"{k} = :{k}" for k in values]
+            sets.append("revision = revision + 1")
+            sets.append("updated_at = CURRENT_TIMESTAMP")
+            row = conn.execute(
+                sa.text(f"UPDATE spending_mandates SET {', '.join(sets)} WHERE id = :id RETURNING *"),
+                {**values, "id": mandate_id},
+            ).one()
+            after = dict(row._mapping)
+            _apply_spender_diff(conn, mandate_id, added, removed, funding_user_id)
+            if audit is not None:
+                task_changed = after["task"] != before["task"]
+                spenders_after = _spender_pairs(conn, mandate_id)
+                audit.write(
+                    conn,
+                    _mandate_audit_state(before, False, spenders_before),
+                    _mandate_audit_state(after, task_changed, spenders_after),
+                )
+        return before, after
 
     def revoke_mandate(
         self, mandate_id: str, by: str, reason: str | None = None, *, audit: ControlAudit | None = None
@@ -810,6 +1139,11 @@ class WalletPgRepository:
                     "id": merchant_id,
                 },
             )
+
+    def get_merchant(self, merchant_id: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT * FROM merchants WHERE id = :id"), {"id": merchant_id}).first()
+        return dict(row._mapping) if row is not None else None
 
     def list_merchants(self) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -956,6 +1290,49 @@ class WalletPgRepository:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    def purchases_for_turn(self, session_id: str, turn_id: str, *, limit: int) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT p.id, p.state, p.amount_atomic, w.network, m.origin AS merchant_origin,"
+                    " p.reserved_at, p.resolved_at, p.refusal"
+                    " FROM wallet_purchases p LEFT JOIN merchants m ON m.id = p.merchant_id"
+                    " JOIN wallets w ON w.id = p.wallet_id"
+                    " WHERE p.session_id = :s AND p.turn_id = :t ORDER BY p.reserved_at, p.id LIMIT :limit"
+                ),
+                {"s": session_id, "t": turn_id, "limit": limit},
+            ).all()
+        return [dict(r._mapping) for r in rows]
+
+    def turn_exposure(self, session_id: str, turn_id: str) -> list[dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                sa.text(
+                    "SELECT state, funding_user_id, count(*) AS n, COALESCE(sum(amount_atomic), 0) AS amount_atomic"
+                    " FROM wallet_purchases WHERE session_id = :s AND turn_id = :t"
+                    " GROUP BY state, funding_user_id ORDER BY state, funding_user_id"
+                ),
+                {"s": session_id, "t": turn_id},
+            ).all()
+        return [
+            {
+                "state": r.state,
+                "funding_user_id": r.funding_user_id,
+                "count": int(r.n),
+                "amount_atomic": int(r.amount_atomic),
+            }
+            for r in rows
+        ]
+
+    def count_unattributed_purchases(self, session_id: str) -> int:
+        with self._engine.connect() as conn:
+            return int(
+                conn.execute(
+                    sa.text("SELECT count(*) FROM wallet_purchases WHERE session_id = :s AND turn_id IS NULL"),
+                    {"s": session_id},
+                ).scalar_one()
+            )
+
     def record_manifest(
         self,
         merchant_id: str,
@@ -991,6 +1368,18 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             return _insert_notice(conn, NoticeDraft(dedupe_key, kind, recipients, payload))
 
+    def upsert_open_notice(self, notice: NoticeDraft) -> bool:
+        with self._engine.begin() as conn:
+            return _upsert_open_notice(conn, notice)
+
+    def open_notice_payload(self, dedupe_key: str) -> dict[str, Any] | None:
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.text("SELECT payload FROM wallet_notices WHERE dedupe_key = :key AND resolved_at IS NULL"),
+                {"key": dedupe_key},
+            ).first()
+        return dict(row.payload) if row is not None and row.payload is not None else None
+
     def usage_for(self, *, since: datetime | None = None, until: datetime | None = None, **scope: Any) -> Usage:
         with self._engine.connect() as conn:
             return _usage(conn, scope, since, until)
@@ -1007,8 +1396,11 @@ class WalletPgRepository:
         fields: dict[str, Any],
         now: datetime,
         settings: ReservationSettings,
+        expected_mandate_revision: int | None,
         access_operation_token: str | None = None,
+        spent_by_user_id: str | None = None,
     ) -> tuple[dict[str, Any], bool]:
+        spender = spent_by_user_id or funding_user_id
         unknown = set(fields) - _PURCHASE_FIELDS
         if unknown:
             raise ValueError(f"unknown purchase fields: {sorted(unknown)}")
@@ -1023,13 +1415,13 @@ class WalletPgRepository:
             raise ValueError("merchant_id is required")
         _check_kind(fields)
         with self._engine.begin() as conn:
-            existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
+            existing = self._existing_for_key(conn, spender, idempotency_key, fields["request_sha256"])
             if existing is not None:
                 return existing, False
             wallet, allowance, mandate, merchant = _lock_chain(
                 conn, wallet_id, funding_user_id, mandate_id, merchant_id
             )
-            existing = self._existing_for_key(conn, funding_user_id, idempotency_key, fields["request_sha256"])
+            existing = self._existing_for_key(conn, spender, idempotency_key, fields["request_sha256"])
             if existing is not None:
                 return existing, False
             if fields.get("kind") == "access":
@@ -1041,9 +1433,16 @@ class WalletPgRepository:
             refusal = _authority_refusal(
                 wallet, allowance, mandate, merchant, merchant_id, wallet_id, funding_user_id, now
             )
+            if refusal is None and spender != funding_user_id:
+                assert mandate is not None
+                refusal = _shared_spend_refusal(conn, mandate, spender, funding_user_id)
+            if refusal is None:
+                refusal = _run_fence(conn, fields.get("session_id"))
             if refusal is not None:
                 raise WalletRefused(refusal)
             assert allowance is not None and mandate is not None
+            if expected_mandate_revision is not None and mandate["revision"] != expected_mandate_revision:
+                raise WalletRefused(Refusal.mandate_changed)
             agent_id = fields.get("agent_id", mandate["agent_id"])
             if agent_id != mandate["agent_id"]:
                 raise WalletRefused(Refusal.no_active_mandate)
@@ -1055,11 +1454,13 @@ class WalletPgRepository:
                 raise WalletRefused(Refusal.purchase_in_flight)
             duplicate = conn.execute(
                 sa.text(
-                    "SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND request_sha256 = :sha"
-                    " AND state IN ('reserved', 'signed', 'settled') AND reserved_at >= :since LIMIT 1"
+                    "SELECT 1 FROM wallet_purchases WHERE mandate_id = :m AND spent_by_user_id = :spender"
+                    " AND request_sha256 = :sha AND (state = 'signed' OR (state IN ('reserved', 'settled') AND reserved_at >= :since))"
+                    " LIMIT 1"
                 ),
                 {
                     "m": mandate_id,
+                    "spender": spender,
                     "sha": fields["request_sha256"],
                     "since": now - timedelta(seconds=settings.duplicate_window_s),
                 },
@@ -1078,6 +1479,7 @@ class WalletPgRepository:
                     "mandate_id": mandate_id,
                     "merchant_id": merchant_id,
                     "funding_user_id": funding_user_id,
+                    "spent_by_user_id": spender,
                     "agent_id": agent_id,
                     "idempotency_key": idempotency_key,
                     "amount_atomic": amount,
@@ -1090,11 +1492,11 @@ class WalletPgRepository:
             row = conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
         return _row(row)
 
-    def get_purchase_by_key(self, funding_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
+    def get_purchase_by_key(self, spent_by_user_id: str, idempotency_key: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT * FROM wallet_purchases WHERE funding_user_id = :u AND idempotency_key = :k"),
-                {"u": funding_user_id, "k": idempotency_key},
+                sa.text("SELECT * FROM wallet_purchases WHERE spent_by_user_id = :u AND idempotency_key = :k"),
+                {"u": spent_by_user_id, "k": idempotency_key},
             ).first()
         return _row(row)
 
@@ -1128,24 +1530,27 @@ class WalletPgRepository:
         found = [_row(row) for row in rows]
         return {row["access_credential_id"]: row for row in found if row is not None}
 
-    def recent_purchases(self, mandate_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    def recent_purchases(
+        self, mandate_id: str, limit: int = 10, *, spent_by_user_id: str | None = None
+    ) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    "SELECT * FROM wallet_purchases WHERE mandate_id = :m ORDER BY reserved_at DESC, created_at DESC"
-                    " LIMIT :n"
+                    "SELECT * FROM wallet_purchases WHERE mandate_id = :m"
+                    " AND (CAST(:spender AS varchar) IS NULL OR spent_by_user_id = :spender)"
+                    " ORDER BY reserved_at DESC, created_at DESC LIMIT :n"
                 ),
-                {"m": mandate_id, "n": limit},
+                {"m": mandate_id, "n": limit, "spender": spent_by_user_id},
             ).all()
         return [dict(r._mapping) for r in rows]
 
     def _existing_for_key(
-        self, conn: Connection, funding_user_id: str, idempotency_key: str, request_sha256: str
+        self, conn: Connection, spent_by_user_id: str, idempotency_key: str, request_sha256: str
     ) -> dict[str, Any] | None:
         row = _row(
             conn.execute(
-                sa.text("SELECT * FROM wallet_purchases WHERE funding_user_id = :u AND idempotency_key = :k"),
-                {"u": funding_user_id, "k": idempotency_key},
+                sa.text("SELECT * FROM wallet_purchases WHERE spent_by_user_id = :u AND idempotency_key = :k"),
+                {"u": spent_by_user_id, "k": idempotency_key},
             ).first()
         )
         if row is None:
@@ -1203,12 +1608,7 @@ class WalletPgRepository:
                         _usage(conn, merchant_scope, month_start, month_end),
                     )
                 )
-        caps = [mandate["per_purchase_cap_atomic"], merchant["published_max_atomic"] if merchant else None]
-        bounded = [c for c in caps if c is not None]
-        if bounded:
-            cap = min(bounded)
-            checks.append(LimitCheck(Refusal.over_purchase_cap, cap, Usage(0, 0)))
-        checks.append(LimitCheck(Refusal.over_instance_ceiling, settings.max_purchase_atomic, Usage(0, 0)))
+        checks.extend(per_purchase_checks(mandate, merchant, settings.max_purchase_atomic))
         return checks
 
     def _insert_reserved(self, conn: Connection, values: dict[str, Any]) -> tuple[dict[str, Any], bool]:
@@ -1220,16 +1620,21 @@ class WalletPgRepository:
         row = conn.execute(
             sa.text(
                 f"INSERT INTO wallet_purchases ({', '.join(columns)}, state) VALUES ({', '.join(placeholders)},"
-                " 'reserved') ON CONFLICT (funding_user_id, idempotency_key) DO NOTHING RETURNING *"
+                " 'reserved') ON CONFLICT (spent_by_user_id, idempotency_key) DO NOTHING RETURNING *"
             ),
             params,
         ).first()
         if row is None:
             existing = self._existing_for_key(
-                conn, values["funding_user_id"], values["idempotency_key"], values["request_sha256"]
+                conn, values["spent_by_user_id"], values["idempotency_key"], values["request_sha256"]
             )
             assert existing is not None
             return existing, False
+        if values.get("access_credential_id") is not None:
+            conn.execute(
+                sa.text("UPDATE access_credentials SET mandate_id = :m, payer_user_id = :p WHERE id = :c"),
+                {"m": values["mandate_id"], "p": values["funding_user_id"], "c": values["access_credential_id"]},
+            )
         return dict(row._mapping), True
 
     def mark_signed(
@@ -1267,10 +1672,17 @@ class WalletPgRepository:
                 purchase["funding_user_id"],
                 now,
             )
+            if refusal is None and purchase["spent_by_user_id"] != purchase["funding_user_id"]:
+                assert mandate is not None
+                refusal = _shared_spend_refusal(
+                    conn, mandate, purchase["spent_by_user_id"], purchase["funding_user_id"]
+                )
             if refusal is None and wallet is not None and wallet["address"].lower() != signer_address.lower():
                 refusal = Refusal.wallet_frozen
             if refusal is None and purchase["kind"] == "access":
                 refusal = _fence_access_operation(conn, purchase["access_credential_id"], access_operation_token)
+            if refusal is None:
+                refusal = _run_fence(conn, purchase.get("session_id"))
             if refusal is not None:
                 self._transition(conn, purchase_id, ("reserved",), "released", refusal=refusal.value)
                 return False
@@ -1284,6 +1696,40 @@ class WalletPgRepository:
                 valid_before=valid_before,
                 signed_at=now,
             )
+
+    def send_authority_refusal(self, purchase_id: str, now: datetime) -> Refusal | None:
+        with self._engine.begin() as conn:
+            purchase = _row(
+                conn.execute(sa.text("SELECT * FROM wallet_purchases WHERE id = :i"), {"i": purchase_id}).first()
+            )
+            if purchase is None:
+                return Refusal.purchase_released
+            wallet, allowance, mandate, merchant = _lock_chain(
+                conn,
+                purchase["wallet_id"],
+                purchase["funding_user_id"],
+                purchase["mandate_id"],
+                purchase["merchant_id"],
+                "FOR SHARE",
+            )
+            refusal = _authority_refusal(
+                wallet,
+                allowance,
+                mandate,
+                merchant,
+                purchase["merchant_id"],
+                purchase["wallet_id"],
+                purchase["funding_user_id"],
+                now,
+            )
+            if refusal is None and purchase["spent_by_user_id"] != purchase["funding_user_id"]:
+                assert mandate is not None
+                refusal = _shared_spend_refusal(
+                    conn, mandate, purchase["spent_by_user_id"], purchase["funding_user_id"]
+                )
+            if refusal is None:
+                refusal = _run_fence(conn, purchase.get("session_id"))
+            return refusal
 
     def _transition(
         self, conn: Connection, purchase_id: str, from_states: tuple[str, ...], to_state: str, **values: Any
@@ -1386,6 +1832,10 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             return self._transition(conn, purchase_id, ("reserved", "signed"), "released", refusal=reason)
 
+    def release_if_reserved(self, purchase_id: str, reason: str) -> bool:
+        with self._engine.begin() as conn:
+            return self._transition(conn, purchase_id, ("reserved",), "released", refusal=reason)
+
     def mark_refused(self, purchase_id: str, refusal: Refusal | str) -> bool:
         with self._engine.begin() as conn:
             return self._transition(conn, purchase_id, ("reserved",), "refused", refusal=str(refusal))
@@ -1479,10 +1929,45 @@ class WalletPgRepository:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.text(
-                    "UPDATE wallets SET scan_checked_at = :now WHERE id = :id AND scan_halted_reason IS NULL"
+                    "UPDATE wallets SET scan_checked_at = :now"
+                    " WHERE id = :id AND scan_halted_reason IS NULL"
                     " AND scan_cursor_block = :b AND scan_cursor_hash = :h"
                 ),
                 {"now": now, "id": wallet_id, "b": block_number, "h": block_hash},
+            )
+        return result.rowcount == 1
+
+    def record_scan_failure(
+        self,
+        wallet_id: str,
+        code: str,
+        now: datetime,
+        block_number: int | None,
+        block_hash: str | None,
+        detail: str | None = None,
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_failure = :code, scan_failure_detail = :detail,"
+                    " scan_failed_at = COALESCE(scan_failed_at, :now)"
+                    " WHERE id = :id AND scan_cursor_block IS NOT DISTINCT FROM :b"
+                    " AND scan_cursor_hash IS NOT DISTINCT FROM CAST(:h AS varchar)"
+                    " AND (scan_checked_at IS NULL OR scan_checked_at <= :now)"
+                ),
+                {"code": code, "detail": detail, "now": now, "id": wallet_id, "b": block_number, "h": block_hash},
+            )
+        return result.rowcount == 1
+
+    def clear_scan_failure(self, wallet_id: str, now: datetime) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE wallets SET scan_failure = NULL, scan_failure_detail = NULL, scan_failed_at = NULL"
+                    " WHERE id = :id AND scan_failure IS NOT NULL"
+                    " AND (scan_checked_at IS NULL OR scan_checked_at <= :now)"
+                ),
+                {"id": wallet_id, "now": now},
             )
         return result.rowcount == 1
 
@@ -1558,7 +2043,8 @@ class WalletPgRepository:
             conn.execute(
                 sa.text(
                     "UPDATE wallets SET scan_cursor_block = :b, scan_cursor_hash = :h, scan_cursor_time = :t,"
-                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP) WHERE id = :id"
+                    " updated_at = CURRENT_TIMESTAMP, scan_checked_at = COALESCE(:now, CURRENT_TIMESTAMP)"
+                    " WHERE id = :id"
                 ),
                 {"b": to_block, "h": to_hash, "t": to_time, "now": now, "id": wallet_id},
             )
@@ -1805,21 +2291,45 @@ class WalletPgRepository:
         return str(mode) if mode else "all"
 
     def set_notice_settings(self, user_id: str, mode: str) -> tuple[str, str]:
-        if mode not in NOTICE_EMAIL_MODES:
+        (before, _), (after, _) = self.set_notice_preferences(user_id, mode, None)
+        return before, after
+
+    def get_muted_kinds(self, user_id: str) -> list[str]:
+        with self._engine.connect() as conn:
+            kinds = conn.execute(
+                sa.text("SELECT muted_kinds FROM wallet_notice_settings WHERE user_id = :u"), {"u": user_id}
+            ).scalar()
+        return sorted(kinds or [])
+
+    def set_notice_preferences(
+        self, user_id: str, mode: str | None, kinds: Sequence[str] | None
+    ) -> tuple[tuple[str, list[str]], tuple[str, list[str]]]:
+        if mode is not None and mode not in NOTICE_EMAIL_MODES:
             raise ValueError(f"unknown email mode: {mode}")
         with self._engine.begin() as conn:
-            before = conn.execute(
-                sa.text("SELECT email_mode FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"), {"u": user_id}
-            ).scalar()
             conn.execute(
                 sa.text(
-                    "INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES (:u, :m)"
-                    " ON CONFLICT (user_id) DO UPDATE SET email_mode = EXCLUDED.email_mode,"
-                    " updated_at = CURRENT_TIMESTAMP"
+                    "INSERT INTO wallet_notice_settings (user_id, email_mode) VALUES (:u, 'all')"
+                    " ON CONFLICT (user_id) DO NOTHING"
                 ),
-                {"u": user_id, "m": mode},
+                {"u": user_id},
             )
-        return str(before) if before else "all", mode
+            row = conn.execute(
+                sa.text("SELECT email_mode, muted_kinds FROM wallet_notice_settings WHERE user_id = :u FOR UPDATE"),
+                {"u": user_id},
+            ).first()
+            before_mode = str(row.email_mode) if row and row.email_mode else "all"
+            before_kinds = sorted(row.muted_kinds or []) if row else []
+            after_mode = mode if mode is not None else before_mode
+            after_kinds = sorted(set(kinds)) if kinds is not None else before_kinds
+            conn.execute(
+                sa.text(
+                    "UPDATE wallet_notice_settings SET email_mode = :m, muted_kinds = CAST(:k AS text[]),"
+                    " updated_at = CURRENT_TIMESTAMP WHERE user_id = :u"
+                ),
+                {"u": user_id, "m": after_mode, "k": after_kinds},
+            )
+        return (before_mode, before_kinds), (after_mode, after_kinds)
 
     def claim_notice(self, notice_id: str) -> bool:
         with self._engine.begin() as conn:

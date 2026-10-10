@@ -38,13 +38,14 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
     ArtifactContentResponse,
     ArtifactContextResponse,
+    ArtifactCover,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
@@ -74,6 +75,7 @@ from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
+from src.artifacts import covers
 from src.artifacts.errors import ArtifactError
 from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import RefChange, public_webhook
@@ -179,7 +181,16 @@ class ArtifactCreate(BaseModel):
         default=None,
         description=(
             "The content system this document follows, as 'agnes/<slug>@<n>' (built in) or "
-            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest."
+            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. "
+            "Must be a document type; a writing style goes in writing_style."
+        ),
+    )
+    writing_style: str | None = Field(
+        default=None,
+        description=(
+            "The writing style this document follows, as 'agnes/<slug>@<n>' (built in) or "
+            "'<store item id>@<version>' (from the Store). Recorded with the version and pinned by digest. "
+            "Must be a writing style; a document type goes in content_system."
         ),
     )
     queries: list[dict] | None = None
@@ -188,6 +199,13 @@ class ArtifactCreate(BaseModel):
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    cover: str | None = Field(
+        default=None,
+        description=(
+            "Optional cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB). "
+            "Omitted, the cover is extracted from the document or generated."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -212,7 +230,15 @@ class VersionSubmit(BaseModel):
         description=(
             "The content system this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. "
             "Omitted keeps the base version's content system (re-verified against its pinned digest); "
-            "null removes it; a value replaces it."
+            "null removes it; a value replaces it. Must be a document type."
+        ),
+    )
+    writing_style: str | None = Field(
+        default=None,
+        description=(
+            "The writing style this version follows, as 'agnes/<slug>@<n>' or '<store item id>@<version>'. "
+            "Omitted keeps the base version's writing style (re-verified against its pinned digest); "
+            "null removes it; a value replaces it. Must be a writing style."
         ),
     )
     queries: list[dict] | None = Field(
@@ -328,6 +354,10 @@ class VisibilityUpdate(BaseModel):
 
 class PasswordUpdate(BaseModel):
     password: str
+
+
+class CoverUpdate(BaseModel):
+    image: str = Field(description="The cover image as a base64 data URL (PNG, JPEG, WebP or GIF, at most 2 MB).")
 
 
 class RelatedAdd(BaseModel):
@@ -524,7 +554,12 @@ def list_artifacts(
 
     is_admin = pub_access._is_admin(user)
     ask_agnes = artifact_chat_enabled()
+    public_links = artifacts_config().get("external_access") != "deny"
     for row in rows:
+        signed_in_label = row.pop("signed_in_access_label", None)
+        if not public_links and row.get("access_label") == "public" and signed_in_label:
+            row["access_label"] = signed_in_label
+        row.update(covers.cover_fields(row))
         row["head_topics"] = row_topics(row.get("head_keywords"))
         row["all_topics"] = row_topics(row.get("head_keywords"), limit=None)
         row["search_snippet"] = snippet_html(row.get("search_snippet"))
@@ -538,6 +573,7 @@ def list_artifacts(
             "edit": edits,
             "share": is_admin or row.get("owner_user_id") == uid,
             "ask_agnes": ask_agnes,
+            "public_links": public_links,
         }
         if not edits:
             _drop_manager_only(row)
@@ -700,9 +736,11 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             password=body.password,
             design_system_ref=body.design_system,
             content_system_ref=body.content_system,
+            writing_style_ref=body.writing_style,
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
+            cover=body.cover,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc
@@ -722,9 +760,61 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
 def get_artifact(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
     _user, pub, level = ctx
     out = {**svc._decorated(pub), **svc.head_summary(pub)}
+    out.update(svc.cover_view(out))
     if not pub_access.at_least(level, "manage"):
         _drop_manager_only(out)
     return out
+
+
+@router.get("/{artifact_id}/cover", response_class=Response, responses={200: {"content": {"image/*": {}}}})
+def get_cover(
+    ctx: Any = Depends(_require_read),
+    svc: Any = Depends(_service),
+    w: int | None = Query(
+        default=None, description="480 serves a 480-wide rendition; any other value serves the 1200 one."
+    ),
+) -> Response:
+    """The artifact's cover image: the uploaded one, else the one extracted from the head version, else a generated card.
+
+    1200x630, or 480 wide with ``w=480``. Cached privately for five minutes; the ``h`` query parameter in ``cover_url`` changes with the image.
+    """
+    _user, pub, _level = ctx
+    try:
+        data, content_type = svc.cover_bytes(pub)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    if w == covers.THUMBNAIL_WIDTH:
+        data = covers.thumbnail(data)
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={
+            "cache-control": "private, max-age=300",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
+@router.put("/{artifact_id}/cover", response_model=ArtifactCover)
+def set_cover(body: CoverUpdate, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Set the cover image (Editor). Publishes no version; the previous uploaded cover is deleted."""
+    user, pub, level = ctx
+    try:
+        return svc.set_cover(actor=_actor(user, level=level), artifact_id=pub["id"], image_data_url=body.image)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.delete("/{artifact_id}/cover", status_code=204)
+def clear_cover(ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> Response:
+    """Remove the uploaded cover (Editor); the artifact falls back to its extracted or generated cover."""
+    user, pub, level = ctx
+    try:
+        svc.clear_cover(actor=_actor(user, level=level), artifact_id=pub["id"])
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+    return Response(status_code=204)
 
 
 @router.patch("/{artifact_id}", response_model=ArtifactOut, response_model_exclude_unset=True)
@@ -843,6 +933,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             title=body.title,
             design_system_ref=RefChange.from_request(body.model_fields_set, "design_system", body.design_system),
             content_system_ref=RefChange.from_request(body.model_fields_set, "content_system", body.content_system),
+            writing_style_ref=RefChange.from_request(body.model_fields_set, "writing_style", body.writing_style),
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
@@ -1415,7 +1506,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     from src.artifacts.audience import require_audience
     from src.artifacts.live_data import live_data_service
 
-    _user, pub, level = ctx
+    user, pub, level = ctx
     try:
         require_audience(pub)
     except ArtifactError as exc:
@@ -1425,7 +1516,7 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
     # Editors see each query's SQL (the detail page's Data table expands a
     # row to it); a reader gets names and freshness only, as on the reader host.
     if at_least(level, "manage") and pub.get("data_mode") in ("shared", "viewer"):
-        sql_by_name = {q.name: q.sql for q in live.manifest(pub).queries}
+        sql_by_name = {q.name: q.sql or None for q in live.manifest(pub).queries}
         for entry in manifest["queries"]:
             entry["sql"] = sql_by_name.get(entry["name"])
     snapshots = {
@@ -1433,6 +1524,14 @@ def get_data(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) ->
         for entry in manifest["queries"]
         if pub.get("data_mode") == "shared"
     }
+    for name, snapshot in snapshots.items():
+        if snapshot is not None:
+            snapshot["verification_detail"] = live.verification_detail(
+                pub,
+                name,
+                user if isinstance(user, dict) else None,
+                (snapshot.get("verification") or {}).get("result_id"),
+            )
     return {**manifest, "snapshots": snapshots}
 
 
@@ -1558,7 +1657,7 @@ def _require_reader_data_parity(user: Any, pub: dict) -> None:
 
 
 @router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
-def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
+def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agent_read)) -> dict:
     """One published query's current result, as the CALLER would see it.
 
     Declared after ``/data``/``/data/refresh`` so a literal path segment is
@@ -1584,7 +1683,7 @@ def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
     user, pub, level = ctx
     try:
         _require_reader_data_parity(user, pub)
-        return read_query(pub, name, level=level, viewer=user)
+        return read_query(pub, name, level=level, viewer=user, http_request=request)
     except ArtifactError as exc:
         raise _translate(exc) from exc
 

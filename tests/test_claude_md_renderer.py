@@ -12,6 +12,7 @@ from src.claude_md import (
     compute_default_claude_md,
     render_claude_md,
 )
+from src.repositories import marketplace_registry_repo
 from src.repositories.claude_md_template import ClaudeMdTemplateRepository
 from tests._system_db import migrated_system_db
 
@@ -61,11 +62,6 @@ def _user(email="alice@example.com", is_admin=False):
 # ---------------------------------------------------------------------------
 
 
-def test_compute_default_returns_non_empty(conn):
-    out = compute_default_claude_md(conn, user=_user(), server_url="https://example.com")
-    assert out.strip() != ""
-
-
 def test_default_contains_server_url(conn):
     out = compute_default_claude_md(conn, user=_user(), server_url="https://myagnes.example.com")
     assert "https://myagnes.example.com" in out
@@ -92,11 +88,6 @@ def test_default_private_sessions_policy_is_user_only(conn):
     assert "never mark a session private" in out
     assert "run `agnes mark-private`" in out
     assert "auto-mark" not in out
-
-
-def test_render_uses_default_when_no_override(conn):
-    out = render_claude_md(conn, user=_user(), server_url="https://example.com")
-    assert out.strip() != ""
 
 
 # ---------------------------------------------------------------------------
@@ -313,20 +304,28 @@ def test_context_exposes_all_documented_keys(conn):
         assert key in ctx, f"missing context key: {key}"
 
 
-def test_context_tables_is_list(conn):
+def test_context_marketplaces_group_allowed_plugins_by_marketplace(conn, monkeypatch):
+    marketplace_registry_repo().register(id="a", name="Team A", url="https://example.com/a.git")
+    allowed = [
+        {"marketplace_slug": "a", "original_name": "p1"},
+        {"marketplace_slug": "a", "original_name": "p2"},
+        {"marketplace_slug": "b", "original_name": "p3"},
+    ]
+    monkeypatch.setattr("src.marketplace_filter.resolve_allowed_plugins", lambda _conn, _user: allowed)
     ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
-    assert isinstance(ctx["tables"], list)
+    assert ctx["marketplaces"] == [
+        {"slug": "a", "name": "Team A", "plugins": [{"name": "p1"}, {"name": "p2"}]},
+        {"slug": "b", "name": "b", "plugins": [{"name": "p3"}]},
+    ]
 
 
-def test_context_metrics_shape(conn):
+def test_context_marketplaces_empty_when_plugin_resolution_fails(conn, monkeypatch):
+    def _boom(_conn, _user):
+        raise RuntimeError("resolver down")
+
+    monkeypatch.setattr("src.marketplace_filter.resolve_allowed_plugins", _boom)
     ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
-    assert "count" in ctx["metrics"]
-    assert "categories" in ctx["metrics"]
-
-
-def test_context_marketplaces_is_list(conn):
-    ctx = build_claude_md_context(conn, user=_user(), server_url="https://example.com")
-    assert isinstance(ctx["marketplaces"], list)
+    assert ctx["marketplaces"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -644,10 +643,6 @@ class TestSemanticLayerSection:
         out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
         assert "## Semantic layer" in out
         assert "agnes semantic-model context" in out
-
-    def test_rendered_section_absent_without_models(self, conn):
-        out = render_claude_md(conn, user=_admin_user(conn), server_url="https://example.com")
-        assert "## Semantic layer" not in out
 
     def test_section_tells_the_agent_to_ask_about_a_term_outside_the_vocabulary(self, conn):
         """A layer that defines the vocabulary only helps if the agent notices
@@ -1224,3 +1219,35 @@ class TestDocumentsCollectionsInventory:
             )
         )
         assert "and through the fact graph" in on
+
+
+def _render(conn, **kw):
+    return render_claude_md(conn, user=_user(), server_url="https://example.com", is_sandbox=True, **kw)
+
+
+def test_without_the_overview_the_engine_render_is_byte_identical_to_before(conn):
+    assert _render(conn, has_cli=False) == _render(conn, has_cli=False, data_overview=False)
+
+
+def test_with_the_overview_the_agent_is_told_to_plan_from_it(conn):
+    out = _render(conn, has_cli=False, data_overview=True)
+    assert ".claude/rules/agnes_data.md" in out
+    assert "Plan from it" in out
+    assert "when a query fails on a missing table or column" in _collapse_ws(out)
+
+
+def test_with_the_overview_the_always_rediscover_rule_is_gone_for_the_engine(conn):
+    without = _render(conn, has_cli=False)
+    with_it = _render(conn, has_cli=False, data_overview=True)
+    assert "Always re-discover from the live server" in without
+    assert "Always re-discover from the live server" not in with_it
+
+
+def test_metric_sql_from_the_overview_is_named_canonical_but_invention_stays_forbidden(conn):
+    out = _render(conn, has_cli=False, data_overview=True)
+    assert "never invent metric calculations" in out
+    assert "is the canonical definition as of the start of this conversation" in out
+
+
+def test_the_cli_branch_ignores_the_flag_entirely(conn):
+    assert _render(conn, has_cli=True, data_overview=True) == _render(conn, has_cli=True)

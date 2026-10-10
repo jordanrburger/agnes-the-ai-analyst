@@ -12,7 +12,7 @@ export {
   type ControlChange,
   type ControlResultProps,
 } from './ControlResult'
-export { CopyButton, type CopyButtonProps } from './CopyButton'
+export { CopyButton, CopyIdButton, type CopyButtonProps } from './CopyButton'
 export {
   BASIS_TEXT,
   DOCUMENTATION_PATH,
@@ -30,6 +30,9 @@ export {
   type AgentNameProps,
   type PersonNameProps,
 } from './Identity'
+export { copyText } from './copy'
+export { RowMenu, type RowMenuItem, type RowMenuProps } from './RowMenu'
+export { SortHeader, type SortHeaderProps, type SortOrder } from './SortHeader'
 export { MetricLabel, type MetricLabelProps } from './MetricLabel'
 export { money } from './money'
 export {

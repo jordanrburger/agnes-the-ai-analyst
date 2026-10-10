@@ -37,6 +37,7 @@ one-time setup and what differs.
 | agents in `.claude/agents/` | Codex subagents of the same names, from `.codex/agents/` |
 | the `SessionStart` worktree link | the same script, from `.codex/hooks.json` |
 | the `PostToolUse` quality hook | the same script, once per file an edit touched; its advisory output (a skipped check, type findings) reaches the model too |
+| the `PostToolUse` PR hook (`pr_next_step.py --hook` after a push or `gh pr …`) | the same script, through `scripts/codex_hook.py` on a `Bash` tool call |
 | path rules in `.claude/rules/` | the rule text added to the context before an edit to a matching file, plus a skill of the same name |
 
 ## Check that it loaded
@@ -58,7 +59,8 @@ Edit `.claude/` only, then regenerate and commit the result:
 ```
 
 `tests/test_codex_kit.py` fails in CI when the generated layer is stale. The
-generator never overwrites a file it did not generate: a hand-written
+generated files carry no header; the generator lists them in
+`.codex/generated-files.txt` and never overwrites a file it did not generate: a hand-written
 `.codex/agents/<name>.toml` or `.agents/skills/<name>/` with the name of a
 `.claude/` agent, command or rule stops the run, and you rename one of the two. A new
 hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.

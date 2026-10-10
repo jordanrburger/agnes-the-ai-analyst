@@ -1,15 +1,3 @@
-"""Issue reports — REST endpoints, on Postgres.
-
-PG-side by necessity, not by preference: ``issue_reports``/``issue_comments``
-are Postgres-only tables (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend
-discipline"), so Postgres is the only backend on which any of this can run at
-all. Pattern follows ``tests/db_pg/test_semantic_feedback_pg.py``'s
-``TestTheEndpointsOnPostgres`` shape: ``state_backend``/``seeded_app_both``
-parametrize both backends and every test skips on ``duckdb`` — the DuckDB
-side's contract (RBAC + typed 501) is pinned in
-``tests/test_issues_endpoint.py``.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -18,6 +6,9 @@ from tests.helpers.unsafe_urls import UNSAFE_DESTINATIONS
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
 BAD_PNG = b"\xff\xd8\xff" + b"\x00" * 16  # JPEG magic, not PNG
+
+
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 def _auth(token: str) -> dict:
@@ -212,6 +203,7 @@ def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_
     assert resp.status_code == 200, resp.text
     row = next(r for r in resp.json()["data"] if r["id"] == created["id"])
     assert isinstance(resp.json()["categorizes"], bool)
+    assert isinstance(resp.json()["mirror_gap"], list)
 
     for field in (
         "id",

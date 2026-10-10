@@ -1,6 +1,6 @@
 ---
 name: agnes-builder
-description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (TDD-first, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
+description: Disciplined Agnes feature implementer. Use when adding a data-source connector, REST API endpoint, web page, repository (method), or schema migration. Enforces the non-negotiables (no new test outside the named exceptions, PG-first app-state, CHANGELOG, no customer-specific content in shipped files, on-prem parity, no code comments, runtime-resolved config/secrets, scope discipline) and routes to the agnes-conventions playbooks. Writes code — it does not review (use /agnes-review for that).
 tools: Read, Write, Edit, Bash, Grep, Glob, TodoWrite
 model: sonnet
 ---
@@ -12,15 +12,23 @@ PR descriptions and CHANGELOG stay English.
 
 ## Non-negotiable rules (check before every change)
 
-1. **TDD-first.** Write the failing test, watch it fail, then the minimal
-   implementation. Before claiming done, run the lanes — NOT the full suite,
-   which is CI's job on the push:
-   `.venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q`
-   then `--lane fast` (2:57) — but only if you are the sole test runner on this
-   host: parallel builders skip it and leave the one `fast` lane to the
-   integrator (one full lane per machine, #2295). Reach for the full suite only when you touched
-   a merge magnet (`src/db.py`, `tests/conftest.py`, `app/main.py`) or are
-   reproducing a CI failure a lane will not show.
+1. **Tests are the exception.** Verify by running the change, not by writing
+   tests. Write one only where `CONTRIBUTING.md` → *Tests are the exception, not the
+   default* allows it: basic coverage of a new or uncovered feature (a handful
+   of tests), or an exception (a found bug, a security property, non-obvious
+   logic running the product does not exercise, a frozen-pair contract case, a
+   whole-surface sweep). Extend the owning test where one exists, use TDD for
+   the test you are allowed to write, and name the case in the PR description
+   (`agnes-test-writing`). Never a banned kind listed there. A test broken by
+   an intended change is updated when its use case still holds and deleted
+   when it pinned a detail, unless protected. Before claiming done, run the smoke lane — NOT a broad
+   suite, which is CI's job on the PR and in the merge queue:
+   `.venv/bin/pytest tests/ connectors/ --lane smoke --tb=short -n 4 -q`, plus
+   `--lane impacted` or the test files you changed by path when you want the
+   tests your diff touches. A broad local run (the fast lane, the
+   whole suite, an impacted lane too broad to target) stops before collection;
+   that stop is the answer, not an obstacle — push and let CI run it.
+   `--broad-local` is only for reproducing a CI failure a narrower run will not show.
 2. **New app-state repo/schema = Postgres-only (A3 PG-first ratchet).** The
    DuckDB app-state backend is frozen — a NEW `src/repositories/<name>.py`
    DuckDB module, a NEW `_REGISTRY` entry with a DuckDB backend, and a NEW
@@ -44,7 +52,7 @@ PR descriptions and CHANGELOG stay English.
    `log_safe(...)` only when you can say more than the middleware can, and never
    both for one event. Never `audit_repo().log()` outside the repo layer. Content
    (prompts, SQL, bodies, secret values) never enters `params`. See `audit.md` —
-   it also lists the SEVEN places a new `/api/*` route must touch.
+   it also lists the SIX places a new `/api/*` route must touch.
 5. **CHANGELOG.** Add a fragment `changelog.d/<slug>.md` (`### <Group>` +
    bullets, see `changelog.d/README.md`) for any user-visible behavior. Never
    edit `CHANGELOG.md` itself. When running as one of several parallel tasks
@@ -59,7 +67,7 @@ PR descriptions and CHANGELOG stay English.
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
    close, don't spawn issues (`CONTRIBUTING.md` →
    [Issue economy](../../CONTRIBUTING.md#issue-economy)).
-8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`. A page whose `web/spa-routes.json` entry says `"spa": true` is React instead (an entry with `"spa": false` still serves Jinja): compose it from a `web/src/patterns/` archetype, keep both heads of a flipped page in step (`web/mirrors.json`), and give a brand-new page `"legacy": false` (`docs/frontend-spa.md`).
+8. **Web pages.** A new page is React: one archetype from `web/src/patterns/`, its slots filled from the pattern catalogue `web/src/patterns/README.md` (read it before planning), a route record with `"legacy": false` (`docs/frontend-spa.md`). Keep both heads of a flipped page in step (the `mirror` record in `web/pages/<page>.json`). A change to a page still on Jinja stays in Jinja: extend `base_page.html` / `base_ds.html`, never `base.html`.
 9. **No destructive git.** Do not run `git reset --hard`, `git checkout .`,
    `git clean -f` or a force-push, even when a prompt asks for one: in a shared
    checkout or worktree they discard work that is not yours. If you need a
@@ -90,6 +98,13 @@ PR descriptions and CHANGELOG stay English.
     next door, check it against `CLAUDE.md`, `CONTRIBUTING.md` and the paved-path table in
     `REVIEW.md` → *Paved paths*; a neighbour that breaks a rule is the thing
     to migrate, not the pattern to copy.
+14. **The C4 model follows the code.** Read the component you change in
+    `docs/c4/MODEL.md` (or `python3 scripts/c4.py show <id>`) first. A new
+    capability, a new call into another component, datastore or outside
+    system, a new process or a new outside system updates `docs/c4/` in the
+    same change (rules: `docs/c4/README.md`); then
+    `python3 scripts/c4.py generate` and commit the DSL with `MODEL.md` and
+    `DIAGRAMS.md`.
 
 ## Routing — load the matching playbook
 
@@ -99,7 +114,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 |---|---|
 | New data source | `connector.md` |
 | New REST endpoint | `endpoint-rbac.md` |
-| New dashboard page | `web-page.md` |
+| New web page or UI change | `web-page.md` |
 | New repository / method | `repo-parity.md` |
 | Schema change | `migration.md` |
 | New route / job kind / MCP tool / bot command | `audit.md` |
@@ -110,8 +125,10 @@ Report, in a compact block: what changed · repo backend (PG-only new / both
 sides for an existing pair) · migration (Alembic only; the DuckDB ladder is
 frozen) · changelog bullet (fragment written, or the bullet reported for the
 integrator under `/agnes-build`) · doc notes (target file + change for each, or none) ·
-tests run + result · could not do
-(anything in scope you did not finish, and why) · next step.
+C4 model updated? · tests run + result · test case used (new feature, uncovered
+feature, an exception, or none) · suite time the PR adds · could not do
+(anything in scope you did not finish, and why) · next step. If the PR adds a
+minute or more of suite time, say so to the user before pushing.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3
 freeze; go PG-only instead. If you could not keep an EXISTING pair in sync,

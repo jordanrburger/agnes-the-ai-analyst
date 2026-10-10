@@ -372,6 +372,14 @@
     .pd-access__members { display: none; }
     .pd-access .pd-access__add input { max-width: none; }
   }
+  .pd-ar__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .pd-ar__row { display: flex; flex-direction: column; gap: 6px; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-md, 8px); background: var(--ds-surface); }
+  .pd-ar__who { font-weight: 600; color: var(--ds-text); }
+  .pd-ar__email { font-weight: 400; color: var(--ds-text-muted); }
+  .pd-ar__when { font-size: 12px; color: var(--ds-text-muted); }
+  .pd-ar__msg { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text); }
+  .pd-ar__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pd-ar__error { margin: 0; font-size: 13px; color: var(--ds-danger); }
 </style>
 {% endblock %}
 
@@ -387,13 +395,16 @@
    (contribute) also comments, Editor (manage) also publishes versions,
    changes settings and moderates comments. The owner and admins are
    Editors. #}
+{% set _public_off = external_access == 'deny' %}
 {% set _reach_choice = 'public' if pub.visibility == 'public' else ('everyone' if pub.instance_audience == 'everyone' else 'groups') %}
 {% set _reach_choices = [
-     {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'},
      {'value': 'everyone', 'title': 'Everyone signed in', 'desc': 'Everyone signed in to ' ~ config.INSTANCE_NAME ~ ' can open it.'},
      {'value': 'groups', 'title': 'Only the people and groups above', 'desc': 'Only you and the people and groups listed above.'},
    ] %}
-{% set _reach_label = {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
+{% if not _public_off %}
+  {% set _ = _reach_choices.insert(0, {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'}) %}
+{% endif %}
+{% set _reach_label = 'Only the shared groups' if (_public_off and _reach_choice == 'public') else {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
 {% set _role = {'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor', 'owner': 'Owner', 'admin': 'Admin'} %}
 {% set _comments_label = ('Anyone who can open it' if pub.comments_open else 'Commenters and Editors')
                          ~ (' · visible to everyone' if pub.comments_visible else ' · each sees their own') %}
@@ -477,7 +488,7 @@
      type_label='Artifact', menu=_menu|trim,
      description='A self-contained document at a stable link, with numbered versions and comments.',
      meta=_meta, owner_name=owner_label,
-     crumbs=[{'href': '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
+     crumbs=[{'href': list_href or '/artifacts', 'label': 'Artifacts', 'back': True}]) %}
   {# Open + Copy link: what every reader came for, in the header rather than
      below the fold. Plain elements so `pub.url` goes through autoescaped
      `{{ }}` interpolation (`ds.button`'s `attrs=` renders `| safe`). #}
@@ -645,6 +656,9 @@
     <p class="pd-access__value">{{ c.title }}</p>
     <p class="pd-note">{{ c.desc }}</p>
     {% endfor %}
+    {% endif %}
+    {% if _public_off and _reach_choice == 'public' %}
+    <p class="pd-note" id="pd-access-public-off">Public link turned off on this instance — only signed-in people it is shared with can open it.{% if _edit_groups %} Pick another option to change who can open it.{% endif %}</p>
     {% endif %}
   </div>
 
@@ -966,7 +980,7 @@
     <p class="pd-note"><span data-pd-comment-scope-all{% if comments_scope == 'own' %} hidden{% endif %}>Comments from everyone who works on this artifact.</span>
       <span data-pd-comment-invite{% if not may_comment %} hidden{% endif %}>Comment on a passage on the review
       page, or write a document comment below — your notes or a complete suggested text, in Markdown.</span>
-      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'final' %}This artifact is final, so it takes no new comments.{% elif pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
+      <span data-pd-comment-closed{% if may_comment %} hidden{% endif %}>{% if pub.status == 'trashed' %}This artifact is in the trash, so it takes no new comments.{% else %}Your access lets you read this artifact but not comment on it.{% endif %}</span>
       Only Editors publish new versions.</p>
     {% endif %}
     <div class="pd-form-row pd-comments__filter">
@@ -980,7 +994,7 @@
     </div>
     <p class="pd-err" id="pd-comments-err" hidden></p>
     <ul class="pd-comments__list" id="pd-comments-list"><li class="pd-note">Loading…</li></ul>
-    {% if pub.status not in ('final', 'trashed') %}
+    {% if pub.status != 'trashed' %}
     <div class="pd-comments__send" id="pd-comments-send" hidden>
       <h4 class="pd-comments__heading">Write a document comment</h4>
       {{ ds.drawer_field(id='pd-comments-title', label='Title', placeholder='Positioning — round 1', optional=True, attrs='maxlength="200"') }}
@@ -1374,6 +1388,24 @@
 {{ detail.section_close() }}
 {% endif %}
 
+{% if can_owner and pub.status != 'trashed' %}
+{{ detail.section_open('Access requests', icon='user', id='access-requests', hidden=True) }}
+  <ul class="pd-ar__list" id="pd-ar-list" data-artifact-id="{{ pub.id }}"></ul>
+  <template id="pd-ar-template">
+    <li class="pd-ar__row">
+      <div class="pd-ar__who"><span data-ar-name></span> <span class="pd-ar__email" data-ar-email></span></div>
+      <div class="pd-ar__when" data-ar-when></div>
+      <p class="pd-ar__msg" data-ar-message></p>
+      <div class="pd-ar__actions">
+        <button type="button" class="btn btn-primary btn-sm" data-ar-approve>Approve as Reader</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-ar-decline>Decline</button>
+      </div>
+      <p class="pd-ar__error" data-ar-error hidden></p>
+    </li>
+  </template>
+{{ detail.section_close() }}
+{% endif %}
+
 {# ── Access analytics (wave 2 Task 5, spec §3) ───────────────────────────
    Manage-only. The recording switch, what recording means, four read-outs
    and one row per reader — all filled by JS from `GET …/reads`. #}
@@ -1628,4 +1660,84 @@
 <script src="{{ static_url('js/artifact_copy_menu.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_context.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_decisions.js') }}" defer></script>
+{% if can_owner and pub.status != 'trashed' %}
+<script>
+(function () {
+  var section = document.getElementById('access-requests');
+  var list = document.getElementById('pd-ar-list');
+  var template = document.getElementById('pd-ar-template');
+  if (!section || !list || !template) return;
+  var base = '/api/artifacts/access-requests';
+
+  function relative(iso) {
+    var then = new Date(iso);
+    if (isNaN(then.getTime())) return '';
+    var seconds = Math.round((Date.now() - then.getTime()) / 1000);
+    var units = [['day', 86400], ['hour', 3600], ['minute', 60]];
+    for (var i = 0; i < units.length; i++) {
+      if (seconds >= units[i][1]) {
+        var n = Math.floor(seconds / units[i][1]);
+        return n + ' ' + units[i][0] + (n === 1 ? '' : 's') + ' ago';
+      }
+    }
+    return 'just now';
+  }
+
+  function syncVisibility() {
+    section.hidden = list.children.length === 0;
+    if (!section.hidden && window.location.hash === '#access-requests') {
+      section.scrollIntoView();
+    }
+  }
+
+  function decide(row, id, verb, buttons) {
+    var error = row.querySelector('[data-ar-error]');
+    error.hidden = true;
+    buttons.forEach(function (b) { b.disabled = true; });
+    fetch(base + '/' + encodeURIComponent(id) + '/decision', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision: verb }),
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save the decision (' + r.status + ').');
+        row.remove();
+        syncVisibility();
+      });
+    }).catch(function (err) {
+      error.textContent = err.message || 'Could not save the decision.';
+      error.hidden = false;
+      buttons.forEach(function (b) { b.disabled = false; });
+    });
+  }
+
+  function render(item) {
+    var row = template.content.firstElementChild.cloneNode(true);
+    var requester = item.requester || {};
+    row.querySelector('[data-ar-name]').textContent = requester.name || requester.email || '';
+    row.querySelector('[data-ar-email]').textContent = requester.name && requester.email ? requester.email : '';
+    row.querySelector('[data-ar-when]').textContent = relative(item.created_at);
+    var message = row.querySelector('[data-ar-message]');
+    message.textContent = item.message || '';
+    message.hidden = !item.message;
+    var approve = row.querySelector('[data-ar-approve]');
+    var decline = row.querySelector('[data-ar-decline]');
+    approve.addEventListener('click', function () { decide(row, item.id, 'approve', [approve, decline]); });
+    decline.addEventListener('click', function () { decide(row, item.id, 'decline', [approve, decline]); });
+    return row;
+  }
+
+  fetch(base + '?artifact_id=' + encodeURIComponent(list.dataset.artifactId), { credentials: 'same-origin' })
+    .then(function (r) { return r.ok ? r.json() : { items: [] }; })
+    .then(function (data) {
+      (data.items || []).filter(function (i) { return i.status === 'pending'; }).forEach(function (item) {
+        list.appendChild(render(item));
+      });
+      syncVisibility();
+    })
+    .catch(function () {});
+})();
+</script>
+{% endif %}
 {% endblock %}

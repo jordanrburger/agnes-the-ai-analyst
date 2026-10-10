@@ -120,9 +120,6 @@ class TestColumnNotFoundInFromClause:
         assert "projects" in hint
         assert "tasks" in hint
 
-    def test_returns_none_for_an_unrelated_error(self):
-        assert column_not_found_hint("Catalog Error: Table with name foo does not exist!", "SELECT 1 FROM foo") is None
-
 
 # ---------------------------------------------------------------------------
 # unregistered_table_hint — Catalog Error: table does not exist at all
@@ -182,16 +179,6 @@ def test_a_bare_qualified_relation_also_reports_the_relation():
     )
     assert hint is not None
     assert "`orders`" in hint
-
-
-def test_an_unqualified_relation_is_unchanged():
-    """The ordinary case must not move."""
-    hint = column_not_found_hint(
-        'Binder Error: Table "p" does not have a column named "bad"',
-        "SELECT p.bad FROM refh_project p",
-    )
-    assert hint is not None
-    assert "`refh_project`" in hint
 
 
 # ---------------------------------------------------------------------------

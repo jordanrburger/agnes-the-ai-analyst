@@ -1,11 +1,5 @@
 import type { LintRun } from './types'
 
-/** The header actions block: neither control fits `IndexPage`'s
-    `primaryAction` (no `disabled` support, and this page needs two buttons
-    plus a status line) or `search` (there's no client-side filter — "show
-    dismissed" is a server-side re-fetch) — so it renders through
-    `PageHeader`'s `actions` escape hatch, in the same toolbar position the
-    Jinja twin used (`{% block toolbar %}`). */
 export function LintToolbar({
   auditing,
   onAudit,

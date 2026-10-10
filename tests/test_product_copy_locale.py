@@ -19,8 +19,8 @@ heavily-commented style and teach the next author to ignore this file. The
 HTML/JS/CSS layer has no such split: comments are mechanically stripped
 below (block and line forms, all three languages), and everything left over
 IS what a user's browser renders — the same "renderable text" contract
-``tests/test_vocabulary_contract.py`` and ``tests/test_product_vocabulary.py``
-already use for word-choice, reused here for spelling.
+``tests/test_product_vocabulary.py``
+already uses for word-choice, reused here for spelling.
 
 The word list is deliberately narrow: unambiguous American/British pairs
 that appear in this codebase's own conventions (``color``, ``organize``,
@@ -34,10 +34,7 @@ it, which is how a real finding stops being read.
 
 ``artefact``/``artefacts`` is deliberately NOT in the word list: this
 codebase already keeps it at the wire level on purpose (the ``/artefacts``
-route, ``#nav-artefacts``, ``save-artefact`` — see
-``tests/test_vocabulary_canon.py``, which polices exactly when "artefact" is
-allowed to surface vs. retired to "collection"/"artifact"). A spelling guard
-duplicating that word-choice guard's job would only fight it.
+route, ``#nav-artefacts``, ``save-artefact``).
 """
 
 from __future__ import annotations
@@ -98,6 +95,7 @@ _PATTERN = re.compile(r"\b(?:" + "|".join(_BRITISH_FORMS) + r")\b", re.IGNORECAS
 #: ``'how it works'`` string, already American.
 _ALLOWED: set[tuple[str, str]] = {
     ("app/web/templates/skills.html", "behaviour"),
+    ("app/web/static/js/global_search.js", "analyses"),
 }
 
 
@@ -105,8 +103,7 @@ def _blank_comments(src: str, *, css_like: bool) -> str:
     """Renderable text only: Jinja/HTML/CSS/JS comments blanked, one newline
     kept per newline removed so a reported line number still points at the
     right place in the original file (the bug a naive ``.sub("", ...)``
-    causes — see git history on this exact pattern in
-    ``tests/test_vocabulary_contract.py``)."""
+    causes)."""
 
     def _blank(m: re.Match[str]) -> str:
         return "\n" * m.group(0).count("\n")

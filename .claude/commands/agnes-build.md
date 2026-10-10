@@ -74,5 +74,5 @@ skill.
 - Cross-worktree integration is the hard part; if tasks share non-magnet files the
   integrator will stop rather than guess. Prefer coarser tasks over racy ones.
 - At most ONE migration task per run (the Alembic `down_revision` chain is serial).
-- This orchestrates `agnes-builder`, which is itself disciplined (TDD, parity,
+- This orchestrates `agnes-builder`, which is itself disciplined (test policy, parity,
   CHANGELOG) — the build team does not relax those rules.

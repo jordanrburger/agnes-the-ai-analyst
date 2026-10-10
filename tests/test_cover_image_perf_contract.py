@@ -10,8 +10,7 @@ Tested: covers src/images/variants.py + the ``?w=`` wiring in
   variants. The ``/uploads`` StaticFiles mount's own ``?w=`` wiring (incl.
   its traversal guard) is tested in tests/test_cover_files.py instead --
   that mount is frozen to the app's DATA_DIR at construction time, which the
-  session-shared ``seeded_app`` used elsewhere in this file cannot honor
-  (see tests/test_shared_app_uploads_binding.py).
+  session-shared ``seeded_app`` used elsewhere in this file cannot honor.
 
 Key responsibilities:
 - A 480/960 width request returns a resized WebP smaller than the original.
@@ -236,7 +235,7 @@ def test_stack_card_cover_has_srcset_and_perf_attrs():
     perf contract (lazy, async-decoded, sized) plus a 480/960 srcset built
     from the ``cover_w`` filter. Rendered through the app's own Jinja
     environment (``app.web.router.templates``) rather than a bare
-    ``jinja2.Environment`` (contrast tests/test_web_stack_card_macro.py) —
+    ``jinja2.Environment`` —
     ``cover_w`` is registered on the app env only.
     """
     from app.web.router import templates

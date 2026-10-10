@@ -109,6 +109,7 @@ _AUTHZ_MARKERS = (
     "require_admin",
     "require_resource_access",
     "require_session_principal",
+    "require_semantic_model_reader",
     "authz: repository-enforced",
 )
 

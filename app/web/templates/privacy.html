@@ -21,12 +21,4 @@
     {% include "_privacy_content.html" %}
   </div>
 </main>
-
-<style>
-  /* Page-local chrome only — the content itself (and its own scoped .pv-*
-     rules) lives in _privacy_content.html, shared with the in-app modal.
-     This page has no app shell around it, hence the bespoke layout. */
-  .pv-page { padding: 56px 20px 72px; }
-  .pv-wrap { max-width: 68ch; margin: 0 auto; }
-</style>
 {% endblock %}

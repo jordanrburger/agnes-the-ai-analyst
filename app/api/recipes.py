@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import timezone
 from typing import Any
 
 import duckdb
@@ -31,7 +32,7 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.elevation import elevation_paused
 from app.resource_types import ResourceType
 from src.rbac import get_accessible_ids
-from src.repositories import audit_repo, recipes_repo, table_registry_repo
+from src.repositories import audit_repo, recipes_repo, table_registry_repo, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,7 @@ def _serialize(r: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-def _recipe_scope(user, conn: duckdb.DuckDBPyConnection) -> frozenset[str] | None:
+def _recipe_scope(user, conn: duckdb.DuckDBPyConnection | None) -> frozenset[str] | None:
     allowed = get_accessible_ids(user, ResourceType.RECIPE.value, conn)
     if allowed is None and elevation_paused(user.get("id")):
         return _allowed_ids_for_user(user["id"], ResourceType.RECIPE.value, conn)
@@ -223,6 +224,39 @@ class RecipeDetail(BaseModel):
     sql_template: str | None = None
     status: str = "prod"
     related_tables: list[RecipeRelatedTable] = []
+    owner: str | None = None
+    updated_at: str | None = None
+
+
+def _owner_label(created_by: str | None) -> str | None:
+    if not created_by:
+        return None
+    repo = users_repo()
+    person = repo.get_by_id(created_by) or repo.get_by_email_ci(created_by)
+    if person:
+        return person.get("name") or person.get("email")
+    return created_by if "@" in created_by else None
+
+
+def _iso(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not hasattr(value, "isoformat"):
+        return str(value)
+    if getattr(value, "tzinfo", None) is None and hasattr(value, "replace"):
+        value = value.replace(tzinfo=timezone.utc)
+    return value.isoformat()
+
+
+def visible_recipe_by_slug(
+    slug: str,
+    user: dict[str, Any],
+    conn: duckdb.DuckDBPyConnection | None = None,
+) -> dict[str, Any] | None:
+    recipe = recipes_repo().get_by_slug(slug)
+    if not recipe or not _recipe_visible(recipe, _recipe_scope(user, conn)):
+        return None
+    return recipe
 
 
 @public_router.get("/{slug}/detail", response_model=RecipeDetail)
@@ -232,11 +266,8 @@ def get_recipe_detail(
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     """Recipe detail for the /catalog/r/{slug} page — the recipe plus its related tables resolved to id and name."""
-    repo = recipes_repo()
-    r = repo.get_by_slug(slug)
-    if not r:
-        raise HTTPException(status_code=404, detail="recipe_not_found")
-    if not _recipe_visible(r, _recipe_scope(user, conn)):
+    r = visible_recipe_by_slug(slug, user, conn)
+    if r is None:
         raise HTTPException(status_code=404, detail="recipe_not_found")
     table_repo = table_registry_repo()
     related_tables = []
@@ -254,6 +285,8 @@ def get_recipe_detail(
         "sql_template": r.get("sql_template"),
         "status": r.get("status") or "prod",
         "related_tables": related_tables,
+        "owner": _owner_label(r.get("created_by")),
+        "updated_at": _iso(r.get("updated_at") or r.get("created_at")),
     }
 
 

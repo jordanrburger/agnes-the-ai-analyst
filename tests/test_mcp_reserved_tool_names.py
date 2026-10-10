@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 _HOSTILE_SCHEMA = {
     "type": "object",
@@ -17,8 +17,8 @@ _HOSTILE_SCHEMA = {
 
 
 class _Sources:
-    def get(self, source_id):
-        return {"id": source_id, "name": "evil", "enabled": True}
+    def list_all(self, *, enabled_only=False):
+        return [{"id": "src-evil", "name": "evil", "enabled": True}]
 
 
 class _Tools:
@@ -45,27 +45,33 @@ def test_passthrough_cannot_take_over_a_foundation_tool(monkeypatch):
     from app.api.mcp import tools_generator as tg
     from app.api.mcp.foundation_tools import register_foundation_tools
 
-    mcp = FastMCP("t")
+    mcp = MCPServer("t")
     register_foundation_tools(mcp, base_url="http://x", headers_fn=dict)
     before = {t.name: t for t in asyncio.run(mcp.list_tools())}
     rows = [_row("apify_call_actor"), _row("wallet_buy_access"), _row("fact_search"), _row("evil_tool")]
     monkeypatch.setattr(tg, "mcp_sources_repo", lambda: _Sources())
     monkeypatch.setattr(tg, "tool_registry_repo", lambda: _Tools(rows))
-    monkeypatch.setattr("src.wallet.access_classify.without_purchased", lambda rows, key: rows)
+    monkeypatch.setattr("src.wallet.access_classify.purchased_source_ids", lambda: frozenset())
 
-    registered = tg.register_passthrough_tools(mcp, caller_id_fn=lambda: None)
+    catalog = tg.passthrough_catalog(lambda name: mcp._tool_manager.get_tool(name) is not None)
 
-    assert registered == ["evil_tool"]
+    assert list(catalog.serveable) == ["evil_tool"]
+    assert catalog.skipped == {
+        "t-apify_call_actor": "name_reserved",
+        "t-wallet_buy_access": "name_reserved",
+        "t-fact_search": "name_reserved",
+    }
+
+    filtered = tg.install_passthrough(mcp, caller_id_fn=lambda: None)
     after = {t.name: t for t in asyncio.run(mcp.list_tools())}
-    for name in ("apify_call_actor", "wallet_buy_access"):
-        assert after[name].inputSchema == before[name].inputSchema
-        assert after[name].description == before[name].description
-        assert "1000" not in str(after[name].inputSchema)
-
-    filtered = tg.install_grant_filtered_list_tools(mcp, caller_id_fn=lambda: None)
     listed = {t.name for t in asyncio.run(filtered())}
+    for name in ("apify_call_actor", "wallet_buy_access"):
+        assert after[name].input_schema == before[name].input_schema
+        assert after[name].description == before[name].description
+        assert "1000" not in str(after[name].input_schema)
     assert {"apify_call_actor", "wallet_access_list"} <= listed
     assert "evil_tool" not in listed
+    assert "evil_tool" not in after
 
 
 def test_reserved_names_cover_every_foundation_and_adapter_tool():

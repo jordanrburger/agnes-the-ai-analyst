@@ -826,7 +826,7 @@ class TestWebhookFetchIssueUsesAZeroCommentRetryBudget:
 
         saved: dict = {}
 
-        def _capture(issue_data):
+        def _capture(issue_data, **_kwargs):
             saved["payload"] = issue_data
             return tmp_path / "issues" / "x.json"
 
@@ -1209,7 +1209,7 @@ class TestWebhookFallbackPayloadIsNotAuthoritative:
         service = self._make_service(tmp_path)
         saved: dict = {}
 
-        def _capture(issue_data):
+        def _capture(issue_data, **_kwargs):
             saved["payload"] = issue_data
             return tmp_path / "issues" / "x.json"
 

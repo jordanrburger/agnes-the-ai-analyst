@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,18 +8,8 @@ from pathlib import Path
 import pytest
 
 from src.content_systems import starters
-from src.content_systems.render import render_skill_md
 
 REPO = Path(__file__).resolve().parents[2]
-EXPECTED = {"design-proposal", "data-report", "findings-report", "strategy-brief", "living-register"}
-
-
-def test_the_five_starters_ship_and_validate():
-    latest = starters.latest_versions()
-    assert {s.slug for s in latest} == EXPECTED
-    for s in latest:
-        assert s.ref == f"agnes/{s.slug}@{s.version}"
-        render_skill_md(s.payload, s.header)
 
 
 def test_the_committed_build_equals_a_fresh_build(tmp_path):
@@ -88,7 +79,7 @@ def _origin_main_versions() -> list[str] | None:
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    return [line for line in out.splitlines() if line.endswith(".json") and "/v" in line]
+    return [line for line in out.splitlines() if re.search(r"/v\d+\.json$", line)]
 
 
 def test_shipped_versions_are_append_only_against_origin_main():

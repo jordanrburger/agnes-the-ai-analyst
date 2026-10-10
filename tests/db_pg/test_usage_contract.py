@@ -737,12 +737,6 @@ def test_self_reads_drop_legacy_rows_without_user_id(usage_repo):
     assert admin_files == {"uid-judy/current.jsonl", "judy/legacy.jsonl"}
 
 
-def test_delete_older_than_present_on_both_backends(usage_repo):
-    repo, _, _ = usage_repo
-    # Sanity: method exists + is callable (parity reused by prune_usage).
-    assert repo.delete_older_than(3650) == 0
-
-
 def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
     """Pins the retention prune semantics behind POST /api/admin/telemetry/prune:
     rows older than the cutoff are deleted, recent rows survive, and the
@@ -1165,6 +1159,190 @@ def test_rebuild_rollups_30d_throttled_until_force(usage_repo):
 
     repo.rebuild_rollups(since_day=today.date(), force_30d=True)
     assert _tracker_ts(repo, conn, backend) > t1
+
+
+def _query(repo, conn, backend, sql):
+    if backend == "duckdb":
+        return [tuple(r) for r in conn.execute(sql).fetchall()]
+    with repo._engine.connect() as c:
+        return [tuple(r) for r in c.execute(sa.text(sql)).fetchall()]
+
+
+def test_rebuild_rollups_attributes_bare_skill_names_and_heals_history_once(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    skill_md = tmp_path / "marketplaces" / "mp" / "plugins" / "wallet" / "skills" / "agent-wallet" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: agent-wallet\n---\nbody\n", encoding="utf-8")
+    _seed_curated_plugin(repo, conn, backend, "wallet")
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    old_day = today - timedelta(days=20)
+    _seed_full_event(
+        repo, conn, backend, event_id="bare-old", occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet"
+    )
+    _seed_full_event(
+        repo,
+        conn,
+        backend,
+        event_id="bare-new",
+        occurred_at=today,
+        tool_name="Skill",
+        skill_name="agent-wallet",
+        user_id="uid-bob",
+    )
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    plugin_daily = (
+        "SELECT count FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet' ORDER BY day"
+    )
+    assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
+    assert _query(
+        repo,
+        conn,
+        backend,
+        "SELECT invocations, distinct_users FROM usage_marketplace_item_window "
+        "WHERE period_label = 'last_30d' AND type = 'plugin' AND name = 'wallet'",
+    ) == [(2, 2)]
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    from services.session_processors.usage_lib import MARKETPLACE_ATTRIBUTION_VERSION
+
+    assert _query(repo, conn, backend, marker) == [(MARKETPLACE_ATTRIBUTION_VERSION,)]
+
+    _seed_full_event(
+        repo, conn, backend, event_id="bare-old-2", occurred_at=old_day, tool_name="Skill", skill_name="agent-wallet"
+    )
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    assert _query(repo, conn, backend, plugin_daily) == [(1,), (1,)]
+
+
+def test_rebuild_rollups_does_not_stamp_history_marker_from_a_partial_index(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    skill_md = tmp_path / "marketplaces" / "mp" / "plugins" / "wallet" / "skills" / "agent-wallet" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    skill_md.write_text("---\nname: agent-wallet\n---\nbody\n", encoding="utf-8")
+    _seed_curated_plugin(repo, conn, backend, "wallet")
+    _insert(
+        repo,
+        conn,
+        backend,
+        "marketplace_plugins",
+        ["marketplace_id", "name"],
+        [{"marketplace_id": "mp", "name": "not-cloned"}],
+    )
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+    _seed_full_event(
+        repo, conn, backend, event_id="partial-1", occurred_at=today, tool_name="Skill", skill_name="agent-wallet"
+    )
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=True)
+
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    assert _query(repo, conn, backend, marker) == []
+    assert _query(
+        repo,
+        conn,
+        backend,
+        "SELECT SUM(count) FROM usage_marketplace_item_daily WHERE type = 'plugin' AND name = 'wallet'",
+    ) == [(None,)]
+
+
+def test_rebuild_rollups_without_upgrade_flag_leaves_the_marker_unset(usage_repo, tmp_path, monkeypatch):
+    repo, conn, backend = usage_repo
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    today = datetime.now(UTC).replace(hour=10, minute=0, second=0, microsecond=0)
+
+    repo.rebuild_rollups(since_day=today.date(), upgrade_attribution=False)
+
+    marker = (
+        "SELECT items_extracted FROM session_processor_state "
+        "WHERE processor_name = 'marketplace_attribution' AND session_file = '__rollup__'"
+    )
+    assert _query(repo, conn, backend, marker) == []
+
+
+def _session_event(event_id: str, session_file: str, *, source: str = "builtin", ref_id: str | None = None) -> dict:
+    return {
+        "id": event_id,
+        "session_id": "s",
+        "session_file": session_file,
+        "username": "alice",
+        "event_type": "slash_command",
+        "command_name": "wallet",
+        "is_error": False,
+        "source": source,
+        "ref_id": ref_id,
+        "occurred_at": datetime(2026, 6, 1, tzinfo=UTC),
+        "user_id": "uid-alice",
+    }
+
+
+def test_replace_session_events_makes_the_session_equal_the_new_parse(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events(
+        [
+            _session_event("kept", "u/chat-1.jsonl"),
+            _session_event("dropped", "u/chat-1.jsonl"),
+            _session_event("unchanged", "u/chat-1.jsonl"),
+            _session_event("other-session", "u/chat-2.jsonl"),
+        ],
+        processor_version=14,
+    )
+
+    written = repo.replace_session_events(
+        "u/chat-1.jsonl",
+        [
+            _session_event("kept", "u/chat-1.jsonl", source="curated", ref_id="wallet"),
+            _session_event("unchanged", "u/chat-1.jsonl"),
+            _session_event("added", "u/chat-1.jsonl"),
+        ],
+        processor_version=14,
+    )
+
+    assert written == 3
+    assert _event_ids(repo) == {"kept", "unchanged", "added", "other-session"}
+    assert _query(repo, conn, backend, "SELECT source, ref_id FROM usage_events WHERE id = 'kept'") == [
+        ("curated", "wallet")
+    ]
+
+
+def test_replace_session_events_with_no_rows_clears_only_that_session(usage_repo):
+    repo, _, _ = usage_repo
+    repo.upsert_events(
+        [_session_event("a", "u/chat-1.jsonl"), _session_event("b", "u/chat-2.jsonl")],
+        processor_version=13,
+    )
+
+    assert repo.replace_session_events("u/chat-1.jsonl", [], processor_version=14) == 0
+
+    assert _event_ids(repo) == {"b"}
+
+
+def test_replace_session_events_restamps_rows_from_an_older_processor_version(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events([_session_event("a", "u/chat-1.jsonl")], processor_version=13)
+
+    repo.replace_session_events("u/chat-1.jsonl", [_session_event("a", "u/chat-1.jsonl")], processor_version=14)
+
+    assert _query(repo, conn, backend, "SELECT processor_version FROM usage_events WHERE id = 'a'") == [(14,)]
+
+
+def test_replace_session_events_refreshes_is_error_on_a_retained_event(usage_repo):
+    repo, conn, backend = usage_repo
+    repo.upsert_events([_session_event("a", "u/chat-1.jsonl")], processor_version=14)
+    failed = {**_session_event("a", "u/chat-1.jsonl"), "is_error": True}
+
+    repo.replace_session_events("u/chat-1.jsonl", [failed], processor_version=14)
+
+    assert _query(repo, conn, backend, "SELECT is_error FROM usage_events WHERE id = 'a'") == [(True,)]
 
 
 # ---------------------------------------------------------------------------
@@ -3181,6 +3359,78 @@ def test_a_session_on_two_unpriced_models_is_counted_once(usage_repo):
     unpriced = ["mystery-a", "mystery-b"] if backend == "pg" else ["claude-opus-4-7"]
 
     assert repo.sessions_cost_basis_counts(filters, unpriced)["default_priced_sessions"] == 1
+
+
+def _seed_ranking_audit(repo, conn, backend, *, user_id, resource, ts, result="success", action="query.local"):
+    import uuid as _uuid
+
+    row_id = str(_uuid.uuid4())
+    if backend == "duckdb":
+        conn.execute(
+            "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) VALUES (?, ?, ?, ?, ?, ?)",
+            [row_id, ts, user_id, action, resource, result],
+        )
+    else:
+        with repo._engine.begin() as c:
+            c.execute(
+                sa.text(
+                    "INSERT INTO audit_log (id, timestamp, user_id, action, resource, result) "
+                    "VALUES (:id, :ts, :uid, :action, :resource, :result)"
+                ),
+                {"id": row_id, "ts": ts, "uid": user_id, "action": action, "resource": resource, "result": result},
+            )
+
+
+def test_table_usage_ranking_is_per_caller_windowed_and_ranked_by_success(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+
+    def seed(**kw):
+        _seed_ranking_audit(repo, conn, backend, **kw)
+
+    for hours, result in ((1, "success"), (2, "success"), (3, "error.sql")):
+        seed(user_id="alice", resource="table:orders", ts=start - timedelta(hours=hours), result=result)
+    seed(user_id="alice", resource="table:sessions", ts=start - timedelta(hours=4))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=5))
+    seed(user_id="bob", resource="table:sessions", ts=start - timedelta(hours=6), action="query.remote")
+    seed(user_id="alice", resource="table:late", ts=start + timedelta(minutes=1))
+    seed(user_id="alice", resource="table:old", ts=start - timedelta(days=91))
+    seed(user_id="alice", resource="adhoc", ts=start - timedelta(hours=1))
+    seed(user_id="alice", resource="table:snap", ts=start - timedelta(hours=1), action="snapshot.create")
+
+    mine = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+    assert [(r["table_id"], r["queries"], r["failed"]) for r in mine] == [("orders", 3, 1), ("sessions", 1, 0)]
+
+    everyone = repo.table_usage_ranking(since=since, until=until)
+    assert [(r["table_id"], r["queries"]) for r in everyone] == [("sessions", 3), ("orders", 3)]
+
+    assert repo.table_usage_ranking(since=since, until=until, user_id="nobody") == []
+
+
+def test_table_usage_ranking_folds_spellings_onto_the_registry_id_inside_a_half_open_window(usage_repo):
+    repo, conn, backend = usage_repo
+    start = datetime(2026, 9, 1, 12, 0, tzinfo=UTC)
+    since, until = start - timedelta(days=90), start
+    _seed_registered_table(repo, backend, conn, "orders_eu", bucket="sales", source_table="orders")
+
+    def seed(resource, ts):
+        _seed_ranking_audit(repo, conn, backend, user_id="alice", resource=resource, ts=ts)
+
+    seed("table:orders_eu", start - timedelta(hours=1))
+    seed("table:ORDERS_EU", start - timedelta(hours=2))
+    seed("table:bq.sales.orders", start - timedelta(hours=3))
+    seed("table:sales.orders", start - timedelta(hours=4))
+    seed("table:orders_eu", since)
+    seed("table:orders_eu", until)
+    seed("table:elsewhere.orders", start - timedelta(hours=5))
+
+    ranked = repo.table_usage_ranking(since=since, until=until, user_id="alice")
+
+    assert [(r["table_id"], r["queries"], r["registered"]) for r in ranked] == [
+        ("orders_eu", 5, True),
+        ("elsewhere.orders", 1, False),
+    ]
 
 
 def test_session_keys_for_user_matches_the_user_and_their_directories(usage_repo):

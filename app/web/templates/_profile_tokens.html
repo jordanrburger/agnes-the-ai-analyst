@@ -8,11 +8,10 @@
      are styled here.
      ───────────────────────────────────────────────────────────────────────── */
 
-  /* The shared `.dsec-head` owns this row's layout, spacing and its phone
-     breakpoint (where the "+ New token" button drops below the title) — a
-     page-local `flex-wrap` here fought it at intermediate widths. Only the
-     no-collapse hook remains. */
   .tokens-section-title-block { min-width: 0; }
+  .tokens-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding-top: 14px; }
+  .tokens-actions__note { margin: 0; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .tokens-actions__note a { color: var(--ds-primary); }
 
   /* ── Toolbar ───────────────────────────────────────────────────────────────
      The controls are the SHARED `.fbar` component (css/filter_toolbar.css) —
@@ -573,24 +572,8 @@
         {# Kept to two lines at the column's measure: a third line pushes the
            head's badge off the title line it belongs to. The "not LLM tokens"
            disambiguation stays — it is the mistake this section invites. #}
-        <p class="dsec-sub tokens-section-subtitle">Bearer tokens for the API and CLI (the <code>agnes</code> commands) — not LLM tokens, whose counters live on <a href="/me/activity">Activity</a>.</p>
+        <p class="dsec-sub tokens-section-subtitle">Bearer tokens for the API and CLI (the <code>agnes</code> commands) — not LLM tokens.</p>
       </div>
-      <!-- Inside a <summary>, so opening the create dialog must not also toggle
-           the section under it. BOTH calls are required and do different jobs:
-           stopPropagation() keeps the click off any ancestor listener, while the
-           <details> toggle is the summary's DEFAULT ACTIVATION BEHAVIOUR, which
-           only preventDefault() cancels. stopPropagation alone left the section
-           collapsing every time the button was pressed. Neither affects the
-           button's own JS handler (type="button", listener bound by id). -->
-      <button type="button" class="cc-btn cc-btn--primary" id="new-token-btn"
-              aria-haspopup="dialog" aria-controls="create-modal"
-              onclick="event.preventDefault(); event.stopPropagation();">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-        New token
-      </button>
       <!-- Filled by updateStatusCounts(). The section is collapsed by default,
            so the count has to live in the head: "do I have any tokens, and is
            one of them expiring?" is the question this card exists to answer,
@@ -601,6 +584,17 @@
   </summary>
 
   <div class="dsec-body">
+  <div class="tokens-actions">
+    <p class="tokens-actions__note">LLM token counters live on <a href="/me/activity">Activity</a>.</p>
+    <button type="button" class="cc-btn cc-btn--primary" id="new-token-btn"
+            aria-haspopup="dialog" aria-controls="create-modal">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"></line>
+        <line x1="5" y1="12" x2="19" y2="12"></line>
+      </svg>
+      New token
+    </button>
+  </div>
   <!-- ═════════ NEW-TOKEN REVEAL ═════════ -->
   <div class="reveal-banner" id="reveal-banner" role="region" aria-live="polite" aria-label="Newly created token">
     <h4>

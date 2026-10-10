@@ -12,6 +12,8 @@ from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from src.repositories import (
     agent_runs_repo,
+    client_sessions_repo,
+    improvement_proposals_repo,
     llm_calls_repo,
     llm_usage_repo,
     memory_signals_repo,
@@ -348,6 +350,61 @@ def test_purging_a_transcript_takes_its_analyst_memory_signals(store):
     assert _signal_threads() == {("chat", "cc-session-1")}
 
 
+def _evidence(source: str, thread_id: str, user_id: str) -> dict:
+    return {
+        "evidence_kind": "signal",
+        "source": source,
+        "thread_id": thread_id,
+        "user_id": user_id,
+        "signal_kind": "user_taught",
+        "statement": "Bench is the is_bench flag.",
+        "evidence_quote": f"quoted from {thread_id}",
+        "conversation_end": NOW,
+    }
+
+
+def _proposal_quoting(*evidence: dict) -> str:
+    return improvement_proposals_repo().create(
+        action="create",
+        subject="bench",
+        payload={"title": "bench", "statement": "Bench is the is_bench flag.", "domain_ids": []},
+        created_by="improvement-agent",
+        evidence=list(evidence),
+    )["id"]
+
+
+def _quoted(proposal_id: str) -> tuple[set[tuple[str, str]], int]:
+    proposal = improvement_proposals_repo().get(proposal_id)
+    return {(e["source"], e["thread_id"]) for e in proposal["evidence"]}, proposal["support_distinct_users"]
+
+
+def test_purging_a_chat_takes_the_proposal_evidence_quoting_it(store):
+    proposal_id = _proposal_quoting(
+        _evidence("chat", "c1", OWNER), _evidence("analyst", "c1", OWNER), _evidence("chat", "c2", OTHER)
+    )
+    assert _quoted(proposal_id) == ({("chat", "c1"), ("analyst", "c1"), ("chat", "c2")}, 2)
+
+    report = session_purge.purge_chat_sessions(["c1"])
+
+    assert report.failed == []
+    assert report.proposal_evidence == 2
+    assert _quoted(proposal_id) == ({("chat", "c2")}, 1)
+
+
+def test_purging_a_transcript_takes_the_analyst_proposal_evidence_quoting_it(store):
+    _write_transcript(store, OWNER, "sess-1.jsonl", "cc-session-1")
+    _seed_file_rows(f"{OWNER}/sess-1.jsonl", "cc-session-1")
+    proposal_id = _proposal_quoting(
+        _evidence("analyst", "cc-session-1", OWNER), _evidence("chat", "cc-session-1", OTHER)
+    )
+
+    report = session_purge.purge_session_files([f"{OWNER}/sess-1.jsonl"])
+
+    assert report.failed == []
+    assert report.proposal_evidence == 1
+    assert _quoted(proposal_id) == ({("chat", "cc-session-1")}, 1)
+
+
 def test_without_an_owner_only_what_is_keyed_by_the_chat_id_is_purged(store):
     transcript = _write_transcript(store, OWNER, "chat-c1.jsonl", "c1")
     _seed_facet("chat", "c1")
@@ -415,9 +472,31 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
         ]
     )
 
+    from src.repositories.client_sessions_pg import Owner
+    from src.session_telemetry.events import make_event
+
+    for sid, owner in (("cc-tel-1", OWNER), ("cc-tel-9", OTHER)):
+        client_sessions_repo().append(
+            [make_event("claude_code", sid, "p:1", "prompt", NOW, content="hi")],
+            source="telemetry",
+            owner=Owner(owner, "token"),
+            received_at=NOW,
+        )
+
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with client_sessions_repo().engine.begin() as conn:
+        alice_identity, _ = client_sessions_repo().upsert_identity_in(
+            conn, ClientIdentity("email", "alice@example.com"), NOW
+        )
+
     report = session_purge.purge_user(OWNER, "alice@example.com", ["c1"])
 
     assert report.failed == []
+    assert report.client_sessions == 1
+    assert client_sessions_repo().find("claude_code", "cc-tel-1") is None
+    assert client_sessions_repo().find("claude_code", "cc-tel-9") is not None
+    assert client_sessions_repo().get_identity(alice_identity) is None
     assert not (store / OWNER).exists()
     assert not legacy.exists()
     assert others.exists()

@@ -216,6 +216,7 @@ def read_query(
     live: Any = None,
     hold_version: int | None = None,
     schedule_review: bool = True,
+    http_request: Any = None,
 ) -> dict:
     """One published query's current result, as ``viewer`` would see it.
 
@@ -291,9 +292,11 @@ def read_query(
         hold = viewer_hold(artifact, number) if schedule_review else viewer_hold(artifact, number, schedule=False)
         if hold is not None:
             raise hold_error(hold)
+        if http_request is not None:
+            live.require_person_session(artifact, viewer, http_request)
         snapshot = live.snapshot(artifact, name, viewer=viewer)
         if snapshot is None:
-            refreshed = live.refresh_viewer(artifact, viewer=viewer)
+            refreshed = live.refresh_viewer(artifact, viewer=viewer, http_request=http_request)
             snapshot = (refreshed.get("results") or {}).get(name)
     else:
         raise ArtifactError("data_disabled", 409, f"unsupported data mode {mode!r}")
@@ -322,6 +325,20 @@ def read_query(
         # and found nothing".
         "error": snapshot.get("last_error") or snapshot.get("error"),
     }
+    from datetime import UTC, datetime
+
+    from src.artifacts import verified_metrics
+
+    result["verification"] = snapshot.get("verification") or verified_metrics.evaluate(
+        query, mode=mode, row=None, has_object=True, now=datetime.now(UTC)
+    )
+    if mode == "shared":
+        result["verification_detail"] = live.verification_detail(
+            artifact,
+            name,
+            viewer if isinstance(viewer, dict) else None,
+            result["verification"].get("result_id"),
+        )
     if "stale_seconds" in snapshot:
         result["stale_seconds"] = snapshot["stale_seconds"]
     return result

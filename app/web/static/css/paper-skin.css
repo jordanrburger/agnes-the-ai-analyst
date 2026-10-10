@@ -250,16 +250,16 @@
    `.cbn` container, so the knowledge-surface fill the container paints
    (style-custom.css) resolves --ds-primary to the app sky. */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta,
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .aic-flow,
-/* /mcp-connect is the token fallback the connect section links out to — it
-   is the same job as .aic-flow, so it takes the same brand green. Without
-   this it rendered in app sky-blue and read as a page from another
-   product next to the section that sends users there. */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mcp-connect-page {
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .aic-flow {
     --ds-primary: #10b981;
     --ds-primary-dark: #059669;
     --ds-primary-light: #ecfdf5;
     --ds-brand-accent: #a7f3d0;
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .cbn-cta {
+    --ds-primary: var(--ds-agnes);
+    --ds-primary-dark: color-mix(in srgb, var(--ds-agnes) 82%, var(--ds-text-primary));
 }
 
 /* …and it keeps its SHAPE too. The banner CTA is authored fully-round
@@ -403,16 +403,6 @@
     background: var(--ds-bg);
     border: 1px solid var(--ds-border);
     color: var(--ds-text-muted);
-}
-
-/* ── Tables — quiet chrome, wash header ───────────────────────── */
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table th {
-    background: var(--ds-surface-dim);
-    color: var(--ds-text-secondary);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .data-table td {

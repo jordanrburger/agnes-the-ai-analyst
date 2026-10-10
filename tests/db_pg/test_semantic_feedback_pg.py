@@ -28,6 +28,9 @@ _SUBMIT = "/api/semantic-feedback"
 _QUEUE = "/api/admin/semantic-feedback"
 
 
+PG_ONLY = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -137,6 +140,7 @@ class TestTheRepository:
         assert stored["resolution_note"] is None
 
 
+@PG_ONLY
 class TestTheEndpointsOnPostgres:
     def test_a_non_admin_can_file_a_report(self, state_backend, seeded_app_both):
         """The whole point of the channel: the person who SAW the bad answer
@@ -266,6 +270,7 @@ class TestTheEndpointsOnPostgres:
         assert client.post(f"{_QUEUE}/sfb_x/resolve", json={}, headers=analyst).status_code == 403
 
 
+@PG_ONLY
 class TestTheCli:
     """All three verbs, per the design decision that a report must be fileable
     from every surface (UI, chat, MCP, CLI), not just the ones an admin uses.

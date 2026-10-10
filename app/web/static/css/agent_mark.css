@@ -95,9 +95,12 @@
 /* ── In the conversation list ────────────────────────────────────────
    The rail list is a ~250px column, so the mark takes a fixed slot and the
    title flexes against it — the title truncates, the mark never does. */
-html[data-ui-layout="rail"] .cloud-chat-list li > .agent-mark,
-html[data-ui-layout="rail"] .rail-history li > .agent-mark {
+html[data-ui-layout="rail"] .cloud-chat-list-link > .agent-mark {
     margin-right: 1px;
+}
+
+html[data-ui-layout="rail"] .rail-history .cloud-chat-list-link > :is(.agent-mark--default, .agent-mark--none) {
+    display: none;
 }
 
 /* Collapsed sidebar (chat.js `applySidebarCollapse`) hides row text; the mark

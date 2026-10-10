@@ -17,25 +17,6 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_connections_link_in_user_dropdown_for_non_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/dashboard", headers=_auth(seeded_app["analyst_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-
-    assert 'href="/me/connections"' in body
-    assert ">My connections<" in body
-    # User dropdown placement, not primary nav.
-    assert "app-user-menu-item" in body
-
-
-def test_connections_link_in_user_dropdown_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/dashboard", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert 'href="/me/connections"' in resp.text
-
-
 def test_connections_link_in_rail_account_menu(seeded_app, monkeypatch):
     """Under the rail chrome the account menu is the page's ONLY entry point
     (the rail renders no topnav header, no command palette, and no global

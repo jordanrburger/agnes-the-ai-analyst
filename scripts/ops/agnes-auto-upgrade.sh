@@ -335,6 +335,14 @@ if [ -n "$EXTRACT_CID" ]; then
   done
 fi
 
+KAI_E2B_KEY_SYNC=/opt/agnes/scripts/ops/agnes-kai-e2b-key-sync.sh
+if [ -n "$EXTRACT_CID" ]; then
+  mkdir -p "$(dirname "$KAI_E2B_KEY_SYNC")"
+  extract_host_artifact scripts/ops/agnes-kai-e2b-key-sync.sh "$KAI_E2B_KEY_SYNC" \
+    && chmod 0755 "$KAI_E2B_KEY_SYNC" \
+    || logger -t agnes-auto-upgrade "WARN: failed to refresh agnes-kai-e2b-key-sync.sh from $IMAGE -- keeping existing"
+fi
+
 # Data-app subdomains: re-apply the wiring the BOOT script does, because the
 # Caddyfile it wired was just re-fetched pristine by the loop above. Without
 # this, a VM with a data-app subdomain base lost its `*.<base>` vhost and its
@@ -549,6 +557,10 @@ fi
 if [ -f /opt/agnes/docker-compose.gcp-logging.yml ] && [ ! -f /opt/agnes/.gcp-logging-ok ]; then
   if agnes_gcp_logging_probe /opt/agnes "$IMAGE"; then
     logger -t agnes-auto-upgrade "Cloud Ops Agent is receiving on 127.0.0.1:24224 — arming the Cloud Logging overlay"
+    if [ -f /opt/agnes/docker-compose.kai-agent.yml ]; then
+      agnes_kai_overlay_adopt_gcp_logging /opt/agnes \
+        || logger -t agnes-auto-upgrade "WARN: kai-agent engine logs stay on the local json-file driver — could not add the Cloud Logging driver to docker-compose.kai-agent.yml"
+    fi
   else
     logger -t agnes-auto-upgrade "WARN: docker-compose.gcp-logging.yml is present but nothing is listening on 127.0.0.1:24224 (is the Cloud Ops Agent installed and running? it is installed by the boot startup script, so a VM that has not rebooted since enable_gcp_logging landed will not have it) — leaving the Cloud Logging overlay disabled rather than forwarding every line into a socket nobody reads"
   fi

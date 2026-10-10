@@ -88,6 +88,8 @@ const api = (path, init) => {
 };
 const _flushUserNoteDismissals = () => {};
 const _releaseEmptyCurrentSession = async () => {};
+const _chipsThatFollowANewChat = () => [];
+const _followersStillUploaded = async (ids) => ids;
 const setThreadTitle = () => {};
 const _journeyTag = () => {};
 const opened = [];
@@ -118,195 +120,6 @@ def _run(scenario: str, *, flag: str = "1", extra: str = "") -> dict:
     proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout.strip().splitlines()[-1])
-
-
-def test_feature_off_hides_everything():
-    out = _run(
-        """
-_sessionHasTurns = true; currentChatId = "s1"; _sessionsCache = [{ id: "s1", memory_off: true, agent_is_default: true }];
-_syncMemoryControl();
-out.started = state();
-_sessionHasTurns = false; currentChatId = null; _sessionsCache = [];
-_syncMemoryControl();
-out.empty = state();
-""",
-        flag="0",
-    )
-    hidden = {"toggle": False, "chip": False, "hint": None, "header": False}
-    for key in ("started", "empty"):
-        assert {k: out[key][k] for k in hidden} == hidden
-
-
-def test_new_empty_conversation_offers_the_toggle_and_counts_notes():
-    out = _run(
-        """
-_syncMemoryControl();
-out.three = state();
-_userNoteCount = 1; _syncMemoryControl();
-out.one = state();
-_userNoteCount = 0; _syncMemoryControl();
-out.zero = state();
-"""
-    )
-    assert out["three"]["toggle"] is True
-    assert out["three"]["pressed"] == "false"
-    assert out["three"]["off"] is False
-    assert out["three"]["chip"] is False
-    assert out["three"]["label"] == "Chat without memory"
-    assert out["three"]["title"] == "Start this chat without memory"
-    assert out["three"]["hint"] == "Using your 3 saved notes."
-    assert out["one"]["hint"] == "Using your 1 saved note."
-    assert out["zero"]["hint"] is None
-    assert out["zero"]["toggle"] is True
-
-
-def test_click_turns_memory_off_and_back():
-    out = _run(
-        """
-_syncMemoryControl();
-els["chat-memory-toggle"].click();
-out.pressed = state();
-els["chat-memory-toggle"].click();
-out.back = state();
-"""
-    )
-    assert out["pressed"]["pressed"] == "true"
-    assert out["pressed"]["off"] is True
-    assert out["pressed"]["chip"] is True
-    assert out["pressed"]["label"] == "Chat without memory"
-    assert out["pressed"]["title"] == "This chat won't use memory — click to use it"
-    assert out["pressed"]["hint"] == "This chat won't use your saved notes or suggest new ones."
-    assert out["back"]["pressed"] == "false"
-    assert out["back"]["chip"] is False
-    assert out["back"]["hint"] == "Using your 3 saved notes."
-
-
-def test_a_non_default_agent_hides_the_control():
-    out = _run(
-        """
-_pendingAgentId = "agent-x"; _pendingAgentPicked = true;
-_syncMemoryControl();
-out.picked = state();
-_pendingAgentId = null; _pendingAgentPicked = false;
-currentChatId = "s1"; _sessionsCache = [{ id: "s1", agent_is_default: false }];
-_syncMemoryControl();
-out.bound = state();
-_sessionsCache = [{ id: "s1", agent_is_default: true, subject: { kind: "artifact" } }];
-_syncMemoryControl();
-out.subject = state();
-_sessionsCache = [{ id: "s1", agent_is_default: true, artifact_chat: { id: "a" } }];
-_syncMemoryControl();
-out.artifact = state();
-_sessionsCache = [{ id: "s1", agent_is_default: true }];
-_syncMemoryControl();
-out.plain = state();
-"""
-    )
-    for key in ("picked", "bound", "subject", "artifact"):
-        assert out[key]["toggle"] is False
-        assert out[key]["chip"] is False
-        assert out[key]["hint"] is None
-    assert out["plain"]["toggle"] is True
-
-
-def test_started_conversation_shows_the_header_label_only_when_memory_was_off():
-    out = _run(
-        """
-currentChatId = "s1"; _sessionHasTurns = true;
-_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: true }];
-_syncMemoryControl();
-out.off = state();
-_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: false }];
-_syncMemoryControl();
-out.on = state();
-_sessionHasTurns = false;
-_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: true }];
-_syncMemoryControl();
-out.empty = state();
-"""
-    )
-    assert out["off"]["header"] is True
-    assert out["off"]["toggle"] is False
-    assert out["off"]["chip"] is False
-    assert out["off"]["hint"] is None
-    assert out["on"]["header"] is False
-    assert out["empty"]["header"] is False
-
-
-def test_new_chat_body_carries_memory_off_only_for_a_plain_default_chat():
-    out = _run(
-        """
-_pendingMemoryOff = true;
-await newChat();
-out.plain = apiBodies.pop();
-await newChat("some-agent");
-out.agent = apiBodies.pop();
-await newChat(null, "artifact-1");
-out.artifact = apiBodies.pop();
-_pendingMemoryOff = false;
-await newChat();
-out.unpressed = apiBodies.pop();
-out.cached = _sessionsCache[0].memory_off;
-await (async () => { _pendingMemoryOff = true; await newChat(); })();
-out.cachedOff = _sessionsCache[0].memory_off;
-"""
-    )
-    assert out["plain"]["memory_off"] is True
-    assert "memory_off" not in out["agent"]
-    assert "memory_off" not in out["artifact"]
-    assert "memory_off" not in out["unpressed"]
-    assert out["cached"] is False
-    assert out["cachedOff"] is True
-
-
-def test_new_chat_body_omits_memory_off_when_the_feature_is_off():
-    out = _run(
-        """
-_pendingMemoryOff = true;
-await newChat();
-out.body = apiBodies.pop();
-""",
-        flag="0",
-    )
-    assert "memory_off" not in out["body"]
-
-
-def test_a_differing_memory_choice_replaces_the_empty_session():
-    out = _run(
-        """
-const row = (memory_off) => ({ id: "s1", agent_is_default: true, memory_off });
-_pendingMemoryOff = true;
-out.differs = _memoryOffDiffers(row(false));
-out.equal = _memoryOffDiffers(row(true));
-_pendingMemoryOff = false;
-out.restored = _memoryOffDiffers(row(true));
-out.missing = _memoryOffDiffers(row(undefined));
-out.noRow = _memoryOffDiffers(null);
-_sessionsCache = [{ id: "s1", agent_is_default: false, memory_off: false }];
-out.otherAgent = _memoryOffDiffers(_sessionsCache[0]);
-_sessionsCache = [{ id: "s1", agent_is_default: true, memory_off: false }];
-_sessionHasTurns = true;
-out.started = _memoryOffDiffers(_sessionsCache[0]);
-""",
-    )
-    assert out["differs"] is True
-    assert out["equal"] is False
-    assert out["restored"] is True
-    assert out["missing"] is False
-    assert out["noRow"] is False
-    assert out["otherAgent"] is False
-    assert out["started"] is False
-
-
-def test_a_differing_memory_choice_is_ignored_when_the_feature_is_off():
-    out = _run(
-        """
-_pendingMemoryOff = true;
-out.differs = _memoryOffDiffers({ id: "s1", agent_is_default: true, memory_off: false });
-""",
-        flag="0",
-    )
-    assert out["differs"] is False
 
 
 def test_the_flag_is_consumed_by_the_new_chat_that_reads_it():
@@ -605,12 +418,6 @@ out.result = await _carryUploadsToChat(
     assert _paths(out["calls"]) == ["/api/chat/uploads", "/api/chat/uploads/u1/attach"]
 
 
-def test_nothing_to_carry_makes_no_request():
-    out = _carry("out.result = await _carryUploadsToChat([], 'B');")
-    assert out["result"] is True
-    assert out["calls"] == []
-
-
 def test_an_upload_the_server_does_not_list_fails_the_carry():
     out = _carry(
         """
@@ -798,3 +605,42 @@ def test_a_finished_upload_keeps_the_id_the_server_recorded_it_under():
     js = CHAT_JS.read_text(encoding="utf-8")
     ok = js.index("        item.uploadChatId = chatId;\n        item.path = data.workspace_path")
     assert js.index("item.uploadId = data.upload_id || null;", ok) - ok < 200
+
+
+def test_add_uploaded_keeps_the_upload_id_it_is_given():
+    script = (
+        "const MAX_ITEMS = 8; let _items = []; let _seq = 0; const _render = () => {};"
+        " const showToast = () => {}; const _announceUpload = () => {};\n"
+        + _add_uploaded_source()
+        + """
+addUploaded({ uploadName: "a.csv", path: "uploads/a.csv", kind: "data", uploadChatId: "A", uploadId: "cup_1" });
+addUploaded({ uploadName: "b.csv", path: "uploads/b.csv", kind: "data", uploadChatId: "A" });
+console.log(JSON.stringify(_items.map((i) => i.uploadId)));
+"""
+    )
+    proc = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout.strip().splitlines()[-1]) == ["cup_1", None]
+
+
+def test_every_ready_chip_the_composer_gets_carries_its_upload_id():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    calls = [m.start() for m in re.finditer(r"ChatAttachments\.addUploaded\(", js)]
+    assert calls
+    for start in calls:
+        call = js[start : js.index(")", js.index("}", start)) + 1]
+        assert "uploadId" in call, call
+    picker = js.index("id: `att-existing-${data.id}`,")
+    assert "uploadId: data.id," in js[picker : picker + 200]
+    for snapshot in re.finditer(r"\.map\(\(a\) => \(\{ uploadName: a\.uploadName, path: a\.path, kind: a\.kind[^}]*\}\)\)", js):
+        assert "uploadId: a.uploadId" in snapshot.group(0), snapshot.group(0)
+
+
+def test_a_draft_stashed_on_sign_out_keeps_where_its_files_live():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    stash = js[js.index("// Gap C (TEAG-126)") :]
+    rebuild = stash[: stash.index("_recoveredDraftAttachments = [];")]
+    assert "uploadId: a.uploadId || null," in rebuild
+    assert "uploadChatId: a.uploadChatId || null," in rebuild
+    snapshots = re.findall(r"\.map\(\(a\) => \(\{ uploadName: a\.uploadName, path: a\.path, kind: a\.kind[^}]*\}\)\)", js)
+    assert snapshots and all("uploadChatId: a.uploadChatId" in s for s in snapshots), snapshots

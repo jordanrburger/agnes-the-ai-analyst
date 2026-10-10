@@ -580,9 +580,28 @@ def _settings(monkeypatch, values):
     monkeypatch.setattr("app.api.wallet_finance.get_value", fake)
 
 
+def _scan_state(env, *, checked_at, checked_through, failure=None, failed_at=None, detail=None):
+    with env["repo"]._engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE wallets SET scan_cursor_block = 7, scan_cursor_hash = '0xhash', scan_checked_at = :c,"
+                " scan_cursor_time = :t, scan_failure = :f, scan_failed_at = :fa, scan_failure_detail = :d WHERE id = :w"
+            ),
+            {
+                "c": checked_at,
+                "t": checked_through,
+                "f": failure,
+                "fa": failed_at,
+                "d": detail,
+                "w": env["wallet"]["id"],
+            },
+        )
+
+
 def test_overview_bad_settings_fall_back_to_defaults(env, chain, monkeypatch, caplog):
     import logging
 
+    _scan_state(env, checked_at=datetime.now(UTC), checked_through=datetime.now(UTC))
     overdue = _signed(env)
     _set(env, overdue, signed_at=datetime.now(UTC) - timedelta(minutes=20))
     for bad in ("abc", "-5", "0", None):
@@ -740,3 +759,158 @@ def test_person_lookup_only_for_people_on_wallet_records(env):
     assert env["client"].put(f"{API}/notices/{notice_id}/acknowledgement", headers=env["fin"]).status_code == 200
     assert lookup("fin1").status_code == 200
     assert env["client"].get(f"{API}/finance/people/owner1", headers=env["owner"]).status_code == 403
+
+
+def test_overview_folds_unconfirmed_purchases_into_a_stalled_reconciliation(env, chain):
+    now = datetime.now(UTC)
+    failed_at = now - timedelta(hours=18)
+    _scan_state(
+        env,
+        checked_at=now - timedelta(minutes=1),
+        checked_through=now - timedelta(hours=19),
+        failure="provider_refused_range",
+        failed_at=failed_at,
+    )
+    for _ in range(2):
+        purchase = _signed(env)
+        _set(env, purchase, signed_at=now - timedelta(hours=1))
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    recon = body["reconciliation"]
+    assert recon["status"] == "delayed"
+    assert recon["failure"] == "provider_refused_range"
+    assert datetime.fromisoformat(recon["failed_at"]) == failed_at
+    assert datetime.fromisoformat(recon["checked_through"]) == now - timedelta(hours=19)
+    live = [a for a in body["action_items"] if a["source"] == "live"]
+    assert [a["kind"] for a in live] == ["reconciliation_stale"]
+    card = live[0]
+    assert card["severity"] == "urgent"
+    assert card["title"] == "Agnes has not checked the wallet's payments for 19 hours"
+    assert "2 purchases" in card["detail"] and "too large" in card["detail"]
+
+
+def test_overview_keeps_overdue_settlement_while_reconciliation_is_current(env, chain):
+    now = datetime.now(UTC)
+    _scan_state(env, checked_at=now, checked_through=now - timedelta(minutes=14))
+    purchase = _signed(env)
+    _set(env, purchase, signed_at=now - timedelta(minutes=20))
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["status"] == "current"
+    assert body["reconciliation"]["failure"] is None
+    live = [a for a in body["action_items"] if a["source"] == "live"]
+    assert [a["kind"] for a in live] == ["overdue_settlement"]
+    assert live[0]["title"].endswith("not confirmed on chain")
+
+
+def test_reconciliation_current_exposes_the_scan_failure(env, chain):
+    now = datetime.now(UTC)
+    _scan_state(env, checked_at=now, checked_through=now, failure="provider_unavailable", failed_at=now)
+    current = env["client"].get(f"{API}/finance/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["scan_failure"] == "provider_unavailable"
+    assert datetime.fromisoformat(current["scan_failed_at"]) == now
+    assert datetime.fromisoformat(current["checked_through"]) == now
+
+
+def test_overview_and_reconciliation_expose_the_failure_detail(env, chain):
+    now = datetime.now(UTC)
+    detail = "eth_getLogs: HTTP 429; RPC -32011; request limit reached"
+    _scan_state(
+        env,
+        checked_at=now - timedelta(minutes=1),
+        checked_through=now - timedelta(hours=2),
+        failure="provider_rate_limited",
+        failed_at=now - timedelta(hours=1),
+        detail=detail,
+    )
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["failure"] == "provider_rate_limited"
+    assert body["reconciliation"]["failure_detail"] == detail
+    live = [a for a in body["action_items"] if a["source"] == "live"]
+    assert "limiting Agnes's requests" in live[0]["detail"]
+    assert "Agnes will retry automatically" in live[0]["detail"]
+    assert "administrator must restore checking" not in live[0]["detail"]
+    assert f"Provider answer: {detail}" in live[0]["detail"]
+    current = env["client"].get(f"{API}/finance/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["scan_failure"] == "provider_rate_limited"
+    assert current["scan_failure_detail"] == detail
+
+
+def test_the_failure_detail_is_null_when_the_scan_succeeds(env, chain):
+    now = datetime.now(UTC)
+    _scan_state(env, checked_at=now, checked_through=now)
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["failure_detail"] is None
+    current = env["client"].get(f"{API}/finance/reconciliation", headers=env["fin"]).json()["current"]
+    assert current["scan_failure_detail"] is None
+
+
+def _live_kinds(body):
+    return [i["kind"] for i in body["action_items"] if i["source"] == "live"]
+
+
+def test_overview_balance_check_is_ok_when_the_chain_covers_the_ledger(env, chain):
+    _topup(env, 20 * USD)
+    chain.balances[ADDR.lower()] = 20 * USD
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    check = body["balance_check"]
+    assert check["status"] == "ok" and check["shortfall_usd"] is None and check["unknown_reason"] is None
+    assert check["block"] == 0 and check["observed_at"]
+    assert "balance_shortfall" not in _live_kinds(body)
+
+
+def test_overview_reports_a_shortfall_beyond_the_signed_purchases(env, chain):
+    _topup(env, 20 * USD)
+    _sign(env, _reserve(env, amount=2 * USD))
+    _reserve(env, amount=3 * USD)
+    chain.balances[ADDR.lower()] = 15 * USD
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["balance_check"]["status"] == "shortfall"
+    assert body["balance_check"]["shortfall_usd"] == "3"
+    item = next(i for i in body["action_items"] if i["kind"] == "balance_shortfall")
+    assert item["severity"] == "urgent"
+    assert item["title"] == "3 USD below the amount Agnes can account for"
+    assert item["action_href"] == "/wallet/reconciliation"
+    assert body["chain"]["balance_usd"] == "15"
+
+
+def test_overview_shows_the_shortfall_while_reconciliation_is_halted(env, chain):
+    _topup(env, 20 * USD)
+    chain.balances[ADDR.lower()] = 5 * USD
+    _halt(env)
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["reconciliation"]["status"] == "halted"
+    assert {"reconciliation_halted", "balance_shortfall"} <= set(_live_kinds(body))
+
+
+def test_overview_shows_the_shortfall_without_a_low_balance_threshold(env, chain, monkeypatch):
+    _topup(env, 20 * USD)
+    chain.balances[ADDR.lower()] = 5 * USD
+    monkeypatch.setattr("app.api.wallet_finance._low_balance_threshold", lambda: None)
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert "balance_shortfall" in _live_kinds(body)
+
+
+def test_overview_balance_check_is_unknown_when_the_chain_cannot_be_read(env, chain):
+    _topup(env, 20 * USD)
+    chain.unavailable = True
+    body = env["client"].get(f"{API}/overview", headers=env["fin"]).json()
+    assert body["balance_check"]["status"] == "unknown"
+    assert body["balance_check"]["unknown_reason"] == "chain_unavailable"
+    assert body["balance_check"]["shortfall_usd"] is None
+    assert "balance_shortfall" not in _live_kinds(body)
+
+
+def test_overview_reads_the_chain_balance_before_the_database_snapshot(env, chain, monkeypatch):
+    from src.repositories import wallet_finance_repo
+
+    repo = wallet_finance_repo()
+    real = type(repo).finance_snapshot
+    seen = []
+
+    def spy(self, wallet_id, now):
+        seen.append(list(chain.calls))
+        return real(self, wallet_id, now)
+
+    monkeypatch.setattr(type(repo), "finance_snapshot", spy)
+    chain.balances[ADDR.lower()] = 20 * USD
+    env["client"].get(f"{API}/overview", headers=env["fin"])
+    assert seen and "balance_at" in seen[0]

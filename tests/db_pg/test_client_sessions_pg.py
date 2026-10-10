@@ -221,7 +221,6 @@ def test_replace_source_drops_the_old_rows_of_that_source(repo):
     assert [e["event_key"] for e in repo.events(row["id"])] == ["p:f"] and row["events"] == 1
 
 
-
 def test_telemetry_may_not_replace_file_events(repo, pg_engine_with_schema):
     repo.append([make_event("claude_code", "s1", "m:x", "response", T0, content="full")], source="file", received_at=T0)
     with pytest.raises(ValueError):
@@ -250,6 +249,7 @@ def test_an_owner_change_without_new_events_advances_the_revision(repo):
     assert result.inserted == 0 and result.changed and result.revision == 2
     [again] = repo.append(_turn(), source="telemetry", owner=Owner("u2", "token"), received_at=T0)
     assert not again.changed and again.revision == 2
+
 
 def _owner_after(repo, *owners, sid="s1"):
     for i, owner in enumerate(owners):
@@ -584,3 +584,502 @@ def test_a_captured_session_through_the_store_keeps_the_files_summary(repo, name
         "cache_creation_tokens",
     )
     assert {k: stored[k] for k in fields} == {k: expected[k] for k in fields}
+
+
+def test_an_identity_is_stored_once_and_reports_its_assignment(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        first = repo.upsert_identity_in(conn, ClientIdentity("email", "a@example.com"), T0)
+        second = repo.upsert_identity_in(conn, ClientIdentity("email", "a@example.com"), T0 + timedelta(hours=1))
+    assert first[0] == second[0] and first[1] is None
+
+
+def _partition_exists(engine, name):
+    with engine.connect() as conn:
+        return conn.execute(sa.text("select to_regclass(:n)"), {"n": name}).scalar() is not None
+
+
+def _events_in(engine, sid):
+    with engine.connect() as conn:
+        return conn.execute(
+            sa.text(
+                "select count(*) from client_session_events e join client_sessions s on s.part = e.part "
+                "where s.client = 'claude_code' and s.client_session_id = :s and e.session_id = s.id"
+            ),
+            {"s": sid},
+        ).scalar()
+
+
+def test_purge_owner_removes_sessions_events_and_batches(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+
+    repo.append(_turn("p1"), source="telemetry", owner=Owner("u-gone", "token"), received_at=T0)
+    repo.append(_turn("p2"), source="telemetry", owner=Owner("u-stays", "token"), received_at=T0)
+    gone_id = repo.find("claude_code", "p1")["id"]
+    repo.ensure_day(T0)
+    with pg_engine_with_schema.begin() as conn:
+        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-gone", body=b"x")
+        repo.insert_batch_in(conn, received_at=T0, signal="logs", token_id=None, owner_user_id="u-stays", body=b"y")
+    assert repo.purge_owner("u-gone") == 1
+    assert repo.find("claude_code", "p1") is None and repo.find("claude_code", "p2") is not None
+    assert repo.events(gone_id) == [] and _events_in(pg_engine_with_schema, "p2") == 5
+    with pg_engine_with_schema.connect() as conn:
+        assert (
+            conn.exec_driver_sql("select count(*) from telemetry_batches where owner_user_id = 'u-gone'").scalar() == 0
+        )
+        assert conn.exec_driver_sql("select count(*) from telemetry_batches").scalar() == 1
+    assert repo.purge_owner("u-gone") == 0
+
+
+def test_purge_owner_deletes_the_account_s_e_mail_identity_and_releases_the_others(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        mail, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+        install, _ = repo.upsert_identity_in(conn, ClientIdentity("install", "i-gone"), T0)
+        kept, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "stays@example.com"), T0)
+    repo.assign_identity(install, "u-gone", "u-admin")
+    repo.assign_identity(kept, "u-stays", "u-gone")
+    repo.append(_turn("e1"), source="telemetry", owner=Owner("u-gone", "admin", mail), received_at=T0)
+    repo.append(_turn("e2"), source="telemetry", owner=Owner("u-stays", "token", mail), received_at=T0)
+
+    assert repo.purge_owner("u-gone", "Gone@Example.com") == 1
+
+    assert repo.get_identity(mail) is None
+    assert repo.find("claude_code", "e1") is None
+    survivor = repo.find("claude_code", "e2")
+    assert survivor["identity_id"] is None and survivor["owner_user_id"] == "u-stays"
+    released = repo.get_identity(install)
+    assert released["user_id"] is None and released["assigned_by"] is None
+    other = repo.get_identity(kept)
+    assert other["user_id"] == "u-stays" and other["assigned_by"] is None
+
+
+def test_purge_owner_without_an_e_mail_keeps_every_identity_row(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        mail, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+    assert repo.purge_owner("u-gone") == 0
+    assert repo.get_identity(mail) is not None
+
+
+def test_prune_drops_a_fully_expired_month_and_keeps_a_live_one(repo, pg_engine_with_schema):
+    old = datetime(2026, 6, 10, tzinfo=UTC)
+    repo.append(_turn("old"), source="telemetry", received_at=old)
+    repo.append(_turn("new"), source="telemetry", received_at=T0)
+    removed = repo.prune_sessions(30, now=T0)
+    assert removed == 1 and repo.find("claude_code", "old") is None and repo.find("claude_code", "new") is not None
+    assert not _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_10")
+    assert _events_in(pg_engine_with_schema, "new") == 5
+
+
+def test_prune_deletes_an_expired_session_of_the_current_month_but_keeps_its_partition(repo, pg_engine_with_schema):
+    repo.append(_turn("early"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
+    early_id = repo.find("claude_code", "early")["id"]
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert repo.find("claude_code", "early") is None and repo.events(early_id) == []
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_10")
+
+
+def test_prune_keeps_a_live_session_of_the_current_month(repo, pg_engine_with_schema):
+    repo.append(_turn("dead"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
+    repo.append(_turn("live"), source="telemetry", received_at=T0)
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert repo.find("claude_code", "dead") is None and repo.find("claude_code", "live") is not None
+    assert _events_in(pg_engine_with_schema, "live") == 5
+
+
+def test_prune_keeps_a_month_whose_sessions_are_not_yet_expired(repo, pg_engine_with_schema):
+    repo.append(_turn("recent"), source="telemetry", received_at=datetime(2026, 9, 20, tzinfo=UTC))
+    assert repo.prune_sessions(30, now=T0) == 0
+    assert repo.find("claude_code", "recent") is not None
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_09")
+
+
+def test_a_recently_held_back_month_deletes_its_expired_sessions_and_keeps_the_live_one(repo, pg_engine_with_schema):
+    old = datetime(2026, 6, 10, tzinfo=UTC)
+    repo.append(_turn("dead"), source="telemetry", received_at=old)
+    dead_id = repo.find("claude_code", "dead")["id"]
+    repo.append(_turn("alive")[:1], source="telemetry", received_at=old)
+    repo.append(_turn("alive")[1:], source="telemetry", received_at=datetime(2026, 7, 20, tzinfo=UTC))
+    assert repo.prune_sessions(30, now=datetime(2026, 7, 25, tzinfo=UTC)) == 1
+    assert repo.find("claude_code", "dead") is None and repo.events(dead_id) == []
+    assert repo.find("claude_code", "alive") is not None and _events_in(pg_engine_with_schema, "alive") == 5
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
+
+
+def test_a_month_held_back_by_a_live_session_deletes_only_its_expired_sessions(repo, pg_engine_with_schema):
+    old = datetime(2026, 6, 10, tzinfo=UTC)
+    repo.append(_turn("dead"), source="telemetry", received_at=old)
+    dead_id = repo.find("claude_code", "dead")["id"]
+    repo.append(_turn("alive")[:1], source="telemetry", received_at=old)
+    repo.append(_turn("alive")[1:], source="telemetry", received_at=T0)
+    removed = repo.prune_sessions(30, now=T0)
+    assert removed == 1 and repo.find("claude_code", "alive") is not None
+    assert repo.find("claude_code", "dead") is None and repo.events(dead_id) == []
+    assert _events_in(pg_engine_with_schema, "alive") == 5
+    assert _partition_exists(pg_engine_with_schema, "client_session_events_2026_06")
+
+
+def test_prune_with_retention_off_touches_nothing(repo):
+    repo.append(_turn("old"), source="telemetry", received_at=datetime(2026, 6, 10, tzinfo=UTC))
+    assert repo.prune_sessions(0, now=T0) == 0
+    assert repo.find("claude_code", "old") is not None
+
+
+def test_old_raw_batch_partitions_are_dropped(repo, pg_engine_with_schema):
+    repo.drop_batches_before(T0.date() + timedelta(days=1))
+    for day in (T0 - timedelta(days=10), T0 - timedelta(days=7), T0):
+        repo.ensure_day(day)
+    assert repo.drop_batches_before((T0 - timedelta(days=7)).date()) == 1
+    assert not _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_23")
+    assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_26")
+    assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_10_03")
+    assert repo.drop_batches_before((T0 - timedelta(days=7)).date()) == 0
+
+
+def test_purge_owner_releases_identities_assigned_to_the_account(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        identity_id, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "gone@example.com"), T0)
+    repo.assign_identity(identity_id, "u-gone", "admin")
+    repo.purge_owner("u-gone")
+    assert repo.get_identity(identity_id)["user_id"] is None
+
+
+def test_purge_owner_forgets_the_account_as_the_assigner_of_other_identities(repo, pg_engine_with_schema):
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        identity_id, _ = repo.upsert_identity_in(conn, ClientIdentity("email", "kept@example.com"), T0)
+    repo.assign_identity(identity_id, "u-stays", "u-gone")
+    repo.purge_owner("u-gone")
+    identity = repo.get_identity(identity_id)
+    assert identity["user_id"] == "u-stays" and identity["assigned_by"] is None
+
+
+def test_a_busy_partition_is_skipped_and_dropped_on_the_next_run(repo, pg_engine_with_schema):
+    old = T0 - timedelta(days=10)
+    repo.drop_batches_before(T0.date() + timedelta(days=1))
+    repo.ensure_day(old)
+    with pg_engine_with_schema.connect() as holder:
+        holder.exec_driver_sql("begin")
+        holder.exec_driver_sql("select count(*) from telemetry_batches_2026_09_23")
+        assert repo.drop_batches_before(T0.date()) == 0
+        holder.exec_driver_sql("rollback")
+    assert _partition_exists(pg_engine_with_schema, "telemetry_batches_2026_09_23")
+    assert repo.drop_batches_before(T0.date()) == 1
+
+
+def _projected(engine, key: str) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into usage_session_summary (session_file, session_id, username, processor_version) "
+                "values (:k, 's', 'a@x', 13)"
+            ),
+            {"k": key},
+        )
+        conn.execute(sa.text("insert into session_annotations (session_file) values (:k)"), {"k": key})
+        conn.execute(
+            sa.text(
+                "insert into session_processor_state (processor_name, session_file, username) values ('p', :k, 'a@x')"
+            ),
+            {"k": key},
+        )
+        conn.execute(
+            sa.text("insert into usage_turns (id, session_file, turn_uuid) values (:i, :k, 't1')"),
+            {"i": f"turn-{key}", "k": key},
+        )
+        conn.execute(
+            sa.text(
+                "insert into usage_events (id, session_id, session_file, username, event_type, source, "
+                "occurred_at, processor_version) values (:i, 's', :k, 'a@x', 'tool_use', 'builtin', now(), 13)"
+            ),
+            {"i": f"event-{key}", "k": key},
+        )
+
+
+def _projected_count(engine, key: str) -> int:
+    with engine.connect() as conn:
+        return sum(
+            conn.execute(sa.text(f"select count(*) from {t} where session_file = :k"), {"k": key}).scalar_one()
+            for t in (
+                "usage_session_summary",
+                "usage_turns",
+                "usage_events",
+                "session_annotations",
+                "session_processor_state",
+            )
+        )
+
+
+def test_a_legacy_key_is_reserved_once_and_falls_back_when_taken(repo):
+    repo.append(_turn("k1"), source="telemetry", received_at=T0)
+    repo.append(_turn("k2"), source="telemetry", received_at=T0)
+    one, two = repo.find("claude_code", "k1")["id"], repo.find("claude_code", "k2")["id"]
+    assert repo.reserve_legacy_key(one, "telemetry/k.jsonl", "telemetry/f1.jsonl") == "telemetry/k.jsonl"
+    assert repo.reserve_legacy_key(one, "telemetry/other.jsonl", "telemetry/f9.jsonl") == "telemetry/k.jsonl"
+    assert repo.reserve_legacy_key(two, "telemetry/k.jsonl", "telemetry/f2.jsonl") == "telemetry/f2.jsonl"
+    assert repo.find_by_legacy_key("telemetry/f2.jsonl")["id"] == two
+    assert repo.find_by_legacy_key("telemetry/none.jsonl") is None
+    assert repo.reserve_legacy_key("gone", "telemetry/x.jsonl", "telemetry/y.jsonl") is None
+
+
+def test_a_projection_claim_holds_only_for_the_revision_it_read(repo, pg_engine_with_schema):
+    repo.append(_turn("c1"), source="telemetry", received_at=T0)
+    session = repo.find("claude_code", "c1")
+    with pg_engine_with_schema.begin() as conn:
+        assert repo.claim_projection_in(conn, session["id"], session["revision"]) is True
+        repo.mark_projected_in(conn, session["id"], session["revision"])
+    with pg_engine_with_schema.begin() as conn:
+        assert repo.claim_projection_in(conn, session["id"], session["revision"] - 1) is False
+        assert repo.claim_projection_in(conn, "gone", 0) is False
+    assert repo.get(session["id"])["projected_revision"] == session["revision"]
+    assert repo.forget_projections() == [session["id"]]
+    assert repo.get(session["id"])["projected_revision"] is None
+
+
+def test_assignment_returns_the_sessions_it_moved(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+    from src.session_telemetry.ownership import ClientIdentity
+
+    with pg_engine_with_schema.begin() as conn:
+        identity, _ = repo.upsert_identity_in(conn, ClientIdentity("install", "i-1"), T0)
+    repo.append(_turn("a1"), source="telemetry", owner=Owner(None, None, identity), received_at=T0)
+    sid = repo.find("claude_code", "a1")["id"]
+    assert repo.assign_identity_sessions(identity, "u-1", "u-admin") == [sid]
+    assert repo.assign_identity_sessions(identity, "u-1", "u-admin") == []
+    assert repo.unassign_identity_sessions(identity) == [sid]
+    assert repo.assign_identity_sessions("nope", "u-1", "u-admin") is None
+    assert repo.unassign_identity_sessions("nope") is None
+
+
+def test_prune_deletes_the_projected_rows_of_the_sessions_it_removes(repo, pg_engine_with_schema):
+    repo.append(_turn("dead"), source="telemetry", received_at=datetime(2026, 10, 1, tzinfo=UTC))
+    repo.append(_turn("live"), source="telemetry", received_at=T0)
+    for name in ("dead", "live"):
+        repo.reserve_legacy_key(
+            repo.find("claude_code", name)["id"], f"telemetry/{name}.jsonl", f"telemetry/x-{name}.jsonl"
+        )
+        _projected(pg_engine_with_schema, f"telemetry/{name}.jsonl")
+    _projected(pg_engine_with_schema, "u1/upload.jsonl")
+    assert repo.prune_sessions(1, now=T0) == 1
+    assert _projected_count(pg_engine_with_schema, "telemetry/dead.jsonl") == 0
+    assert _projected_count(pg_engine_with_schema, "telemetry/live.jsonl") == 5
+    assert _projected_count(pg_engine_with_schema, "u1/upload.jsonl") == 5
+
+
+def test_purge_owner_deletes_the_projected_rows_of_the_owners_sessions(repo, pg_engine_with_schema):
+    from src.repositories.client_sessions_pg import Owner
+
+    repo.append(_turn("p1"), source="telemetry", owner=Owner("u-gone", "token"), received_at=T0)
+    repo.append(_turn("p2"), source="telemetry", owner=Owner("u-stays", "token"), received_at=T0)
+    for name in ("p1", "p2"):
+        repo.reserve_legacy_key(
+            repo.find("claude_code", name)["id"], f"telemetry/{name}.jsonl", f"telemetry/x-{name}.jsonl"
+        )
+        _projected(pg_engine_with_schema, f"telemetry/{name}.jsonl")
+    assert repo.purge_owner("u-gone") == 1
+    assert _projected_count(pg_engine_with_schema, "telemetry/p1.jsonl") == 0
+    assert _projected_count(pg_engine_with_schema, "telemetry/p2.jsonl") == 5
+
+
+def test_ingest_status_counts_a_session_that_also_has_an_uploaded_summary(repo, pg_engine_with_schema):
+    repo.append(_turn("dup"), source="telemetry", received_at=T0)
+    repo.append(_turn("solo"), source="telemetry", received_at=T0)
+    repo.reserve_legacy_key(repo.find("claude_code", "solo")["id"], "telemetry/solo.jsonl", "telemetry/x.jsonl")
+    with pg_engine_with_schema.begin() as conn:
+        for key, sid in (("u1/dup.jsonl", "dup"), ("u1/chat-solo.jsonl", "solo"), ("telemetry/solo.jsonl", "solo")):
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary (session_file, session_id, username, processor_version) "
+                    "values (:k, :s, 'a@x', 13)"
+                ),
+                {"k": key, "s": sid},
+            )
+    assert repo.ingest_status()["duplicate_summaries"] == 1
+
+
+def test_owners_by_legacy_key_and_identity(repo):
+    from src.repositories.client_sessions_pg import Owner, identity_of
+
+    repo.append(_turn("o1"), source="telemetry", owner=Owner("u-1", "client"), received_at=T0)
+    repo.reserve_legacy_key(repo.find("claude_code", "o1")["id"], "telemetry/o1.jsonl", "telemetry/x.jsonl")
+    owners = repo.owners_by_legacy_key(["telemetry/o1.jsonl", "telemetry/none.jsonl"])
+    assert owners == {
+        "telemetry/o1.jsonl": {
+            "legacy_key": "telemetry/o1.jsonl",
+            "client": "claude_code",
+            "owner_user_id": "u-1",
+            "owner_source": "client",
+        }
+    }
+    assert identity_of("client", "u-1") == "claimed"
+    assert identity_of("token", "u-1") == "verified" and identity_of("upload", "u-1") == "verified"
+    assert identity_of("admin", "u-1") == "assigned" and identity_of(None, None) == "unassigned"
+
+
+def test_search_content_returns_the_first_matching_event_per_session(repo):
+    repo.append(_turn("q1"), source="telemetry", received_at=T0)
+    repo.reserve_legacy_key(repo.find("claude_code", "q1")["id"], "telemetry/q1.jsonl", "telemetry/x.jsonl")
+    assert repo.search_content(["telemetry/q1.jsonl"], "DON") == {"telemetry/q1.jsonl": ("response", "done")}
+    assert repo.search_content(["telemetry/q1.jsonl"], "50%_") == {}
+    assert repo.search_content([], "done") == {}
+    assert repo.search_content(["telemetry/q1.jsonl"], "%") == {}
+    assert repo.search_content(["telemetry/q1.jsonl"], "_") == {}
+
+
+def test_search_content_finds_a_command_kept_only_in_attrs(repo):
+    repo.append(
+        [
+            make_event(
+                "claude_code", "q2", "t:b", "tool_call", T0, tool_name="Bash", ref="b", attrs={"command": "make verify"}
+            )
+        ],
+        source="telemetry",
+        received_at=T0,
+    )
+    repo.reserve_legacy_key(repo.find("claude_code", "q2")["id"], "telemetry/q2.jsonl", "telemetry/y.jsonl")
+    assert repo.search_content(["telemetry/q2.jsonl"], "make VERIFY") == {
+        "telemetry/q2.jsonl": ("tool_call", "make verify")
+    }
+
+
+def test_two_clients_sharing_a_session_id_are_not_duplicates(repo):
+    for client, fallback in (("claude_code", "telemetry/c1.jsonl"), ("codex", "telemetry/c2.jsonl")):
+        repo.append(_turn("shared", client), source="telemetry", received_at=T0)
+        session = repo.find(client, "shared")
+        key = repo.reserve_legacy_key(session["id"], "telemetry/shared.jsonl", fallback)
+        with repo.engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary (session_file, session_id, processor_version, origin) "
+                    "values (:k, 'shared', 13, 'telemetry')"
+                ),
+                {"k": key},
+            )
+    assert repo.ingest_status()["duplicate_summaries"] == 0
+
+
+def test_two_summaries_matching_one_store_session_count_once(repo, pg_engine_with_schema):
+    repo.append(_turn("twice"), source="telemetry", received_at=T0)
+    with pg_engine_with_schema.begin() as conn:
+        for key, sid in (("u1/twice.jsonl", "other"), ("u2/x.jsonl", "twice")):
+            conn.execute(
+                sa.text(
+                    "insert into usage_session_summary (session_file, session_id, username, processor_version) "
+                    "values (:k, :s, 'a@x', 13)"
+                ),
+                {"k": key, "s": sid},
+            )
+    assert repo.ingest_status()["duplicate_summaries"] == 1
+
+
+def test_a_summary_matches_by_file_stem_alone(repo, pg_engine_with_schema):
+    repo.append(_turn("stem"), source="telemetry", received_at=T0)
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text(
+                "insert into usage_session_summary (session_file, session_id, username, processor_version) "
+                "values ('u1/stem.jsonl', 'unrelated', 'a@x', 13)"
+            )
+        )
+    assert repo.ingest_status()["duplicate_summaries"] == 1
+
+
+def _rows(engine, table: str, key: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(sa.text(f"select count(*) from {table} where session_file = :k"), {"k": key}).scalar_one()
+
+
+def test_a_file_replaces_hashed_telemetry_usage_but_not_a_named_one(repo):
+    repo.append(
+        [
+            make_event("claude_code", "s1", "u:h:" + "a" * 32, "usage", T0, model="m", input_tokens=5),
+            make_event("claude_code", "s1", "u:sub1", "usage", T0, model="m", input_tokens=7, agent="general-purpose"),
+        ],
+        source="telemetry",
+        received_at=T0,
+    )
+    [result] = repo.append(
+        [make_event("claude_code", "s1", "u:req9", "usage", T0, model="m", input_tokens=5)],
+        source="file",
+        received_at=T0,
+        drop_hashed_usage=True,
+    )
+    assert result.changed
+    assert sorted(e["event_key"] for e in repo.events(result.session_id)) == ["u:req9", "u:sub1"]
+
+
+def test_hashed_usage_stays_when_the_file_brings_none(repo):
+    repo.append(
+        [make_event("claude_code", "s1", "u:h:" + "b" * 32, "usage", T0, model="m", input_tokens=5)],
+        source="telemetry",
+        received_at=T0,
+    )
+    [result] = repo.append(
+        [make_event("claude_code", "s1", "p:1", "prompt", T0, content="hi")],
+        source="file",
+        received_at=T0,
+        drop_hashed_usage=True,
+    )
+    assert sorted(e["event_key"] for e in repo.events(result.session_id)) == ["p:1", "u:h:" + "b" * 32]
+
+
+def test_a_files_own_hashed_usage_is_never_dropped(repo):
+    key = "u:h:" + "c" * 32
+    usage = [make_event("claude_code", "s1", key, "usage", T0, model="m", input_tokens=5)]
+    repo.append(usage, source="file", received_at=T0)
+    [result] = repo.append(usage, source="file", received_at=T0, drop_hashed_usage=True)
+    assert [e["event_key"] for e in repo.events(result.session_id)] == [key]
+
+
+def test_adopting_a_key_clears_the_old_projection_and_moves_its_annotation(repo, pg_engine_with_schema):
+    repo.append(_turn("a1"), source="telemetry", received_at=T0)
+    sid = repo.find("claude_code", "a1")["id"]
+    repo.reserve_legacy_key(sid, "telemetry/a1.jsonl", "telemetry/x-a1.jsonl")
+    _projected(pg_engine_with_schema, "telemetry/a1.jsonl")
+    with pg_engine_with_schema.begin() as conn:
+        repo.mark_projected_in(conn, sid, 1)
+    assert repo.adopt_legacy_key(sid, "u1/a1.jsonl") == "u1/a1.jsonl"
+    session = repo.get(sid)
+    assert session["legacy_key"] == "u1/a1.jsonl" and session["projected_revision"] is None
+    for table in ("usage_session_summary", "usage_turns", "usage_events"):
+        assert _rows(pg_engine_with_schema, table, "telemetry/a1.jsonl") == 0
+    assert _rows(pg_engine_with_schema, "session_annotations", "u1/a1.jsonl") == 1
+    assert _rows(pg_engine_with_schema, "session_annotations", "telemetry/a1.jsonl") == 0
+
+
+def test_adopting_a_key_on_an_unprojected_session_just_sets_it(repo):
+    repo.append(_turn("a2"), source="telemetry", received_at=T0)
+    sid = repo.find("claude_code", "a2")["id"]
+    assert repo.adopt_legacy_key(sid, "u1/a2.jsonl") == "u1/a2.jsonl"
+    assert repo.get(sid)["legacy_key"] == "u1/a2.jsonl"
+    assert repo.adopt_legacy_key(sid, "u1/a2.jsonl") == "u1/a2.jsonl"
+
+
+def test_an_adopted_upload_key_is_kept_by_a_second_file(repo):
+    repo.append(_turn("a3"), source="telemetry", received_at=T0)
+    sid = repo.find("claude_code", "a3")["id"]
+    repo.adopt_legacy_key(sid, "u1/a3.jsonl")
+    assert repo.adopt_legacy_key(sid, "u2/a3.jsonl") == "u1/a3.jsonl"
+    assert repo.get(sid)["legacy_key"] == "u1/a3.jsonl"
+
+
+def test_adopting_a_taken_key_changes_nothing(repo):
+    repo.append(_turn("a4"), source="telemetry", received_at=T0)
+    repo.append(_turn("a5"), source="telemetry", received_at=T0)
+    one, two = repo.find("claude_code", "a4")["id"], repo.find("claude_code", "a5")["id"]
+    repo.adopt_legacy_key(one, "u1/shared.jsonl")
+    assert repo.adopt_legacy_key(two, "u1/shared.jsonl") is None
+    assert repo.get(two)["legacy_key"] is None
+
+
+def test_adopting_for_an_unknown_session_does_nothing(repo):
+    assert repo.adopt_legacy_key("gone", "u1/x.jsonl") is None

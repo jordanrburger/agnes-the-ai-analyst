@@ -1,5 +1,3 @@
-"""The /me/connections self-service per-user credential page."""
-
 from __future__ import annotations
 
 import pytest
@@ -72,40 +70,24 @@ def _seed(analyst_id: str = "analyst1") -> None:
 
 def _get(seeded_app):
     return seeded_app["client"].get(
-        "/me/connections",
+        "/api/me/connections",
         headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
     )
 
 
-def test_connections_page_grant_filtered_and_styled(seeded_app):
+def test_connections_are_grant_filtered(seeded_app):
     _seed()
     r = _get(seeded_app)
     assert r.status_code == 200, r.text
-    html = r.text
-    assert "/static/" in html  # chrome context wired → stylesheet href non-empty
-    assert "My connections" in html  # hero rendered
-    assert "ConnGrantedPU" in html  # granted per_user source shows
-    assert "ConnUngrantedPU" not in html  # ungranted hidden
-    assert "ConnSharedSrc" not in html  # shared never listed
+    names = {s["name"] for s in r.json()["sources"]}
+    assert "ConnGrantedPU" in names
+    assert "ConnUngrantedPU" not in names
+    assert "ConnSharedSrc" not in names
 
 
-def test_connect_hint_strips_dangerous_scheme(seeded_app):
-    """connect_hint is rendered through render_safe — a javascript: scheme or an
-    inline script is stripped, never clickable/executable."""
+def test_connect_hint_is_returned_raw_for_the_page_to_sanitize(seeded_app):
     _seed()
-    conn = get_system_db()
-    MCPSourceRepository(conn).upsert(
-        id="src_conn_pu",
-        name="ConnGrantedPU",
-        transport="http",
-        url="https://up.example/mcp",
-        scope="per_user",
-        connect_hint="[x](javascript:alert(1)) <script>alert(1)</script>",
-    )
-    conn.close()
-    html = _get(seeded_app).text
-    # No LIVE javascript anchor and no LIVE script tag reach the browser.
-    # (render_safe leaves a javascript: markdown link as inert text and escapes
-    # raw HTML — the dangerous *executable* forms must be absent.)
-    assert 'href="javascript:' not in html
-    assert "<script>alert(1)</script>" not in html
+    r = _get(seeded_app)
+    card = next(s for s in r.json()["sources"] if s["id"] == "src_conn_pu")
+    assert card["connect_hint"] == "Generate a token in Settings."
+    assert "hint_html" not in card

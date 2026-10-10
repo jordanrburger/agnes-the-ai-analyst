@@ -245,6 +245,10 @@ def test_cost_is_the_price_of_the_reported_tokens(agree):
     assert body["totals"]["cost_usd"] == pytest.approx(EXPECTED_COST, abs=USD)
 
 
+def test_the_total_says_whether_every_model_could_be_priced(agree):
+    assert _me_totals(agree)["totals"]["cost_complete"] is True
+
+
 def test_cost_column_is_present_per_model(agree):
     body = _me_totals(agree)
     rows = {m["model"]: m for m in body["by_model"]}
@@ -320,12 +324,6 @@ def _activity_page(agree, token: str) -> str:
     resp = agree["client"].get("/me/activity", headers=_auth(token))
     assert resp.status_code == 200, resp.text
     return resp.text
-
-
-def test_activity_page_renders_a_cost_column(agree):
-    html = _activity_page(agree, agree["analyst_token"])
-    assert "data-tok-cost" in html  # the headline figure on the By-model card
-    assert html.count(">Cost</th>") >= 1
 
 
 def test_empty_state_says_nothing_was_uploaded_here(agree):

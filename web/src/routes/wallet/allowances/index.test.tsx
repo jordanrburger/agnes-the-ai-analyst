@@ -68,6 +68,17 @@ function fillLimits(daily: string, monthly: string) {
   fireEvent.change(screen.getByLabelText(/Monthly limit/), { target: { value: monthly } })
 }
 
+const TWO_ALLOWANCES = [
+  { ...ALLOWANCE, set_by: null, used_today_usd: '0.5', pending_today_usd: '0' },
+  { ...ALLOWANCE, set_by: null, user: GRACE, used_today_usd: '4', pending_today_usd: '0' },
+]
+
+function personIds() {
+  return Array.from(document.querySelectorAll('tbody tr > td:first-child [data-person-id]')).map(
+    (n) => n.getAttribute('data-person-id'),
+  )
+}
+
 describe('Wallet allowances', () => {
   it('picks a person from the directory', async () => {
     renderAt(PAGE, { 'PUT /api/v1/wallet/allowances/user-grace': ok(GRACE) })
@@ -390,28 +401,33 @@ describe('Wallet allowances', () => {
     ).toHaveAttribute('data-level', 'eighty')
   })
 
-  it('sorts by utilisation', async () => {
-    renderAt(PAGE, {
-      'GET /api/v1/wallet/allowances': () =>
-        json([
-          { ...ALLOWANCE, set_by: null, used_today_usd: '0.5', pending_today_usd: '0' },
-          {
-            ...ALLOWANCE,
-            set_by: null,
-            user: GRACE,
-            used_today_usd: '4',
-            pending_today_usd: '0',
-          },
-        ]),
-    })
+  it('lists the highest utilisation first by default and has no toggle for it', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/allowances': () => json(TWO_ALLOWANCES) })
     await screen.findByText('Ada Lovelace')
-    const names = () =>
-      Array.from(document.querySelectorAll('tbody [data-person-id]')).map((n) =>
-        n.getAttribute('data-person-id'),
-      )
-    expect(names()).toEqual(['user-ada', 'user-grace'])
-    fireEvent.click(screen.getByRole('button', { name: 'Highest utilisation first' }))
-    expect(names()).toEqual(['user-grace', 'user-ada'])
+    expect(personIds()).toEqual(['user-grace', 'user-ada'])
+    expect(screen.queryByRole('button', { name: 'Highest utilisation first' })).toBeNull()
+  })
+
+  it('sorts by clicking the column headers', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/allowances': () => json(TWO_ALLOWANCES) })
+    await screen.findByText('Ada Lovelace')
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by person' }))
+    expect(personIds()).toEqual(['user-ada', 'user-grace'])
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by person, descending' }))
+    expect(personIds()).toEqual(['user-grace', 'user-ada'])
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by utilisation today' }))
+    expect(personIds()).toEqual(['user-grace', 'user-ada'])
+    fireEvent.click(screen.getByRole('button', { name: 'Sort by utilisation today, ascending' }))
+    expect(personIds()).toEqual(['user-ada', 'user-grace'])
+  })
+
+  it('shows a person with one compact copy button and the email under the name', async () => {
+    renderAt(PAGE, { 'GET /api/v1/wallet/allowances': () => json(TWO_ALLOWANCES) })
+    await screen.findByText('Ada Lovelace')
+    const row = rowWith('Ada Lovelace')
+    expect(row.getAllByRole('button', { name: 'Copy ID' })[0]).toHaveAttribute('title', 'Copy ID')
+    expect(row.getAllByRole('button', { name: 'Copy ID' })[0]).toHaveTextContent('')
+    expect(row.getByText('ada@example.com')).toBeInTheDocument()
   })
 
   it('rows link to the person page', async () => {

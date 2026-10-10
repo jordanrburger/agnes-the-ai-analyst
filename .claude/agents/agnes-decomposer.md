@@ -21,6 +21,15 @@ files` per candidate) and diff each planned file against them. Report every
 overlap in `notes`; an open PR editing the same region is a conflict the build
 will hit at merge time, and it may already implement part of the plan.
 
+## Tests in a task
+
+A task carries a test only where `CONTRIBUTING.md` → *Tests are the exception,
+not the default* allows one: basic coverage of the new feature it builds (a
+handful of tests in the owning file) or a named exception. Name that case in
+the task; never a separate "write the failing test" step per task. A task that
+removes or changes behaviour names the tests it deletes or updates
+(`agnes-test-pruning`).
+
 ## Coupling rules (keep each of these in one task)
 
 Derived from the sync-map — surfaces that must change together go in ONE task:

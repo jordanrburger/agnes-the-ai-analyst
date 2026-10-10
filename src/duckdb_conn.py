@@ -43,6 +43,10 @@ def _open_duckdb(path, **kwargs):
     """
     conn = duckdb.connect(path, **kwargs)
     try:
+        conn.execute("SET GLOBAL catalog_error_max_schemas=0")
+    except duckdb.Error as e:
+        logger.debug("DuckDB SET GLOBAL catalog_error_max_schemas=0 failed: %s", e)
+    try:
         conn.execute("SET GLOBAL TimeZone='UTC'")
     except duckdb.Error as e:
         # Older DuckDB builds without the ICU extension already behave

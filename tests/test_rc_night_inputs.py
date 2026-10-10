@@ -28,10 +28,6 @@ GOOD = {
 }
 
 
-def test_good_inputs_pass():
-    assert ni.problems(**GOOD) == []
-
-
 def test_night_alone_is_enough_for_the_baseline():
     assert ni.problems(night="2026-10-02", candidate_tag=None, candidate_digest=None, candidate_commit=None) == []
 

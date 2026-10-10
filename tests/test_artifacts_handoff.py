@@ -236,7 +236,10 @@ def test_revoked_access_mid_session_stops_the_next_request(hosts):
     # Ownership moves away. Nothing about the browser's cookie changes: the
     # next request re-derives the level and finds none.
     _revoke()
-    assert reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False).status_code == 404
+    after = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert after.status_code == 302
+    assert after.headers["location"].endswith(f"/artifacts-access?share={SHARE}")
+    assert reader.get(f"/p/{SHARE}/raw", follow_redirects=False).status_code == 404
 
 
 def _revoke() -> None:
@@ -246,11 +249,17 @@ def _revoke() -> None:
     artifacts_repo().artifact["owner_user_id"] = "somebody-else"
 
 
-def test_main_handoff_refuses_a_artifact_the_user_cannot_read(hosts):
-    """404, not 403 — the existence non-leak of the rest of the API."""
+def test_main_handoff_sends_a_person_without_access_to_the_request_page(hosts):
     _revoke()
     signed_in = hosts["signed_in"]
     response = signed_in.get(f"/artifacts/handoff?share={SHARE}&n=abc", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"/artifacts-access?share={SHARE}"
+
+
+def test_main_handoff_refuses_an_unknown_share(hosts):
+    signed_in = hosts["signed_in"]
+    response = signed_in.get("/artifacts/handoff?share=nope&n=abc", follow_redirects=False)
     assert response.status_code == 404
     assert response.json()["detail"]["error"] == "artifact_not_found"
 
@@ -455,3 +464,22 @@ def test_bare_cookie_names_still_work_over_plain_http(
         f"/p/{SHARE}", headers=_browser(), follow_redirects=False
     )
     assert any(h.startswith("pub_hs=") for h in _cookie_headers(first))
+
+
+@pytest.mark.parametrize("scope", ["chat", "mcp-oauth"])
+def test_a_chat_session_credential_gets_no_reader_session(hosts, scope):
+    from app.auth.jwt import create_access_token
+
+    reader = hosts["reader"]
+    reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    sandbox_token = create_access_token(
+        "analyst1", "analyst@test.com", extra_claims={"scope": scope, "chat_session_id": "chat_x"}
+    )
+    sandbox = TestClient(hosts["main"].app, base_url=MAIN_URL)
+    response = sandbox.get(
+        f"/artifacts/handoff?share={SHARE}&n={nonce_hash(reader.cookies[HANDOFF_NONCE_COOKIE])}",
+        headers={"Authorization": f"Bearer {sandbox_token}"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["error"] == "handoff_needs_session"

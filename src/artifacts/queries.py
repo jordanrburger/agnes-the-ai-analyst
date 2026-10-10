@@ -32,10 +32,15 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from cachetools import LRUCache
+
 from src.artifacts.errors import ArtifactError
+from src.sql_length import max_sql_bytes
 
 #: Schema version of the document itself. Only ``1`` exists; an unknown
 #: value is refused rather than guessed at, because guessing means running
@@ -106,15 +111,47 @@ class InvalidQueries(ArtifactError):
         return body
 
 
+class MetricRefused(Exception):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class Query:
     name: str
     sql: str
     description: str | None
     max_rows: int
+    metric: dict[str, Any] | None = None
+    pin: dict[str, Any] | None = None
+
+    @property
+    def metric_id(self) -> str:
+        return str((self.metric or {})["id"])
+
+    @property
+    def request(self) -> dict[str, Any]:
+        metric = self.metric or {}
+        return {
+            "dimensions": list(metric.get("dimensions") or []),
+            "filters": dict(metric.get("filters") or {}),
+            "time_range": dict(metric.get("time_range") or {}),
+            "grain": metric.get("grain"),
+        }
 
     def as_dict(self) -> dict[str, Any]:
-        return {"name": self.name, "sql": self.sql, "description": self.description, "max_rows": self.max_rows}
+        if self.metric is None:
+            return {"name": self.name, "sql": self.sql, "description": self.description, "max_rows": self.max_rows}
+        out: dict[str, Any] = {
+            "name": self.name,
+            "sql": None,
+            "description": self.description,
+            "max_rows": self.max_rows,
+            "metric": self.metric_id,
+            **self.request,
+        }
+        if self.pin is not None:
+            out["pin"] = dict(self.pin)
+        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +176,13 @@ class Manifest:
         """
         return hashlib.sha256(self.to_json()).hexdigest()
 
+    def metric_usage(self) -> list[dict[str, str]]:
+        return [
+            {"query_name": q.name, "metric_id": q.metric_id, "approval_id": str((q.pin or {})["approval_id"])}
+            for q in self.queries
+            if q.metric is not None and q.pin is not None
+        ]
+
     def get(self, name: str) -> Query | None:
         for query in self.queries:
             if query.name == name:
@@ -156,6 +200,13 @@ class Manifest:
 EMPTY = Manifest(queries=())
 
 
+MetricPinner = Callable[[Query], tuple[Query, str]]
+
+_AUTHOR_REFUSED_KEYS = ("pin", "pins", "approval_id", "definition_hash", "evidence", "compiled_sql", "verification")
+_METRIC_PARAM_KEYS = ("dimensions", "filters", "time_range", "grain")
+_PIN_KEYS = ("approval_id", "definition_hash", "table")
+
+
 def parse_manifest(raw: Any) -> Manifest:
     """Rebuild a manifest from already-validated JSON (the stored object).
 
@@ -165,10 +216,17 @@ def parse_manifest(raw: Any) -> Manifest:
     catalog and settings. Splitting the two is what lets the re-check see a
     table that turned remote after publish.
     """
-    return _shape(raw)[0]
+    return _shape(raw, trusted=True)[0]
 
 
-def validate_manifest(raw: Any, *, remote_allowed: bool, catalog: Any) -> Manifest:
+def validate_manifest(
+    raw: Any,
+    *,
+    remote_allowed: bool,
+    catalog: Any,
+    trusted: bool = False,
+    metric_pinner: MetricPinner | None = None,
+) -> Manifest:
     """Validate a query manifest, or raise :class:`InvalidQueries` (422).
 
     ``raw`` is either the whole document (``{"schema": 1, "queries": [...]}``)
@@ -183,29 +241,61 @@ def validate_manifest(raw: Any, *, remote_allowed: bool, catalog: Any) -> Manife
     engine" is decided identically here and at execution (see
     :func:`_remote_reference`).
     """
-    manifest, findings = _shape(raw, collect=True)
+    manifest, findings = _shape(raw, collect=True, trusted=trusted)
     if findings:
         raise InvalidQueries(findings)
 
     remote_rows = _remote_rows(catalog) if not remote_allowed else []
+    sql_limit = max_sql_bytes()
+    rows_fingerprint = _rows_fingerprint(remote_rows)
+    remote_hint = "turn on 'allow remote tables' in the artifact's data settings to query it"
+    remote_ids = {str(r.get("id")) for r in remote_rows}
+    resolved: list[Query] = []
     for index, query in enumerate(manifest.queries):
-        error = _sql_error(query.sql)
+        checked_sql = query.sql
+        if query.metric is not None:
+            if trusted:
+                table = str((query.pin or {}).get("table") or "")
+                if table in remote_ids:
+                    findings.append(
+                        {"index": index, "name": query.name, "error": f"{table} is a remote table; {remote_hint}"}
+                    )
+                resolved.append(query)
+                continue
+            if metric_pinner is None:
+                findings.append({"index": index, "name": query.name, "error": "metric queries are not supported here"})
+                resolved.append(query)
+                continue
+            try:
+                query, checked_sql = metric_pinner(query)
+            except MetricRefused as exc:
+                findings.append({"index": index, "name": query.name, "error": str(exc)})
+                resolved.append(query)
+                continue
+        resolved.append(query)
+        error = _memoized_allowance(_SQL_ERROR_CACHE, (checked_sql, sql_limit), lambda sql=checked_sql: _sql_error(sql))
         if error is None and not remote_allowed:
-            remote = _remote_reference(query.sql, remote_rows)
+            remote = _memoized_allowance(
+                _REMOTE_REFERENCE_CACHE,
+                (checked_sql, rows_fingerprint),
+                lambda sql=checked_sql: _remote_reference(sql, remote_rows),
+            )
+            if remote is None and query.metric is not None and str((query.pin or {}).get("table") or "") in remote_ids:
+                remote = f"{(query.pin or {})['table']} is a remote table"
             if remote is not None:
-                error = f"{remote}; turn on 'allow remote tables' in the artifact's data settings to query it"
+                error = f"{remote}; {remote_hint}"
         if error is not None:
             findings.append({"index": index, "name": query.name, "error": error})
     if findings:
         raise InvalidQueries(findings)
-    return manifest
+    return Manifest(queries=tuple(resolved))
 
 
 # ----------------------------------------------------------------------
 # shape
 
 
-def _shape(raw: Any, *, collect: bool = False) -> tuple[Manifest, list[dict[str, Any]]]:
+def _shape(raw: Any, *, collect: bool = False, trusted: bool = False) -> tuple[Manifest, list[dict[str, Any]]]:
     """Structural validation: the document, the names, the field types.
 
     Structure failures are raised immediately even in ``collect`` mode — a
@@ -244,32 +334,80 @@ def _shape(raw: Any, *, collect: bool = False) -> tuple[Manifest, list[dict[str,
         sql = item.get("sql")
         description = item.get("description")
         max_rows = item.get("max_rows", DEFAULT_MAX_ROWS)
+        metric_id = item.get("metric")
+        is_metric = metric_id is not None
         error: str | None = None
         if not isinstance(name, str) or not NAME_RE.match(name):
             error = "name must match ^[a-z][a-z0-9_]{0,63}$"
         elif name in seen:
             error = "duplicate query name"
+        elif is_metric and sql is not None:
+            error = "give exactly one of sql or metric"
+        elif not trusted and any(key in item for key in _AUTHOR_REFUSED_KEYS):
+            error = "pins, approvals, evidence and compiled SQL are set by Agnes, not by the bundle"
+        elif is_metric:
+            error = _metric_error(item, metric_id, trusted)
+        elif any(key in item for key in _METRIC_PARAM_KEYS):
+            error = "dimensions, filters, time_range and grain only apply to a metric query"
         elif not isinstance(sql, str) or not sql.strip():
-            error = "sql must be a non-empty string"
+            error = "give exactly one of sql or metric"
         elif len(sql) > MAX_SQL_CHARS:
             error = f"sql is longer than {MAX_SQL_CHARS} characters"
-        elif description is not None and not isinstance(description, str):
+        if error is None and description is not None and not isinstance(description, str):
             error = "description must be a string"
-        elif isinstance(description, str) and len(description) > MAX_DESCRIPTION_CHARS:
+        elif error is None and isinstance(description, str) and len(description) > MAX_DESCRIPTION_CHARS:
             error = f"description is longer than {MAX_DESCRIPTION_CHARS} characters"
-        elif isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows <= 0:
+        elif error is None and (isinstance(max_rows, bool) or not isinstance(max_rows, int) or max_rows <= 0):
             error = "max_rows must be a positive integer"
-        elif max_rows > HARD_MAX_ROWS:
+        elif error is None and max_rows > HARD_MAX_ROWS:
             error = f"max_rows must not exceed {HARD_MAX_ROWS}"
         if error is not None:
             findings.append({"index": index, "name": name if isinstance(name, str) else None, "error": error})
             continue
-        assert isinstance(name, str) and isinstance(sql, str)  # narrowed by the checks above
+        assert isinstance(name, str)
         seen.add(name)
+        if is_metric:
+            queries.append(
+                Query(
+                    name=name,
+                    sql="",
+                    description=description,
+                    max_rows=int(max_rows),
+                    metric={
+                        "id": str(metric_id),
+                        "dimensions": list(item.get("dimensions") or []),
+                        "filters": dict(item.get("filters") or {}),
+                        "time_range": dict(item.get("time_range") or {}),
+                        "grain": item.get("grain"),
+                    },
+                    pin=dict(item["pin"]) if trusted and isinstance(item.get("pin"), dict) else None,
+                )
+            )
+            continue
+        assert isinstance(sql, str)
         queries.append(Query(name=name, sql=sql.strip(), description=description, max_rows=int(max_rows)))
     if findings and not collect:
         raise InvalidQueries(findings)
     return Manifest(queries=tuple(queries)), findings
+
+
+def _metric_error(item: dict[str, Any], metric_id: Any, trusted: bool) -> str | None:
+    if not isinstance(metric_id, str) or not metric_id.strip() or len(metric_id) > 256:
+        return "metric must be a metric id"
+    dimensions, filters, time_range, grain = (item.get(k) for k in _METRIC_PARAM_KEYS)
+    if dimensions is not None and (not isinstance(dimensions, list) or any(not isinstance(d, str) for d in dimensions)):
+        return "dimensions must be a list of names"
+    if filters is not None and not isinstance(filters, dict):
+        return "filters must be an object"
+    if not isinstance(time_range, dict) or not time_range:
+        return "time_range is required for a metric query"
+    if grain is not None and not isinstance(grain, str):
+        return "grain must be a string"
+    if trusted:
+        pin = item.get("pin")
+        if not isinstance(pin, dict) or not all(isinstance(pin.get(k), str) and pin[k] for k in _PIN_KEYS):
+            return "a stored metric query carries its pin"
+    return None
 
 
 # ----------------------------------------------------------------------
@@ -294,6 +432,39 @@ def _sql_error(sql: str) -> str | None:
     return None
 
 
+_VERDICT_CACHE_SIZE = 1024
+_SQL_ERROR_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
+_REMOTE_REFERENCE_CACHE: LRUCache = LRUCache(maxsize=_VERDICT_CACHE_SIZE)
+_CACHE_LOCK = threading.Lock()
+_IN_FLIGHT: dict[tuple, threading.Lock] = {}
+
+
+def _memoized_allowance(cache: LRUCache, key: tuple, compute: Any) -> str | None:
+    flight_key = (id(cache), key)
+    with _CACHE_LOCK:
+        if key in cache:
+            return None
+        key_lock = _IN_FLIGHT.setdefault(flight_key, threading.Lock())
+    with key_lock:
+        with _CACHE_LOCK:
+            if key in cache:
+                return None
+        try:
+            verdict = compute()
+        finally:
+            with _CACHE_LOCK:
+                _IN_FLIGHT.pop(flight_key, None)
+        if verdict is None:
+            with _CACHE_LOCK:
+                cache[key] = True
+    return verdict
+
+
+def _rows_fingerprint(rows: list[dict[str, Any]]) -> str:
+    canonical = sorted(json.dumps(row, sort_keys=True, default=str) for row in rows)
+    return hashlib.sha256("\n".join(canonical).encode("utf-8")).hexdigest()
+
+
 def _remote_rows(catalog: Any) -> list[dict[str, Any]]:
     rows = catalog.list_all() if hasattr(catalog, "list_all") else (catalog or [])
     return [row for row in rows if isinstance(row, dict) and str(row.get("query_mode") or "").lower() == "remote"]
@@ -315,12 +486,8 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
       rather than refusing them, so a registered one runs remotely; refusing
       the shape outright here fails closed without a second copy of that
       gate, and an unregistered one would be refused at execution anyway.
-
-    Matching is textual, so a name inside a literal over-matches: refusing a
-    statement the author can rewrite beats running one on a warehouse the
-    artifact opted out of.
     """
-    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _sql_reference_test
+    from app.api.query import _BACKTICK_FULL_PATH, KBC_PATH, SF_PATH, _dependency_reading
     from src.remote_engines import (
         mask_backticks,
         qualified_path_re,
@@ -330,7 +497,7 @@ def _remote_reference(sql: str, remote_rows: list[dict[str, Any]]) -> str | None
 
     stripped = sql.strip()
     lowered = stripped.lower()
-    references = _sql_reference_test(lowered)
+    references, _qualified = _dependency_reading(stripped, lowered)
     named = sorted(str(r["id"]) for r in remote_rows if r.get("id") and references(str(r["id"]).lower()))
     if named:
         return f"{named[0]} is a remote table"

@@ -8,6 +8,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
@@ -84,6 +85,11 @@ class CatalogTableDetail(BaseModel):
     pairs_well_with: list[CatalogRelatedTable]
     sample_questions: list[str]
     things_to_know: str
+    grain: str | None = None
+    platforms: list[str] = []
+    partition_col: str | None = None
+    history: str | None = None
+    gotchas: list[TableGotcha] = []
 
 
 def _profile_restriction(table_name: str, user: dict) -> dict | None:
@@ -140,6 +146,13 @@ def _profile_restriction(table_name: str, user: dict) -> dict | None:
     }
 
 
+def _refuse_materialized_bigquery_profile(table_name: str, user: dict) -> None:
+    from src.source_access.refusals import refuse_materialized_bigquery
+
+    repo = table_registry_repo()
+    refuse_materialized_bigquery(user, repo.get(table_name) or repo.get_by_name(table_name))
+
+
 @router.get("/profile/{table_name}")
 def get_table_profile(
     table_name: str,
@@ -150,6 +163,7 @@ def get_table_profile(
     # Check table-level access
     if not can_access_table(user, table_name, conn):
         raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
+    _refuse_materialized_bigquery_profile(table_name, user)
     repo = profile_repo()
     profile = repo.get(table_name)
     if not profile:
@@ -240,25 +254,10 @@ def list_catalog_tables(
     return {"tables": tables, "count": len(tables)}
 
 
-@router.get("/tables/{table_id}", response_model=CatalogTableDetail)
-def get_catalog_table_detail(
-    table_id: str,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Return one catalog table's detail: columns, sync state, related tables and parent packages."""
+def table_parent_packages_and_access(
+    table_id: str, user: dict, conn: duckdb.DuckDBPyConnection
+) -> tuple[list[dict[str, str]], bool]:
     from app.resource_types import ResourceType
-    from app.web.catalog_view import table_columns
-
-    table_repo = table_registry_repo()
-    table = table_repo.get(table_id)
-    if not table:
-        raise HTTPException(status_code=404, detail="table_not_found")
-
-    if table.get("bucket") and table.get("source_table"):
-        from connectors.keboola.storage_api import normalize_source_table
-
-        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
 
     pkg_repo = data_packages_repo()
     is_admin = is_unrestricted_admin(user, conn)
@@ -279,8 +278,36 @@ def get_catalog_table_detail(
                     has_grant = True
     except Exception:
         logger.warning("could not enumerate parent packages for %s", table_id, exc_info=True)
-    if not (is_admin or has_grant or can_access_table(user, table_id, conn)):
-        raise HTTPException(status_code=403, detail=f"not_shared:table:{table.get('name') or table_id}")
+    allowed = is_admin or has_grant or can_access_table(user, table_id, conn)
+    return parent_packages, allowed
+
+
+def table_not_shared_detail(table: dict, table_id: str) -> str:
+    return f"not_shared:table:{table.get('name') or table_id}"
+
+
+@router.get("/tables/{table_id}", response_model=CatalogTableDetail)
+def get_catalog_table_detail(
+    table_id: str,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Return one catalog table's detail: columns, sync state, related tables and parent packages."""
+    from app.web.catalog_view import table_columns
+
+    table_repo = table_registry_repo()
+    table = table_repo.get(table_id)
+    if not table:
+        raise HTTPException(status_code=404, detail="table_not_found")
+
+    if table.get("bucket") and table.get("source_table"):
+        from connectors.keboola.storage_api import normalize_source_table
+
+        table = {**table, "source_table": normalize_source_table(table["bucket"], table["source_table"])}
+
+    parent_packages, allowed = table_parent_packages_and_access(table_id, user, conn)
+    if not allowed:
+        raise HTTPException(status_code=403, detail=table_not_shared_detail(table, table_id))
 
     pairs: list[dict[str, str]] = []
     for related_id in table.get("pairs_well_with") or []:
@@ -309,6 +336,11 @@ def get_catalog_table_detail(
         "pairs_well_with": pairs,
         "sample_questions": table.get("sample_questions") or [],
         "things_to_know": table.get("things_to_know") or "",
+        "grain": table.get("grain"),
+        "platforms": normalize_platforms(table.get("platforms")),
+        "partition_col": table.get("partition_col"),
+        "history": table.get("history"),
+        "gotchas": normalize_gotchas(table.get("gotchas")),
     }
 
 
@@ -334,6 +366,7 @@ def refresh_profile(
     # Check table-level access
     if not can_access_table(user, table_name, conn):
         raise HTTPException(status_code=403, detail=f"Access denied to table '{table_name}'")
+    _refuse_materialized_bigquery_profile(table_name, user)
     from app.utils import resolve_local_layout_target
     from src.profiler import TableInfo, profile_table
 

@@ -80,8 +80,18 @@ def test_a_lesson_becomes_a_signal_with_verbatim_evidence():
     assert row["evidence_turn_ids"] == [2]
 
 
-def test_invented_evidence_discards_the_signal():
-    payload = dict(GOOD, evidence_quote="bench is anyone on holiday")
+@pytest.mark.parametrize(
+    "quote",
+    [
+        pytest.param("bench is anyone on holiday", id="invented"),
+        pytest.param("[t2]", id="marker_only"),
+        pytest.param("[...]", id="gap_marker"),
+        pytest.param("staffing assignments table. Using is_bench", id="spans_two_messages"),
+        pytest.param("is_bench flag", id="under_three_words"),
+    ],
+)
+def test_an_ungrounded_evidence_quote_discards_the_signal(quote):
+    payload = dict(GOOD, evidence_quote=quote)
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
 
 
@@ -90,32 +100,94 @@ def test_whitespace_differences_in_the_quote_still_match():
     assert run_signal_pass(_record(), REF, 0, Fake(payload)) is not None
 
 
-def test_a_marker_only_quote_is_rejected():
-    payload = dict(GOOD, evidence_quote="[t2]")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_gap_marker_quote_is_rejected():
-    payload = dict(GOOD, evidence_quote="[...]")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_quote_spanning_two_messages_is_rejected():
-    payload = dict(GOOD, evidence_quote="staffing assignments table. Using is_bench")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
-def test_a_quote_shorter_than_three_words_is_rejected():
-    payload = dict(GOOD, evidence_quote="is_bench flag")
-    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
-
-
 def test_a_quote_from_outside_the_excerpt_window_is_rejected():
     filler = tuple(Message("user" if i % 2 == 0 else "assistant", f"filler turn {i}") for i in range(10))
     messages = filler[:5] + MESSAGES[2:3] + filler[6:]
     ref = KnowledgeSignalRef("user_corrected", "definition of bench", (5,))
     payload = dict(GOOD, evidence_quote="filler turn 0")
     assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is None
+
+
+def test_a_user_lesson_quoted_from_an_assistant_turn_is_dropped():
+    ref = KnowledgeSignalRef("user_taught", "definition of bench", (1,))
+    payload = dict(GOOD, evidence_quote="counted everyone with zero billable hours")
+    assert run_signal_pass(_record(), ref, 0, Fake(payload)) is None
+
+
+def test_a_source_gap_may_quote_the_assistant():
+    ref = KnowledgeSignalRef("source_gap", "how bench is recorded", (1,))
+    payload = dict(GOOD, evidence_quote="counted everyone with zero billable hours")
+    draft = run_signal_pass(_record(), ref, 0, Fake(payload))
+    assert draft is not None and draft.signal_kind == "source_gap"
+
+
+def test_a_number_the_excerpt_does_not_contain_drops_the_signal():
+    payload = dict(GOOD, statement="Bench is the is_bench flag; the standard bench is 120 to 150 people.")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
+
+
+def test_a_thousands_suffix_in_the_excerpt_supports_the_spelled_out_amount():
+    messages = (
+        Message("assistant", "The draft uses a fee of $50,000."),
+        Message("user", "No, for the four-week offering the fee should be 110k."),
+    )
+    ref = KnowledgeSignalRef("user_corrected", "fee of the four-week offering", (1,))
+    payload = dict(
+        GOOD,
+        statement="The four-week offering's fee is $110,000.",
+        evidence_quote="the fee should be 110k",
+    )
+    assert run_signal_pass(_record(messages), ref, 0, Fake(payload)) is not None
+
+
+def _number_check(statement, evidence):
+    messages = (Message("user", f"For the record, {evidence}"),)
+    ref = KnowledgeSignalRef("user_taught", "a figure", (0,))
+    payload = dict(GOOD, statement=statement, evidence_quote=f"For the record, {evidence}")
+    return run_signal_pass(_record(messages), ref, 0, Fake(payload))
+
+
+@pytest.mark.parametrize(
+    ("statement", "evidence"),
+    [
+        ("The margin changed by 20% last quarter.", "the margin changed by -20% last quarter"),
+        ("The margin changed by -20% last quarter.", "the margin changed by 20% last quarter"),
+        ("FY2026 budgets use a 15% reserve.", "FY2025 budgets use a 15% reserve"),
+        ("FY2026 budgets use a 15% reserve.", "FY25 budgets use a 15% reserve"),
+        ("FY2025 budgets use a 25% reserve.", "FY2025 budgets use a 15% reserve"),
+        ("FY2025 budgets use a 25% reserve.", "FY25 budgets use a 15% reserve"),
+    ],
+)
+def test_a_changed_figure_drops_the_signal(statement, evidence):
+    assert _number_check(statement, evidence) is None
+
+
+@pytest.mark.parametrize(
+    ("statement", "evidence"),
+    [
+        ("The margin changed by -20% last quarter.", "the margin changed by -20% last quarter"),
+        ("The four-week offering's fee is $110k.", "the four-week offering's fee is $110,000"),
+        ("The target billability rate is 12.5%.", "the target billability rate is 12,5%"),
+        ("Allocations run between 100 and 125 hours.", "allocations run 100-125 hours"),
+        ("Rows dated before 2020-01-01 are placeholders.", "rows dated before 2020-01-01 are placeholders"),
+        ("FY2025 budgets use a 15% reserve.", "FY2025 budgets use a 15% reserve"),
+        ("FY2025 budgets use a 15% reserve.", "FY25 budgets use a 15% reserve"),
+        ("FY25 budgets use a 15% reserve.", "FY2025 budgets use a 15% reserve"),
+        ("The 2025 budgets use a 15% reserve.", "FY25 budgets use a 15% reserve"),
+    ],
+)
+def test_equivalent_numbers_written_differently_keep_the_signal(statement, evidence):
+    assert _number_check(statement, evidence) is not None
+
+
+def test_numbers_below_ten_are_not_checked():
+    payload = dict(GOOD, statement="Bench means the is_bench flag in the staffing assignments table, set by 2 jobs.")
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is not None
+
+
+def test_an_over_long_statement_is_dropped_rather_than_cut_short():
+    payload = dict(GOOD, statement="Bench means the is_bench flag. " + "It matters. " * 60)
+    assert run_signal_pass(_record(), REF, 0, Fake(payload)) is None
 
 
 def test_an_empty_statement_means_no_knowledge():

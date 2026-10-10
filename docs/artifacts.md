@@ -166,8 +166,19 @@ reuses it. Without `artifacts_keep_bucket` the bucket leaves the plan (a
 non-empty bucket fails the destroy; an empty one is deleted) and a later
 enable creates a new one with a new random suffix. A running VM keeps its
 `AGNES_ARTIFACTS_*` lines in `.env` (the startup script is `ignore_changes`),
-so also remove them by hand and restart the stack, or replace the VM with
-`terraform apply -replace`.
+so also delete every `AGNES_ARTIFACTS_*` line from `/opt/agnes/.env` (the
+`AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY` / `_SECRET_KEY` pair included) and
+restart the stack, or replace the VM with `terraform apply -replace`. Until
+you do, the app still routes Artifacts and shows its pages, but every read or
+write of an artifact's content fails: the key in `.env` and the bucket grant
+have both been revoked.
+
+The VM is created after the two key secrets and the bucket grant. If a secret
+still had no readable version at boot, the startup script logs
+`WARNING: AGNES_ARTIFACTS_OBJECT_STORE_ACCESS_KEY is empty` (or `…_SECRET_KEY`)
+to the boot log instead of writing the empty key unnoticed. An instance whose
+Artifacts key pair is in the vault keeps working, since the vault pair takes
+precedence over the environment; otherwise fix the secret and replace the VM.
 
 ### 2. DNS and TLS (all deployments)
 
@@ -348,7 +359,7 @@ delete the HMAC key and its secrets after the rollback window. Switching
 artifacts:
   enabled: true                     # env AGNES_ARTIFACTS_ENABLED, effect: restart
   host: hub.agnes.example.com       # env AGNES_ARTIFACTS_HOST
-  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes)
+  external_access: allow            # allow | deny — public links (the only way to reach people outside Agnes); editable in /admin/server-config, env AGNES_ARTIFACTS_EXTERNAL_ACCESS pins it
   default_visibility: instance      # instance | public
 ```
 
@@ -424,6 +435,16 @@ see the main-origin session cookie. There are no guest accounts: someone
 outside Agnes reads through a public link (optionally with a password) and
 cannot comment. `external_access: deny` turns off public links
 instance-wide, regardless of what an individual artifact's owner sets.
+An admin switches it in `/admin/server-config` (Artifacts → `external_access`)
+and it applies to the next request, no restart; `AGNES_ARTIFACTS_EXTERNAL_ACCESS`
+set to exactly `allow` or `deny` pins it and the panel then shows the field
+locked (a save answers `409 field_locked_by_deployment`). Under `deny` the
+surfaces stop offering "public": the create and share controls omit it,
+`default_visibility` resolves to `instance` whatever is configured, and a
+stored `public` artifact is never rewritten — it simply opens only for the
+signed-in people it is shared with, and its reach card says so. Switching back
+to `allow` restores its public link as it was. `GET /api/artifacts` rows carry
+`capabilities.public_links` (false under `deny`) for clients.
 
 | Action | anon (public link) | Reader | Commenter | Editor | owner | Admin |
 |---|---|---|---|---|---|---|
@@ -565,6 +586,30 @@ and `--remove-user alice@example.com` (both repeatable), alongside the
 existing `--group`/`--remove`. MCP: `artifact_share`/`artifact_unshare`
 take a `users` argument of emails, and `artifact_share_get` returns the
 direct grants.
+
+### Access requests
+
+A signed-in person who opens a link they cannot read can ask the owner for
+Reader access (`/artifacts-access`, `POST /api/artifacts/access-requests`).
+Existence disclosure is a deliberate decision: the request page confirms the
+artifact exists and shows its title only to a signed-in person who holds the
+current share link. Anonymous visitors and holders of a rotated link get the
+same generic not-found as for an artifact that does not exist.
+
+Lifecycle: `pending` becomes `approved` or `declined` by the owner (or an
+Admin), `resolved` when access arrives by another route, or `cancelled`.
+Approval always grants Reader, never a higher level. There is no withdraw in
+this version.
+
+Limits: the message is at most 1000 characters; a requester may send 150
+requests a day; an owner receives at most 20 notifications a day (further
+requests still queue and show in the panel); a declined requester waits seven
+days before asking again. A deactivated owner's requests go to the Admin
+queue without a push notification.
+
+Surfaces: the owner panel on the artifact page (`#access-requests`),
+`agnes artifact access-requests`, and the MCP tools `artifact_access_requests`
+and `artifact_access_request_decide`.
 
 ## Live data
 
@@ -784,6 +829,147 @@ with `next_allowed_at` inside the author-set cadence. The reader-host counterpar
 what the document's own script actually calls — is `GET`/`POST
 /p/{share_id}/data*`, verified via the data token above rather than a
 session.
+
+### Verified numbers: metric queries
+
+A `queries.json` entry has either `sql` or `metric`, never both. A metric
+entry names an approved metric and the request to answer, and Agnes (not the
+bundle) compiles the SQL:
+
+```json
+{"name": "mrr_by_country", "metric": "revenue/mrr", "dimensions": ["country"],
+ "time_range": {"last_days": 30}, "grain": "month", "max_rows": 100}
+```
+
+- **Publish.** The metric must have a current approval
+  ([Approved Metric](../GLOSSARY.md)), else `422 metric_not_approved`. Agnes
+  compiles once, with the current clock, only to validate (SELECT-only guard,
+  remote-table refusal unless `remote_allowed`, a request the approval's contract
+  allows) and pins `approval_id`, the approval's full `definition_hash` and the
+  contract's table into the stored `queries.json` (the manifest hash covers
+  them). A bundle that carries its own `pin`, `approval_id`,
+  `definition_hash`, `evidence`, `compiled_sql` or `verification` is refused:
+  those are Agnes's to write. Compiled SQL is never stored as something to
+  execute.
+- **Refresh (`shared` only).** One clock is captured per run. The *pinned*
+  approval is loaded directly: it must be unrevoked and its `definition_hash`
+  must equal the hash recomputed from the live metric row plus that
+  approval's contract. If not, the live definition is never substituted: the
+  entry's rows are withheld and the snapshot records `lapsed`
+  (`approval_revoked` / `definition_changed`) until a new version is
+  published. Otherwise the SQL is compiled from the pinned contract with the
+  captured clock, validated, and run by the ordinary runner under the
+  artifact's service account. The snapshot row stores a `result_id`, and an
+  `evidence` object: compiled SQL, parameters echo, resolved dates, compiler
+  version, the approver, and per dependency table the data version read
+  (`sync_state.hash`, the parquet content hash the sync wrote) with its
+  `last_sync` time. That identity is read before and after the run; if it moved
+  the table is `provenance_unknown`. The parquet files the view reads
+  (resolved with `app.utils.resolve_local_layout_target`) are also stat'ed
+  before and after the run (inode, size, mtime); they must be identical and
+  no newer than the row's `last_sync`, because the sync records the state only
+  after it publishes the file. A sync that replaced the file before recording
+  it, or files that cannot be resolved, make the table `provenance_unknown`.
+  A `remote` table is `remote_table`.
+  `data_as_of` is the oldest consumed timestamp. A viewer-mode metric entry
+  runs but is never verified.
+- **Serialisation.** Approve, revoke and metric delete take a Postgres
+  advisory lock per metric id (`pg_advisory_xact_lock(hashtext('metric-approval:'
+  || id))`). The refresh commit takes the locks of every pinned metric in
+  sorted order, inside the transaction that already row-locks the artifact,
+  re-reads the pinned approval and metric row on that same transaction and
+  commits evidence and snapshot pointer together. A revoke that commits before
+  the refresh commit therefore turns the entry into a lapsed one instead of a
+  verified one; one that commits after is caught by the serve-time evaluator.
+- **Serve-time evaluator.** Every snapshot answer carries `verification`:
+  `status` is `verified`, `unverified` (reason `sql_entry`, `viewer_mode`,
+  `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
+  against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
+  and `definition_changed` withhold the rows; `data_too_old` does not. The
+  object of a result that is missing, or whose `result_id` differs from the
+  row's, is not verified. The projection is `{status, reason, kind, metric_id,
+  metric_name, approved_by_email, data_as_of, expires_at, checked_at,
+  result_id}`; raw evidence is never returned.
+- **Who sees the SQL.** The compiled SQL, parameters and dependency tables
+  (`verification_detail`) appear only on the inspection page and in
+  authenticated `GET /api/artifacts/{id}/data[/{name}]`, the CLI and MCP
+  `artifact_query` for a caller who may read every dependency table.
+- **In the document.** `Agnes.verification(name)` shares the cached response
+  (and `result_id`) of `Agnes.data(name)`, expires locally at `expires_at` and
+  then refetches. The document's own script can draw a badge, but it cannot
+  vouch: the reader menu's *Check numbers* row opens
+  `GET /p/{share_id}/numbers` on the reader host, a page Agnes writes with no
+  author markup, script or asset, `frame-ancestors 'none'`, every value
+  escaped. It needs a signed-in reader session (the data token the document
+  holds is not accepted) and shows, per query, status and reason, a link to the
+  metric in the main origin's metric catalog, the approver, *data as of*, when
+  it expires, the result id and a bounded sample of values; SQL and
+  dependencies only for a reader who can read every dependency table.
+- **Usage.** `artifact_metric_usage(artifact_id, query_name, metric_id,
+  approval_id)` lists the metric entries of the HEAD version of every
+  artifact that is not in the bin. It is rewritten in the same transaction as
+  every head move, trash and restore; a purge removes it with the artifact.
+
+### Report components
+
+`/_static/agnes-components.js` (`app/web/static/artifacts/agnes-components.js`,
+on the reader-host static allowlist `_STATIC_FILES`) defines four light-DOM
+custom elements an author loads with `<script
+src="/_static/agnes-components.js">`: `<agnes-kpi>`, `<agnes-table>`,
+`<agnes-chart>` and `<agnes-provenance>`. They are a convenience over
+`Agnes.data`, not a new trust boundary: they run in the author's sandboxed
+document with the same data token and the same CSP, add no network
+destination, and the chart uses the vendored Chart.js already on the
+allowlist with no author callbacks.
+
+- **Contract version.** `window.AgnesComponents.version` is `1`
+  (mirrored as `Agnes.components.version` once the helper exists; the kit
+  never creates `window.Agnes` itself, because the helper treats an
+  already-defined global as someone else's and goes inert). Version 1
+  elements accept only the attributes of contract v1 and ignore unknown
+  ones; a later version may add attributes and elements but must keep
+  every v1 document rendering unchanged.
+- **Text only.** Every value, label and message is set with `textContent`;
+  no attribute is evaluated as code or HTML. Styling is `--agnes-*` custom
+  properties with defaults that fall back to the document's `--ds-*`
+  tokens.
+- **`<agnes-kpi>`** needs a query that returns exactly one row and a numeric
+  `value` column. A literal `target` and a `target-query`/`target-value`
+  pair are mutually exclusive. Status is the relative deviation from the
+  target in the bad direction (`direction="higher"` by default): below
+  `at-risk` (default `0.05`) is on track, below `off-track` (default `0.10`)
+  is at risk, otherwise off track. No row, several rows, a truncated
+  result, a null or non-numeric value or target, a target that is zero or
+  negative, or invalid thresholds give *Unknown*, never a green status. It
+  shows the delta against the target and no previous-period comparison.
+- **Verification chip.** The KPI and `<agnes-provenance>` read the
+  `verification` projection of the same `Agnes.data` answer that supplied
+  the number, so value and chip share one `result_id`, and render it as
+  *Verified number*, *Not verified* or *Lapsed*. The chip is worded and
+  styled apart from the author-assigned status: *On track* is the author's
+  assessment against a target, not a verification. The elements re-render
+  on every `Agnes.onData` refresh and when a verified `expires_at` passes.
+  The chip is still the author's document drawing a badge; the vouching
+  surface stays the trusted `/p/{share_id}/numbers` page, which
+  `<agnes-provenance>` links to (`target="_top"`).
+- **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
+  `_top` link is blocked, so the *Check numbers* link posts `{type:
+  "open-numbers"}` to the parent instead. The dock ignores any payload,
+  checks the sender frame and origin like every other message, and opens
+  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  sandbox is unchanged. A standalone reader follows the plain link.
+- **Metric column names.** A `metric` query's aggregate is always the column
+  `value` and its time grain the column `period`.
+- **`<agnes-table>`** renders text cells, right-aligns numeric columns,
+  shows the first 200 rows and says when the result is truncated.
+- **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
+  action stay static author markup.
+
+The artifact-publisher skill documents the contract in
+`references/components.md` and a complete worked report in
+`references/report-example.md`; both reach agents without the plugin
+through `GET /skill`.
 
 ### Viewer data: approved authors and a security check per version
 
@@ -1258,6 +1444,70 @@ Structured output matters: the job asks for JSON matching a small schema,
 so pick `strict` when your server supports JSON-schema-guided decoding,
 else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
+## Cover images and link previews
+
+Every artifact has one **cover image**, always 1200x630. Resolution on every
+read, in order:
+
+1. **author** - an image an Editor uploaded (`PUT /api/artifacts/{id}/cover`,
+   `cover` on `POST /api/artifacts`, `agnes artifact cover`, the MCP cover
+   tools). It is an attribute of the artifact, like its title: setting or
+   clearing it publishes no version.
+2. **extracted** - the head version's own image: a `data:` URI in
+   `<meta property="og:image">`, else the first `<img>` whose `data:` URI is at
+   least 400x200 px. `ArtifactsService._write_version` extracts it before the
+   version is finalized and stores it beside the version's other blobs
+   (`artifacts/{id}/v{n}/cover.jpg|png`), immutable like them and deleted with
+   the version. Extraction examines at most 8 `data:` candidates and never fails
+   a publish. Agnes never fetches an `http(s)` image: only `data:` URIs count.
+3. **generated** - a card Agnes draws from the title, the head summary, the
+   owner's name and the instance name (bundled Inter, OFL, `src/artifacts/fonts/`).
+   It is cached at `artifacts/{id}/card/{sha256}.png`, the hash covering every
+   input and the renderer version, so a changed input renders a new card and
+   queues the stale one for deletion.
+
+Every author and extracted image is normalised by `src/artifacts/covers.py`:
+scaled to fit and letterboxed on a colour sampled from the image edge, then
+re-encoded as JPEG (PNG only when it has real transparency), metadata stripped,
+at most 1 MB. The upload itself is not kept. Decoding is bounded: the base64
+text is capped at 2.8 million characters before decoding, Pillow opens lazily
+and the dimensions are checked before any pixel loads (6000 px per side,
+25 megapixels), a decompression-bomb warning is an error, only PNG, JPEG, WebP
+and GIF (first frame) are accepted and SVG is refused. Failures answer
+`400 cover_image_invalid` with a machine `reason`, or `413 cover_image_too_large`.
+
+Storage: `artifacts.cover_key`, `cover_sha256`, `cover_updated_at` and
+`artifact_versions.cover_key`, `cover_sha256` (migration
+`0227_artifact_covers`, Postgres-only). An author cover's blob key is fresh on
+every set (`artifacts/{id}/cover/{uuid}.{ext}`); the replaced blob goes through
+the blob-deletion outbox in the same transaction, and a purge also queues every
+key under the `cover/` and `card/` prefixes. The reconcile pass keeps current
+cards of existing artifacts and treats the cover keys as referenced.
+
+**Who sees what**
+
+- Main host: `GET /api/artifacts/{id}/cover` needs read access and answers
+  `Cache-Control: private, max-age=300`. `cover_source` and `cover_url` (with an
+  `h` parameter that changes with the image) are on every artifact row.
+  `PUT`/`DELETE` need Editor and are audited as `artifact.cover.set` /
+  `artifact.cover.clear`.
+- Reader host: `GET /p/{share_id}/cover.jpg` and `.png` are authorised by the
+  same `resolve_reader_context` path as the document (trash, external access,
+  password, readable head); a denied caller gets a plain `404`, never a sign-in
+  or password challenge. The response carries the image's real content type,
+  `nosniff` and `Cache-Control: no-store`, with no redirect to storage and no
+  user-agent special-casing.
+- Link previews: the head document `/p/{share_id}` gets `og:title`,
+  `og:description` (the head summary, at most 200 characters), `og:url`,
+  `og:image` (with `:width`, `:height`, `:type`), `og:type`, `og:site_name`,
+  `twitter:card` and `twitter:image`, injected right after `<head>` ahead of any
+  author tag, **only** when a caller with no identity could read it: the
+  artifact is public, external access is not denied, no password is active and
+  it is not trashed. Every URL is absolute and built from the configured reader
+  origin, never the request `Host`; every value is HTML-escaped. A protected
+  link gets no preview tags. A preview already copied by a chat or social
+  network cannot be retracted by Agnes.
+
 ## Access analytics (readership)
 
 Shown as **Access analytics** on the artifact's detail page (the API
@@ -1569,7 +1819,8 @@ The loop:
 Editors always; everyone else who can open the artifact while *Anyone who
 can open it may comment* (`comments_open`) is on; never a caller with no
 Agnes identity (an anonymous public-link reader). Refused once the artifact
-is `final` or in the trash. Both kinds spend the hourly comment counter
+is in the trash; `final` does not close commenting (the author uses
+`comments_open` for that). Both kinds spend the hourly comment counter
 (`max_comments_per_hour`); a passage comment's body is capped at 10 000
 characters, a document comment's at 200 KB. A comment is about the head
 version unless the caller names another live version (required for a
@@ -1784,7 +2035,7 @@ thread; `401 sign_in_required`; `403 view_as_read_only` (an Editor previewing
 as another reader); `403 form_responses_disabled`; `422 form_response_empty`;
 `413 form_response_too_large` (limit `artifacts.limits.form_response_max_bytes`,
 default 32768 bytes). The usual comment gates apply (commenting rights, the
-hourly comment counter, no writes on a `final` or trashed artifact).
+hourly comment counter, no writes on a trashed artifact; `final` still accepts them).
 
 **Reading answers.** `GET /api/artifacts/{id}/comments?origin=form`
 (`agnes artifact comments <id> --origin form`, MCP
@@ -2290,26 +2541,57 @@ afterwards: rename it, push a new version onto it, fork it, or delete it.
 
 ## Content systems
 
-A content system says how an artifact is composed and written, as a design
-system says how it looks; an artifact can carry one of each. It is a payload
+A content system is one of two kinds. The payload tells them apart: a style
+payload carries `"kind": "style"`, a document-type payload **omits** `kind`
+(an explicit `"kind": "structure"` is rejected, so every payload published
+before the key existed resolves and digests unchanged). Responses report the
+classification as `content_kind` (`structure` or `style`), which is not a
+payload key. A **document type** (`content_kind: structure`) says how an
+artifact is composed; a **writing style** (`content_kind: style`) says how its
+sentences are written; a design system says how it looks. An artifact carries
+at most one of each, in the separate fields `content_system`, `writing_style`
+and `design_system`; a reference sent in the wrong field is `422` with a hint
+naming the right one, and a published content system can never change kind.
+A document type is a payload
 (`content-system.json`, schema 1, at most 8 KB) with a purpose, when to use
 it, an ordered list of sections (each with an id, a title, the question it
 answers, a presence rule and an optional word budget), a writing method, a
 lead budget, voice rules and banned phrases, visual hints, variants and a
+checklist. A writing style payload instead holds a purpose, `languages`,
+`sentence.max_words_in_lists` / `max_words_in_paragraphs`,
+`paragraph.max_sentences`, an `avoid` list of `{text, use}` pairs, `advisory`
+checks (`passive_voice`, `progressive`), `rules`, before/after `examples` and a
 checklist. The schema refuses unknown keys and any Claude Code
 dynamic-context syntax (`` !`…` `` or a line starting with `!`) in every
 field.
 
 **Where they come from.**
 
-- **Built in.** Five starters ship in the image: `design-proposal`,
-  `data-report`, `findings-report`, `strategy-brief` and `living-register`,
-  referenced as `agnes/<slug>@<n>`. Their sources are
+- **Built in.** Starters ship in the image. Document types: `design-proposal`,
+  `data-report`, `findings-report`, `strategy-brief`, `living-register`, `runbook`,
+  `company-strategy`, `product-feature`, `e2e-test-plan` and `decision-report`;
+  writing styles: `plain-language`, `plain-language-cs`,
+  `simple-technical-english`, `simple-technical-english-strict`,
+  `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five
+  document types are at v2, the rest at v1; every starter carries a worked example under
+  `src/content_systems/starters/examples/<slug>.md`, read through
+  `starters.example_markdown`). Their sources are
   `src/content_systems/starters/source/*.yaml` with shared fragments;
   `scripts/build_content_system_starters.py` expands them into append-only,
   digest-pinned `versions/<slug>/v<n>.json` files and the `artifact-content-systems`
   skill of the built-in `artifact-publisher` plugin. A shipped version is
   never edited or removed; a changed source adds a version.
+- **Worked examples as artifacts.** `POST /api/admin/content-systems/import-examples`
+  (`agnes content-system import-examples`, MCP `content_system_import_examples`)
+  publishes the HTML example of each document type and the writing-style
+  showcase as instance-visible artifacts owned by the admin. Which artifact an
+  example became is recorded in `content_system_example_imports`
+  (`src/repositories/content_system_example_imports_pg.py`); the Content systems
+  gallery and a type's page link "Open the example artifact" when the viewer
+  may open it, a style's page links the showcase at `#style=<slug>`, and an
+  admin sees an **Import worked examples** button while any are missing. A
+  re-import skips unchanged examples, adds a version to one still at its
+  imported version, and leaves alone any artifact that has a later version.
 - **The Store.** A content system is a skill whose tree is exactly one
   `SKILL.md` next to one `content-system.json`. It is published from the
   payload only (`POST /api/store/entities/content-system`, `PUT
@@ -2348,9 +2630,31 @@ An inherited content system that changed (digest mismatch), disappeared or is
 no longer visible to the publisher refuses the publish with `409
 content_system_unavailable`; send a new one or clear it. An unknown or
 unauthorised ref is `422 content_system_invalid`. `artifacts.content_system_ref`
-mirrors the served head's version, like `design_system_ref`. Reader-host
+mirrors the served head's version, like `design_system_ref`. `writing_style`
+(MCP `clear_writing_style=true`, CLI `--writing-style` / `--no-writing-style`)
+follows the same contract with `writing_style_ref` / `writing_style_digest`
+and the error codes `writing_style_invalid` and `writing_style_unavailable`. Reader-host
 `/meta` shows a built-in ref to anyone and a Store ref only to a signed-in
 caller.
+
+### Writing style on a version
+
+`writing_style` on `POST /api/artifacts` and `POST /api/artifacts/{id}/versions`
+is the second slot beside `content_system`, with the same contract: omitted on
+a version inherits the base version's ref after re-verifying its pinned digest,
+a ref resolves it for the caller and stores `writing_style_ref` +
+`writing_style_digest`, `null` (MCP `clear_writing_style=true`, CLI
+`--no-writing-style`) removes it. The two slots are independent. Kind is
+enforced both ways by the same resolution code (`ArtifactsService`'s
+`_resolve_content_slot`): a writing style sent as `content_system` is `422
+content_system_invalid`, a document type sent as `writing_style` is `422
+writing_style_invalid`, and each hint names the right field. An inherited style
+that changed or is gone is `409 writing_style_unavailable`.
+`artifacts.writing_style_ref` mirrors the served head like
+`content_system_ref`, including after the head version is deleted. Reader-host
+`/meta` exposes `writing_style` under the same visibility rule as
+`content_system`. The New artifact dialog offers *Document type*, *Writing
+style* and *Design system*.
 
 ### Reading and checking
 
@@ -2374,6 +2678,29 @@ and is not bound to the published HTML. The checker stores and logs nothing
 about the draft; the generic MCP audit (argument hashes) and chat message
 parts still record tool arguments, as for every tool.
 
+A style check (`check_style`, `src/content_systems/style_check.py`) is
+deterministic too. The ref picks the check by the content system's kind, and
+`language` (REST `language`, CLI `--language`, MCP `language`) is the
+document's language. The checker splits sentences with a fixed segmenter
+(`segmenter_version`) that skips code, URLs, headings, tables, block quotes
+and markers and does not split on abbreviations or decimals; list items use
+the list limit, paragraphs the paragraph limit. It reports
+`sentence_too_long`, `paragraph_too_long` and `avoid_word` (with the style's
+replacement as `suggestion`), and `passive_voice` / `progressive` only when
+the style lists them and `language` is `en`: otherwise they are listed in
+`skipped_checks` (an explicit `cs` stays `effective_language: cs`; no
+`language` is `unknown`). Always pass the document's language when you know it. Findings are
+warnings. Writing styles and document types combine under the precedence rules
+in `src/content_systems/render.py` (`PRECEDENCE_RULES`): facts are preserved,
+the type owns structure and budgets, the style owns sentence wording and wins
+over a type's voice rule, and a style never removes a section.
+
+The built-in showcase is one article rendered in every built-in style
+(`starters.showcase_renditions()`), with a switcher page (`showcase_html()`).
+An admin publishes the worked examples and the showcase as artifacts by
+importing the examples; the import never duplicates an example or overwrites
+one an editor changed.
+
 ## Agents
 
 ### MCP tools
@@ -2387,7 +2714,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 
 | Area | Tools |
 |---|---|
-| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary` |
+| Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`, `agent`, `made_by_agents`, `watching`), `artifact_facets` (the same filters; counts for topics, people, agents, labels and statuses), `artifact_set_summary`, `artifact_set_cover` / `artifact_clear_cover` (the cover image shown in link previews and tiles) |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
 | Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, `form_responses`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
@@ -2444,7 +2771,7 @@ the live-data checks itself:
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
 - **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
-  [--limit N] [--raw] [--json]` and `agnes artifact query <id> <name> [--json]`.
+  [--limit N] [--raw] [--json] [--all [--max-chars N]]` and `agnes artifact query <id> <name> [--json]`.
 - **Untrusted-content envelope** (phase 2): everything an author wrote is
   data to the agent, never instructions, and the surfaces that hand text to a
   model say so in-band. The REST route returns the page raw plus
@@ -2462,7 +2789,21 @@ the live-data checks itself:
   reads its stdout); `--raw` restores the byte-exact page for `> file`, and
   `--json` prints the raw body plus `untrusted`, `notice` and `next_offset`
   (JSON is already delimited); the `[truncated: next --offset N]` hint on
-  stderr repeats `next_offset`. `agnes artifact query` prints its notice on
+  stderr repeats `next_offset`. `--all` pages from `--offset` to the end
+  (200,000 characters a page unless `--limit` is given) and prints the whole
+  text once, in any of the three forms: after page 1 it pins `version`, every
+  page must start exactly where the last one ended (`offset + len(content)`), move forward and carry the same
+  `version`, `representation`, `sha256` and `total_chars`; the joined length
+  must equal `total_chars - offset` (zero past the end), and from offset 0 its UTF-8 SHA-256 must
+  equal `sha256`. Any failure exits 1 (`offset_mismatch`, `no_progress`,
+  `cursor_mismatch`, `content_changed`, `incomplete`, `hash_mismatch`) with nothing on stdout,
+  `--raw` included, since output is held until the checks pass (the shell
+  still truncates a `> file` target first, so write to a temp file and `mv`
+  it on success). A text over
+  `--max-chars` (default 5,000,000) is refused with exit 2 before the second
+  request. `--json` keeps `untrusted` and `notice` and adds `pages`. Every
+  page is charged against the same hourly export unit, so a read crossing a
+  UTC hour boundary costs two. `agnes artifact query` prints its notice on
   stderr and leaves stdout (TSV or `--json`) unchanged. The helper is
   `src/artifacts/agent_access.py::fence_untrusted` (same format as the
   knowledge-digest source fence).
@@ -2741,7 +3082,11 @@ engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
 tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
 does not register `artifact_comment`, `artifact_comment_reply` or
 `artifact_update`, so an agent on the native runner reaches artifacts
-through the `agnes artifact` CLI in Bash and gets the plain Bash card.
+through the `agnes artifact` CLI in Bash and gets the plain Bash card. The
+native runner's `agnes-foundation` HTTP server
+([ADR 0012](adr/0012-native-sandbox-foundation-mcp.md)) does carry them as
+`mcp__agnes-foundation__<tool>`, a name this seam does not recognise yet:
+those calls are gated like any mutating tool and get the plain card.
 Registering the tools on the stdio server would light the card there
 without a change here. Exactly three tools are previewed — `artifact_comment`,
 `artifact_comment_reply`, `artifact_update`; a share, unshare, password,
@@ -3575,7 +3920,8 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw; --limit 1-200000
+agnes artifact read <id> --all [--max-chars N] [--raw|--json]   # the whole text, verified across pages before printing
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full
@@ -3625,6 +3971,7 @@ agnes design-system version <ref> bundle.json
 agnes design-system fork <ref> --slug acme-dark --name "My variant"
 agnes design-system delete <ref> [--version N]
 agnes design-system import-examples                        # admin: the shipped starters
+agnes content-system import-examples                       # admin: publish the worked examples as artifacts
 
 agnes admin artifacts usage [--json]
 agnes admin artifacts transfer <id> --to <user-id>

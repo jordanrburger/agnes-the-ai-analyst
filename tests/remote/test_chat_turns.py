@@ -11,7 +11,6 @@ from tests.remote._chat import (
     CANCEL_AT_S,
     DROP_AFTER_S,
     EXPECTED_SHORT,
-    IDLE_FRAME_TYPES,
     LATE_CANCEL_WATCH_S,
     LONG_PROMPT,
     LONG_TAIL,
@@ -23,8 +22,10 @@ from tests.remote._chat import (
     create_agent_session,
     create_chat,
     frame_brief,
+    is_idle_frame,
     mentions_rate_limit,
     pace,
+    resend_if_rate_limited,
     sse_turn,
     transcript,
     user_rows,
@@ -127,8 +128,17 @@ def test_c5_001_turn_right_after_stop_answers(analyst_a, personas, remote_config
     canceller = _cancel_at(analyst_a, agent_session, CANCEL_AT_S, t0, result)
     first = sse_turn(remote_config, token, agent_session, LONG_PROMPT)
     canceller.join(remote_config.http_timeout_s + CANCEL_AT_S)
-    second = sse_turn(remote_config, token, agent_session, SHORT_PROMPT)
-    _skip_if_rate_limited(first, second)
+    _skip_if_rate_limited(first)
+    second = resend_if_rate_limited(
+        sse_turn(remote_config, token, agent_session, SHORT_PROMPT),
+        lambda: sse_turn(remote_config, token, agent_session, SHORT_PROMPT),
+        remote_config.rate_limit_retry_max_s,
+    )
+    if second.rate_limited:
+        pytest.skip(
+            "the engine's per-user burst limit refused the follow-up turn again after one retry, "
+            f"not valid evidence; {second.summary()}"
+        )
     assert first.terminal, f"C5-001 setup: the stopped turn's stream must end; {first.summary()}"
     assert second.finished and EXPECTED_SHORT in second.text, (
         f"C5-001: a turn sent right after a Stop must answer, not fail with engine_error; {second.summary()}"
@@ -138,12 +148,12 @@ def test_c5_001_turn_right_after_stop_answers(analyst_a, personas, remote_config
 def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config, chat):
     long_id, short_id = _cmid("t0"), _cmid("a")
     with WsChat(analyst_a, remote_config, chat) as ws:
-        assert ws.wait_for(lambda f: f.get("type") == "runner_ready", remote_config.stream_timeout_s), (
+        assert ws.wait_for(lambda f: f.get("type") == "ready", remote_config.stream_timeout_s), (
             "F3 setup: the chat runner never became ready"
         )
         ws.send({"type": "user_msg", "text": LONG_PROMPT, "client_msg_id": long_id})
         executing = ws.wait_for(
-            lambda f: f.get("type") not in IDLE_FRAME_TYPES and f.get("client_msg_id") != long_id,
+            lambda f: not is_idle_frame(f) and f.get("client_msg_id") != long_id,
             remote_config.stream_timeout_s,
         )
         assert executing, "F3 setup: the long turn never started executing"
@@ -175,7 +185,7 @@ def test_f3_targeted_cancel_drops_only_the_queued_turn(analyst_a, remote_config,
 def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, chat):
     short_id = _cmid("late")
     with WsChat(analyst_a, remote_config, chat) as ws:
-        assert ws.wait_for(lambda f: f.get("type") == "runner_ready", remote_config.stream_timeout_s), (
+        assert ws.wait_for(lambda f: f.get("type") == "ready", remote_config.stream_timeout_s), (
             "C5-003 setup: the chat runner never became ready"
         )
         ws.send({"type": "user_msg", "text": SHORT_PROMPT, "client_msg_id": short_id})
@@ -200,7 +210,7 @@ def test_c5_003_late_cancel_after_answer_is_silent(analyst_a, remote_config, cha
 def test_f6_resend_after_closed_send_is_acknowledged(analyst_a, remote_config, chat):
     message_id = _cmid("f6")
     with WsChat(analyst_a, remote_config, chat) as first:
-        assert first.wait_for(lambda f: f.get("type") == "runner_ready", remote_config.stream_timeout_s), (
+        assert first.wait_for(lambda f: f.get("type") == "ready", remote_config.stream_timeout_s), (
             "F6 setup: the chat runner never became ready"
         )
         first.send({"type": "user_msg", "text": SHORT_PROMPT, "client_msg_id": message_id})
@@ -231,7 +241,7 @@ def test_w2c_003_burst_refusal_is_named_rate_limit(analyst_a, remote_config):
     sockets = [WsChat(analyst_a, remote_config, chat_id) for chat_id in chats]
     try:
         for ws in sockets:
-            assert ws.wait_for(lambda f: f.get("type") == "runner_ready", remote_config.stream_timeout_s), (
+            assert ws.wait_for(lambda f: f.get("type") == "ready", remote_config.stream_timeout_s), (
                 "W2C-003 setup: a chat runner never became ready"
             )
         for _ in range(BURST_TURNS_PER_SESSION):
