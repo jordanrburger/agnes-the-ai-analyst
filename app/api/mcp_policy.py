@@ -601,6 +601,11 @@ class SignInUnavailable(GrantDenied):
         )
 
 
+def credential_read_refusal(source: dict[str, Any]) -> str:
+    label = source.get("name") or source["id"]
+    return f"Could not check how {label} signs in for you right now. Try again in a moment."
+
+
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -618,6 +623,21 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
 
         check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(user_id)))
     return user_id
+
+
+def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
+    from connectors.mcp.client import PerUserCredentialUnavailable
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        return read()
+    except RequiresPostgresBackend:
+        raise
+    except Exception as exc:
+        logger.warning(
+            "per-user credential check failed for source %s — refusing the forward", source["id"], exc_info=True
+        )
+        raise PerUserCredentialUnavailable(source["id"]) from exc
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
@@ -713,7 +733,7 @@ def enforce_per_user_credential(
         if agent_mcp_credential(agent_id, source.get("id")):
             return
     if is_oauth:
-        if _oauth_credential_missing(source["id"], caller_user_id):
+        if _read_or_refuse(source, lambda: _oauth_credential_missing(source["id"], caller_user_id)):
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],
                 source_id=source["id"],
@@ -723,7 +743,7 @@ def enforce_per_user_credential(
 
     from src.repositories import per_user_secrets_repo
 
-    if not per_user_secrets_repo().get(source["id"], caller_user_id):
+    if not _read_or_refuse(source, lambda: per_user_secrets_repo().get(source["id"], caller_user_id)):
         raise PerUserCredentialMissing(
             source_label=source.get("name") or source["id"],
             source_id=source["id"],
@@ -831,6 +851,7 @@ def passthrough_forward_verdict(
     authority: CallerAuthority,
     agent_id: Optional[str],
 ) -> Optional[Refusal]:
+    from connectors.mcp.client import PerUserCredentialUnavailable
     from src.agent_credentials import AgentCredentialUnavailable
 
     if source is None:
@@ -855,7 +876,7 @@ def passthrough_forward_verdict(
         enforce_per_user_credential(source, forward_user_id, agent_id=agent_id)
     except PerUserCredentialMissing as exc:
         return Refusal("credential_missing", exc)
-    except AgentCredentialUnavailable as exc:
+    except (AgentCredentialUnavailable, PerUserCredentialUnavailable) as exc:
         return Refusal("sign_in_unavailable", exc)
     return None
 

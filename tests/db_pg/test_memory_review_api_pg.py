@@ -563,19 +563,22 @@ def test_a_reject_ignores_edits_and_does_not_record_them(api):
     assert params["edited"] == []
 
 
-def test_a_proposal_carries_its_target_kind_and_another_kind_is_not_found(api, pg_engine_with_schema):
+def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(api, pg_engine_with_schema, monkeypatch):
     import sqlalchemy as sa
 
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     proposal = api["propose"]()
     c = api["client"]
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["target_kind"] == "memory"
     with pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
     assert c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"] == []
-    assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).status_code == 404
+    detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200
+    assert detail.json()["target_kind"] == "semantic_model"
     decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
-    assert decided.status_code == 404
-    assert decided.json()["detail"]["error"] == "proposal_not_found"
+    assert decided.status_code == 422
+    assert decided.json()["detail"]["error"] == "verification_note_required"
 
 
 def test_a_curator_sees_only_the_revisions_written_in_a_domain_they_curate(api):
@@ -638,3 +641,19 @@ def test_a_misspelled_retire_field_is_rejected_and_the_item_stays_active(api):
     response = api["client"].post(f"/api/memory/items/{item_id}/retire", json={"notes": "x"}, headers=api["admin"])
     assert response.status_code == 422, response.text
     assert memory_items_repo().get(item_id)["status"] == "active"
+
+
+def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    proposal = api["propose"]()
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+    c = api["client"]
+    one = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"])
+    assert (one.status_code, one.json()["detail"]["error"]) == (403, "not_a_curator")
+    listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["curator"])
+    assert (listed.status_code, listed.json()["detail"]["error"]) == (403, "not_a_curator")
+    assert c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
+        "proposals"
+    ][0]["id"] == proposal["id"]

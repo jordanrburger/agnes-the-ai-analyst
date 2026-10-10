@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
+import sqlalchemy as sa
 
+import app.api.metric_approvals  # noqa: F401
+import src.semantic.metric_approval  # noqa: F401
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import InvalidQueries
 from tests.artifacts import reader_fixtures as _fx
@@ -88,10 +92,15 @@ def catalog(repos, monkeypatch):
 
 
 @pytest.fixture
-def sync_states(monkeypatch):
+def sync_states(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    parquet = tmp_path / "extracts" / "local" / "data" / "subs.parquet"
+    parquet.parent.mkdir(parents=True)
+    parquet.write_bytes(b"PAR1")
+    hour_ago = time.time() - 3600
+    os.utime(parquet, (hour_ago, hour_ago))
     states = SyncStates()
     monkeypatch.setattr("src.repositories.sync_state_repo", lambda: states, raising=False)
-    monkeypatch.setattr("src.artifacts.provenance.table_files", lambda row: [["subs.parquet", 1, 10, 0]])
     return states
 
 
@@ -140,7 +149,10 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
             max_age_s=max_age_s,
         )
 
-    return {"metric_repo": metric_repo, "approvals": approvals, "approve": approve}
+    yield {"metric_repo": metric_repo, "approvals": approvals, "approve": approve}
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text("DELETE FROM metric_approvals WHERE metric_id = :m"), {"m": METRIC_ID})
+        conn.execute(sa.text("DELETE FROM metric_definitions WHERE id = :m"), {"m": METRIC_ID})
 
 
 @pytest.fixture
@@ -195,8 +207,6 @@ def test_publish_pins_the_approval_and_records_metric_usage(svc, repos, metrics,
     assert version["queries_metrics"] == [
         {"query_name": "mrr_by_country", "metric_id": METRIC_ID, "approval_id": approval["id"]}
     ]
-    import sqlalchemy as sa
-
     with pg_engine.connect() as conn:
         rows = conn.execute(sa.text("SELECT query_name, metric_id FROM artifact_metric_usage")).all()
     assert rows == [("mrr_by_country", METRIC_ID)]
@@ -228,12 +238,12 @@ def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_tab
     assert verification["data_as_of"] and verification["expires_at"]
     assert "compiled_sql" not in json.dumps(snapshot)
 
-    allowed = live.verification_detail(pub, "mrr_by_country", {"id": "u1"})
+    allowed = live.verification_detail(pub, "mrr_by_country", {"id": "u1"}, verification["result_id"])
     assert allowed["compiled_sql"].startswith("SELECT")
     assert [d["table_id"] for d in allowed["dependencies"]] == ["subs_tbl"]
 
     access.denied.add(("u2", "subs_tbl"))
-    assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}) is None
+    assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}, verification["result_id"]) is None
 
 
 def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos, metrics, live):

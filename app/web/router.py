@@ -3702,20 +3702,7 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
         visible = [r for r in rows if _first_inaccessible_table(r, allowed) is None]
         if not visible:
             return None
-        # The filter term is the REGISTRY row's own `name`, not the document's
-        # — identical today (the projector writes one from the other), but the
-        # row can be renamed through `POST /api/admin/metrics` under the same
-        # id, and this link has to match what the All-metrics tab indexes.
-        # `expected` is sorted so a document declaring the same metric name in
-        # two models resolves to the same row on every render.
-        #
-        # The CANONICAL target since the fold (#1707 N5): the flat registry is
-        # the model list's "All metrics" tab, and the term rides `q` in the
-        # query string rather than a `#metrics` fragment — a fragment never
-        # reaches the server, so it could never have chosen the tab. The old
-        # `/catalog/semantics?q=…#metrics` shape still lands, through the 308
-        # on that route; this emitter names where the page now IS.
-        return f"/semantic-layer?tab=all_metrics&q={quote(str(visible[0].get('name') or metric_name))}"
+        return metric_path(str(visible[0]["id"]))
     except Exception as e:  # noqa: BLE001 - the link is best-effort
         logger.warning("/semantic-layer: registry back-link resolution failed: %s", e)
         return None
@@ -3748,7 +3735,9 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
     Still behind ``get_current_user``: the destination is authenticated, and
     an anonymous 308 into it would only move the login bounce one hop later.
     """
-    params: list[tuple[str, str]] = [("tab", request.query_params.get("tab") or "all_metrics")]
+    params: list[tuple[str, str]] = (
+        [("tab", request.query_params["tab"])] if request.query_params.get("tab") else [("legacy", "1")]
+    )
     params += [(k, v) for k, v in request.query_params.multi_items() if k != "tab"]
     return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=308)
 
@@ -3794,14 +3783,16 @@ def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict
     resolver's own fallback still waits on.
     """
     from app.api.semantic_models import _can_read_model
+    from src.semantic.effective import effective_row
 
     wanted = (model_id or "").strip()
     if not wanted:
-        return _readable_model_by_slug(slug, user, conn)
-    row = semantic_model_repo().get(wanted)
-    if row is None or str(row.get("slug") or "") != slug:
-        return None
-    return row if _can_read_model(user, row, conn) else None
+        row = _readable_model_by_slug(slug, user, conn)
+    else:
+        row = semantic_model_repo().get(wanted)
+        if row is None or str(row.get("slug") or "") != slug or not _can_read_model(user, row, conn):
+            row = None
+    return effective_row(row) if row is not None else None
 
 
 def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
@@ -3944,6 +3935,14 @@ async def semantic_layer_list(
     are three answers off one list. The check resolves a model's Data Packages
     per row, so a second sweep doubles the page's cost for an answer it has.
     """
+    if tab == "all_metrics":
+        carried: list[tuple[str, str]] = []
+        for key, value in request.query_params.multi_items():
+            if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
+                continue
+            carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
+        return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=308)
+
     from app.web.semantic_layer_view import is_imported, model_dialects, model_of, object_counts, source_label
 
     active_tab = tab if tab in _SEMANTIC_LAYER_LIST_TABS else "models"
@@ -10713,43 +10712,49 @@ async def profile_sessions_redirect(request: Request):
 
 
 @router.get("/profile/sessions/{filename}")
-async def profile_session_download(
+def profile_session_download(
     filename: str,
     user: dict = Depends(get_current_user),
 ):
-    """Download a single jsonl session file owned by the caller.
+    """Download one of the caller's own sessions as JSONL.
 
-    Path safety: filename is single-component (no separators, no `..`,
-    must end in `.jsonl`); the served path is built under
-    `${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into
-    that directory. Any deviation yields 404 — never 403, so we don't
-    leak the existence of files belonging to other users.
+    An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
+    A session received over telemetry has no file; with the
+    `telemetry_session_download` switch on it is rebuilt from its stored events,
+    but only when the caller owns it. The filename is a single path
+    component ending in `.jsonl`; only a name without a leading `.` or a `..`
+    is looked up on disk. Anything else, including another person's
+    session, answers 404, never 403, so the existence of other people's
+    sessions does not leak.
     """
     import pathlib
 
-    if "/" in filename or "\\" in filename or filename.startswith(".") or ".." in filename:
-        raise HTTPException(status_code=404, detail="Not found")
-    if not filename.endswith(".jsonl"):
+    from app.switches import switch_value
+    from src.session_telemetry.stored import owned_stored_session, stored_session_turns
+
+    if "/" in filename or "\\" in filename or not filename.endswith(".jsonl"):
         raise HTTPException(status_code=404, detail="Not found")
 
-    user_id = user["id"]
-    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
-    user_dir = (data_dir / "user_sessions" / user_id).resolve()
-    target = (user_dir / filename).resolve()
+    user_id = str(user["id"])
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if not filename.startswith(".") and ".." not in filename:
+        data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
+        user_dir = (data_dir / "user_sessions" / user_id).resolve()
+        target = (user_dir / filename).resolve()
+        try:
+            target.relative_to(user_dir)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not found")
+        if target.is_file():
+            return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
-    try:
-        target.relative_to(user_dir)
-    except ValueError:
+    session = None
+    if switch_value("telemetry_session_download"):
+        session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Not found")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Not found")
-
-    return FileResponse(
-        path=str(target),
-        filename=filename,
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    payload = "".join(_json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
+    return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
 
 
 @router.get("/_debug/error-surfaces", response_class=HTMLResponse, include_in_schema=False)

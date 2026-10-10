@@ -558,6 +558,20 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="semantic_annotations",
+        config_keys=("semantic_layer", "annotations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Semantic annotations: an admin's reviewed caveats and corrections to a semantic model a source owns, "
+            "kept apart from the source's document and merged into every reader. Postgres-only."
+        ),
+    ),
+    Switch(
         name="data_apps",
         config_keys=("data_apps", "enabled"),
         env_var="AGNES_DATA_APPS_ENABLED",
@@ -1220,6 +1234,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "The scheduler re-reads it every minute, so a change applies within about a minute."
+        ),
+    ),
+    Switch(
+        name="telemetry_session_download",
+        config_keys=("features", "telemetry_session_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offer Download in /me/activity for a session received over telemetry "
+            "(agnes telemetry enable), which has no uploaded file. The session is rebuilt "
+            "as JSONL from its stored events and served only to the person who owns it. "
+            "Off: telemetry sessions are listed without a Download link and "
+            "/profile/sessions/<file> serves uploaded files only, as before. Needs a "
+            "Postgres-backed instance; on DuckDB there are no stored sessions."
         ),
     ),
     Switch(
