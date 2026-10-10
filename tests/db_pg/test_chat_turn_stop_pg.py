@@ -421,6 +421,7 @@ def test_a_stop_request_is_unconfirmed_after_bounded_retries_and_later_proof_sti
                 {"c": chat_id},
             )
         assert [c["turn_id"] for c in repo.claim_unconfirmed_stops(10)] == ["t1"]
+        repo.record_stop_attempt(chat_id, "t1")
     with engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE chat_turns SET stop_signalled_at = now() - interval '1 day' WHERE chat_id = :c"),
@@ -432,3 +433,19 @@ def test_a_stop_request_is_unconfirmed_after_bounded_retries_and_later_proof_sti
     assert repo.get_turn(chat_id, "t1")["outcome"] == "stopped"
     assert _done(repo, chat_id, "t1", generation, verified=True)
     assert repo.stop_state(chat_id, "t1") == "confirmed"
+
+
+def test_a_claim_alone_does_not_spend_an_attempt(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    for _ in range(chat_turns_pg.MAX_STOP_ATTEMPTS + 2):
+        with engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE chat_turns SET stop_signalled_at = now() - interval '1 day' WHERE chat_id = :c"),
+                {"c": chat_id},
+            )
+        assert [c["attempts"] for c in repo.claim_unconfirmed_stops(10)] == [0]
+    assert repo.stop_state(chat_id, "t1") == "requested"
+    repo.record_stop_attempt(chat_id, "t1")
+    assert repo.get_turn(chat_id, "t1")["stop_signal_attempts"] == 1

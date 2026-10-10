@@ -50726,6 +50726,8 @@
         "properties": {
           "turn_ids": {
             "items": {
+              "maxLength": 128,
+              "minLength": 1,
               "type": "string"
             },
             "maxItems": 8,

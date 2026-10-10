@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
+import { stopPollCopy, createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -666,13 +666,11 @@ console.log(JSON.stringify({
 """
     )
     assert out["requested"] == out["requestedAfterOutcome"] == out["copy"]["requested"]
-    assert out["requested"].startswith("Stop requested")
-    assert out["confirmed"] == "Stopped"
+    assert len({out["requested"], out["confirmed"], out["confirmedAfterAnswer"], out["unconfirmed"]}) == 4
+    assert out["confirmed"] == out["copy"]["confirmed"] == out["outcome"]
     assert out["confirmedAfterAnswer"] == out["copy"]["confirmedAfterAnswer"]
-    assert "already finished" in out["confirmedAfterAnswer"]
     assert out["none"] is None and out["nothing"] is None
-    assert out["outcome"] == "Stopped"
-    assert out["unconfirmed"].startswith("Stop not confirmed")
+    assert out["unconfirmed"] == out["copy"]["unconfirmed"]
 
 
 def test_stop_targets_are_the_turns_the_page_showed_that_are_still_pending() -> None:
@@ -687,6 +685,8 @@ console.log(JSON.stringify({
   stillPending: stopTargetsFromStatus(["a", "gone"], [pending("a", "running"), pending("b", "queued")]),
   unknownPage: stopTargetsFromStatus([], [pending("a", "running"), pending("b", "queued"), { turn_id: "c", state: "completed" }]),
   none: stopTargetsFromStatus([], undefined),
+  staleKnown: stopTargetsFromStatus(["a"], [pending("a", "completed"), pending("b", "running")], true),
+  staleKnownIdle: stopTargetsFromStatus(["a"], [pending("b", "running")], false),
   byExecution: stopTargetsFromStatus([], [
     { turn_id: "answered", state: "completed", exec_state: "delivered", evidence: "unknown" },
     { turn_id: "stale", state: "stale", exec_state: "delivered", evidence: "unknown" },
@@ -703,6 +703,7 @@ console.log(JSON.stringify({
     assert out["stillPending"] == ["a"]
     assert out["unknownPage"] == ["a", "b"]
     assert out["none"] == []
+    assert out["staleKnown"] == ["b"] and out["staleKnownIdle"] == []
     assert out["byExecution"] == ["answered", "stale"]
 
 
@@ -790,3 +791,26 @@ console.log(JSON.stringify({
     assert out["finished"] == copy["confirmedAfterAnswer"]
     assert out["unconfirmedBeatsStopped"] == copy["unconfirmed"]
     assert out["notFound"] is None and out["empty"] is None
+
+
+def test_the_poll_aggregates_every_requested_target_and_unconfirmed_outranks_stopped() -> None:
+    out = _run(
+        """
+const turn = (id, stop, state = "stopped") => ({ turn_id: id, stop, state });
+const ids = ["a", "b"];
+console.log(JSON.stringify({
+  mixed: stopPollCopy([turn("a", "unconfirmed"), turn("b", "confirmed")], ids),
+  mixedReversed: stopPollCopy([turn("b", "confirmed"), turn("a", "unconfirmed")], ids),
+  allProven: stopPollCopy([turn("a", "confirmed"), turn("b", "confirmed")], ids),
+  stillRequested: stopPollCopy([turn("a", "requested"), turn("b", "confirmed")], ids),
+  laterConfirmation: stopPollCopy([turn("a", "unconfirmed"), turn("b", "requested")], ids),
+  outsideTargets: stopPollCopy([turn("z", "unconfirmed")], ids),
+  copy: STOP_COPY,
+}));
+"""
+    )
+    copy = out["copy"]
+    assert out["mixed"] == out["mixedReversed"] == copy["unconfirmed"]
+    assert out["allProven"] == copy["confirmed"]
+    assert out["stillRequested"] == out["laterConfirmation"] == copy["requested"]
+    assert out["outsideTargets"] is None

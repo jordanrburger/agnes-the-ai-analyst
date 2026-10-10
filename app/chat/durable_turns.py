@@ -464,9 +464,7 @@ class DurableTurns:
             pending.add_done_callback(lambda _f: self._schedule_fail_unanswered(live, turn_id, failure))
         live.durable_turns.discard(turn_id)
         fields: dict[str, Any] = {"exec_state": "ended", "evidence": "verified" if verified else "unverified"}
-        stop = await self._stop_state_after_done(live, turn_id, verified)
-        if stop is not None:
-            fields["stop"] = stop
+        fields.update(await self._stop_fields_after_done(live, turn_id, verified))
         self._announce_turn(live, turn_id, **fields)
 
     async def route_late_done(self, live: LiveSession, frame: dict[str, Any], completion: str) -> bool:
@@ -510,23 +508,28 @@ class DurableTurns:
             if not recorded:
                 return
             fields: dict[str, Any] = {"evidence": "verified" if verified else "unverified"}
-            stop = await self._stop_state_after_done(live, turn_id, verified)
-            if stop is not None:
-                fields["stop"] = stop
+            fields.update(await self._stop_fields_after_done(live, turn_id, verified))
             self._announce_turn(live, turn_id, **fields)
             return
         logger.warning("late evidence for turn %s in %s could not be recorded; giving up", turn_id, live.chat_id)
 
-    async def _stop_state_after_done(self, live: LiveSession, turn_id: str, verified: bool) -> str | None:
+    async def _stop_fields_after_done(self, live: LiveSession, turn_id: str, verified: bool) -> dict[str, Any]:
         if not verified:
-            return None
+            return {}
         try:
-            return await asyncio.wait_for(
-                asyncio.to_thread(self._repo().stop_state, live.chat_id, turn_id), timeout=OPERATION_TIMEOUT_SECONDS
+            turn = await asyncio.wait_for(
+                asyncio.to_thread(self._repo().get_turn, live.chat_id, turn_id), timeout=OPERATION_TIMEOUT_SECONDS
             )
         except Exception:
             logger.warning("reading the stop state of %s in %s failed", turn_id, live.chat_id, exc_info=True)
-            return None
+            return {}
+        stop = stop_state_of(turn) if turn is not None else None
+        if stop is None:
+            return {}
+        fields: dict[str, Any] = {"stop": stop}
+        if turn.get("outcome"):
+            fields["outcome"] = turn["outcome"]
+        return fields
 
     async def finalize(
         self,
@@ -783,6 +786,20 @@ class DurableTurns:
                     return False
         return True
 
+    async def _stop_runner_for_stop(self, live: LiveSession) -> LiveSession | None:
+        live.cancel_teardown_pending = True
+        return await self._stop_local_runner(live)
+
+    async def stop_confirmed(self, chat_id: str, turn_id: str) -> bool:
+        try:
+            turn = await asyncio.wait_for(
+                asyncio.to_thread(self._repo().get_turn, chat_id, turn_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
+        except Exception:
+            logger.warning("reading turn %s of %s failed", turn_id, chat_id, exc_info=True)
+            return False
+        return bool(turn is not None and turn.get("stop_confirmed_at") is not None)
+
     async def escalate_stop(self, chat_id: str, turn_id: str, live: LiveSession | None) -> bool:
         if getattr(self._m._provider, "verifies_termination", False) is not True:
             return False
@@ -805,7 +822,7 @@ class DurableTurns:
                 sandbox_id,
                 live.owner_generation,
                 REASON_STOPPED_WITH_PREVIOUS,
-                stop_runner=lambda: self._stop_local_runner(live),
+                stop_runner=lambda: self._stop_runner_for_stop(live),
                 partials=self._m._partial_snapshot(live, REASON_STOPPED_BY_USER),
                 stop_turn_id=turn_id,
             )

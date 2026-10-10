@@ -384,10 +384,10 @@ class ChatTurnsPgRepository:
                                FOR UPDATE SKIP LOCKED
                            )
                            UPDATE chat_turns t
-                           SET stop_signalled_at = now(), stop_signal_attempts = t.stop_signal_attempts + 1
+                           SET stop_signalled_at = now()
                            FROM due
                            WHERE t.chat_id = due.chat_id AND t.turn_id = due.turn_id
-                           RETURNING t.chat_id, t.turn_id, t.stop_signal_attempts - 1 AS attempts"""
+                           RETURNING t.chat_id, t.turn_id, t.stop_signal_attempts AS attempts"""
                     ),
                     {
                         "base": CANCEL_RETRY_BASE_S,
@@ -400,6 +400,16 @@ class ChatTurnsPgRepository:
                 .all()
             )
         return [dict(r) for r in rows]
+
+    def record_stop_attempt(self, chat_id: str, turn_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "UPDATE chat_turns SET stop_signal_attempts = stop_signal_attempts + 1 "
+                    "WHERE chat_id = :chat_id AND turn_id = :turn_id"
+                ),
+                {"chat_id": chat_id, "turn_id": turn_id},
+            )
 
     def reserve_turn(
         self,

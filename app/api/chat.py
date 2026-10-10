@@ -11,7 +11,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
@@ -2538,10 +2538,13 @@ async def get_turn_status(
 
 
 _MAX_STOP_TURN_IDS = 8
+_MAX_STOP_TURN_ID_LENGTH = 128
 
 
 class TurnCancelBody(BaseModel):
-    turn_ids: list[str] = Field(min_length=1, max_length=_MAX_STOP_TURN_IDS)
+    turn_ids: list[Annotated[str, Field(min_length=1, max_length=_MAX_STOP_TURN_ID_LENGTH)]] = Field(
+        min_length=1, max_length=_MAX_STOP_TURN_IDS
+    )
 
 
 class TurnCancelItem(BaseModel):

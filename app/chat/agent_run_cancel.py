@@ -215,9 +215,13 @@ def _retry_turn_stops(limit: int) -> dict[str, int]:
     from src.repositories import chat_turns_repo
 
     counts = {"signalled": 0, "escalated": 0, "skipped": 0, "errors": 0}
-    for row in chat_turns_repo().claim_unconfirmed_stops(limit):
+    repo = chat_turns_repo()
+    for row in repo.claim_unconfirmed_stops(limit):
         try:
-            counts[_retry_one_turn_stop(row)] += 1
+            outcome = _retry_one_turn_stop(row)
+            counts[outcome] += 1
+            if outcome in ("signalled", "escalated"):
+                repo.record_stop_attempt(str(row["chat_id"]), str(row["turn_id"]))
         except Exception:
             logger.warning(
                 "chat turn stop sweep: retrying %s of %s failed", row.get("turn_id"), row.get("chat_id"), exc_info=True

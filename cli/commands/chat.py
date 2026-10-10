@@ -338,6 +338,7 @@ def chat_cost(
 
 
 _STOP_EXEC_STATES = ("reserved", "delivered", "ambiguous")
+_STOP_MAX_TURNS = 8
 
 
 @chat_app.command("stop")
@@ -358,6 +359,9 @@ def chat_stop(
     """
     base = f"/api/chat/sessions/{encode_segment(chat_id)}"
     turn_ids = list(dict.fromkeys(turn))
+    if len(turn_ids) > _STOP_MAX_TURNS:
+        typer.echo(f"Error: at most {_STOP_MAX_TURNS} --turn ids per request, got {len(turn_ids)}.", err=True)
+        raise typer.Exit(2)
     if not turn_ids:
         status = api_get(f"{base}/status")
         if status.status_code == 404:
@@ -365,20 +369,31 @@ def chat_stop(
             raise typer.Exit(1)
         if status.status_code != 200:
             _fail(status)
-        turn_ids = [t["turn_id"] for t in (status.json().get("turns") or []) if t.get("exec_state") in _STOP_EXEC_STATES]
+        body = status.json()
+        turn_ids = [t["turn_id"] for t in (body.get("turns") or []) if t.get("exec_state") in _STOP_EXEC_STATES]
+        if not turn_ids and not body.get("durable") and body.get("state") in ("running", "possibly_running"):
+            typer.echo(
+                "Error: this instance does not track turns (durable chat turns are off), so the CLI cannot stop "
+                "this answer. Stop it from the web page.",
+                err=True,
+            )
+            raise typer.Exit(1)
         if not turn_ids:
             for item in status.json().get("turns") or []:
                 if item.get("stop") == "unconfirmed":
                     typer.echo(f"  {item.get('turn_id')}: Stop not confirmed - the answer may still be running")
             typer.echo("Nothing is running in this conversation.")
             return
-    resp = api_post(f"{base}/turns/cancel", json={"turn_ids": turn_ids[:8]})
-    if resp.status_code == 404:
-        typer.echo(f"Error (404): {chat_session_not_found_hint()}", err=True)
-        raise typer.Exit(1)
-    if resp.status_code not in (200, 202):
-        _fail(resp)
-    data = resp.json()
+    data: dict = {"turns": []}
+    for start in range(0, len(turn_ids), _STOP_MAX_TURNS):
+        resp = api_post(f"{base}/turns/cancel", json={"turn_ids": turn_ids[start : start + _STOP_MAX_TURNS]})
+        if resp.status_code == 404:
+            typer.echo(f"Error (404): {chat_session_not_found_hint()}", err=True)
+            raise typer.Exit(1)
+        if resp.status_code not in (200, 202):
+            _fail(resp)
+        part = resp.json()
+        data = {**part, "turns": [*data["turns"], *(part.get("turns") or [])]}
     if as_json:
         typer.echo(json.dumps(data, indent=2, default=str))
         return

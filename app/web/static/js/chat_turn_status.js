@@ -50,10 +50,24 @@ export function pendingStopIds(turns) {
     .slice(0, STOP_MAX_TURNS);
 }
 
-export function stopTargetsFromStatus(known, turns) {
+export function stopTargetsFromStatus(known, turns, turnInFlight = false) {
   const pending = pendingStopIds(turns);
   if (!known || !known.length) return pending;
-  return pending.filter((id) => known.includes(id));
+  const shown = pending.filter((id) => known.includes(id));
+  if (shown.length || !turnInFlight) return shown;
+  return pending;
+}
+
+export function stopPollCopy(turns, ids) {
+  const wanted = new Set(ids);
+  const states = [];
+  for (const turn of Array.isArray(turns) ? turns : []) {
+    if (!turn || !wanted.has(turn.turn_id)) continue;
+    if (turn.stop === "requested") states.push({ state: "requested" });
+    else if (turn.stop === "unconfirmed") states.push({ state: "unconfirmed" });
+    else if (turn.stop === "confirmed") states.push({ state: turn.state === "completed" ? "finished" : "stopped" });
+  }
+  return stopResultCopy(states);
 }
 
 export function stopResolved(turns, ids) {

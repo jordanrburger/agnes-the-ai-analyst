@@ -2353,20 +2353,23 @@ class ChatManager:
     async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
         recovered = False
         try:
+            await self.harvest_session_now(chat_id)
             async with self._get_session_lock(chat_id):
                 live = self._live.get(chat_id)
                 barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
                 async with barrier:
-                    if live is not None:
-                        live.cancel_teardown_pending = True
                     try:
                         recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
-                    finally:
-                        if live is not None and live.state != SessionState.DEAD:
-                            live.cancel_teardown_pending = False
-                if recovered and live is not None and self._live.get(chat_id) is live:
-                    live.cancel_teardown_pending = False
-                    await self._kill_locked(chat_id, reason="stop_teardown")
+                    except Exception:
+                        logger.exception("stop escalation failed for %s; reconciling from the durable row", chat_id)
+                    if not recovered and live is not None and live.cancel_teardown_pending:
+                        recovered = await self._durable.stop_confirmed(chat_id, turn_id)
+                if live is not None and self._live.get(chat_id) is live:
+                    if recovered:
+                        live.cancel_teardown_pending = False
+                        await self._kill_locked(chat_id, reason="stop_teardown")
+                    elif live.state != SessionState.DEAD:
+                        live.cancel_teardown_pending = False
             return recovered
         except Exception:
             logger.exception("stop teardown failed for %s", chat_id)

@@ -416,8 +416,12 @@ class FakeTurnsRepo:
                 claimed.append(
                     {"chat_id": turn["chat_id"], "turn_id": turn["turn_id"], "attempts": turn["stop_signal_attempts"]}
                 )
-                turn["stop_signal_attempts"] += 1
             return claimed
+
+    def record_stop_attempt(self, chat_id, turn_id):
+        self.calls.append("record_stop_attempt")
+        with self.lock:
+            self.turns[(chat_id, turn_id)]["stop_signal_attempts"] += 1
 
     def fail_unanswered(self, chat_id, turn_id, owner, generation, reason):
         self.calls.append("fail_unanswered")

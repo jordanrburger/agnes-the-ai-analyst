@@ -238,3 +238,10 @@ def test_a_failed_signal_is_reported_as_pending_retry_and_the_request_stays(dura
     assert response.status_code == 202
     assert response.json()["turns"][0]["signal"] == agent_run_cancel.SIGNAL_PENDING_RETRY
     assert durable.turn(session.id, "t1")["stop_requested_at"] is True
+
+
+def test_each_turn_id_has_a_length_bound(durable, signals):
+    client, _repo, session = _client_and_session()
+    assert _cancel(client, session.id, ["x" * 129]).status_code == 422
+    assert _cancel(client, session.id, [""]).status_code == 422
+    assert _cancel(client, session.id, ["x" * 128]).status_code in (200, 202)

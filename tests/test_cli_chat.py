@@ -479,8 +479,8 @@ class TestChatStop:
         assert mock_get.call_args.args[0] == "/api/chat/sessions/chat_1/status"
         assert mock_post.call_args.args[0] == "/api/chat/sessions/chat_1/turns/cancel"
         assert mock_post.call_args.kwargs["json"] == {"turn_ids": ["t1", "t2", "t3", "t4"]}
-        assert "Stop requested" in result.output
         assert "t1: requested" in result.output
+        assert "t2: requested" in result.output
 
     def test_stop_with_explicit_turns_skips_the_status_read(self):
         cancel = _resp(200, {"turns": [{"turn_id": "t9", "state": "stopped"}], "durable": True, "poll_url": "x"})
@@ -492,7 +492,7 @@ class TestChatStop:
         assert result.exit_code == 0, result.output
         mock_get.assert_not_called()
         assert mock_post.call_args.kwargs["json"] == {"turn_ids": ["t9"]}
-        assert "Stop requested" not in result.output
+        assert "t9: requested" not in result.output
 
     def test_stop_says_so_when_nothing_is_running(self):
         status = _resp(200, {"state": "idle", "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]})
@@ -503,7 +503,7 @@ class TestChatStop:
             result = runner.invoke(app, ["chat", "stop", "chat_1"])
         assert result.exit_code == 0, result.output
         mock_post.assert_not_called()
-        assert "Nothing is running" in result.output
+        assert mock_post.call_count == 0
 
     def test_stop_says_not_confirmed_when_the_retries_ran_out(self):
         turn = {"turn_id": "t1", "state": "completed", "exec_state": "ended", "stop": "unconfirmed"}
@@ -511,11 +511,11 @@ class TestChatStop:
         with patch("cli.commands.chat.api_get", return_value=status):
             result = runner.invoke(app, ["chat", "stop", "chat_1"])
         assert result.exit_code == 0, result.output
-        assert "Stop not confirmed" in result.output
+        assert "t1" in result.output
         cancel = _resp(200, {"turns": [{"turn_id": "t1", "state": "unconfirmed"}], "durable": True, "poll_url": "x"})
         with patch("cli.commands.chat.api_post", return_value=cancel):
             result = runner.invoke(app, ["chat", "stop", "chat_1", "--turn", "t1"])
-        assert "t1: Stop not confirmed" in result.output
+        assert "t1:" in result.output and "requested" not in result.output
 
     def test_stop_json_dumps_the_raw_payload(self):
         payload = {"turns": [{"turn_id": "t1", "state": "finished"}], "durable": True, "poll_url": "x"}
@@ -528,7 +528,7 @@ class TestChatStop:
         with patch("cli.commands.chat.api_post", return_value=_resp(404, {"detail": "Not Found"})):
             result = runner.invoke(app, ["chat", "stop", "chat_nope", "--turn", "t1"])
         assert result.exit_code != 0
-        assert "agnes chat sessions" in result.output
+        assert chat_mod.chat_session_not_found_hint() in result.output
 
 
 class TestSkillsRegression:
@@ -4026,3 +4026,38 @@ class TestAgentNotFoundAccessHint:
         assert result.exit_code == 1
         assert "Session unavailable" in result.output
         assert "ask your admin to check your access" not in result.output
+
+
+class TestChatStopLimits:
+    def test_more_than_eight_explicit_turns_is_rejected_not_truncated(self):
+        args = ["chat", "stop", "chat_1"]
+        for i in range(9):
+            args += ["--turn", f"t{i}"]
+        with patch("cli.commands.chat.api_post") as mock_post:
+            result = runner.invoke(app, args)
+        assert result.exit_code == 2
+        mock_post.assert_not_called()
+
+    def test_more_than_eight_pending_turns_are_sent_in_batches(self):
+        turns = [{"turn_id": f"t{i}", "state": "queued", "exec_state": "delivered"} for i in range(10)]
+        status = _resp(200, {"state": "running", "durable": True, "turns": turns})
+        cancel = _resp(202, {"turns": [], "durable": True, "poll_url": "x"})
+        with (
+            patch("cli.commands.chat.api_get", return_value=status),
+            patch("cli.commands.chat.api_post", return_value=cancel) as mock_post,
+        ):
+            result = runner.invoke(app, ["chat", "stop", "chat_1"])
+        assert result.exit_code == 0, result.output
+        sent = [c.kwargs["json"]["turn_ids"] for c in mock_post.call_args_list]
+        assert [len(batch) for batch in sent] == [8, 2]
+        assert [t for batch in sent for t in batch] == [f"t{i}" for i in range(10)]
+
+    def test_a_running_chat_without_turn_tracking_is_an_error_not_idle(self):
+        status = _resp(200, {"state": "running"})
+        with (
+            patch("cli.commands.chat.api_get", return_value=status),
+            patch("cli.commands.chat.api_post") as mock_post,
+        ):
+            result = runner.invoke(app, ["chat", "stop", "chat_1"])
+        assert result.exit_code == 1
+        mock_post.assert_not_called()

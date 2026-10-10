@@ -683,6 +683,7 @@ def test_a_stop_that_ran_out_of_retries_is_reported_unconfirmed_and_late_proof_s
         claimed = 0
         while fake.claim_unconfirmed_stops(10):
             claimed += 1
+            fake.record_stop_attempt(session.id, "t1")
         after = (
             claimed,
             fake.stop_state(session.id, "t1"),
@@ -747,3 +748,138 @@ def test_an_identified_late_done_is_never_treated_as_the_executing_turns_complet
     else:
         assert first["stop_confirmed_at"] is None and first["evidence"] == "unverified"
         assert attempts["late"] == durable_turns.LATE_EVIDENCE_ATTEMPTS
+
+
+def test_a_sweep_that_could_not_act_does_not_spend_the_retry_budget(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat import agent_run_cancel, routing
+
+    fake = FakeTurnsRepo(sessions=None)
+    fake.turns[("c1", "t1")] = {
+        "chat_id": "c1",
+        "turn_id": "t1",
+        "seq": 1,
+        "generation": 1,
+        "sandbox_id": "sbx",
+        "exec_state": "delivered",
+        "outcome": None,
+        "evidence": "unknown",
+        "evidence_source": None,
+        "stop_requested_at": True,
+        "stop_confirmed_at": None,
+        "stop_confirm_source": None,
+        "stop_signal_attempts": 0,
+    }
+    monkeypatch.setattr("src.repositories.chat_turns_repo", lambda: fake)
+    monkeypatch.setattr(agent_run_cancel, "_use_pg", lambda: True)
+    monkeypatch.setattr(agent_run_cancel, "signal_turn", lambda chat_id, turn_id: "delivered")
+    owner = {"state": SimpleNamespace(resolved=False, owner=None)}
+    monkeypatch.setattr(routing, "owner_state", lambda chat_id: owner["state"])
+    for _ in range(10):
+        agent_run_cancel._retry_turn_stops(10)
+    assert fake.turn("c1", "t1")["stop_signal_attempts"] == 0
+    owner["state"] = SimpleNamespace(resolved=True, owner="gw-a")
+    agent_run_cancel._retry_turn_stops(10)
+    assert fake.turn("c1", "t1")["stop_signal_attempts"] == 1
+
+
+def test_the_outputs_are_harvested_before_the_sandbox_is_destroyed(tmp_path, durable, monkeypatch):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    order = []
+    original = mgr.harvest_session_now
+
+    async def harvesting(chat_id, **kwargs):
+        order.append(("harvest", len(provider.destroyed)))
+        return await original(chat_id, **kwargs)
+
+    monkeypatch.setattr(mgr, "harvest_session_now", harvesting)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        await _stop(mgr, provider)
+        return recovered
+
+    assert asyncio.run(run()) is True
+    assert order == [("harvest", 0)]
+    assert provider.destroyed
+
+
+def test_a_refused_escalation_on_a_dead_session_leaves_it_to_the_reaper(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        fake.request_stop(session.id, "t2", "u")
+        live.state = SessionState.DEAD
+        refused = await mgr.stop_turn_teardown(session.id, "", turn_id="t2")
+        snapshot = (refused, live.cancel_teardown_pending, list(provider.destroyed))
+        live.state = SessionState.ACTIVE
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (False, False, [])
+
+
+def test_a_recovery_whose_acknowledgement_was_lost_is_reconciled_and_cleaned_up(tmp_path, durable, monkeypatch):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    original = fake.recover
+
+    def committing_then_failing(*args, **kwargs):
+        original(*args, **kwargs)
+        raise TimeoutError("acknowledgement lost")
+
+    monkeypatch.setattr(fake, "recover", committing_then_failing)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (
+            recovered,
+            dict(fake.turn(session.id, "t1")),
+            session.id in mgr._live,
+            live.cancel_teardown_pending,
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    recovered, turn, hosted, pending = asyncio.run(run())
+    assert recovered is True
+    assert (turn["outcome"], turn["stop_confirmed_at"]) == ("stopped", True)
+    assert hosted is False and pending is False
+
+
+def test_the_confirmation_frame_carries_the_outcome_that_was_already_persisted(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.handle.emit({"type": "assistant_message", "content": "the answer"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["outcome"] == "completed")
+        live.handle.emit({"type": "done"})
+        await _wait_until(
+            lambda: any(f.get("type") == "turn_state" and f.get("stop") == "confirmed" for f in ws.sent)
+        )
+        frame = next(f for f in ws.sent if f.get("type") == "turn_state" and f.get("stop") == "confirmed")
+        await _stop(mgr, provider)
+        return frame
+
+    frame = asyncio.run(run())
+    assert frame["outcome"] == "completed" and frame["turn_id"] == "t1"
