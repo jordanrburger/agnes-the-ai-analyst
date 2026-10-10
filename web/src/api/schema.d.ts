@@ -40396,6 +40396,8 @@ export interface components {
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Evidence Kind */

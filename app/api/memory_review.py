@@ -32,6 +32,7 @@ class MemoryEvidenceOut(BaseModel):
     evidence_quote: str
     conversation_end: str | None
     legacy_item_id: str | None
+    confirmed_by_user: bool | None = None
 
 
 class MemoryProposalSummaryOut(BaseModel):

@@ -31632,6 +31632,17 @@
       },
       "MemoryEvidenceOut": {
         "properties": {
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
           "conversation_end": {
             "anyOf": [
               {
