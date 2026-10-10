@@ -1,6 +1,5 @@
 import ts from 'typescript'
 
-/** Tag of the root element each `return` of the route's `component` function yields. */
 export function rootTags(source: string): string[] {
   const sf = ts.createSourceFile(
     'route.tsx',
@@ -39,10 +38,6 @@ export function rootTags(source: string): string[] {
   return tags
 }
 
-/**
- * Archetype each local name stands for: only a binding imported from `patterns` counts, under
- * whatever alias, and a name the file also declares itself is no archetype, whatever its spelling.
- */
 export function archetypeBindings(source: string): Map<string, string> {
   const sf = ts.createSourceFile(
     'route.tsx',
