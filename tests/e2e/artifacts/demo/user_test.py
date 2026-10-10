@@ -331,7 +331,6 @@ def list_item(page: Page, title: str):
 
 
 def list_titles(page: Page) -> list[str]:
-    """Titles of the artifacts in the list (cards or list rows), in order."""
     page.wait_for_load_state("networkidle")
     page.get_by_role("main").get_by_role("heading", level=1).wait_for()
     more = page.get_by_role("button", name="Load more")
@@ -349,7 +348,6 @@ def list_titles(page: Page) -> list[str]:
 
 
 def list_filter(page: Page, name: str) -> None:
-    """Switch the artifacts list to one of its views (My work, Sent to me, Trash, ...)."""
     href = page.get_by_role("navigation", name="Views").get_by_role("link", name=name, exact=True).get_attribute("href")
     goto(page, MAIN + href)
 
