@@ -1691,9 +1691,6 @@ def _run_artifacts_refresh(payload: dict) -> dict:
 
 
 def _run_artifacts_filtered_run(payload: dict) -> dict:
-    """``artifacts-filtered-run`` — run one reader-filtered execution of a verified-metric entry
-    under the artifact's data identity and cache the result for its readers. See
-    ``src.artifacts.filtered_runs.FilteredRuns.run_job``."""
     from src.artifacts.filtered_runs import filtered_runs
 
     return filtered_runs().run_job(payload)

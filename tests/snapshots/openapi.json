@@ -94406,6 +94406,15 @@
         "parameters": [
           {
             "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
             "name": "name",
             "required": true,
             "schema": {
@@ -94489,6 +94498,15 @@
         "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
         "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "path",
             "name": "name",

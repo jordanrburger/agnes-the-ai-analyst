@@ -417,8 +417,8 @@ def _metric_error(item: dict[str, Any], metric_id: Any, trusted: bool) -> str | 
     if reader_filters is not None and (
         not isinstance(reader_filters, list)
         or len(reader_filters) > MAX_READER_FILTERS
-        or len(set(reader_filters)) != len(reader_filters)
         or any(not isinstance(d, str) for d in reader_filters)
+        or len(set(reader_filters)) != len(reader_filters)
     ):
         return f"reader_filters must be a list of at most {MAX_READER_FILTERS} unique dimension names"
     if reader_time_range is not None and not isinstance(reader_time_range, bool):

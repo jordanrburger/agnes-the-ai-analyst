@@ -74058,6 +74058,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 name: string;
             };
             cookie?: never;
@@ -74118,6 +74119,7 @@ export interface operations {
                 authorization?: string | null;
             };
             path: {
+                artifact_id: string;
                 name: string;
                 run_key: string;
             };

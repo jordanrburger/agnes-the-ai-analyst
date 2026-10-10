@@ -2570,9 +2570,6 @@ studio:
 #     max_concurrent_streams: 32
 #     max_exports_per_hour: 20
 #     diff_max_bytes: 2097152
-#     max_filtered_runs_per_hour: 60
-#     max_filtered_runs_per_identity_per_hour: 300
-#     max_filtered_cache_bytes_per_artifact: 33554432
 #   design_systems:
 #     max_bundle_bytes: 2097152
 #     max_per_owner: 20

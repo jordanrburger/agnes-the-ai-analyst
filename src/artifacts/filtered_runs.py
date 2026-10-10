@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -189,6 +190,8 @@ class FilteredRuns:
         live = self.live
         manifest = live.manifest(artifact)
         query = manifest.get(str(entry.get("query")))
+        if int(entry.get("data_generation") or 0) != int(artifact.get("data_generation") or 0):
+            return "the data settings of this report changed after these numbers were computed"
         if query is None or manifest.hash != entry.get("manifest_hash"):
             return "a newer version of this report replaced the query these numbers came from"
         approval, metric = verified_metrics.load_pinned(query)
@@ -287,7 +290,7 @@ class FilteredRuns:
         if hit is not None:
             return 200, hit, plan
         shared = (artifact.get("data_mode") or "none") == "shared"
-        self._refuse_full_cache(artifact["id"], plan.ttl_s)
+        self._refuse_full_cache(artifact["id"])
         holder = uuid4().hex
         lease = _lease_name(plan.run_key)
         from app.coordination.base import CoordinationUnavailable
@@ -317,6 +320,7 @@ class FilteredRuns:
                             "run_key": plan.run_key,
                             "holder": holder,
                             "requested_by": requested_by,
+                            "principal": plan.principal,
                             "filters": raw_filters,
                             "time_range": raw_range,
                         },
@@ -399,12 +403,51 @@ class FilteredRuns:
                     hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
                 )
 
-    def _bytes_key(self, artifact_id: str) -> str:
-        return f"artfr-bytes:{artifact_id}"
+    def _ledger_key(self, artifact_id: str) -> str:
+        return f"artfr-ledger:{artifact_id}"
 
-    def _refuse_full_cache(self, artifact_id: str, ttl_s: int) -> None:
+    def _ledger(self, artifact_id: str) -> dict[str, list[float]]:
+        raw = self.cache.kv_get(self._ledger_key(artifact_id))
+        try:
+            data = json.loads(raw) if raw else {}
+        except ValueError:
+            return {}
+        now = _now().timestamp()
+        return {k: v for k, v in data.items() if isinstance(v, list) and len(v) == 2 and v[1] > now}
+
+    def _full_error(self) -> ArtifactError:
+        return ArtifactError(
+            "filtered_cache_full",
+            429,
+            "this report's filtered results fill its cache right now",
+            hint="try again in a few minutes, or raise artifacts.limits.max_filtered_cache_bytes_per_artifact",
+        )
+
+    def _reserve_bytes(self, artifact_id: str, run_key: str, size: int, ttl_s: int) -> None:
         cap = self._limit("max_filtered_cache_bytes_per_artifact", 33554432)
-        if cap and self.cache.incr(self._bytes_key(artifact_id), amount=0, ttl_s=max(1, ttl_s)) >= cap:
+        if not cap:
+            return
+        lock = f"artfr-ledger-lock:{artifact_id}"
+        holder = uuid4().hex
+        for _ in range(50):
+            if self.cache.lease_acquire(lock, holder, ttl_s=10):
+                break
+            time.sleep(0.1)
+        else:
+            raise self._full_error()
+        try:
+            ledger = self._ledger(artifact_id)
+            ledger.pop(run_key, None)
+            if sum(int(v[0]) for v in ledger.values()) + size > cap:
+                raise self._full_error()
+            ledger[run_key] = [size, _now().timestamp() + ttl_s]
+            self.cache.kv_set(self._ledger_key(artifact_id), json.dumps(ledger), ttl_s=max(1, ttl_s))
+        finally:
+            self.cache.lease_release(lock, holder)
+
+    def _refuse_full_cache(self, artifact_id: str) -> None:
+        cap = self._limit("max_filtered_cache_bytes_per_artifact", 33554432)
+        if cap and sum(int(v[0]) for v in self._ledger(artifact_id).values()) >= cap:
             raise ArtifactError(
                 "filtered_cache_full",
                 429,
@@ -421,9 +464,9 @@ class FilteredRuns:
             entry = self._execute(artifact, plan, user, shared=shared, http_request=http_request)
             raw = json.dumps(entry, allow_nan=False)
             self.live._assert_result_size(raw.encode("utf-8"))
+            self._reserve_bytes(artifact["id"], plan.run_key, len(raw), plan.ttl_s)
             self._save(plan.run_key, entry, plan.ttl_s)
             self.cache.kv_set(_result_key(entry["result_id"]), plan.run_key, ttl_s=plan.ttl_s)
-            self.cache.incr(self._bytes_key(artifact["id"]), amount=len(raw), ttl_s=max(1, plan.ttl_s))
             return entry
         except Exception as exc:  # noqa: BLE001
             message = self.live._error_text(exc)
@@ -470,6 +513,7 @@ class FilteredRuns:
             "query": query.name,
             "principal": plan.principal,
             "manifest_hash": plan.manifest_hash,
+            "data_generation": int(artifact.get("data_generation") or 0),
             "approval_id": plan.approval_id,
             "filter_keys": list(plan.filter_keys),
             "used_range": plan.used_range,
@@ -505,6 +549,7 @@ class FilteredRuns:
                         "status": "failed",
                         "artifact_id": artifact["id"],
                         "query": payload["query"],
+                        "principal": payload.get("principal"),
                         "error": exc.message,
                     },
                     _FAILURE_TTL_S,
@@ -517,6 +562,7 @@ class FilteredRuns:
                         "status": "failed",
                         "artifact_id": artifact["id"],
                         "query": payload["query"],
+                        "principal": plan.principal,
                         "error": "the report or the metric changed while this run waited",
                     },
                     _FAILURE_TTL_S,

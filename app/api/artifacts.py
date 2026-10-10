@@ -1690,13 +1690,13 @@ def get_data_query(name: str, request: Request, ctx: Any = Depends(_require_agen
         raise _translate(exc) from exc
 
 
-def _run_surface(pub: dict, name: str, run_key: str, payload: dict) -> dict:
+def _run_surface(pub: dict, ref: str, name: str, run_key: str, payload: dict) -> dict:
     from src.artifacts.agent_access import artifact_identity
 
     return {
         **payload,
         **artifact_identity(pub),
-        "result_url": f"/api/artifacts/{pub['id']}/data/{name}/runs/{run_key}",
+        "result_url": f"/api/artifacts/{ref}/data/{name}/runs/{run_key}",
     }
 
 
@@ -1717,6 +1717,7 @@ def _hold_filtered_viewer_data(pub: dict) -> None:
     responses={202: {"model": ArtifactFilteredRun, "description": "The run was queued or is already in flight."}},
 )
 def create_filtered_run(
+    artifact_id: str,
     name: str,
     body: ArtifactFilteredRunRequest,
     request: Request,
@@ -1764,7 +1765,7 @@ def create_filtered_run(
         },
     )
     response.status_code = status
-    return _run_surface(pub, name, plan.run_key, payload)
+    return _run_surface(pub, artifact_id, name, plan.run_key, payload)
 
 
 @router.get(
@@ -1774,7 +1775,7 @@ def create_filtered_run(
     responses={202: {"model": ArtifactFilteredRun, "description": "The run is still in flight."}},
 )
 def get_filtered_run(
-    name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
+    artifact_id: str, name: str, run_key: str, request: Request, response: Response, ctx: Any = Depends(_require_agent_read)
 ) -> dict:
     """One filtered run's state: `202` while it runs, `200` with rows and the
     verification projection when ready (or failed, with `error`). Only the
@@ -1793,7 +1794,7 @@ def get_filtered_run(
     except ArtifactError as exc:
         raise _translate(exc) from exc
     response.status_code = 202 if payload["status"] == "running" else 200
-    return _run_surface(pub, name, run_key, payload)
+    return _run_surface(pub, artifact_id, name, run_key, payload)
 
 
 # ---------------------------------------------------------------------------
