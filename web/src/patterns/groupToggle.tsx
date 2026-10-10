@@ -29,3 +29,33 @@ export function GroupToggle({
     </button>
   )
 }
+
+export interface GroupHeadProps {
+  label: ReactNode
+  count: number
+  countLabel?: ReactNode
+  open: boolean
+  onToggle: () => void
+}
+
+export function GroupHeadRow({ colSpan, ...head }: GroupHeadProps & { colSpan: number }) {
+  return (
+    <tr className="fbar-grouprow">
+      <td colSpan={colSpan}>
+        <GroupToggle {...head} />
+      </td>
+    </tr>
+  )
+}
+
+export function GroupHeadTable(head: GroupHeadProps) {
+  return (
+    <div className="data-table-wrap">
+      <table className="data-table">
+        <tbody className="fbar-group">
+          <GroupHeadRow colSpan={1} {...head} />
+        </tbody>
+      </table>
+    </div>
+  )
+}

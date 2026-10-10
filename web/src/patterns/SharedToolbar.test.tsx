@@ -112,7 +112,8 @@ describe('IndexPage sections with a shared toolbar', () => {
       'aria-expanded',
       'false',
     )
-    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(screen.queryByRole('cell', { name: 'Revenue' })).not.toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: 'Onboarding' })).toBeInTheDocument()
   })
 
   it('draws one toolbar and no per-section search', () => {

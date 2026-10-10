@@ -4,7 +4,7 @@ import { useFacetMenu } from './FacetFilter'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
 import { useState } from 'react'
-import { GroupToggle } from './groupToggle'
+import { GroupHeadTable, type GroupHeadProps } from './groupToggle'
 import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
 import { useSharedSection } from './sharedToolbar'
@@ -106,25 +106,25 @@ export function IndexSection<T>({
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
   const headMeta = shared ? countText(rows.length, all.length, shared.section.noun) : meta
+  const groupHead: GroupHeadProps | undefined = shared
+    ? {
+        label: title,
+        count: rows.length,
+        countLabel: headMeta,
+        open: !folded,
+        onToggle: () => setFolded(!folded),
+      }
+    : undefined
   return (
     <section className={className ? `index-section ${className}` : 'index-section'}>
-      {shared ? (
-        <div className="fbar-groupband">
-          <GroupToggle
-            label={title}
-            count={rows.length}
-            countLabel={headMeta}
-            open={!folded}
-            onToggle={() => setFolded(!folded)}
-          />
-        </div>
-      ) : (
+      {shared ? null : (
         <div className="apg-sechead">
           <h2 className="apg-sechead__title">{title}</h2>
           {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
           {actions && <span className="apg-sechead__end">{actions}</span>}
         </div>
       )}
+      {groupHead && (folded || showEmpty) && <GroupHeadTable {...groupHead} />}
       {shared && folded ? null : showEmpty ? (
         empty
       ) : (
@@ -171,6 +171,7 @@ export function IndexSection<T>({
           )}
           <IndexBody
             {...body}
+            groupHead={groupHead}
             groups={typeof body.groups === 'function' ? body.groups(rows) : body.groups}
             rows={rows}
             state={belowTable ? 'ready' : state}

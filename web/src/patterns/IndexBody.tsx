@@ -6,7 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
-import { GroupToggle } from './groupToggle'
+import { GroupHeadRow, GroupToggle, type GroupHeadProps } from './groupToggle'
 import { SkeletonCards, SkeletonRows } from './PageSkeleton'
 import { StateView, type ViewState } from './StateView'
 
@@ -83,6 +83,7 @@ export interface IndexBodyProps<T> {
   onRowActivate?: (row: T) => void
   groups?: IndexGroup<T>[]
   selection?: RowSelection<T>
+  groupHead?: GroupHeadProps
 }
 
 export interface IndexGroup<T> {
@@ -190,6 +191,7 @@ export function IndexBody<T>({
   onRowActivate,
   groups,
   selection,
+  groupHead,
 }: IndexBodyProps<T>) {
   const rowActivation = useRowActivation(onRowActivate)
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set())
@@ -388,6 +390,7 @@ export function IndexBody<T>({
             a new one on a new element. The body keeps the DS `Table.*`
             leaves, which carry no such finding. */}
         <thead>
+          {groupHead && <GroupHeadRow colSpan={colSpan} {...groupHead} />}
           <tr>
             {selection && (
               <th className="index-select">

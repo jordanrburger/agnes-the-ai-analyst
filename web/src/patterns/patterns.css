@@ -2201,6 +2201,10 @@ tr.is-expired,
   border-bottom: 1px solid var(--ds-border);
 }
 
+.data-table thead .fbar-grouprow td {
+  padding: 8px 16px;
+}
+
 .fbar-grouptoggle {
   display: flex;
   align-items: center;
