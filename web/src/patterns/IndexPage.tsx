@@ -1,7 +1,13 @@
-import { Button, SearchInput, ToggleGroup } from '@keboola/design'
-import { LayoutGrid, Menu } from '@keboola/design/icons'
+import { Button, DropdownMenu, SearchInput, ToggleGroup } from '@keboola/design'
+import { ChevronDown, LayoutGrid, Menu } from '@keboola/design/icons'
 import { useState, type ReactNode } from 'react'
-import { applyFacets, appliedCount, countText } from './facets'
+import { applyFacets, appliedCount, countText, type FacetSelection } from './facets'
+import {
+  mergeFacets,
+  SharedToolbarProvider,
+  type SharedSection,
+  type SharedState,
+} from './sharedToolbar'
 import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { useFacetMenu } from './FacetFilter'
 import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
@@ -25,7 +31,16 @@ export interface IndexSearch<T> {
   matches: (row: T, term: string) => boolean
 }
 
-export type PrimaryAction = { label: string } & ({ onClick: () => void } | { href: string })
+export type PageAction = { label: string } & ({ onClick: () => void } | { href: string })
+
+export type PrimaryAction = PageAction | { label: string; menu: PageAction[] }
+
+export interface SharedToolbar {
+  search?: { label: string; placeholder?: string; value: string; onChange: (v: string) => void }
+  facets?: { label: string; selection: FacetSelection; onChange: (s: FacetSelection) => void }
+  sections: SharedSection<unknown>[]
+  display?: ReactNode
+}
 
 interface IndexPageBase {
   header: PageHeaderProps
@@ -36,6 +51,7 @@ interface IndexPageBase {
   tabs?: ReactNode
   views?: ReactNode
   primaryAction?: PrimaryAction
+  secondaryAction?: PageAction
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
@@ -67,12 +83,14 @@ export interface IndexPageSingle<T> {
   cards?: IndexCards<T>
   body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card'>
   sections?: never
+  sharedToolbar?: never
 }
 
 export interface IndexPageSections {
   /** One or more `<IndexSection>`s — elements, not an array of props, so each
       section keeps its own row type. */
   sections: ReactNode
+  sharedToolbar?: SharedToolbar
   query?: never
   search?: never
   filter?: never
@@ -92,18 +110,85 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): Vi
   return 'ready'
 }
 
-function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+function ActionButton({ action, variant }: { action: PageAction; variant: 'primary' | 'outline' }) {
   if ('href' in action) {
     return (
-      <Button asChild variant="primary">
+      <Button asChild variant={variant}>
         <a href={action.href}>{action.label}</a>
       </Button>
     )
   }
   return (
-    <Button type="button" variant="primary" onClick={action.onClick}>
+    <Button type="button" variant={variant} onClick={action.onClick}>
       {action.label}
     </Button>
+  )
+}
+
+function PrimaryActionButton({ action }: { action: PrimaryAction }) {
+  if (!('menu' in action)) return <ActionButton action={action} variant="primary" />
+  return (
+    <DropdownMenu>
+      <DropdownMenu.Trigger asChild>
+        <Button type="button" variant="primary">
+          {action.label}
+          <ChevronDown aria-hidden size={16} />
+        </Button>
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Content align="end">
+        {action.menu.map((item) =>
+          'href' in item ? (
+            <DropdownMenu.Item key={item.label} asChild>
+              <a href={item.href}>{item.label}</a>
+            </DropdownMenu.Item>
+          ) : (
+            <DropdownMenu.Item key={item.label} onSelect={item.onClick}>
+              {item.label}
+            </DropdownMenu.Item>
+          ),
+        )}
+      </DropdownMenu.Content>
+    </DropdownMenu>
+  )
+}
+
+function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
+  const menu = useFacetMenu()
+  const narrow = useNarrow()
+  const { search, facets, sections, display } = toolbar
+  const merged = mergeFacets(sections)
+  if (!search && !facets && !display) return null
+  const selection = facets?.selection ?? {}
+  const shared = facets && { ...facets, list: merged.list }
+  return (
+    <>
+      <div className="index-toolbar">
+        {search && (
+          <SearchInput
+            type="search"
+            sizing="medium"
+            className="index-toolbar__search"
+            placeholder={search.placeholder}
+            aria-label={search.label}
+            autoComplete="off"
+            value={search.value}
+            disableDebounce
+            allowClear
+            onValueChange={search.onChange}
+          />
+        )}
+        {shared && (
+          <FacetMenuControl
+            facets={shared}
+            rows={merged.rows}
+            menu={menu}
+            trigger={narrow ? 'icon' : 'filter'}
+          />
+        )}
+        {display && <div className="index-toolbar__end">{display}</div>}
+      </div>
+      {shared && appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />}
+    </>
   )
 }
 
@@ -113,7 +198,7 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
-  const { header, tabs, views, primaryAction, intro, notice, children } = props
+  const { header, tabs, views, primaryAction, secondaryAction, intro, notice, children } = props
   const host = usePaneHost()
   return (
     <>
@@ -124,6 +209,12 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
             header.primaryAction ??
             (primaryAction ? <PrimaryActionButton action={primaryAction} /> : undefined)
           }
+          secondaryAction={
+            header.secondaryAction ??
+            (secondaryAction ? (
+              <ActionButton action={secondaryAction} variant="outline" />
+            ) : undefined)
+          }
         />
         {tabs}
         {views}
@@ -132,10 +223,29 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         {/* The key, not its value: `sections={undefined}` (a page whose
             sections are still loading) is sections mode, not a single list
             with no query. */}
-        {'sections' in props ? props.sections : <SingleList {...(props as IndexPageSingle<T>)} />}
+        {'sections' in props ? (
+          <SectionsBody sections={props.sections} toolbar={props.sharedToolbar} />
+        ) : (
+          <SingleList {...(props as IndexPageSingle<T>)} />
+        )}
       </div>
       {children}
     </>
+  )
+}
+
+function SectionsBody({ sections, toolbar }: { sections: ReactNode; toolbar?: SharedToolbar }) {
+  if (!toolbar) return <>{sections}</>
+  const state: SharedState = {
+    term: toolbar.search?.value ?? '',
+    selection: toolbar.facets?.selection ?? {},
+    sections: toolbar.sections,
+  }
+  return (
+    <SharedToolbarProvider value={state}>
+      <SharedToolbarRow toolbar={toolbar} />
+      {sections}
+    </SharedToolbarProvider>
   )
 }
 

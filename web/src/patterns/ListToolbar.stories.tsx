@@ -2,7 +2,16 @@ import { Badge } from '@keboola/design'
 import { Archive } from '@keboola/design/icons'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { useState, type ReactNode } from 'react'
-import { DisplayMenu, IndexPage, ViewTabs, type Column, type FacetSelection } from '.'
+import {
+  DisplayMenu,
+  IndexPage,
+  IndexSection,
+  sharedSection,
+  ViewTabs,
+  type Column,
+  type Facet,
+  type FacetSelection,
+} from '.'
 import { loaded, PACKAGES, type PackageRow, type PackageStatus } from './fixtures/archetypes'
 
 const COLUMNS: Column<PackageRow>[] = [
@@ -111,6 +120,87 @@ function ListToolbarExample() {
         onViewChange: (v) => setLayout(v === 'cards' ? 'grid' : 'list'),
       }}
       body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
+    />
+  )
+}
+
+interface Domain {
+  id: string
+  name: string
+  owner: string
+}
+
+const DOMAINS: Domain[] = [
+  { id: 'd1', name: 'Customer onboarding', owner: 'jane.doe@example.com' },
+  { id: 'd2', name: 'Pricing decisions', owner: 'john.roe@example.com' },
+]
+
+const DOMAIN_COLUMNS: Column<Domain>[] = [
+  { id: 'name', header: 'Name', cell: (row) => row.name },
+  { id: 'owner', header: 'Owner', cell: (row) => row.owner },
+]
+
+const DOMAIN_FACETS: Facet<Domain>[] = [{ key: 'owner', label: 'Owner', values: (d) => [d.owner] }]
+
+function MultiSectionExample() {
+  const [term, setTerm] = useState('')
+  const [selection, setSelection] = useState<FacetSelection>({})
+  return (
+    <IndexPage
+      header={{ eyebrow: 'Admin', title: 'Data' }}
+      primaryAction={{
+        label: 'New',
+        menu: [
+          { label: 'New package', href: '#new-package' },
+          { label: 'New memory domain', href: '#new-domain' },
+        ],
+      }}
+      secondaryAction={{ label: 'Suggest packages by bucket', href: '#suggest' }}
+      sharedToolbar={{
+        search: {
+          label: 'Search packages and memory domains',
+          placeholder: 'Search packages and memory domains…',
+          value: term,
+          onChange: setTerm,
+        },
+        facets: { label: 'Filter packages and memory domains', selection, onChange: setSelection },
+        sections: [
+          sharedSection({
+            id: 'packages',
+            name: 'Packages',
+            noun: 'package',
+            rows: PACKAGES,
+            facets: FACETS,
+            matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.toLowerCase()),
+          }),
+          sharedSection({
+            id: 'domains',
+            name: 'Memory domains',
+            noun: 'domain',
+            rows: DOMAINS,
+            facets: DOMAIN_FACETS,
+            matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.toLowerCase()),
+          }),
+        ],
+      }}
+      sections={
+        <>
+          <IndexSection
+            sectionId="packages"
+            title="Data Packages"
+            query={loaded(PACKAGES)}
+            nothingFound={<div className="adp-noresults">No packages match these filters.</div>}
+            body={{ columns: COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
+          />
+          <IndexSection
+            sectionId="domains"
+            title="Memory Domains"
+            query={loaded(DOMAINS)}
+            nothingFound={<div className="adp-noresults">No memory domains match.</div>}
+            body={{ columns: DOMAIN_COLUMNS, rowKey: (r) => r.id, messages: MESSAGES }}
+          />
+        </>
+      }
     />
   )
 }
@@ -226,6 +316,10 @@ export default meta
 type Story = StoryObj<typeof meta>
 
 export const Default: Story = {}
+
+export const SeveralSections: Story = {
+  render: () => <MultiSectionExample />,
+}
 
 export const Rules: Story = {
   render: () => <ListToolbarRules />,

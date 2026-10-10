@@ -5,11 +5,13 @@ import { FacetChipRow, FacetMenuControl, type ListFacets } from './facetBar'
 import { applyFacets, appliedCount, countText } from './facets'
 import { IndexBody, type IndexBodyProps, type IndexGroup } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
+import { useSharedSection } from './sharedToolbar'
 import type { ViewState } from './StateView'
 
 export type ServerSearch = Omit<IndexSearch<unknown>, 'matches'>
 
 export interface IndexSectionProps<T> {
+  sectionId?: string
   /** Extra class on the section, for page CSS keyed on the legacy wrapper
       (e.g. `adp-section`). */
   className?: string
@@ -59,6 +61,7 @@ function sectionState<T>(
     The head always renders; an empty query swaps the toolbar and table for
     `empty`, as the legacy `{% if … %}…{% else %}<div class="empty-state">`. */
 export function IndexSection<T>({
+  sectionId,
   className,
   title,
   meta,
@@ -75,26 +78,36 @@ export function IndexSection<T>({
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
+  const shared = useSharedSection<T>(sectionId)
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
   const searched =
     search && 'matches' in search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
-  const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
-  const narrowed =
-    term !== '' || filter?.active === true || (facets ? appliedCount(facets.selection) > 0 : false)
+  const rows = shared
+    ? shared.filter(all)
+    : facets
+      ? applyFacets(searched, facets.list, facets.selection)
+      : searched
+  const narrowed = shared
+    ? shared.narrowed
+    : term !== '' ||
+      filter?.active === true ||
+      (facets ? appliedCount(facets.selection) > 0 : false)
   const narrowedOnServer =
-    filter?.active === true || (search !== undefined && !('matches' in search) && term !== '')
+    !shared &&
+    (filter?.active === true || (search !== undefined && !('matches' in search) && term !== ''))
   const state = sectionState(query, rows, narrowed, narrowedOnServer)
   const showEmpty = state === 'empty' && empty !== undefined
   const loading = state === 'loading'
-  const showToolbar = loading || state === 'ready' || state === 'nothing_found'
+  const showToolbar = !shared && (loading || state === 'ready' || state === 'nothing_found')
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
+  const headMeta = shared ? countText(rows.length, all.length, shared.section.noun) : meta
   return (
     <section className={className ? `index-section ${className}` : 'index-section'}>
       <div className="apg-sechead">
         <h2 className="apg-sechead__title">{title}</h2>
-        {meta && !loading && <span className="apg-sechead__count">{meta}</span>}
+        {headMeta && !loading && <span className="apg-sechead__count">{headMeta}</span>}
         {actions && <span className="apg-sechead__end">{actions}</span>}
       </div>
       {showEmpty ? (

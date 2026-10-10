@@ -253,7 +253,11 @@ export const PACKAGE_FACETS: Facet<OverviewPackage>[] = [
 
 export const DOMAIN_FACETS: Facet<OverviewDomain>[] = [
   sharedFacet(),
-  { key: 'contents', label: 'Contents', values: (d) => [d.items_count ? 'Has items' : 'Empty'] },
+  {
+    key: 'domain_contents',
+    label: 'Contents',
+    values: (d) => [d.items_count ? 'Has items' : 'Empty'],
+  },
   tierFacet(),
 ]
 

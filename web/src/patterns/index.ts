@@ -89,9 +89,11 @@ export {
   type IndexCards,
   type IndexPageProps,
   type IndexPageSections,
+  type PageAction,
+  type PrimaryAction,
+  type SharedToolbar,
   type IndexPageSingle,
   type IndexSearch,
-  type PrimaryAction,
   type QueryLike,
 } from './IndexPage'
 export { IndexCardLink, type IndexCardLinkProps } from './IndexCardLink'
@@ -128,3 +130,4 @@ export {
 } from './SideNavPage'
 export { StateView, type StateViewProps, type ViewState } from './StateView'
 export { useNarrow } from './useNarrow'
+export { sharedSection, type SharedSection } from './sharedToolbar'
