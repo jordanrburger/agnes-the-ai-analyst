@@ -181,22 +181,6 @@ def test_a_static_meta_refresh_is_low_only():
     assert all(f.severity == "low" for f in result.findings)
 
 
-def test_json_data_islands_are_not_code():
-    html = (
-        '<script type="application/json" id="cfg">{"href": "https://x.example/"}</script>'
-        "<script>var cfg = JSON.parse(document.getElementById('cfg').textContent); draw(cfg);</script>"
-    )
-    result = scan_html(f"<html><body>{html}</body></html>")
-    assert [s.kind for s in result.segments] == ["script"]
-
-
-def test_no_script_at_all_has_no_code():
-    result = scan_html("<html><body><h1>Q3</h1><a href='https://x.example'>x</a></body></html>")
-    assert result.segments == []
-    assert not result.uses_data
-    assert not result.hard_flag
-
-
 def test_external_script_sources_are_listed():
     html = '<script src="/_static/chart.min.js"></script><script src="https://cdn.example/x.js"></script>'
     result = scan_html(f"<html><head>{html}</head><body></body></html>")

@@ -339,7 +339,7 @@
     --ds-ease-standard: cubic-bezier(.2, .7, .2, 1);
     --ds-ease-enter: cubic-bezier(.22, .9, .22, 1);
 
-    --ds-radius-btn: 9px;
+    --ds-radius-btn: 12px;
     --ds-radius-pill: 9999px;
 }
 

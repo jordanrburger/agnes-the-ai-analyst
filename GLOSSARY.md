@@ -579,6 +579,22 @@ _Avoid_: Provider type, SSO mode, IdP flavour
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
+## Metrics
+
+The agreed business calculations Agnes serves, and how a person vouches for one.
+
+**Approved Metric**:
+A metric whose owner or an admin has signed off on its exact calculation: the table it reads, the aggregate, the filters that always apply, and the breakdowns and time grains allowed. It stays approved only while its definition is unchanged; once the definition changes the approval is lapsed and the metric is unverified until approved again. A metric nobody has approved is not "unapproved" in a bad sense: it is still the registered definition, just not verified.
+_Avoid_: Certified metric, verified metric, blessed metric
+
+**Metric Owner**:
+The one person accountable for a metric's definition, assigned by an admin. A metric without an owner cannot be approved. An admin who approves in the owner's place is recorded as an override.
+_Avoid_: Steward, maintainer
+
+**Approval Contract**:
+What an approver vouches for when approving a metric: one registered table, one aggregate expression, the required filters, the time column and the dimensions and grains a caller may use. Answers for an Approved Metric are built from the contract and nothing else.
+_Avoid_: Metric spec, approval scope
+
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
@@ -623,6 +639,10 @@ _Avoid_: Stop reason (that is the engine's own field, one input to the end reaso
 The engine shortening a long conversation to stay inside the model's context window. A run records how many it went through; the count is unknown only for a run recorded before this existed or on an instance without Postgres app-state, which is different from zero.
 _Avoid_: Summarization, truncation, context reset
 
+**PDF Conversion**:
+The background step that renders an upload the chat agent cannot read (a Word, PowerPoint, OpenDocument or RTF file) to a PDF stored next to the original, so the text of that PDF can reach the agent in a following message. The original is never changed, a document whose markup is over the size limit, or that links to a resource outside itself, is refused rather than converted, and the attachment shows its state: converting, converted, failed, not converted or unavailable.
+_Avoid_: Export, re-encoding, upload processing
+
 **Paused Turn**:
 A chat turn the engine stopped partway because it was using an unusually large amount of AI in one go. It is a safety stop, not a limit anyone sets, and it says nothing about a budget. The next message, usually "continue", resumes it; background tasks it had started are stopped and do not resume.
 _Avoid_: Spend limit, budget exhausted, cancelled turn
@@ -630,6 +650,10 @@ _Avoid_: Spend limit, budget exhausted, cancelled turn
 **Interrupted Answer**:
 A chat answer that stopped because the server running it restarted or was lost, kept with the part that had been written and marked as interrupted. It is not a failure of the question and it is never sent again by itself; the person asks again. Only an instance that turned on durable chat turns records it this way.
 _Avoid_: Lost answer, crashed turn, failed turn
+
+**Stop Request**:
+A person's ask that a chat answer end, recorded on the turn. It is requested until the server has proof the answer is no longer running, and only then confirmed; an answer that had already finished keeps its text and is not rewritten. The page never says "Stopped" before the proof exists.
+_Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask)
 
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.

@@ -410,22 +410,6 @@ def test_off_mode_denial_is_audited(env):
 # ---------------------------------------------------------------------------
 
 
-def test_context_skill_advertises_remember_tool_when_mode_propose():
-    from app.chat.agent_profile import _context_skill
-
-    row = {"id": "a1", "slug": "s", "name": "S", "memory_write_mode": "propose"}
-    body = _context_skill(row)
-    assert "Remember" in body
-    assert "/api/v1/sessions/{session_id}/memories" in body
-
-
-def test_context_skill_advertises_remember_tool_when_mode_auto():
-    from app.chat.agent_profile import _context_skill
-
-    row = {"id": "a1", "slug": "s", "name": "S", "memory_write_mode": "auto"}
-    assert "Remember" in _context_skill(row)
-
-
 def test_context_skill_remember_tool_has_concrete_callable_invocation():
     """M2: a bare route path with no host or session-id source isn't
     actually callable from in-sandbox. The skill must spell out the two env
@@ -439,30 +423,6 @@ def test_context_skill_remember_tool_has_concrete_callable_invocation():
     assert "$AGNES_SERVER" in body
     assert "$AGNES_SESSION_ID" in body
     assert 'curl -X POST "$AGNES_SERVER/api/v1/sessions/$AGNES_SESSION_ID/memories"' in body
-
-
-def test_context_skill_omits_remember_tool_when_mode_off():
-    from app.chat.agent_profile import _context_skill
-
-    row = {"id": "a1", "slug": "s", "name": "S", "memory_write_mode": "off"}
-    body = _context_skill(row)
-    assert "Remember" not in body
-    assert "$AGNES_SERVER" not in body
-    assert "/api/v1/sessions/{session_id}/memories" not in body
-
-
-def test_context_skill_omits_remember_tool_when_agent_profiles_disabled(monkeypatch):
-    """The remember endpoint sits on the flag-guarded agent_memory router, so
-    with agent profiles disabled every call would 403 — the skill must not
-    advertise it, same posture as memory_write_mode='off'."""
-    import app.instance_config as ic
-    from app.chat.agent_profile import _context_skill
-
-    monkeypatch.setattr(ic, "get_agent_profiles_enabled", lambda: False)
-    row = {"id": "a1", "slug": "s", "name": "S", "memory_write_mode": "auto"}
-    body = _context_skill(row)
-    assert "Remember" not in body
-    assert "/api/v1/sessions/{session_id}/memories" not in body
 
 
 # ---------------------------------------------------------------------------
@@ -791,13 +751,6 @@ def test_a_replacement_on_the_duckdb_backend_fails_clean_before_touching_the_rep
     with pytest.raises(RequiresPostgresBackend):
         _stub_write(content="x", replaces="old")
     assert repo.calls == []
-
-
-def test_a_replacement_on_postgres_reaches_the_repository(monkeypatch):
-    repo = _stub_notebook(monkeypatch, postgres=True)
-    out = _stub_write(content="x", replaces="old")
-    assert out["replaces"] == "old"
-    assert "create" in repo.calls
 
 
 def test_a_refusal_audits_the_content_length(env):

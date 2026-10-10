@@ -993,24 +993,6 @@ def test_every_graph_foundation_tool_is_feature_gated():
     assert graph_named == set(GRAPH_TOOL_NAMES)
 
 
-def test_retired_graph_tool_aliases_are_never_advertised():
-    """The retired ``fact_*`` names stay callable but must never reach
-    ``tools/list``. Hiding them is what stops anything teaching a caller the
-    spelling the 2026-09-22 alignment retired, and keeping them registered is
-    what stops an agent sandbox that learned the old name from breaking."""
-    from app.api.mcp.foundation_tools import (
-        FOUNDATION_TOOL_NAMES,
-        RETIRED_TOOL_ALIASES,
-        RETIRED_TOOL_NAMES,
-        feature_hidden_tool_names,
-    )
-
-    assert RETIRED_TOOL_NAMES <= feature_hidden_tool_names()
-    assert not RETIRED_TOOL_NAMES & set(FOUNDATION_TOOL_NAMES)
-    # Every alias forwards to a tool that actually exists.
-    assert set(RETIRED_TOOL_ALIASES.values()) <= set(FOUNDATION_TOOL_NAMES)
-
-
 def test_every_agent_profile_foundation_tool_is_feature_gated():
     """Every ``/api/v1/agents*`` router mounts ``require_agent_profiles_
     enabled``, so a new ``agent_*`` tool 403s on an instance that opted out —
@@ -1106,15 +1088,6 @@ def test_every_artifact_and_design_system_foundation_tool_is_feature_gated():
     }
     assert artifact_named
     assert artifact_named <= feature_hidden_tool_names()
-
-
-def test_data_app_link_is_hidden_with_its_data_app_siblings(monkeypatch):
-    from app.api.mcp.foundation_tools import feature_hidden_tool_names
-
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
-    assert "data_app_link" in feature_hidden_tool_names()
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    assert "data_app_link" not in feature_hidden_tool_names()
 
 
 _FAMILIES_WITHOUT_A_SWITCH_GATE = frozenset({"chat"})

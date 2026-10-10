@@ -325,7 +325,7 @@ describe('FacetFilter — add trigger', () => {
     render(<AddHarness initial={{ shared: ['Shared'] }} />)
     const add = screen.getByRole('button', { name: 'Add filter' })
     expect(add.textContent).toBe('')
-    expect(add.className).toContain('fbar-filter__add--icon')
+    expect(add.className).toContain('tb-btn--icon')
     expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull()
   })
 

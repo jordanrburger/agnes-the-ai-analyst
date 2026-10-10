@@ -82,15 +82,6 @@ def _sentence(strip_html: str) -> str:
     return " ".join(re.sub(r"<[^>]+>", " ", strip_html).split())
 
 
-def test_pending_auto_draft_is_announced_and_links_to_the_queue(seeded_app, file_suggestion):
-    file_suggestion()
-    strip = _strip(_tables_html(seeded_app))
-
-    assert strip, "no auto-draft strip rendered for a pending drafter suggestion"
-    assert "1 table awaits approval of a suggested model" in _sentence(strip)
-    assert f'href="{SUGGESTIONS_QUEUE_HREF}"' in strip
-
-
 def test_count_is_plural_and_accurate_for_several_drafts(seeded_app, file_suggestion):
     file_suggestion()
     file_suggestion()

@@ -1224,6 +1224,9 @@ async def delete_agent(
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
 
     agents_repo().soft_delete(agent_id)
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
     # Revoke every PAT minted for this agent — a deleted agent must not
     # leave live credentials behind. Belt-and-suspenders, not the sole
     # guard: `soft_delete` and `revoke_for_agent` are two separate

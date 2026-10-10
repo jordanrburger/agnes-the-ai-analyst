@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { expect } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
@@ -63,4 +64,24 @@ export function section(id: string) {
   const el = document.getElementById(id)
   if (!el) throw new Error(`no section ${id}`)
   return within(el)
+}
+
+export async function openHeaderMenu(title: string) {
+  const trigger = await screen.findByRole('button', { name: `More actions for ${title}` })
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'Enter' })
+  return screen.findByRole('menu')
+}
+
+export async function chooseHeaderItem(title: string, item: string) {
+  const menu = await openHeaderMenu(title)
+  fireEvent.click(within(menu).getByRole('menuitem', { name: item }))
+}
+
+export function expectNoHeaderMenu(title: string) {
+  expect(screen.queryByRole('button', { name: `More actions for ${title}` })).toBeNull()
+}
+
+export function expectEntityHeader() {
+  expect(screen.queryByRole('button', { name: /(Un)?freeze wallet/ })).toBeNull()
 }

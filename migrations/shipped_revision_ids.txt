@@ -313,4 +313,8 @@
 0249_resolve_stuck_requests
 0250_chat_durable_turns
 0251_memory_item_usage
-0252_memory_explicit_capture
+0252_chat_upload_conversions
+0253_drop_memory_mining_consent
+0254_metric_approvals
+0255_chat_turn_stop
+0256_memory_explicit_capture

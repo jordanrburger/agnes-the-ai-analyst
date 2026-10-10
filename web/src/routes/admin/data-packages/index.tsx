@@ -59,9 +59,8 @@ function DataPackagesIndexRoute() {
           <Note
             tone="warn"
             action={{
-              label: 'Assign these tables →',
+              label: 'Assign these tables',
               href: '/admin/tables?unpackaged=1',
-              variant: 'primary',
             }}
           >
             <strong>

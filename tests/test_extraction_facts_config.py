@@ -16,6 +16,8 @@ response shape, validation, and the audit row.
 
 from __future__ import annotations
 
+import pytest
+
 BASE = "/api/admin/sharepoint/connections"
 
 
@@ -122,13 +124,20 @@ class TestPatch:
         row = source_connections_repo().get(conn_id)
         assert "facts" not in (row["config"].get("extraction") or {})
 
-    def test_an_invalid_retry_mode_is_refused_with_422(self, seeded_app):
+    @pytest.mark.parametrize(
+        ("name", "field", "bad_value"),
+        [
+            pytest.param("corp-sharepoint-facts-config-invalid", "retry_mode", "sometimes", id="retry_mode"),
+            pytest.param("corp-sharepoint-transport-invalid", "transport", "carrier-pigeon", id="transport"),
+            pytest.param("corp-sharepoint-provider-invalid", "provider", "openai", id="provider"),
+            pytest.param("corp-sharepoint-vertex-region-invalid", "vertex_region", "not a region!", id="vertex_region"),
+        ],
+    )
+    def test_an_invalid_value_is_refused_with_422(self, seeded_app, name, field, bad_value):
         client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-facts-config-invalid")
+        conn_id = _create_connection(client, token, name=name)
 
-        r = client.patch(
-            f"{BASE}/{conn_id}/extraction/facts-config", json={"retry_mode": "sometimes"}, headers=_auth(token)
-        )
+        r = client.patch(f"{BASE}/{conn_id}/extraction/facts-config", json={field: bad_value}, headers=_auth(token))
 
         assert r.status_code == 422
 
@@ -206,16 +215,6 @@ class TestTransportOverride:
         assert r.status_code == 200, r.text
         assert r.json()["transport"] == {"value": "sync", "source": "instance"}
 
-    def test_an_invalid_transport_is_refused_with_422(self, seeded_app):
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-transport-invalid")
-
-        r = client.patch(
-            f"{BASE}/{conn_id}/extraction/facts-config", json={"transport": "carrier-pigeon"}, headers=_auth(token)
-        )
-
-        assert r.status_code == 422
-
 
 class TestProviderOverride:
     """`provider` rides the same PATCH but is only touched when PRESENT in
@@ -276,14 +275,6 @@ class TestProviderOverride:
             "effective": "anthropic",
             "effective_source": "instance:inherit",
         }
-
-    def test_an_invalid_provider_is_refused_with_422(self, seeded_app):
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-provider-invalid")
-
-        r = client.patch(f"{BASE}/{conn_id}/extraction/facts-config", json={"provider": "openai"}, headers=_auth(token))
-
-        assert r.status_code == 422
 
     def test_inherit_follows_ai_provider_when_vertex_is_configured(self, seeded_app, monkeypatch):
         """The exact incident this knob exists for, from the resolver's
@@ -407,16 +398,6 @@ class TestVertexRegionOverride:
 
         assert r.status_code == 200, r.text
         assert r.json()["vertex_region"] == {"value": "us-central1", "source": "instance:ai.vertex"}
-
-    def test_an_invalid_region_is_refused_with_422(self, seeded_app):
-        client, token = seeded_app["client"], seeded_app["admin_token"]
-        conn_id = _create_connection(client, token, name="corp-sharepoint-vertex-region-invalid")
-
-        r = client.patch(
-            f"{BASE}/{conn_id}/extraction/facts-config", json={"vertex_region": "not a region!"}, headers=_auth(token)
-        )
-
-        assert r.status_code == 422
 
     def test_a_region_with_no_quota_bucket_for_the_instances_model_is_refused(self, seeded_app):
         """TCRD-296 synthesis F.25, live finding (b): a syntactically valid

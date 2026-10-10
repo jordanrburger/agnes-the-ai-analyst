@@ -1663,11 +1663,6 @@
            button was the wrong answer: a reader here is looking at tables, and
            a CTA out is not context. One quiet line, no exit. #}
         <div class="apg-strip">
-          {# The product's own package glyph, not the emoji this line shipped
-             with: an emoji is a font's picture of a parcel, it renders four
-             different ways across platforms, and it cannot take the strip's
-             ink. `macros/_icon.html` is where a meaningful glyph comes from —
-             tests/test_no_ui_emoji.py enforces it. #}
           <span class="apg-strip__mark" aria-hidden="true">{{ ico.icon('package', 15) }}</span>
           <span>
             Sharing is managed per <strong>data package</strong> — a table reaches people
@@ -7645,15 +7640,33 @@
             // keeps the banner/column-list re-render consistent even though
             // the modal is about to close.
             if (needsServerOnly) _apTable.server_only = true;
+            var saved = await r.json().catch(function() { return {}; });
             showToast(sql ? 'Access policy saved' : 'Access policy cleared', 'success');
             closeAccessPolicyModal();
             if (typeof loadAdminTablesLayout === 'function') loadAdminTablesLayout();
+            var shareWarning = _apShareWarningText(saved);
+            if (shareWarning) await alertModal({ title: 'Access policy saved', message: shareWarning });
         } catch (err) {
             _apShowSaveError('Network error: ' + err.message);
         } finally {
             btn.disabled = false;
             btn.textContent = 'Save policy';
         }
+    }
+
+    function _apShareWarningText(saved) {
+        var warnings = (saved && saved.data_app_share_warnings) || [];
+        if (warnings.length) {
+            var lines = warnings.map(function(w) {
+                return '- ' + w.slug + (w.kind === 'linked' ? ' (linked app)' : '');
+            });
+            return 'These shared data apps declare a package that contains this table:\n'
+                + lines.join('\n') + '\n\n' + (saved.hint || '');
+        }
+        if (saved && saved.data_app_share_check === 'failed') {
+            return 'Agnes could not check which shared data apps this policy affects.';
+        }
+        return '';
     }
 
     async function apClearPolicy() {

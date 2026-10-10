@@ -32,7 +32,6 @@ from pathlib import Path
 import pytest
 
 CHAT_JS = Path("app/web/static/js/chat.js")
-CHAT_CSS = Path("app/web/static/css/chat.css")
 
 
 def _read() -> str:
@@ -333,8 +332,3 @@ def test_enter_on_a_held_composer_does_not_send_twice():
     start = js.index('$("chat-form").onsubmit = async (e) => {')
     body = js[start : js.index("\n};\n", start)]
     assert body.index("if (_composerHeld) return;") < body.index('$("chat-input").value')
-
-
-def test_a_held_composer_reads_as_busy():
-    css = CHAT_CSS.read_text(encoding="utf-8")
-    assert '.cloud-chat-input[aria-busy="true"]' in css

@@ -93,6 +93,7 @@ from app.web import vocabulary
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
+from src.metric_urls import metric_path
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -1437,6 +1438,7 @@ async def setup_wizard(request: Request):
     return templates.TemplateResponse(request, "setup.html", _build_context(request))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/privacy", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/privacy", response_class=HTMLResponse)
 async def privacy_page(request: Request):
     """What this instance does with data — deliberately UNAUTHENTICATED.
@@ -4246,6 +4248,7 @@ async def semantic_layer_list(
                 "description_rich": _definition_is_rich(render_safe(m.get("description"), html_source=stores_html(m))),
                 "sql_variants": _variants(m.get("sql_variants")),
                 "model_href": document_hrefs.get(m.get("id")),
+                "catalog_href": metric_path(str(m.get("id") or "")),
             }
             for m in visible_metrics
         ]
@@ -5667,7 +5670,7 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     raw = (params.get("from_chat") if params else None) or ""
     if not _CHAT_RETURN_ID_RE.match(raw):
         return None
-    return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
+    return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
 def _wallet_nav_enabled(user: dict | None) -> bool:
@@ -6156,20 +6159,10 @@ async def corporate_memory_admin(
         Path(os.environ.get("DATA_DIR", "./data")) / "corporate-memory" / "knowledge.json"
     ).exists()
 
-    # "How detection works" panel (#1957 interim hotfix): read live so the
-    # panel names the two kill-switches' CURRENT state, the same
-    # corporate_memory.sources.session_transcripts config
-    # VerificationProcessor.process_session reads fresh on every run.
-    from app.instance_config import get_corporate_memory_config
-
-    _cm_config = get_corporate_memory_config() or {}
-    session_transcripts_config = (_cm_config.get("sources") or {}).get("session_transcripts") or {}
-
     ctx = _build_context(
         request,
         user=user,
         pending_items=pending,
-        session_transcripts_config=session_transcripts_config,
         stats={
             "total": len(all_items),
             "by_status": status_counts,
@@ -7933,7 +7926,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get("/admin/server-config", response_class=HTMLResponse)
+@router.get("/admin/server-config/classic", response_class=HTMLResponse)
 async def admin_server_config_page(
     request: Request,
     user: dict = Depends(require_admin),
@@ -9499,6 +9492,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/users",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users_page(
     request: Request,
@@ -10002,8 +10000,12 @@ async def admin_mcp_source_detail_page(
     from src import mcp_source_health
     from src.repositories import mcp_sources_repo
 
+    found = mcp_sources_repo().get(source_id)
+    if found is None:
+        ctx = _build_context(request, user=user, source_id=source_id, source_missing=True)
+        return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx, status_code=404)
     health = mcp_source_health.health_fields([source_id])[source_id]
-    row = mcp_sources_repo().get(source_id) or {}
+    row = found
     created_at = row.get("created_at")
     ctx = _build_context(
         request,
@@ -10028,9 +10030,7 @@ async def admin_mcp_source_detail_page(
 # those endpoints, add the matching action strings to this list.
 SCHEDULER_AUDIT_ACTIONS = [
     "run_session_collector",
-    "run_session_processor:verification",
     "run_session_processor:usage",
-    "run_corporate_memory",
     "marketplace.sync_all",
     "run_blocked_purge",
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B) —

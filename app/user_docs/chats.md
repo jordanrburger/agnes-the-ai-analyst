@@ -160,6 +160,19 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### Stopping an answer
+
+Press **Stop** while an answer is being written. When your administrator has
+turned on durable answers, Stop also works after you reload the page or lose the
+connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+"Stopped" only once it has proof the answer is no longer running. If the answer
+had already finished by then, the page says "Stopped — the answer had already
+finished" and keeps the answer. Questions you had sent that were waiting behind
+the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+get that proof after several tries, the page says "Stop not confirmed" and the
+answer may still be running; it never claims the answer stopped. Proof that
+arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.
@@ -292,6 +305,22 @@ Good to know:
   or damaged file) cannot be delivered this way, and the assistant is told
   why. When several large documents arrive in one message, the extra ones
   reach the assistant with a later message.
+- A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
+  you send in the middle of a conversation, and that cannot be read directly or
+  has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
+  `.potx`), is converted to PDF by {{ brand }} in the background; smaller
+  files are sent to the assistant as they are. Your original is never changed.
+  The assistant receives the text of the PDF with your next message once the
+  conversion has finished, so send another message when the file in your sent
+  message says Converted to PDF. That label, and the one in the attachment
+  picker, shows the state of each file: Converting to PDF, Converted to PDF, or a
+  note that the conversion failed, was refused or is unavailable. A document whose contents expand to an unusually large size, or
+  that links to pictures or files stored elsewhere, is refused, and Excel files
+  are not converted. On a server that cannot run the conversion without network
+  access, `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` files show as unavailable and
+  are tried again later; ask your administrator. When conversion does not
+  happen, the assistant is told the file could not be read. An administrator can
+  turn the conversion off or change its limits in server configuration.
 - Two conversations can each have their own file with the same name, for
   example `data.csv`. Each conversation reads its own, and adding a file in
   one never changes the other's. Adding a file with the same name to the
@@ -321,8 +350,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
   document do not get a chip, and {{ brand }} asks the assistant to save
-  deliverables directly in `outputs/`: a file in a subfolder of it cannot be
-  restored once the session has ended. Every file of the conversation, scripts
+  deliverables directly in `outputs/`: a file in a subfolder of it is not listed
+  and cannot be restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation. On a phone, tap the "N files" link under the
   conversation title, or **Session files** in the ⋮ menu. Click a file's name

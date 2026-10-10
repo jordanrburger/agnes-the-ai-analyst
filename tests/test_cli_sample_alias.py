@@ -8,6 +8,8 @@ guessed the right name.
 
 from unittest.mock import patch
 
+import pytest
+
 
 def test_sample_command_is_registered_in_typer():
     """`sample` shows up in `agnes --help`."""
@@ -22,33 +24,20 @@ def test_sample_command_is_registered_in_typer():
     )
 
 
-def test_sample_forwards_to_describe_with_default_n():
-    """`agnes sample <t>` calls describe with n=5 by default."""
-    from cli.commands import sample as sample_mod
+@pytest.mark.parametrize(
+    "argv, n, as_json",
+    [
+        pytest.param(["sample", "orders"], 5, False, id="to_describe_with_default_n"),
+        pytest.param(["sample", "orders", "-n", "20"], 20, False, id="n_override"),
+        pytest.param(["sample", "orders", "--rows", "7"], 7, False, id="rows_long_flag"),
+        pytest.param(["sample", "orders", "--json"], 5, True, id="json_flag"),
+    ],
+)
+def test_sample_forwards(argv, n, as_json):
+    from cli.main import app
+    from tests._cli import CliRunner
 
-    with patch(
-        "cli.commands.sample._describe",
-    ) as mock_describe:
-        sample_mod.sample(table_id="orders", n=5, json=False)
-        mock_describe.assert_called_once_with(table_id="orders", n=5, json=False)
-
-
-def test_sample_forwards_n_override():
-    """`agnes sample <t> -n 20` passes n=20 to describe."""
-    from cli.commands import sample as sample_mod
-
-    with patch(
-        "cli.commands.sample._describe",
-    ) as mock_describe:
-        sample_mod.sample(table_id="orders", n=20, json=False)
-        mock_describe.assert_called_once_with(table_id="orders", n=20, json=False)
-
-
-def test_sample_forwards_json_flag():
-    from cli.commands import sample as sample_mod
-
-    with patch(
-        "cli.commands.sample._describe",
-    ) as mock_describe:
-        sample_mod.sample(table_id="orders", n=5, json=True)
-        mock_describe.assert_called_once_with(table_id="orders", n=5, json=True)
+    with patch("cli.commands.sample._describe") as mock_describe:
+        result = CliRunner().invoke(app, argv)
+    assert result.exit_code == 0, result.output
+    mock_describe.assert_called_once_with(table_id="orders", n=n, json=as_json)

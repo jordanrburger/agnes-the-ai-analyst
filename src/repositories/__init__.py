@@ -133,7 +133,6 @@ __all__ = [
     # Data packages / memory / recipes / subscriptions
     "data_packages_repo",
     "authoring_suggestions_repo",
-    "memory_mining_consent_repo",
     "memory_domain_suggestions_repo",
     "memory_domains_repo",
     "recipes_repo",
@@ -212,10 +211,13 @@ __all__ = [
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
     "semantic_feedback_repo",
+    "metric_owners_repo",
+    "metric_approvals_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
     "chat_uploads_repo",
+    "chat_upload_conversions_repo",
     "chat_turns_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
@@ -553,10 +555,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.authoring_suggestions", "AuthoringSuggestionsRepository"),
         PG: ("src.repositories.authoring_suggestions_pg", "AuthoringSuggestionsPgRepository"),
     },
-    "memory_mining_consent": {
-        DUCKDB: ("src.repositories.memory_mining_consent", "MemoryMiningConsentRepository"),
-        PG: ("src.repositories.memory_mining_consent_pg", "MemoryMiningConsentPgRepository"),
-    },
     "recipes": {
         DUCKDB: ("src.repositories.recipes", "RecipesRepository"),
         PG: ("src.repositories.recipes_pg", "RecipesPgRepository"),
@@ -822,8 +820,17 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Scopes which
     # chat(s) an uploaded file is delivered into; see
     # src/repositories/chat_uploads_pg.py.
+    "metric_owners": {
+        PG: ("src.repositories.metric_owners_pg", "MetricOwnersPgRepository"),
+    },
+    "metric_approvals": {
+        PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
+    },
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
+    },
+    "chat_upload_conversions": {
+        PG: ("src.repositories.chat_upload_conversions_pg", "ChatUploadConversionsPgRepository"),
     },
     "chat_turns": {
         PG: ("src.repositories.chat_turns_pg", "ChatTurnsPgRepository"),
@@ -1173,6 +1180,14 @@ def metric_repo() -> Any:
     return _build("metric")
 
 
+def metric_owners_repo() -> Any:
+    return _build("metric_owners")
+
+
+def metric_approvals_repo() -> Any:
+    return _build("metric_approvals")
+
+
 def glossary_repo() -> Any:
     return _build("glossary")
 
@@ -1323,10 +1338,6 @@ def memory_domain_suggestions_repo() -> Any:
 
 def authoring_suggestions_repo() -> Any:
     return _build("authoring_suggestions")
-
-
-def memory_mining_consent_repo() -> Any:
-    return _build("memory_mining_consent")
 
 
 def recipes_repo() -> Any:
@@ -1621,6 +1632,10 @@ def chat_uploads_repo() -> Any:
 
 def chat_turns_repo() -> Any:
     return _build("chat_turns")
+
+
+def chat_upload_conversions_repo() -> Any:
+    return _build("chat_upload_conversions")
 
 
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.

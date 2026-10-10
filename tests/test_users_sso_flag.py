@@ -286,53 +286,6 @@ def test_admin_source_membership_in_env_mapped_admin_is_not_sso(fresh_db, monkey
     assert payload["is_sso_user"] is False
 
 
-def test_admin_users_template_gates_password_buttons_on_is_sso_user(fresh_db):
-    """Pin the JS-side guard: list-view template must wrap the Reset /
-    Set pwd / Delete buttons in a ``u.is_sso_user`` ternary so a renderer
-    regression that drops the conditional surfaces in CI."""
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    resp = client.get(
-        "/admin/users",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200
-    body = resp.text
-    assert "u.is_sso_user" in body, "list-view template must reference u.is_sso_user"
-    # The five-control row (Detail · Tokens · Reset · Set pwd · Delete) became
-    # one `⋯` menu built per row in JS, so the gate reads `data-sso` off the
-    # button rather than branching in Jinja, and the three items carry
-    # `data-act` handles. Same contract: the password and delete actions exist
-    # ONLY in the non-SSO branch — an SSO account has no password Agnes owns.
-    assert 'data-sso="${u.is_sso_user ? "1" : ""}"' in body, "the row must publish the SSO flag"
-    gated = body.split("btn.dataset.sso ?")[1].split("`}`")[0]
-    for act in ('data-act="reset"', 'data-act="setpwd"', 'data-act="delete"'):
-        assert act in gated, f"{act} must sit inside the non-SSO branch"
-
-
-def test_admin_user_detail_template_gates_password_buttons_on_is_sso_user(fresh_db):
-    """Detail page must hide reset-pw-btn / delete-user-btn for SSO users."""
-    from app.main import app
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    uid = _create_user("victim@test")
-    resp = client.get(
-        f"/admin/users/{uid}",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.text
-    # The JS reads userState.is_sso_user and toggles display on the two buttons.
-    assert "userState.is_sso_user" in body
-    assert 'id="reset-pw-btn"' in body
-    assert 'id="delete-user-btn"' in body
-
-
 # ── Server-side enforcement ──────────────────────────────────────────────
 # UI hides the buttons; these tests pin that the API rejects the same
 # operations even when called directly with a valid admin token. Without

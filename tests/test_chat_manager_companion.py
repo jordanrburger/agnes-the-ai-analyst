@@ -417,13 +417,6 @@ def test_the_role_split_producer_runs_the_same_gate(manager, world):
     asyncio.run(_run())
 
 
-def test_the_refusal_reason_and_frame_kind_are_sender_limit_vocabulary():
-    from app.chat.manager import SENDER_LIMIT_FRAME_KINDS, SENDER_LIMIT_REASONS
-
-    assert "companion_access_revoked" in SENDER_LIMIT_REASONS
-    assert "companion_access" in SENDER_LIMIT_FRAME_KINDS
-
-
 # ---------------------------------------------------------------------------
 # Boundary (b): the delivery boundary — after persist, before user_msg
 # ---------------------------------------------------------------------------

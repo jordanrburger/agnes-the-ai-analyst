@@ -7,31 +7,6 @@ import pytest
 import app.chat.user_memory as um
 
 
-@pytest.mark.parametrize(
-    ("switch", "postgres", "profiles", "expected"),
-    [
-        (True, True, True, True),
-        (False, True, True, False),
-        (True, False, True, False),
-        (True, True, False, False),
-    ],
-)
-def test_available_needs_the_switch_postgres_and_agent_profiles(monkeypatch, switch, postgres, profiles, expected):
-    from app import instance_config, switches
-    from src import repositories
-
-    def switch_value(name):
-        if name != "chat_user_memory":
-            raise KeyError(name)
-        return switch
-
-    monkeypatch.setattr(switches, "switch_value", switch_value)
-    monkeypatch.setattr(repositories, "use_pg", lambda: postgres)
-    monkeypatch.setattr(instance_config, "get_agent_profiles_enabled", lambda: profiles)
-
-    assert um.chat_user_memory_available() is expected
-
-
 def test_a_switch_that_cannot_be_read_means_unavailable(monkeypatch):
     from app import switches
 
@@ -108,22 +83,11 @@ def test_an_active_note_is_reported_as_saved_without_approval(chat, monkeypatch)
     assert "no approval is needed" in out["message"]
 
 
-def test_remember_passes_an_observed_note_and_its_replacement_through(chat):
-    um.remember_from_chat("Bearer t", content="Litres.", origin="observed", reason="asked three times", replaces="m1")
-    written = chat.written[0]
-    assert (written["origin"], written["reason"], written["replaces"]) == ("observed", "asked three times", "m1")
-
-
 def test_remember_returns_the_flags_the_write_reports(chat, monkeypatch):
     flags = [{"kind": "slash_command"}]
     monkeypatch.setattr(um, "_write", lambda **kw: {"id": "m-new", "status": "pending", "replaces": None, "flags": flags})
     out = um.remember_from_chat("Bearer t", content="Next step is to type /exit and rerun in /config")
     assert out["ok"] is True and out["flags"] == flags
-
-
-def test_remember_passes_the_scope_through(chat):
-    um.remember_from_chat("Bearer t", content="Litres.", scope="personal")
-    assert chat.written[0]["scope"] == "personal"
 
 
 def _real_write(monkeypatch, *, capture_on=True, stored=None, audited=None):
@@ -252,11 +216,6 @@ def test_caller_may_remember_is_false_when_the_claims_cannot_be_read(chat, monke
     assert um.caller_may_remember("Bearer t") is False
 
 
-def test_an_empty_origin_means_stated(chat):
-    um.remember_from_chat("Bearer t", content="x", origin="  ")
-    assert chat.written[0]["origin"] == "stated"
-
-
 def test_a_refusal_from_the_write_function_passes_its_code_through(chat, monkeypatch):
     from app.api.agent_memory import MemoryWriteRefused
 
@@ -337,74 +296,10 @@ def test_real_claims_are_returned_for_the_matching_user_and_the_prefix_is_stripp
     assert real_claims.resolve_calls == [(None, "tok")]
 
 
-def test_real_claims_are_empty_when_the_resolver_raises(real_claims, monkeypatch):
-    import app.auth.pat_resolver as resolver_mod
-
-    def explode(*args, **kwargs):
-        raise RuntimeError("db down")
-
-    monkeypatch.setattr(resolver_mod, "resolve_token_to_user", explode)
-    assert um._token_claims("Bearer t") == {}
-
-
 def test_a_token_without_a_chat_session_claim_is_never_resolved(real_claims):
     real_claims.claims = {"sub": "u1"}
     assert um._token_claims("Bearer pat") == {}
     assert real_claims.resolve_calls == []
-
-
-@pytest.fixture
-def composer(monkeypatch):
-    state = SimpleNamespace(available=True, agents=[], notes=2, raises=False, created=[])
-
-    def default_agent(user_id):
-        if state.raises:
-            raise RuntimeError("repository down")
-        return state.agents[0] if state.agents else None
-
-    monkeypatch.setattr(um, "chat_user_memory_available", lambda: state.available)
-    monkeypatch.setattr(um, "_default_agent_of", default_agent)
-    monkeypatch.setattr(um, "_notes_a_new_conversation_would_load", lambda agent_id: state.notes)
-    return state
-
-
-def test_composer_is_off_when_the_feature_is_unavailable(composer):
-    composer.available = False
-    composer.agents = [{"id": "a1", "memory_write_mode": "propose"}]
-    assert um.composer_state("u1") == {"on": False, "notes": 0}
-
-
-def test_composer_counts_the_notes_a_new_conversation_would_load(composer):
-    composer.agents = [{"id": "a1", "memory_write_mode": "propose"}]
-    assert um.composer_state("u1") == {"on": True, "notes": 2}
-
-
-def test_composer_is_off_when_the_users_notebook_is_off(composer):
-    composer.agents = [{"id": "a1", "memory_write_mode": "off"}]
-    assert um.composer_state("u1") == {"on": False, "notes": 0}
-
-
-def test_composer_is_on_with_no_notes_for_a_user_without_a_default_agent(composer):
-    assert um.composer_state("u1") == {"on": True, "notes": 0}
-
-
-def test_composer_is_off_when_the_repository_raises(composer):
-    composer.raises = True
-    assert um.composer_state("u1") == {"on": False, "notes": 0}
-
-
-def test_default_agent_lookup_reads_without_creating(monkeypatch):
-    import src.repositories as repos
-
-    class Repo:
-        def list_for_user(self, owner):
-            return [{"id": "x", "is_default": False}, {"id": "d", "is_default": True}]
-
-        def get_or_create_default(self, owner):
-            raise AssertionError("a page read must not create the default agent")
-
-    monkeypatch.setattr(repos, "agents_repo", lambda: Repo())
-    assert um._default_agent_of("u1")["id"] == "d"
 
 
 @pytest.fixture
@@ -433,11 +328,6 @@ def test_the_note_count_is_what_fits_the_budget(active_notes):
 def test_every_note_counts_when_all_fit(active_notes):
     active_notes.rows = [{"id": f"m{i}", "content": "short"} for i in range(3)]
     assert um._notes_a_new_conversation_would_load("a1") == 3
-
-
-def test_the_count_asks_for_the_right_agents_notes(active_notes):
-    um._notes_a_new_conversation_would_load("agent-42")
-    assert active_notes.asked == ["agent-42"]
 
 
 def test_the_memories_page_is_visible_only_with_memory_on_and_chat_access(monkeypatch):

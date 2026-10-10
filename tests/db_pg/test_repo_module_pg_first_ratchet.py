@@ -66,7 +66,6 @@ _FROZEN_DUCKDB_REPO_MODULES: frozenset[str] = frozenset(
         "mcp_user_oauth_tokens",
         "memory_domain_suggestions",
         "memory_domains",
-        "memory_mining_consent",
         "metrics",
         "news_template",
         "notifications",

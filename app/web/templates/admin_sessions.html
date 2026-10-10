@@ -1,7 +1,7 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Analyst sessions — Admin{% endblock %}
 
-{% set page_hero_eyebrow = "Activity Center" %}
+{% set page_hero_eyebrow = "Activity center" %}
 {% set page_hero_title = "Analyst sessions" %}
 {% set page_hero_plain = True %}
 {% set page_hero_subtitle = "Every collected JSONL across users plus a transcript viewer with next-error navigation." %}
@@ -69,10 +69,9 @@
 .obs-table-wrap { border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
   overflow: hidden; background: var(--surface, #fff); }
 .obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.obs-table thead th { text-align: left; padding: 10px 12px; background: var(--border-light, #f3f4f6);
-  border-bottom: 1px solid var(--border, #e5e7eb); font-weight: 600;
-  color: var(--text-secondary, #6b7280); font-size: 11px;
-  text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
+.obs-table thead th { text-align: left; padding: 10px 12px; background: var(--ds-surface);
+  border-bottom: 1px solid var(--border, #e5e7eb); font-weight: 500;
+  color: var(--text-secondary, #6b7280); font-size: 12px; white-space: nowrap; }
 .obs-table thead th button { background: none; border: 0; padding: 0; font: inherit; color: inherit;
   cursor: pointer; display: inline-flex; gap: 4px; text-transform: inherit; letter-spacing: inherit; }
 .obs-table thead th[aria-sort="ascending"] .obs-sort-arrow::before { content: "▲"; }

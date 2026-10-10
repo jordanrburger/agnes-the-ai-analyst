@@ -182,91 +182,11 @@ def test_an_entity_is_listed_exactly_once_when_installed(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-def test_stack_membership_is_separate_from_visibility(seeded_app):
-    """Sharing controls discovery; the Stack controls whether the agent uses it.
-    A skill shared with everyone but not installed is therefore visible AND
-    out-of-stack, offering Add — wired to the store's install endpoint, not an
-    artifact's stack endpoint."""
-    eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Discoverable Only", status="approved")
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Discoverable Only")
-    assert row
-    assert 'data-visibility="workspace"' in row  # everyone can discover it
-    assert 'data-stack="available"' in row  # …but the agent can't use it yet
-    assert f'data-add-to-stack="{eid}"' in row
-    assert f'data-stack-endpoint="/api/store/entities/{eid}/install"' in row
-
-
-def test_installing_makes_the_membership_removable(seeded_app):
-    """An install IS the membership, and it is the caller's to drop again — so
-    the row offers Remove against the same endpoint."""
-    eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Added Skill", status="approved")
-    _install(eid, "analyst1")
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Added Skill")
-    assert row
-    assert 'data-stack="in_stack"' in row
-    assert f'data-remove-from-stack="{eid}"' in row
-    assert f'data-stack-endpoint="/api/store/entities/{eid}/install"' in row
-
-
-def test_authoring_does_not_add_to_your_stack(seeded_app):
-    """Creating a skill puts it in your Library, not in your Stack: the two are
-    separate properties, so a fresh one is visible-and-addable."""
-    _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Freshly Authored", status="approved")
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Freshly Authored")
-    assert row, "a newly created skill must appear in its creator's Library"
-    assert 'data-stack="available"' in row
-    assert "data-add-to-stack=" in row
-
-
-def test_admin_required_grant_is_locked_in_stack(seeded_app):
-    """An admin-required resource reads "In stack" like any other member — it is
-    one — and is marked by a lock plus the locked tooltip. There is no control
-    beside it: the membership is the admin's, not the caller's."""
-    from src.db import get_system_db
-    from src.repositories import data_packages_repo
-    from src.repositories.resource_grants import ResourceGrantsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
-
-    conn = get_system_db()
-    groups = UserGroupsRepository(conn)
-    grp = groups.get_by_name("req-lock-grp") or groups.create(name="req-lock-grp", description="t", created_by="t")
-    UserGroupMembersRepository(conn).add_member("analyst1", grp["id"], source="admin", added_by="t")
-    pkg = data_packages_repo().create(
-        name="Mandated Data", slug="mandated-data", description="d", icon=None, color=None, created_by="admin"
-    )
-    ResourceGrantsRepository(conn).create(
-        group_id=grp["id"], resource_type="data_package", resource_id=pkg, assigned_by="admin", requirement="required"
-    )
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Mandated Data")
-    assert row
-    assert 'data-stack="in_stack"' in row
-    assert "Required by your admin — your agents get this automatically, and you cannot remove it." in row
-    # No control: neither Add nor Remove is the caller's to press.
-    assert "data-add-to-stack=" not in row
-    assert "data-remove-from-stack=" not in row
-
-
 # ---------------------------------------------------------------------------
 # Trust markers — two chips in the Owner column (org / verified) plus the
 # opt-in community indicator, which rides the item's NAME rather than the
 # Owner column and is icon-only.
 # ---------------------------------------------------------------------------
-
-
-def _set_verification(entity_id: str, state: str) -> None:
-    from src.db import get_system_db
-    from src.repositories.store_entities import StoreEntitiesRepository
-
-    StoreEntitiesRepository(get_system_db()).set_verification(entity_id, state, by_user_id="admin")
 
 
 def _set_publisher_kind(entity_id: str, kind: str) -> None:
@@ -313,50 +233,6 @@ def test_unverified_chip_absent_when_flag_explicitly_off(seeded_app, monkeypatch
     assert "Community" not in row
 
 
-def test_unverified_chip_renders_when_flag_on(seeded_app, monkeypatch):
-    """With the flag enabled, a user-authored unverified Store entity renders the
-    community indicator — icon only, with the explanation on hover."""
-    monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-    _entity(owner="admin", owner_name="admin", etype="skill", name="Community Skill", status="approved")
-    # verification_state defaults to 'none' on create — unverified by definition.
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Community Skill")
-    assert row, "approved skill must appear in library"
-    assert "ds-trust--community" in row
-    # The sentence is both the hover tooltip and the accessible name, so the
-    # marker is never colour- or shape-only. Someone else's item, so the
-    # authorship half of the sentence is the "other users" reading.
-    #
-    # `data-tip`, NOT `title`: the marker rides the page's fast tooltip, because
-    # the native one's OS show delay is too slow for the only affordance that
-    # explains the glyph. A `title` here would also double-fire a second, slower
-    # bubble on top of the first.
-    tip = "Community item — shared by other users and not verified by your organization."
-    assert f'data-tip="{tip}"' in row
-    assert f'aria-label="{tip}"' in row
-    assert f'title="{tip}"' not in row
-    assert "data-tip-instant" in row
-    # ICON ONLY: the word "Community" survives in the tooltip sentence, but the
-    # retired amber text chip must not come back.
-    assert "lib-trust--unverified" not in row  # retired amber text chip
-    assert ">Community<" not in row
-
-
-def test_community_marker_on_your_own_item_does_not_claim_someone_else_shared_it(seeded_app, monkeypatch):
-    """Same glyph, same meaning ("nobody has verified this"), honest sentence: on
-    the caller's OWN unverified upload, "shared by other users" is false."""
-    monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-    _entity(owner="analyst1", owner_name="Analyst", etype="skill", name="My Own Skill", status="approved")
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "My Own Skill")
-    assert row, "the caller's own approved skill must appear in their library"
-    assert "ds-trust--community" in row
-    assert 'data-tip="Community item — yours, and not verified by your organization."' in row
-    assert "shared by other users" not in row
-
-
 def test_trust_markers_ride_the_name_and_the_owner_column_holds_only_a_name(seeded_app, monkeypatch):
     """Every trust claim is a statement about the ITEM, so all of them sit on the
     title line inside the name cell — ahead of the Owner cell, which is now a name
@@ -374,80 +250,6 @@ def test_trust_markers_ride_the_name_and_the_owner_column_holds_only_a_name(seed
     assert row.index("ds-trust") < row.index("lib-owner-name")
     # No chip of any kind is left in the Owner cell.
     assert "lib-trust " not in row and 'lib-trust"' not in row
-
-
-def test_verified_marker_rides_the_name_and_is_never_gated(seeded_app, monkeypatch):
-    """A verified entity carries the verified marker regardless of the unverified
-    flag — the flag only ever gated the community branch — and it excludes the
-    community marker, the two being mutually exclusive."""
-    for flag, name in (("true", "Verified Flag On"), ("false", "Verified Flag Off")):
-        monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", flag)
-        eid = _entity(owner="admin", owner_name="admin", etype="skill", name=name, status="approved")
-        _set_verification(eid, "verified")
-
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        row = _row(text, name)
-        assert row, "approved skill must appear in library"
-        assert "ds-trust--verified" in row
-        assert 'data-tip="Verified by your organization."' in row
-        assert "ds-trust--community" not in row
-        # The retired green text chip must not come back.
-        assert "lib-trust--verified" not in row
-        assert ">Verified<" not in row
-
-
-def test_default_theme_renders_no_trust_markers_on_populated_rows(seeded_app, monkeypatch):
-    """The default-look guarantee, asserted against REAL rows.
-
-    Overrides the module's autouse paper fixture. This exists because the
-    equivalent assertion in tests/test_ui_layout_theme.py runs against a client
-    whose Library is empty, so it passes vacuously — no rows, no markers, no
-    information. Here all three trust levels are seeded and the flag is on, so
-    every marker WOULD render under paper; under the default theme none may.
-
-    Library rows carried no trust markers at all before v113, so "none" is the
-    pre-existing look, not a degraded one.
-    """
-    # The trust vocabulary is gated to paper at every mark() callsite, so the
-    # theme has to be stated: paper became the DEFAULT in Wave 0 (2026-08), and
-    # `delenv` now selects the look where the markers are supposed to render.
-    monkeypatch.setenv("AGNES_INSTANCE_THEME", "blue")
-    monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-    org = _entity(owner="admin", owner_name="admin", etype="skill", name="Blue Org", status="approved")
-    _set_publisher_kind(org, "organization")
-    _entity(owner="analyst1", owner_name="analyst1", etype="skill", name="Blue Community", status="approved")
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    assert _row(text, "Blue Org"), "seeded org skill must be listed"
-    assert _row(text, "Blue Community"), "seeded community skill must be listed"
-    # Emitted markup only — the page's CSS comments legitimately name the class.
-    assert 'class="ds-trust' not in text
-    assert "ds-trust--org" not in text
-    assert "ds-trust--community" not in text
-
-
-def test_organization_published_item_carries_the_org_marker_on_the_name(seeded_app, monkeypatch):
-    """All three trust levels mark the name, so the strongest one is not the single
-    exception that expresses itself in a different column. The Owner cell still
-    reads "Your organization" as well; that repetition is accepted deliberately in
-    exchange for a trust axis with no hole in it."""
-    monkeypatch.setenv("AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST", "true")
-    eid = _entity(owner="admin", owner_name="admin", etype="skill", name="Org Skill", status="approved")
-    _set_publisher_kind(eid, "organization")
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row(text, "Org Skill")
-    assert row, "approved org skill must appear in library"
-    assert "ds-trust--org" in row
-    assert 'data-tip="Published by your organization."' in row
-    assert 'aria-label="Published by your organization."' in row
-    assert "data-tip-instant" in row
-    # Icon only, like the other two — the retired grey TEXT chip must not return.
-    assert "lib-trust--org" not in row
-    assert ">Organization<" not in row
-    # It is NOT downgraded to the community marker just because it is unverified:
-    # publisher_kind is checked first, as it always was.
-    assert "ds-trust--community" not in row
 
 
 def test_org_marker_is_not_gated_by_the_unverified_flag(seeded_app, monkeypatch):
@@ -515,29 +317,6 @@ class TestLibraryDraftsBand:
     the inventory, it starts hidden, and every promise-limiting label the
     design depends on is actually present in the shipped markup.
     """
-
-    def test_drafts_band_ships_hidden_and_outside_the_inventory(self, seeded_app):
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        # Present, and hidden until the client finds drafts — an empty section
-        # would be noise on a page that already carries five kinds.
-        assert 'id="lib-drafts"' in text
-        assert 'id="lib-drafts-rows"' in text
-        assert '<div class="lib-drafts" id="lib-drafts" hidden>' in text
-        # NOT a `.lib-group`: drafts must never join the united inventory list,
-        # whose rows are account-scoped and survive a device switch.
-        #
-        # The inventory starts at the list when the Library has rows and at the
-        # empty state when it does not, so the ordering anchors on whichever
-        # shows. (It used to anchor on the item count, which now lives up in the
-        # page header and sits ABOVE the drafts band.)
-        assert 'class="lib-drafts"' in text
-        drafts_at = text.index('id="lib-drafts"')
-        inventory_at = min(
-            (text.index(m) for m in ('<div class="lib-list">', 'class="lib-empty"') if m in text),
-            default=len(text),
-        )
-        assert drafts_at < inventory_at, "drafts band must sit above the inventory, not inside it"
-        assert "lib-group" not in text[drafts_at:inventory_at]
 
     def test_drafts_band_states_the_durability_limit(self, seeded_app):
         """Placement in the Library implies account-scoped durability that

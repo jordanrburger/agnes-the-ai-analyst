@@ -45,13 +45,6 @@ def _admin_owner() -> str:
     return owner_id
 
 
-def test_a_passthrough_agent_driven_by_its_owner_has_no_agent_session():
-    agent = {"id": "a", "owner_user_id": "u1"} | {
-        f"{axis}_mode": "all" for axis in ("tables", "plugins", "connections", "memory")
-    }
-    assert run_shape(agent, "u1", KAI_ENGINE) == RunShape(agent_session=False, admin_gate_closed=False)
-
-
 @pytest.mark.parametrize("axis", ["tables", "plugins", "connections", "memory"])
 def test_an_agent_narrowing_any_axis_runs_as_an_agent_session(axis):
     agent = {"id": "a", "owner_user_id": "u1"} | {

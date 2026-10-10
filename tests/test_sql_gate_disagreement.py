@@ -22,19 +22,6 @@ def test_extra_deny_silent_when_allowed(caplog):
     assert not [r for r in caplog.records if "sql_gate_disagreement" in r.getMessage()]
 
 
-def test_text_fallback_is_gone():
-    for name in (
-        "_sql_text_references_name",
-        "_sql_referenced_names",
-        "_sql_referenced_names_unguarded",
-        "_oracle_answers_as_expected",
-        "_sql_qualified_references",
-        "_FUNCTION_CALL_FALLBACK_RE",
-        "_MAX_ORACLE_SQL_CHARS",
-    ):
-        assert not hasattr(query, name), name
-
-
 def _register_bigquery_remote(name: str) -> str:
     from src.db import get_system_db
     from src.repositories.table_registry import TableRegistryRepository

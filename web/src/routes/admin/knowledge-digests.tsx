@@ -181,7 +181,7 @@ function KnowledgeDigestsRoute() {
 
   return (
     <IndexPage
-      header={{ eyebrow: 'Agent Experience', title: 'Knowledge digests', subtitle: SUBTITLE }}
+      header={{ eyebrow: 'Agent experience', title: 'Knowledge digests', subtitle: SUBTITLE }}
       intro={
         <p className="kd-pointer">
           Access to a digest's content is granted like any other resource — grants are managed on

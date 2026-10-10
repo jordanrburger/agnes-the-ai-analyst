@@ -26,6 +26,14 @@ from pydantic import BaseModel, Field, ValidationError, field_validator, model_v
 
 from app import support_config
 from app.api.admin_registry_models import RegistryListResponse
+from app.api.server_config_overview import (
+    ConnectionTestRecord,
+    ConnectionTestResult,
+    ConnectionTestsResponse,
+    ServerConfigHistoryResponse,
+    ServerConfigOverviewResponse,
+)
+from app.api.server_config_settings import ServerConfigSettingsResponse, ServerConfigUpdateResponse
 from app.auth.access import require_admin, require_admin_all_surface
 from app.auth.dependencies import _get_db
 from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
@@ -131,16 +139,6 @@ class _OverlayWriteLock:
 
 _overlay_write_lock = _OverlayWriteLock()
 
-# Per-processor advisory locks for /api/admin/run-session-processor.
-# Two trigger paths exist for the same processor (scheduler tick + manual
-# admin POST). Without serialization, overlapping runs would re-process the
-# same /data/user_sessions/* set, double-call the LLM, and pile up duplicate
-# `verification_evidence` rows — the dedup short-circuit in
-# VerificationProcessor only catches the create+contradiction branches, not
-# create_evidence (per ADR Decision 3, which expects evidence to accumulate
-# per distinct verification event). Lock is non-blocking → second caller
-# gets 409 Conflict so the operator sees what happened instead of stacking
-# behind a long-running tick.
 _processor_run_locks: dict[str, threading.Lock] = {}
 _processor_run_locks_mutex = threading.Lock()
 
@@ -2700,7 +2698,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     # the `reset_cache()` every save triggers.
     "instance": "live",  # get_experience()/get_instance_brand()/get_instance_favicon()/get_home_route() are thin get_value() wrappers, called per render
     "theme": "live",  # get_theme_css_overrides() re-reads per render
-    "ai": "live",  # every consumer (app/api/memory.py, services/corporate_memory/collector.py, services/session_processors/verification.py, src/knowledge_digests.py) calls load_instance_config().get("ai") fresh per invocation; no LLM client is cached at boot
+    "ai": "live",
     "materialize": "live",  # connectors/bigquery/extractor.py::_get_lock_ttl_seconds() re-reads get_value("materialize", "lock_ttl_seconds") on every lock acquire/sweep, not just at import
     "marketplace": "live",
     "connectors": "live",  # GET /api/connectors/params reads the overlay fresh per request (its own docstring: "editable at runtime")
@@ -2741,7 +2739,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
-    ("corporate_memory", "confidence"): "restart",
     ("chat", "concurrency_per_user"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
 }
@@ -3142,6 +3139,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "the cap still counts against the window. Read once at startup "
                 "— restart the app process after saving."
             ),
+        },
+        "pdf_conversion": {
+            "kind": "object",
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, OpenDocument and RTF "
+                "files are rendered to a PDF next to the original, whose text then reaches the agent. "
+                "The original is never changed. Read per call; a save applies without a restart."
+            ),
+            "fields": {
+                "max_input_bytes": {
+                    "kind": "int",
+                    "default": 48 * 1024 * 1024,
+                    "hint": "Largest upload, in bytes, that is converted. Larger files are refused.",
+                },
+                "timeout_s": {
+                    "kind": "int",
+                    "default": 120,
+                    "hint": "Seconds one conversion may run before it is stopped and reported as failed.",
+                },
+                "max_output_bytes": {
+                    "kind": "int",
+                    "default": 64 * 1024 * 1024,
+                    "hint": "Largest generated PDF, in bytes, that is kept.",
+                },
+                "max_pending_per_user": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Conversions one person may have waiting or running at once; further files wait for a later message.",
+                },
+            },
         },
         "companion_copy_stale_after_seconds": {
             "kind": "int",
@@ -3833,10 +3860,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis. While on, the legacy corporate "
-                "memory pipeline (CLAUDE.local.md collector, transcript verification detector, "
-                "next-action mining, memory mining) does not run, and the legacy corporate_memory "
-                "section is hidden from this page."
+                "turning it off again triggers no new analysis. While on, the legacy "
+                "corporate_memory section is hidden from this page."
             ),
         },
         "approval_policy": {
@@ -4179,6 +4204,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "running, or so several connections crawl in parallel. Clamped to [1, 8] — "
                 "same ceiling the worker runtime itself clamps to, so a value accepted here "
                 "is never silently re-clamped on the worker."
+            ),
+        },
+        "ooxml_max_uncompressed_mb": {
+            "kind": "int",
+            "default": 512,
+            "hint": (
+                "Largest total uncompressed size, in MiB, of every part of an Office package "
+                "(.docx/.pptx/.xlsx and their macro and template siblings, media and embeddings "
+                "included) that document conversion will open. A larger package is refused before "
+                "any parser reads it. 0 disables the check."
+            ),
+        },
+        "chat_extraction_memory_mb": {
+            "kind": "int",
+            "default": 4096,
+            "hint": (
+                "Address-space cap, in MiB, for the child process that extracts text from a "
+                "document too large to attach to a chat turn. A child that exceeds it fails and "
+                "frees its memory instead of taking the server down. 0 disables the cap, and a "
+                "negative or non-numeric value falls back to the default. An image that bundles "
+                "torch or Docling (the -rich variant) can need a higher value, or 0, because "
+                "importing them reserves a lot of address space."
             ),
         },
         "timeout_s": {
@@ -4650,6 +4697,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "conversation. OFF by default. Requires a Postgres-backed instance "
                 "and agent profiles. Turning it off keeps saved notes and stops "
                 "using them."
+            ),
+        },
+        "chat_pdf_conversion": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_pdf_conversion", True),
+            "hint": (
+                "Fallback for an upload the chat agent cannot read: Word, PowerPoint, "
+                "OpenDocument and RTF files are rendered to a PDF next to the original, "
+                "whose text then reaches the agent. ON by default. Turning it off leaves "
+                "unreadable uploads with the plain export-as-PDF advice. The limits live "
+                "under chat.pdf_conversion."
             ),
         },
     },
@@ -5428,11 +5486,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "hint": (
                 "Only used when approval_mode='threshold'. Items with a "
                 "confidence score >= this auto-publish; below it, they go "
-                "to the review queue. Compare against "
-                "corporate_memory.confidence.base to pick a realistic cutoff "
-                "per source type — the default (0.80) is above every "
-                "un-tuned base score, so threshold behaves like "
-                "review_queue until you tune one or the other."
+                "to the review queue. An item an admin adds by hand is "
+                "scored 0.50, so the default (0.80) behaves like "
+                "review_queue."
             ),
         },
         "review_period_months": {
@@ -5450,221 +5506,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": True,
             "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
         },
-        "sources": {
-            "kind": "object",
-            "hint": ("Knowledge-source ingestion. Each source has its own enabled flag + base confidence."),
-            "fields": {
-                "claude_local_md": {
-                    "kind": "object",
-                    "hint": (
-                        "Live: read fresh on every scheduled/manual "
-                        "collector run — false skips the whole run (no LLM "
-                        "call). confidence_base was removed — it was "
-                        "never read; items are always scored from "
-                        "corporate_memory.confidence.base['claude_local_md'] "
-                        "below."
-                    ),
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": "Live — false disables the nightly CLAUDE.local.md collection run entirely.",
-                        },
-                    },
-                },
-                "session_transcripts": {
-                    "kind": "object",
-                    "fields": {
-                        "enabled": {
-                            "kind": "bool",
-                            "default": True,
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run (every cadence_minutes=15) — false skips "
-                                "session-transcript extraction entirely for that "
-                                "run. No restart needed."
-                            ),
-                        },
-                        "max_turns_per_session": {
-                            "kind": "int",
-                            "default": 100,
-                            "hint": (
-                                "Live: the per-session transcript "
-                                "truncation window, read fresh on every run. "
-                                "Falls back to the built-in default (100) when "
-                                "unset or not a positive integer."
-                            ),
-                        },
-                        "detection_types": {
-                            "kind": "array",
-                            "item_kind": "string",
-                            "default": [
-                                "correction",
-                                "confirmation",
-                                "unprompted_definition",
-                            ],
-                            "hint": (
-                                "Live: read fresh on every verification-processor "
-                                "run. Extracted items whose detection_type is not "
-                                "in this list are dropped before dedup/insert. No "
-                                "restart needed."
-                            ),
-                        },
-                    },
-                },
-            },
-        },
         "extraction": {
             "kind": "object",
-            "hint": (
-                "Mixed status: model and sensitivity_check are live; "
-                "contradiction_check is still not wired (see its own hint)."
-            ),
             "fields": {
                 "model": {
                     "kind": "string",
                     "default": "claude-haiku-4-5-20251001",
                     "hint": (
-                        "Live — overrides the top-level ai.model for "
-                        "BOTH extraction paths (collector + verification "
-                        "processor), same pattern as extraction.facts.model "
-                        "elsewhere in this schema. Unset falls back to "
-                        "whichever model the ai: block configures; only the "
-                        "model changes, credentials/provider stay shared."
+                        "Overrides extraction.model for the NER pass. Unset "
+                        "falls back to extraction.model, then the built-in "
+                        "default; only the model changes, credentials/provider "
+                        "stay shared."
                     ),
-                },
-                "sensitivity_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Live, collector path only — false skips the "
-                        "per-item LLM safety check (a cost switch; the item "
-                        "is still added, just not LLM-vetted). The "
-                        "session-transcript path has no equivalent check to "
-                        "gate."
-                    ),
-                },
-                "contradiction_check": {
-                    "kind": "bool",
-                    "default": True,
-                    "hint": (
-                        "Not yet wired — contradiction_module."
-                        "detect_and_record() runs unconditionally on the "
-                        "session-transcript path today; the collector runs "
-                        "no contradiction check at all. Tracked together "
-                        "with contradiction_detection.enabled/max_candidates "
-                        "below — one future pass, not two."
-                    ),
-                },
-            },
-        },
-        "confidence": {
-            "kind": "object",
-            "hint": "Confidence scoring + decay rules.",
-            "fields": {
-                "base": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "float",
-                    "default": {
-                        "user_verification.correction": 0.90,
-                        "user_verification.unprompted_definition": 0.90,
-                        "user_verification.confirmation": 0.60,
-                        "admin_mandate": 1.00,
-                        "claude_local_md": 0.50,
-                        "session_transcript": 0.50,
-                    },
-                    "hint": (
-                        "Base score per source/detection. Keys are 'source_type' "
-                        "or 'source_type.detection_type' (the dot is data, not "
-                        "nesting)."
-                    ),
-                },
-                "modifiers": {
-                    # map<string, map<string, float>>. The renderer's structured
-                    # editor for "map of objects with declared subfields" is a
-                    # TODO (see admin_server_config.html); for now this falls
-                    # back to a JSON textarea — admins editing it see the
-                    # schema doc inline via the hint.
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "object",
-                    "value_fields": {},  # signals the JSON-textarea fallback
-                    "hint": (
-                        "Per-key modifier step sizes applied to base when "
-                        "optional signals are present (3-level dotted paths). "
-                        "Edit as a JSON object — outer keys mirror confidence.base "
-                        "keys; inner objects map signal name to bonus float."
-                    ),
-                },
-                "decay": {
-                    "kind": "object",
-                    "fields": {
-                        "mode": {
-                            "kind": "select",
-                            "options": ["linear", "exponential"],
-                            "default": "exponential",
-                        },
-                        "half_life_months": {
-                            "kind": "int",
-                            "default": 12,
-                            "hint": "Used when mode=exponential.",
-                        },
-                        "decay_rate_monthly": {
-                            "kind": "float",
-                            "default": 0.02,
-                            "hint": "Used when mode=linear.",
-                        },
-                        "floor": {
-                            "kind": "map",
-                            "key_kind": "string",
-                            "value_kind": "float",
-                            "default": {
-                                "admin_mandate": 0.50,
-                                "user_verification": 0.40,
-                                "default": 0.0,
-                            },
-                            "hint": ("Per-source minimum confidence — items never decay below this floor."),
-                        },
-                    },
-                },
-            },
-        },
-        "contradiction_detection": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired — see extraction.contradiction_check's "
-                "hint above; this is the other half of the same unwired knob."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "max_candidates": {
-                    "kind": "int",
-                    "default": 10,
-                    "hint": "Max contradiction candidates to evaluate per new item.",
-                },
-            },
-        },
-        "entity_resolution": {
-            "kind": "object",
-            "hint": (
-                "Not yet wired: no extraction or resolution path "
-                "reads this section yet — entity names are extracted "
-                "freeform per item (services/verification_detector/schemas.py "
-                "`entities`), not matched against this vocabulary."
-            ),
-            "fields": {
-                "enabled": {"kind": "bool", "default": True},
-                "entities": {
-                    "kind": "map",
-                    "key_kind": "string",
-                    "value_kind": "array",
-                    "value_item_kind": "string",
-                    "default": {
-                        "metrics": ["churn", "MRR", "ARR", "NPS", "CAC", "LTV"],
-                        "products": ["Platform", "API", "Dashboard"],
-                    },
-                    "hint": ("Domain-entity vocabulary. Key = domain category; value = canonical names list."),
                 },
             },
         },
@@ -6969,6 +6822,99 @@ async def get_server_config_overlay(
     }
 
 
+@router.get("/server-config/settings", response_model=ServerConfigSettingsResponse)
+async def get_server_config_settings(
+    user: dict = Depends(require_admin),
+) -> ServerConfigSettingsResponse:
+    """Every setting of the redesigned server-config page as one typed list.
+
+    Presentation comes from ``app.api.server_config_layout``; value, source,
+    env locks, effect and danger come from the same registry and helpers the
+    ``GET /server-config`` editor uses. Secret values are never returned.
+    """
+    from app.api.server_config_settings import build_settings_response
+
+    response = await run_in_threadpool(build_settings_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "settings"},
+    )
+    return response
+
+
+@router.get("/server-config/overview", response_model=ServerConfigOverviewResponse)
+async def get_server_config_overview(
+    user: dict = Depends(require_admin),
+) -> ServerConfigOverviewResponse:
+    """What needs attention, one status line per area, setup progress and
+    settings still waiting for a restart: the redesigned page's home view.
+
+    Every item comes from a real check (sign-in domains, AI key, email relay,
+    chat key, connected sources) or the audit log; nothing is sampled.
+    """
+    from app.api.server_config_overview import build_overview_response
+
+    response = await run_in_threadpool(build_overview_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "overview"},
+    )
+    return response
+
+
+@router.get("/server-config/connection-tests", response_model=ConnectionTestsResponse)
+async def get_connection_tests(user: dict = Depends(require_admin)) -> ConnectionTestsResponse:
+    """The latest recorded test of each connection on the redesigned page, so a
+    card can say "Working, checked 2 days ago" after a reload."""
+    from app.api.server_config_overview import build_connection_tests_response
+
+    response = await run_in_threadpool(build_connection_tests_response)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "connection_tests"},
+    )
+    return response
+
+
+@router.post("/server-config/connection-tests", response_model=ConnectionTestResult, status_code=201)
+async def post_connection_test(body: ConnectionTestRecord, user: dict = Depends(require_admin)) -> ConnectionTestResult:
+    """Record the result of a connection test run from the page (audited as
+    ``connection.test``; the plain result only, never a key)."""
+    from app.api.server_config_overview import record_connection_test
+
+    return await run_in_threadpool(record_connection_test, body, user)
+
+
+@router.get("/server-config/history", response_model=ServerConfigHistoryResponse)
+async def get_server_config_history(
+    area: str | None = Query(None, description="Only changes that touched this area"),
+    limit: int = Query(50, ge=1, le=200),
+    user: dict = Depends(require_admin),
+) -> ServerConfigHistoryResponse:
+    """Plain-language list of recent configuration changes, newest first.
+
+    Read from the audit log: settings saves (with layout labels and readable
+    values, secrets only as "updated") and the secret / connection actions of
+    the hand-built cards.
+    """
+    from app.api.server_config_overview import build_history_response
+
+    response = await run_in_threadpool(build_history_response, area, limit)
+    log_safe(
+        user_id=user.get("id"),
+        action="server_config.read",
+        resource="instance.yaml",
+        params={"view": "history", "area": area},
+    )
+    return response
+
+
 def _write_overlay_sections(config_path: Path, sections: dict[str, dict[str, Any]]) -> None:
     """Deep-merge ``sections`` into the writable overlay file and replace it
     atomically (0600). The caller holds ``_overlay_write_lock`` and has
@@ -7140,7 +7086,7 @@ def _gate_bigquery_data_project(before: dict, prospective: dict, *, leased: bool
     )
 
 
-@router.post("/server-config")
+@router.post("/server-config", response_model=ServerConfigUpdateResponse)
 def update_server_config(
     request: ServerConfigUpdateRequest,
     background: BackgroundTasks,
@@ -12401,11 +12347,50 @@ def update_table(
 
     invalidate_for_table(table_id)
 
-    return {
+    response: dict[str, Any] = {
         "id": table_id,
         "updated": list(updates.keys()),
         **_enforcement_mode_fields(table_registry_repo().get(table_id)),
     }
+    if _policy_body_written and _final_access_policy_sql and _final_access_policy_sql.strip():
+        response.update(_data_app_share_warning_fields(table_id, user.get("id")))
+    return response
+
+
+def _data_app_share_warning_fields(table_id: str, user_id: str | None) -> dict[str, Any]:
+    from src.data_apps.packages import broad_share_risks_for_table
+
+    try:
+        risks = broad_share_risks_for_table(table_id)
+    except Exception:
+        logger.warning("data app share-risk lookup failed for table %s", table_id, exc_info=True)
+        return {"data_app_share_check": "failed"}
+    if not risks:
+        return {}
+    for risk in risks:
+        log_safe(
+            user_id=user_id,
+            action="data_app.broad_share_risk_on_policy",
+            resource=f"data_app:{risk['slug']}",
+            params={
+                "table_id": table_id,
+                "kind": risk["kind"],
+                "package_ids": risk["package_ids"],
+                "group_ids": risk["group_ids"],
+            },
+        )
+    hints = []
+    if any(risk["kind"] == "hosted" for risk in risks):
+        hints.append(
+            "The hosted data apps listed run in owner data identity, so every viewer sees the owner's "
+            "policy-filtered rows; switch them to data_identity='viewer' or unshare them."
+        )
+    if any(risk["kind"] == "linked" for risk in risks):
+        hints.append(
+            "The linked apps listed run outside Agnes: what each viewer sees depends on the identity the app "
+            "itself queries Agnes with, so check how it authenticates."
+        )
+    return {"data_app_share_warnings": risks, "hint": " ".join(hints)}
 
 
 class PolicyPreviewRequest(BaseModel):
@@ -14789,11 +14774,6 @@ def configure_instance(
         elif request.data_source == "bigquery":
             overlay["data_source"]["bigquery"] = _configured_bigquery_block(request)
 
-        # Seed an ai: block on first-time setup so LLM-driven services
-        # (corporate_memory, verification_detector) can boot without manual
-        # YAML editing. Only inserts when the overlay has no ai: yet AND an
-        # appropriate env var is present — never overwrites operator config,
-        # never writes a placeholder block (#176).
         if "ai" not in overlay:
             anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
             llm_key = os.environ.get("LLM_API_KEY", "").strip()
@@ -15339,11 +15319,6 @@ def run_session_collector(
     try:
         rc, stats = collector.run(dry_run=False, verbose=False)
     except Exception as e:
-        # Mirror run_verification_detector / run_corporate_memory
-        # (#179 review): capture any unhandled error so audit_log +
-        # /admin/scheduler-runs reflect the failure. Re-raised below
-        # after audit. Filesystem permission, OSError on /home walking,
-        # etc. are realistic failure modes worth surfacing.
         job_error = e
 
     audit_params: dict = {"rc": rc, **stats}
@@ -15503,65 +15478,6 @@ def run_session_processor(
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
 
     return {"ok": stats.get("errors", 0) == 0, "details": stats}
-
-
-@router.post("/run-corporate-memory")
-def run_corporate_memory(
-    user: dict = Depends(require_admin),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Trigger the corporate-memory catalog refresh from the scheduler.
-
-    Reads all CLAUDE.local.md files, sends them through the LLM with the
-    existing catalog, and writes an updated catalog to knowledge.json.
-    """
-    from services.corporate_memory.collector import collect_all
-
-    # Fail-fast (#176): collect_all raises ValueError when no ai: block AND
-    # no env keys are present. Surface the actionable factory message in a
-    # 500 instead of letting it crash the request anonymously.
-    stats: dict = {}
-    job_error: Exception | None = None
-    try:
-        stats = collect_all(dry_run=False)
-    except ValueError as e:
-        # Already-translated misconfiguration → 500 with actionable message
-        # but no audit row (the request never reached the LLM stage).
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        # Mirror run_verification_detector (#179 review): capture any other
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
-        job_error = e
-
-    audit_params: dict = {
-        "items_new": stats.get("items_new", 0),
-        "items_filtered": stats.get("items_filtered", 0),
-        "items_duplicate_skipped": stats.get("items_duplicate_skipped", 0),
-        "items_db_inserted": stats.get("items_db_inserted", 0),
-        "items_db_updated": stats.get("items_db_updated", 0),
-        "items_db_errors": stats.get("items_db_errors", 0),
-        "errors": len(stats.get("errors", [])),
-        "skipped": stats.get("skipped", False),
-    }
-    if job_error is not None:
-        audit_params["unhandled_error"] = f"{type(job_error).__name__}: {job_error}"
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_corporate_memory",
-        resource="job:corporate-memory",
-        params=audit_params,
-    )
-
-    if job_error is not None:
-        raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
-
-    return {
-        "ok": not stats.get("errors") and stats.get("items_db_errors", 0) == 0,
-        "details": stats,
-    }
 
 
 @router.post("/run-knowledge-packaging", status_code=202)
@@ -15725,9 +15641,6 @@ def run_knowledge_digests(
     try:
         summary = run_digest_pass()
     except Exception as e:
-        # Mirror run_knowledge_packaging / run_corporate_memory: capture any
-        # unhandled error so audit_log + /admin/scheduler-runs reflect the
-        # failure. Re-raised below after audit.
         job_error = e
 
     audit_params: dict = {
@@ -15874,12 +15787,6 @@ def run_jira_sla_poll(
         )
         return {"status": "skipped", "reason": "jira_not_configured", "detail": str(e)}
     except Exception as e:
-        # Mirror run_corporate_memory: capture any other unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch, a
-        # network timeout / DuckDB lock / JSON-parse failure here would
-        # 500 silently — operator wouldn't see the failure in the
-        # scheduler-runs surface.
         job_error = e
 
     audit_params: dict = {
@@ -15951,11 +15858,6 @@ def run_jira_consistency_check(
             dry_run=False,
         )
     except Exception as e:
-        # Mirror run_corporate_memory: capture any unhandled error so
-        # audit_log + /admin/scheduler-runs reflect the failure. Re-raised
-        # below after the audit row is written. Without this branch a Jira
-        # API outage or DuckDB lock during the parquet compare would 500
-        # silently — operator wouldn't see the failure in scheduler-runs.
         job_error = e
 
     audit_params: dict = {

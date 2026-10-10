@@ -23,6 +23,7 @@
     instructions_not_accessible: 'You do not have access to this agent\'s instructions',
     voice_not_configured: 'Calls are not available on this instance right now',
     agent_voice_disabled: 'This agent does not take calls right now',
+    agent_owner_deactivated: 'This agent is paused: its owner\'s account is deactivated',
     instructions_unavailable: 'This agent\'s instructions are unavailable right now',
     instructions_too_long: 'This agent\'s instructions are too long to use in a call',
     requires_postgres_backend: 'Calls need the Postgres app-state backend, which this instance does not run',

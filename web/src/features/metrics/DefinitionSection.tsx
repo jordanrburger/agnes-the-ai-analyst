@@ -1,0 +1,56 @@
+import { Link } from '@keboola/design'
+import { FactList, type Fact } from '../../patterns'
+import { definitionOf, type MetricRow } from './types'
+
+const list = (values: readonly string[] | undefined) =>
+  values && values.length > 0 ? values.join(', ') : ''
+
+export function DefinitionSection({ row }: { row: MetricRow }) {
+  const def = definitionOf(row)
+  const tables =
+    def.tables && def.tables.length > 0 ? def.tables : def.table_name ? [def.table_name] : []
+  const facts: Fact[] = [
+    { label: 'Type', value: def.type ?? '' },
+    { label: 'Unit', value: def.unit ?? '' },
+    { label: 'Grain', value: def.grain ?? '' },
+    { label: tables.length > 1 ? 'Tables' : 'Table', value: tables.join(', ') },
+    { label: 'Time column', value: def.time_column ?? '' },
+    { label: 'Dimensions', value: list(def.dimensions) },
+    { label: 'Synonyms', value: list(def.synonyms) },
+    { label: 'Domain', value: row.domain ?? '' },
+    { label: 'Source', value: row.source ?? '' },
+    {
+      label: 'Declared by',
+      value: row.model ? <Link href={row.model.href}>{row.model.title}</Link> : 'Defined directly',
+    },
+  ].filter((fact) => fact.value !== '')
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      {def.description_text && <p>{def.description_text}</p>}
+      <FactList facts={facts} />
+      {def.notes && def.notes.length > 0 && (
+        <ul>
+          {def.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {def.expression && (
+        <>
+          <h4>Expression</h4>
+          <pre className="tw:m-0 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
+            {def.expression}
+          </pre>
+        </>
+      )}
+      {def.sql && (
+        <>
+          <h4>Canonical SQL</h4>
+          <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
+            {def.sql}
+          </pre>
+        </>
+      )}
+    </div>
+  )
+}

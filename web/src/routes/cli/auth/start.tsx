@@ -53,7 +53,7 @@ function CliAuthStartRoute() {
         subtitle: `A command-line login on this computer is requesting access to ${bootstrap.instance.name}.`,
       })}
       notes={() => (
-        <Note tone="neutral" action={{ label: 'Cancel', href: '/', variant: 'secondary' }}>
+        <Note tone="neutral" action={{ label: 'Cancel', href: '/' }}>
           Didn&rsquo;t just run <code>agnes auth login</code>? Cancel and nothing is created.
         </Note>
       )}

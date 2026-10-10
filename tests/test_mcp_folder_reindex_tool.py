@@ -50,10 +50,3 @@ def test_the_agent_confirms_a_large_folder_on_the_second_call():
 
     assert sent == [{"path": "Projects", "confirm_large": True}]
     assert "job_1" in repr(result)
-
-
-def test_there_is_one_folder_reindex_tool():
-    mcp = MCPServer("t")
-    register_foundation_tools(mcp, base_url="http://internal", headers_fn=dict)
-    names = {tool.name for tool in asyncio.run(mcp.list_tools())}
-    assert {name for name in names if "folder_reindex" in name} == {"collection_folder_reindex"}

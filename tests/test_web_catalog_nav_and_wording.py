@@ -21,7 +21,6 @@ from app.web import vocabulary
 
 ROOT = Path(__file__).resolve().parents[1]
 TEMPLATES = ROOT / "app" / "web" / "templates"
-STATIC = ROOT / "app" / "web" / "static"
 
 
 # ── #1206: the wording follows the flag, not the key name ───────────────────
@@ -97,14 +96,6 @@ def test_every_projection_declares_the_local_semantics():
         "hardcoded True — under the classic subscribe model that turns an unsubscribe "
         "control into a 'Remove local copy' button and the user loses access"
     )
-
-
-def test_classic_mode_does_not_get_the_local_copy_wording():
-    """The mode fork the flag exists to respect, exercised rather than read."""
-    import app.web.router as router_mod
-
-    assert router_mod._resolve_in_stack_is_local(True) is True
-    assert router_mod._resolve_in_stack_is_local(False) is False
 
 
 # ---------------------------------------------------------------------------

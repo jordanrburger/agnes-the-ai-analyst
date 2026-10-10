@@ -29,6 +29,8 @@ import json
 import logging
 import os
 import re
+from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +44,7 @@ from starlette.routing import compile_path
 
 from app.api.ui_previews import preview_enabled
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
+
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
@@ -50,9 +53,11 @@ from app.instance_config import (
     get_instance_brand,
     get_instance_brand_short,
     get_instance_name,
+    get_instance_support,
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_privacy_policy_url,
     get_store_moderation_enabled,
     get_studio_enabled,
 )
@@ -117,7 +122,17 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet_settings": wallet_settings_visible,
     "user_memory": _user_memory_page_visible,
 }
-CHROMES: Final = frozenset({"admin", "app"})
+CHROMES: Final = frozenset({"admin", "app", "bare"})
+REDIRECTS: dict[str, Callable[[], str | None]] = {
+    "privacy_policy": get_privacy_policy_url,
+}
+_SHELL_TEMPLATES: Final = {
+    "admin": "spa_shell_admin.html",
+    "app": "spa_shell.html",
+    "bare": "spa_shell_bare.html",
+}
+_SUPPORT_LINK_SCHEMES: Final = frozenset({"http", "https", "mailto"})
+_SUPPORT_BLOCK_TAGS: Final = frozenset({"br", "p", "div", "li", "ul", "ol", "tr", "td", "h1", "h2", "h3", "h4"})
 
 # A dev-server value that is a plain http(s) origin (+ optional path), host
 # either a name/IPv4 or a bracketed IPv6 literal (Vite on ``::1``). Nothing in
@@ -154,6 +169,8 @@ class SpaRoute:
     full_width: bool = False
     app_screen: bool = False
     private: bool = False
+    public: bool = False
+    redirect: str | None = None
 
 
 _ROUTE_KEYS: Final = frozenset(
@@ -174,6 +191,8 @@ _ROUTE_KEYS: Final = frozenset(
         "full_width",
         "app_screen",
         "private",
+        "public",
+        "redirect",
     }
 )
 
@@ -300,6 +319,12 @@ def _wallet_purchase_exists(purchase_id: str, user: dict[str, Any]) -> bool:
         return False
 
 
+def _server_config_area_exists(area_id: str, user: dict[str, Any]) -> bool:
+    from app.api.server_config_layout import AREAS
+
+    return any(area["id"] == area_id for area in AREAS)
+
+
 def _wallet_person_exists(user_id: str, user: dict[str, Any]) -> bool:
     from src.repositories import RequiresPostgresBackend, wallet_repo
 
@@ -343,6 +368,20 @@ def _semantic_model_readable(slug: str, user: dict[str, Any], query: Mapping[str
         return _readable_model_for_link(slug, query.get("model_id", ""), user, conn) is not None
 
 
+def _metric_readable(_: str, metric_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.metric_catalog import readable_metric
+    from app.auth.dependencies import _get_db
+
+    with contextmanager(_get_db)() as conn:
+        return readable_metric(metric_id, user, conn) is not None
+
+
+def _metric_exists(metric_id: str, user: dict[str, Any]) -> bool:
+    return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -358,6 +397,7 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
 
 
 ENTITIES: dict[str, EntityLookup] = {
+    "server_config_area": EntityLookup(exists=_server_config_area_exists, not_found="area_not_found"),
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "mcp_source": EntityLookup(exists=_mcp_source_exists, not_found="connection_not_found"),
     "admin_mcp_source": EntityLookup(exists=_admin_mcp_source_exists, not_found="mcp_source_not_found"),
@@ -375,6 +415,7 @@ ENTITIES: dict[str, EntityLookup] = {
         splat_exists=_semantic_object_exists,
         exists_for_query=_semantic_model_readable,
     ),
+    "metric": EntityLookup(exists=_metric_exists, not_found="metric_not_found", splat_exists=_metric_readable),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found"),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
@@ -434,6 +475,9 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
         entity = raw.get("entity")
         if entity is not None and type(entity) is not str:
             raise ValueError(f"web/pages: {where}: entity must be str or null")
+        redirect = raw.get("redirect")
+        if redirect is not None and type(redirect) is not str:
+            raise ValueError(f"web/pages: {where}: redirect must be str or null")
         detail_back = raw.get("detail_back")
         if detail_back is not None and type(detail_back) is not str:
             raise ValueError(f"web/pages: {where}: detail_back must be str or null")
@@ -457,6 +501,8 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             full_width=_typed(raw, "full_width", bool, False, where),
             app_screen=_typed(raw, "app_screen", bool, False, where),
             private=_typed(raw, "private", bool, False, where),
+            public=_typed(raw, "public", bool, False, where),
+            redirect=redirect,
         )
         if not route.path.startswith("/"):
             raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
@@ -466,6 +512,15 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: unknown guard {route.guard!r} for {route.path}")
         if route.access is not None and route.access not in ACCESS:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
+        if route.redirect is not None and route.redirect not in REDIRECTS:
+            raise ValueError(f"web/pages: unknown redirect {route.redirect!r} for {route.path}")
+        if route.public and (route.admin or route.access is not None or route.entity is not None):
+            raise ValueError(
+                f"web/pages: {where}: a public route serves signed-out visitors, so it takes "
+                f"no 'admin', 'access' or 'entity': {route.path!r}"
+            )
+        if route.public != (route.chrome == "bare"):
+            raise ValueError(f"web/pages: {where}: 'public' and the 'bare' chrome go together: {route.path!r}")
         params = _PARAM_RE.findall(route.path)
         if len(params) > 1:
             raise ValueError(
@@ -478,11 +533,11 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
                     f"web/pages: {where}: a parameterized route needs a registered "
                     f"'entity' (got {route.entity!r}) for {route.path!r}"
                 )
-        elif route.entity is not None:
+        elif route.entity is not None and not is_splat(route.path):
             raise ValueError(f"web/pages: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
-        if is_splat(route.path) and (not params or ENTITIES[route.entity or ""].splat_exists is None):
+        if is_splat(route.path) and (route.entity not in ENTITIES or ENTITIES[route.entity].splat_exists is None):
             raise ValueError(
-                f"web/pages: {where}: a trailing '/$' needs a path parameter and an entity "
+                f"web/pages: {where}: a trailing '/$' needs an entity "
                 f"with a splat lookup: {route.path!r}"
             )
         if route.path in seen:
@@ -661,7 +716,11 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
 # Jinja. An entry not listed here cannot be emitted — the list is the
 # registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
 ISLAND_ENTRIES: Final = frozenset(
-    {"src/islands/deck-preview/main.tsx", "src/islands/share-request-review/main.tsx"}
+    {
+        "src/islands/deck-preview/main.tsx",
+        "src/islands/share-request-review/main.tsx",
+        "src/islands/share-dialog/main.tsx",
+    }
 )
 
 
@@ -746,8 +805,66 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
     return entry
 
 
+def _safe_support_link(href: str | None) -> str | None:
+    value = (href or "").strip()
+    if not value or any(ch <= " " or ch == "\\" for ch in value):
+        return None
+    try:
+        parts = urlsplit(value)
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in _SUPPORT_LINK_SCHEMES:
+        return None
+    if parts.scheme.lower() != "mailto" and not parts.hostname:
+        return None
+    return value
+
+
+class _SupportParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[dict[str, str | None]] = []
+        self._href: str | None = None
+        self._skipping = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in ("script", "style"):
+            self._skipping += 1
+        elif tag == "a":
+            self._href = _safe_support_link(dict(attrs).get("href"))
+        elif tag in _SUPPORT_BLOCK_TAGS:
+            self.handle_data(" ")
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("script", "style"):
+            self._skipping = max(0, self._skipping - 1)
+        elif tag == "a":
+            self._href = None
+        elif tag in _SUPPORT_BLOCK_TAGS:
+            self.handle_data(" ")
+
+    def handle_data(self, data: str) -> None:
+        if self._skipping:
+            return
+        if self.parts and self.parts[-1]["href"] == self._href:
+            self.parts[-1]["text"] = f"{self.parts[-1]['text']}{data}"
+        else:
+            self.parts.append({"text": data, "href": self._href})
+
+
+def support_parts() -> list[dict[str, str | None]]:
+    parser = _SupportParser()
+    parser.feed(get_instance_support() or "")
+    parser.close()
+    parts = [{"text": re.sub(r"\s+", " ", part["text"] or ""), "href": part["href"]} for part in parser.parts]
+    if parts:
+        parts[0]["text"] = (parts[0]["text"] or "").lstrip()
+        parts[-1]["text"] = (parts[-1]["text"] or "").rstrip()
+    return [part for part in parts if part["text"]]
+
+
 def build_bootstrap(
-    user: dict,
+    user: dict | None,
     csrf_token: str,
     route: SpaRoute,
     routes: list[SpaRoute],
@@ -755,6 +872,7 @@ def build_bootstrap(
     can_chat: bool = False,
     chat_return: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
+    user = user or {}
     uid = user.get("id")
     bootstrap: dict[str, Any] = {
         "user": {
@@ -769,13 +887,30 @@ def build_bootstrap(
             "name": get_instance_name(),
             "brand": get_instance_brand(),
             "brand_short": get_instance_brand_short(),
+            "support": support_parts(),
         },
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    if route.guard in ARTIFACT_GUARDS:
+        bootstrap["artifacts"] = _artifact_settings()
     return bootstrap
+
+
+ARTIFACT_GUARDS = frozenset({"artifacts", "artifacts_list_preview", "artifacts_filters_preview"})
+
+
+def _artifact_settings() -> dict[str, Any]:
+    from app.instance_config import artifacts_config
+
+    cfg = artifacts_config() or {}
+    return {
+        "public_links": cfg.get("external_access") != "deny",
+        "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
+        "host": cfg.get("host") or None,
+    }
 
 
 def bootstrap_json(data: dict[str, Any]) -> Markup:
@@ -814,7 +949,7 @@ def brand_tokens_css() -> str:
     return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
-def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
+def render_shell(request: Request, user: dict | None, route: SpaRoute, routes: list[SpaRoute]) -> Response:
     token = _get_or_mint_web_csrf(request)
     ctx = _build_context(request, user=user)
     # The dev server serves its own assets, so a built manifest is neither read
@@ -845,8 +980,7 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
-    template = "spa_shell_admin.html" if route.chrome == "admin" else "spa_shell.html"
-    response = templates.TemplateResponse(request, template, ctx)
+    response = templates.TemplateResponse(request, _SHELL_TEMPLATES[route.chrome], ctx)
     _set_web_csrf_cookie(response, request, token)
     if route.private:
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -854,22 +988,30 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     return response
 
 
+def _no_user() -> None:
+    return None
+
+
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
-    dependency = require_admin if route.admin else get_current_user
+    dependency = require_admin if route.admin else _no_user if route.public else get_current_user
     params = _PARAM_RE.findall(route.path)
     param = params[0] if params else None
     splat = is_splat(route.path)
 
-    async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
+    async def handler(request: Request, user: dict | None = Depends(dependency)) -> Response:
+        if route.redirect is not None:
+            target = REDIRECTS[route.redirect]()
+            if target:
+                return RedirectResponse(target, status_code=302)
         if route.guard and not GUARDS[route.guard]():
             return RedirectResponse("/", status_code=302)
         if route.access and not await run_in_threadpool(ACCESS[route.access], user):
             raise HTTPException(status_code=403, detail="Access denied")
-        if param is not None:
+        if param is not None or (splat and route.entity is not None):
             # Looked up live, not captured at build time: a test monkeypatches
             # ENTITIES after the router is already built, and a real entity's
             # existence can only be answered per-request anyway.
-            value = request.path_params[param]
+            value = request.path_params[param] if param is not None else ""
             lookup = ENTITIES[route.entity]
             if splat and lookup.splat_exists is not None:
                 found = lookup.splat_exists(value, request.path_params[_SPLAT_PARAM], user, request.query_params)

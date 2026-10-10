@@ -361,7 +361,7 @@ def test_default_brand_spa_tokens_css_carries_a_dark_block():
     css = branding.brand_spa_tokens_css(branding.get_brand())
     assert '[data-theme="dark"]' in css
     assert "--font-sans:" in css
-    assert "--radius-sm: 4px;" in css
+    assert "--radius-sm: 6px;" in css
 
 
 def test_spa_theme_css_vars_matches_the_shared_ds_contract_fixture():

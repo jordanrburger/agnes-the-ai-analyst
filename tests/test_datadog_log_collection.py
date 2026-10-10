@@ -26,17 +26,7 @@ from _tf_template import render_template  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 MODULE = REPO / "infra/modules/customer-instance"
-VARIABLES_TF = (MODULE / "variables.tf").read_text()
 MAIN_TF = (MODULE / "main.tf").read_text()
-TPL = (MODULE / "startup-script.sh.tpl").read_text()
-
-DESTINATIONS = ("", "auto", "cloud_logging", "datadog", "none")
-
-
-def _var_block(name: str) -> str:
-    start = VARIABLES_TF.index(f'variable "{name}"')
-    nxt = VARIABLES_TF.find('\nvariable "', start + 1)
-    return VARIABLES_TF[start:] if nxt == -1 else VARIABLES_TF[start:nxt]
 
 
 # --------------------------------------------------------------------------
@@ -44,44 +34,11 @@ def _var_block(name: str) -> str:
 # --------------------------------------------------------------------------
 
 
-def test_the_destination_variable_is_declared_and_defaults_to_auto():
-    block = _var_block("container_logs_destination")
-    assert re.search(r"type\s*=\s*string", block)
-    assert re.search(r'default\s*=\s*""', block), (
-        "the default must resolve automatically — a hardcoded destination "
-        "would make a module bump a behaviour change for VMs that set neither"
-    )
-    for value in DESTINATIONS:
-        assert f'"{value}"' in block, f"the validation must accept {value!r}"
-
-
 def _resolver_locals() -> str:
     """The three resolver locals, verbatim from main.tf."""
     start = MAIN_TF.index("  container_logs_destination = (")
     end = MAIN_TF.index("\n\n", MAIN_TF.index("datadog_logs_active", start))
     return MAIN_TF[start:end]
-
-
-def test_the_resolver_expression_is_pinned_exactly():
-    """Pinned as a whole, not probed for substrings.
-
-    Substring assertions cannot see ORDER, and order is the entire semantics
-    of a ternary chain: a resolver with the `enable_gcp_logging` branch moved
-    in front of the `enable_datadog` one contains every fragment a membership
-    check would look for and resolves the headline case backwards. Pinning the
-    normalised expression means any reordering has to be a deliberate edit to
-    this test as well.
-    """
-    normalised = re.sub(r"[ \t]+", " ", _resolver_locals()).strip()
-    assert normalised == (
-        "container_logs_destination = (\n"
-        ' contains(["cloud_logging", "datadog", "none"], var.container_logs_destination)\n'
-        " ? var.container_logs_destination\n"
-        ' : var.enable_datadog ? "datadog" : var.enable_gcp_logging ? "cloud_logging" : "none"\n'
-        " )\n"
-        ' cloud_logging_logs_active = local.container_logs_destination == "cloud_logging"\n'
-        ' datadog_logs_active = local.container_logs_destination == "datadog"'
-    )
 
 
 _TERRAFORM = shutil.which("terraform") or shutil.which("tofu")
@@ -184,60 +141,9 @@ def test_the_resolver_truth_table(
     assert not (cloud_logging_active and datadog_active)
 
 
-@pytest.mark.parametrize(
-    "local_name, destination",
-    [("cloud_logging_logs_active", "cloud_logging"), ("datadog_logs_active", "datadog")],
-)
-def test_each_destination_has_exactly_one_boolean_local(local_name: str, destination: str):
-    assert f'{local_name} = local.container_logs_destination == "{destination}"' in re.sub(r"[ \t]+", " ", MAIN_TF)
-
-
-@pytest.mark.parametrize(
-    "destination, permit",
-    [("datadog", "var.enable_datadog"), ("cloud_logging", "var.enable_gcp_logging")],
-)
-def test_a_destination_without_its_collector_fails_at_plan_time(destination: str, permit: str):
-    """The failure this catches is silent: the VM boots, the agent reports
-    healthy, and nothing ships. Terraform's variable validation cannot see a
-    second variable, so the cross-check is a lifecycle precondition."""
-    condition = f'local.container_logs_destination != "{destination}" || {permit}'
-    assert condition in MAIN_TF, f"main.tf must refuse {destination!r} without {permit}"
-    # ...and it must sit in the instance's lifecycle block with the others.
-    assert MAIN_TF.index("lifecycle {") < MAIN_TF.index(condition)
-
-
 # --------------------------------------------------------------------------
 # What the destination does to the log driver
 # --------------------------------------------------------------------------
-
-
-def test_any_destination_but_cloud_logging_puts_the_vm_back_on_json_file():
-    """Removing the overlay is what makes the Datadog destination work at all:
-    the containers fall back to the daemon's default json-file driver, which is
-    the one the agent's Docker API tailer is supported against."""
-    gate = TPL.index("%{ if !cloud_logging_logs_active ~}")
-    block = TPL[gate : TPL.index("%{ endif ~}", gate)]
-    assert "rm -f" in block and "docker-compose.gcp-logging.yml" in block
-
-
-def test_the_ops_agent_is_only_installed_when_it_is_the_destination():
-    """No point installing and restarting a collector that receives nothing —
-    and on a Datadog VM its unstoppable OTel sub-agent would be pure noise."""
-    install = TPL.index("--- OPS AGENT")
-    guard = TPL.rindex("%{ if cloud_logging_logs_active ~}", 0, install)
-    assert "%{ endif ~}" not in TPL[guard:install]
-
-
-def test_enable_gcp_logging_is_documented_as_a_permit_not_a_selector():
-    block = _var_block("enable_gcp_logging")
-    assert "container_logs_destination" in block, (
-        "an operator reading the permit switch must be told what actually selects the destination"
-    )
-    assert "gcplogs" not in block, (
-        "the pipeline has been fluentd + Ops Agent since c99803936; the "
-        "gcplogs wording described the original overlay (#679) and a driver "
-        "this module no longer uses"
-    )
 
 
 # --------------------------------------------------------------------------

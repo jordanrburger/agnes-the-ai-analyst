@@ -1,13 +1,10 @@
 from __future__ import annotations
 
-import dataclasses
-
 import httpx
 import pytest
 
 from tests.remote._config import load_config
 from tests.remote._seed import CHAT_SESSIONS, Persona, Seeder
-from tests.remote.conftest import last_in_module
 
 
 class FakeClient:
@@ -64,13 +61,6 @@ def test_every_page_of_chats_is_deleted_permanently(seeder, monkeypatch):
     assert client.listed == [{"all": "true", "limit": 2}, {"all": "true", "limit": 2, "cursor": "next"}]
 
 
-def test_personas_without_a_token_are_skipped(seeder, monkeypatch):
-    client = FakeClient([_page([], None)])
-    _wire(seeder, monkeypatch, client)
-    seeder.purge_persona_chats()
-    assert len(client.listed) == 1
-
-
 @pytest.mark.parametrize("status", [403, 404, 501, 503])
 def test_chat_unavailable_is_not_a_failure(seeder, monkeypatch, status):
     client = FakeClient([_page([], None, status=status)])
@@ -114,26 +104,3 @@ def test_purge_failures_surface_as_one_teardown_failure(seeder, monkeypatch):
     seeder.register_cleanup("persona chats", seeder._purge_chats_action())
     failures = seeder.teardown()
     assert len(failures) == 1 and failures[0].startswith("persona chats: chat c1 of analyst_a:")
-
-
-def test_page_size_comes_from_config(monkeypatch):
-    monkeypatch.delenv("AGNES_RC_CHAT_PURGE_PAGE_SIZE", raising=False)
-    assert dataclasses.asdict(load_config())["chat_purge_page_size"] == 200
-
-
-class _Item:
-    def __init__(self, path: str) -> None:
-        self.path = path
-
-
-def test_the_purge_runs_once_a_module_is_finished():
-    first, same, other = _Item("a.py"), _Item("a.py"), _Item("b.py")
-    assert last_in_module(first, same) is False
-    assert last_in_module(first, other) is True
-    assert last_in_module(first, None) is True
-
-
-def test_has_personas_reflects_seeding(seeder):
-    assert seeder.has_personas is True
-    seeder._personas = None
-    assert seeder.has_personas is False

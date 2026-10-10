@@ -56,6 +56,7 @@ from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
 from src.models.chat_turns import ChatOwner, ChatTurn
+from src.models.chat_upload_conversions import ChatUploadConversion
 from src.models.chat_uploads import ChatUpload
 from src.models.client_sessions import ClientIdentity, ClientSession, ClientSessionEvent, TelemetryBatch
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
@@ -132,6 +133,7 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
+from src.models.metric_approvals import MetricApproval, MetricOwner
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
@@ -273,6 +275,7 @@ __all__ = [
     "ChatOwner",
     "ChatTurn",
     "ChatUpload",
+    "ChatUploadConversion",
     "Claim",
     "ClientIdentity",
     "ClientSession",
@@ -369,6 +372,8 @@ __all__ = [
     "ResourceSourceTag",
     "ScriptRegistry",
     "SemanticFeedback",
+    "MetricApproval",
+    "MetricOwner",
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",

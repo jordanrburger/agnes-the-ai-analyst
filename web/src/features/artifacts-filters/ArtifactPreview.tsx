@@ -7,40 +7,56 @@ import type { FiltersApi } from './api'
 const FRAME_WIDTH = 1280
 const FRAME_HEIGHT = 800
 const MAX_LOADING = 3
+const MAX_LIVE = 16
 const EMBED_GATE = 'agnes-artifact-embed-gate'
 
 const SLOT_TIMEOUT_MS = 15_000
 const REVEAL_DELAY_MS = 150
 
-let loading = 0
-const waiting: (() => void)[] = []
+function createPool(max: number) {
+  let busy = 0
+  const waiting: (() => void)[] = []
+  const acquire = (granted: (free: () => void) => void): (() => void) => {
+    let state: 'waiting' | 'granted' | 'done' = 'waiting'
+    const free = () => {
+      if (state !== 'granted') return
+      state = 'done'
+      busy -= 1
+      waiting.shift()?.()
+    }
+    const start = () => {
+      state = 'granted'
+      busy += 1
+      granted(free)
+    }
+    if (busy < max) start()
+    else waiting.push(start)
+    return () => {
+      if (state === 'waiting') {
+        state = 'done'
+        const i = waiting.indexOf(start)
+        if (i >= 0) waiting.splice(i, 1)
+      } else free()
+    }
+  }
+  return { acquire, state: () => ({ busy, waiting: waiting.length }) }
+}
+
+const loadingPool = createPool(MAX_LOADING)
+const livePool = createPool(MAX_LIVE)
 
 export function acquireSlot(granted: (free: () => void) => void): () => void {
-  let state: 'waiting' | 'granted' | 'done' = 'waiting'
-  const free = () => {
-    if (state !== 'granted') return
-    state = 'done'
-    loading -= 1
-    waiting.shift()?.()
-  }
-  const start = () => {
-    state = 'granted'
-    loading += 1
-    granted(free)
-  }
-  if (loading < MAX_LOADING) start()
-  else waiting.push(start)
-  return () => {
-    if (state === 'waiting') {
-      state = 'done'
-      const i = waiting.indexOf(start)
-      if (i >= 0) waiting.splice(i, 1)
-    } else free()
-  }
+  return loadingPool.acquire(granted)
 }
 
 export function slotState(): { loading: number; waiting: number } {
-  return { loading, waiting: waiting.length }
+  const { busy, waiting } = loadingPool.state()
+  return { loading: busy, waiting }
+}
+
+export function liveState(): { live: number; waiting: number } {
+  const { busy, waiting } = livePool.state()
+  return { live: busy, waiting }
 }
 
 export function canPreview(row: ArtifactRowData): boolean {
@@ -102,6 +118,15 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
   }
   const previewable = canPreview(row)
   const [near, setNear] = useState(false)
+  const [live, setLive] = useState(false)
+  const previewKey = `${row.id}@${row.head_version ?? ''}`
+  const [deadKey, setDeadKey] = useState<string | null>(null)
+  const dead = deadKey === previewKey
+  const giveUpRef = useRef(() => {})
+  giveUpRef.current = () => {
+    setDeadKey(previewKey)
+    setState('unavailable')
+  }
   const [scale, setScale] = useState(0.25)
   const [src, setSrc] = useState<string | null>(null)
   const [state, setState] = useState<State>(previewable ? 'waiting' : 'unavailable')
@@ -123,7 +148,7 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
       (entries) => {
         if (entries.every((e) => !e.isIntersecting)) setNear(false)
       },
-      { rootMargin: '1600px' },
+      { rootMargin: '300px' },
     )
     load.observe(el)
     keep.observe(el)
@@ -132,6 +157,15 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
       keep.disconnect()
     }
   }, [previewable])
+
+  useEffect(() => {
+    if (!near || dead) return
+    const leave = livePool.acquire(() => setLive(true))
+    return () => {
+      leave()
+      setLive(false)
+    }
+  }, [near, dead])
 
   useEffect(() => {
     const el = box.current
@@ -145,8 +179,8 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
 
   const version = row.head_version
   useEffect(() => {
-    if (!previewable) return
-    if (!near || !version || !row.url) {
+    if (!previewable || dead) return
+    if (!live || !version || !row.url) {
       setSrc(null)
       setState('waiting')
       return
@@ -165,14 +199,14 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
         .then((code) => {
           if (cancelled) return
           if (!code) {
-            setState('unavailable')
+            giveUpRef.current()
             free()
             return
           }
           setSrc(`${row.url}/v/${version}/embed?c=${encodeURIComponent(code)}`)
         })
         .catch(() => {
-          if (!cancelled) setState('unavailable')
+          if (!cancelled) giveUpRef.current()
           free()
         })
     })
@@ -182,14 +216,14 @@ function LivePreview({ row, api }: { row: ArtifactRowData; api: FiltersApi }) {
       release.current?.()
       release.current = null
     }
-  }, [near, previewable, version, row.id, row.url, api])
+  }, [live, dead, previewable, version, row.id, row.url, api])
 
   useEffect(() => {
     if (!src) return
     const onMessage = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow) return
       if ((event.data as { type?: string } | null)?.type !== EMBED_GATE) return
-      setState('unavailable')
+      giveUpRef.current()
       freeSlot()
     }
     window.addEventListener('message', onMessage)

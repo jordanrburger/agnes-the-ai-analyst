@@ -1409,10 +1409,7 @@ class KnowledgeRepository:
     ) -> List[Dict[str, Any]]:
         """Same-domain candidates for LLM-based contradiction judgment.
 
-        Domain is the only narrowing applied at the SQL layer. Topic / content
-        matching is delegated to the LLM judge in
-        services.corporate_memory.contradiction.find_and_judge() — see ADR
-        Decision 4. The brittle keyword-substring layer that used to live here
+        Domain is the only narrowing applied at the SQL layer. The brittle keyword-substring layer that used to live here
         was removed; it had recall holes (synonyms, paraphrases) and the
         domain conjunct alone is enough as a hard ACL.
 

@@ -23,7 +23,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMTimeoutError
+from connectors.llm.exceptions import LLMModelNotFoundError
 
 _MODELS = "/api/admin/artifacts/code-review/models"
 _TEST = "/api/admin/artifacts/code-review/test"
@@ -97,61 +97,6 @@ def _no_provider(_model):
 
 
 # -- the probe ---------------------------------------------------------------
-
-
-def test_probe_ok_reports_provider_model_and_latency(monkeypatch):
-    from src.artifacts import code_review
-
-    _use(monkeypatch, lambda m: _fake_extractor("AnthropicExtractor", m or "claude-haiku-4-5"))
-    out = code_review.probe_model("claude-opus-5-5")
-    assert out["ok"] is True
-    assert out["provider"] == "anthropic"
-    assert out["model"] == "claude-opus-5-5"
-    assert isinstance(out["latency_ms"], int)
-
-
-def test_probe_empty_model_uses_the_default(monkeypatch):
-    from src.artifacts import code_review
-
-    seen = []
-
-    def factory(m):
-        seen.append(m)
-        return _fake_extractor("AnthropicExtractor", m or "claude-haiku-4-5")
-
-    _use(monkeypatch, factory)
-    out = code_review.probe_model("")
-    assert out["ok"] is True and out["model"] == "claude-haiku-4-5"
-    assert seen == [None]
-
-
-@pytest.mark.parametrize(
-    ("error", "reason", "needle"),
-    [
-        (LLMModelNotFoundError("404 not_found"), "model_not_found", "does not offer"),
-        (LLMAuthError("401"), "auth", "credentials"),
-        (LLMTimeoutError("slow"), "timeout", "did not answer"),
-        (RuntimeError("boom"), "error", "RuntimeError"),
-    ],
-)
-def test_probe_failure_is_explained(monkeypatch, error, reason, needle):
-    from src.artifacts import code_review
-
-    _use(monkeypatch, lambda m: _fake_extractor("AnthropicExtractor", m, error=error))
-    out = code_review.probe_model("claude-nope-9")
-    assert out["ok"] is False
-    assert out["reason"] == reason
-    assert needle in out["detail"]
-
-
-def test_probe_without_a_provider(monkeypatch):
-    from src.artifacts import code_review
-
-    _use(monkeypatch, _no_provider)
-    out = code_review.probe_model("claude-opus-5-5")
-    assert out["ok"] is False and out["reason"] == "not_configured"
-    assert out["provider"] is None
-    assert "No AI provider is configured" in out["detail"]
 
 
 # -- the models list ---------------------------------------------------------

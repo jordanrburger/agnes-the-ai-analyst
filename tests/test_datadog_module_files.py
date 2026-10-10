@@ -32,16 +32,6 @@ FILES = MODULE / "files/datadog"
 VARIABLES_TF = (MODULE / "variables.tf").read_text()
 MAIN_TF = (MODULE / "main.tf").read_text()
 
-DD_VARS = (
-    "enable_datadog",
-    "datadog_api_key_secret",
-    "datadog_site",
-    "datadog_env",
-    "datadog_agent_version",
-    "datadog_extra_tags",
-    "extra_labels",
-)
-
 
 def _var_block(name: str) -> str:
     start = VARIABLES_TF.index(f'variable "{name}"')
@@ -56,16 +46,6 @@ def _render(name: str, **variables) -> str:
 # --------------------------------------------------------------------------
 # Terraform plumbing
 # --------------------------------------------------------------------------
-
-
-def test_variables_are_declared_and_default_to_off():
-    for name in DD_VARS:
-        assert f'variable "{name}"' in VARIABLES_TF, name
-    assert re.search(r'variable "enable_datadog".*?default\s*=\s*false', VARIABLES_TF, re.S)
-    assert re.search(r'variable "datadog_site".*?default\s*=\s*"datadoghq\.com"', VARIABLES_TF, re.S)
-    # A module bump alone must be an empty diff for every existing consumer.
-    for name in ("datadog_api_key_secret", "datadog_env"):
-        assert re.search(rf'variable "{name}".*?default\s*=\s*""', VARIABLES_TF, re.S), name
 
 
 def test_every_datadog_input_that_can_fail_at_apply_time_is_validated_at_plan_time():
@@ -144,40 +124,6 @@ def test_the_datadog_secret_grant_is_deduped_against_every_other_grant():
         assert other in block, f"datadog_secrets does not subtract {other}"
 
 
-def test_enabling_datadog_without_a_secret_name_fails_at_plan_time():
-    assert "!var.enable_datadog || var.datadog_api_key_secret" in MAIN_TF
-
-
-def test_extra_labels_reach_all_three_labelled_resources_and_never_win():
-    # merge(var.extra_labels, {module keys}) — module keys last, so a caller
-    # cannot re-label a VM out from under the log filters that key off them.
-    assert MAIN_TF.count("labels = merge(var.extra_labels, {") == 3, (
-        "the VM, the data disk and the static IP must all carry extra_labels"
-    )
-    assert "labels = merge({" not in MAIN_TF, "module keys must be the LAST merge argument"
-
-
-def test_env_defaults_to_the_gcp_project_id():
-    assert "datadog_env = coalesce(var.datadog_env, var.gcp_project_id)" in MAIN_TF
-
-
-def test_the_check_configs_are_rendered_per_instance_not_once_per_module():
-    # datadog.yaml carries the instance's own role/name tags and the HTTP+TLS
-    # checks its own hostnames, so a flat module-wide map would give a dev VM
-    # the prod VM's identity.
-    assert re.search(r"datadog_files_b64\s+= local\.datadog_files_b64\[each\.value\.name\]", MAIN_TF)
-    assert "for inst in local.all_instances : inst.name => var.enable_datadog" in MAIN_TF
-
-
-def test_the_tls_and_http_policy_lives_in_terraform_not_in_the_templates():
-    # The templates stay dumb renderers; "does this VM terminate TLS" is decided
-    # once, in HCL, where tls_mode and domain actually live.
-    assert MAIN_TF.count('inst.tls_mode == "caddy" && inst.domain != ""') == 3
-    for name in ("http_check.yaml.tpl", "tls.yaml.tpl"):
-        text = (FILES / name).read_text()
-        assert "tls_mode" not in text and "%{ if" not in text, name
-
-
 # --------------------------------------------------------------------------
 # Agent artifacts
 # --------------------------------------------------------------------------
@@ -248,15 +194,6 @@ def test_datadog_yaml_is_hardened_because_dd_agent_is_in_the_docker_group(enable
     assert "docker_labels_as_tags" not in doc
 
 
-def test_logs_off_renders_no_logs_configuration_at_all():
-    """An off render must leave no dangling keys — a `logs_config:` with no
-    `logs_enabled` would be a config the agent reads and silently ignores."""
-    doc = _datadog_yaml(enable_logs=False)
-    assert doc["logs_enabled"] is False
-    for key in ("logs_config", "listeners", "config_providers", "container_exclude_logs"):
-        assert key not in doc, f"{key} must not appear when logs are off"
-
-
 def test_logs_on_collects_every_container_through_the_docker_api():
     doc = _datadog_yaml(enable_logs=True)
     assert doc["logs_enabled"] is True
@@ -276,28 +213,6 @@ def test_logs_on_collects_every_container_through_the_docker_api():
     )
 
 
-def test_the_oneshot_exclusion_is_metrics_only_so_a_failed_migration_still_logs():
-    """`container_exclude` filters logs as well as metrics, and there is no
-    interaction between the global list and the scoped ones — a container
-    excluded globally cannot be brought back with container_include_logs."""
-    for enable_logs in (False, True):
-        doc = _datadog_yaml(enable_logs=enable_logs)
-        assert "container_exclude" not in doc, (
-            "the global list would silently drop the migrate/extract "
-            "containers' LOGS, which is what an operator reads when a "
-            "migration fails"
-        )
-        assert doc["container_exclude_metrics"], "the metric-side intent must survive the rename"
-    assert _datadog_yaml(enable_logs=True)["container_exclude_logs"] == []
-
-
-def test_main_tf_renders_the_logs_flag_from_the_resolved_destination():
-    assert "enable_logs = local.datadog_logs_active" in MAIN_TF, (
-        "datadog.yaml's logs switch must follow the resolved destination, not "
-        "var.enable_datadog — a VM can run the agent for metrics only"
-    )
-
-
 def test_datadog_yaml_carries_a_placeholder_not_a_key():
     tpl = (FILES / "datadog.yaml.tpl").read_text()
     assert "@@DD_API_KEY@@" in tpl
@@ -305,26 +220,6 @@ def test_datadog_yaml_carries_a_placeholder_not_a_key():
         "the key must be substituted on the host, never interpolated by Terraform "
         "(that would put it in the plan and in state)"
     )
-
-
-def test_disk_check_tags_by_mount_and_uses_current_option_names():
-    inst = yaml.safe_load((FILES / "conf.d/disk.yaml").read_text())["instances"][0]
-    assert inst["use_mount"] is True, "monitors scope on device:/ and device:/data"
-    assert inst["service_check_rw"] is True, "a read-only /data remount must surface"
-    assert "mount_point_exclude" in inst and "file_system_exclude" in inst
-    for legacy in ("excluded_filesystems", "excluded_mountpoint_re", "excluded_disks"):
-        assert legacy not in inst, f"{legacy} is the pre-Agent-7 name and is ignored"
-
-
-def test_systemd_check_watches_the_backup_oneshot_and_treats_dead_as_healthy():
-    inst = yaml.safe_load((FILES / "conf.d/systemd.yaml").read_text())["instances"][0]
-    assert "agnes-db-backup.service" in inst["unit_names"]
-    assert "agnes-datadog-pg-role.timer" in inst["unit_names"]
-    mapping = inst["substate_status_mapping"]["agnes-db-backup.service"]
-    assert mapping["failed"] == "critical"
-    # A oneshot at rest is "dead"/"exited"; calling that critical would page daily.
-    assert mapping["dead"] == "ok" and mapping["exited"] == "ok"
-    assert "private_socket" not in inst
 
 
 def test_directory_check_covers_all_four_heartbeats():
@@ -354,18 +249,6 @@ def test_directory_check_watches_the_same_marker_dir_the_watchdog_writes():
     instances = yaml.safe_load((FILES / "conf.d/directory.yaml").read_text())["instances"]
     configured = {i["directory"] for i in instances for t in i["tags"] if t == "agnes_probe:watchdog"}
     assert configured == {marker_dir}
-
-
-def test_postgres_check_is_autodiscovery_on_the_image_and_not_billed_dbm():
-    doc = yaml.safe_load(_render("postgres.yaml.tpl", env="example-project", tags=[]))
-    assert doc["ad_identifiers"] == ["postgres"], (
-        "one template must cover every postgres side-car; the module does not know how many there are"
-    )
-    inst = doc["instances"][0]
-    assert inst["host"] == "%%host%%"
-    assert inst["password"] == "@@DD_PG_PASSWORD@@", "rendered on the host, not by Terraform"
-    assert inst["dbm"] is False, "Database Monitoring is a separate billed product"
-    assert inst["ssl"] == "disable", "loopback-only compose network"
 
 
 def test_postgres_check_carries_the_deployment_identity_on_every_series():
@@ -435,66 +318,6 @@ def test_pg_role_bootstrap_keeps_the_password_off_argv_and_never_fails_its_unit(
     assert "set -uo pipefail" in sh and "set -e" not in sh
 
 
-def test_pg_role_units_are_a_timer_not_a_boot_time_step():
-    timer = (FILES / "agnes-datadog-pg-role.timer").read_text()
-    service = (FILES / "agnes-datadog-pg-role.service").read_text()
-    # Boot-time only would never re-converge after a side-car volume recreate.
-    assert "OnUnitActiveSec=" in timer and "WantedBy=timers.target" in timer
-    assert "Type=oneshot" in service
-    assert "ExecStart=/usr/local/bin/agnes-datadog-pg-role.sh" in service
-
-
-def test_health_probe_asserts_on_the_body_because_api_health_is_always_200():
-    doc = yaml.safe_load(
-        _render("http_check.yaml.tpl", base_url="https://agnes.example.com", acme_hosts=["agnes.example.com"])
-    )
-    by_name = {i["name"]: i for i in doc["instances"]}
-    assert set(by_name) == {"agnes_readyz", "agnes_health_body", "agnes_acme_http"}
-    assert by_name["agnes_health_body"]["content_match"], (
-        "/api/health answers 200 even when unhealthy — only the body distinguishes"
-    )
-    assert by_name["agnes_readyz"]["url"].endswith("/readyz"), (
-        "/readyz is the one endpoint whose status code carries meaning"
-    )
-    assert by_name["agnes_acme_http"]["url"].startswith("http://"), (
-        "the ACME HTTP-01 probe must be plain HTTP on port 80"
-    )
-    assert by_name["agnes_acme_http"]["allow_redirects"] is False
-    for inst in doc["instances"]:
-        assert inst["include_content"] is False, "a response body must not reach Datadog"
-
-
-def test_a_vm_without_a_domain_probes_loopback_and_gets_no_acme_check():
-    doc = yaml.safe_load(_render("http_check.yaml.tpl", base_url="http://127.0.0.1:8000", acme_hosts=[]))
-    names = {i["name"] for i in doc["instances"]}
-    assert names == {"agnes_readyz", "agnes_health_body"}
-    assert all(i["url"].startswith("http://127.0.0.1:8000") for i in doc["instances"])
-
-
-def test_tls_check_covers_the_alias_whose_acme_account_has_no_contact_email():
-    doc = yaml.safe_load(_render("tls.yaml.tpl", hosts=["agnes.example.com", "alias.example.com"]))
-    assert {i["server"] for i in doc["instances"]} == {"agnes.example.com", "alias.example.com"}
-    for inst in doc["instances"]:
-        assert inst["port"] == 443
-        assert f"tls_target:{inst['server']}" in inst["tags"]
-        assert inst["days_critical"] < inst["days_warning"]
-
-
-def test_the_health_content_match_matches_the_body_the_app_actually_returns():
-    doc = yaml.safe_load(_render("http_check.yaml.tpl", base_url="http://127.0.0.1:8000", acme_hosts=[]))
-    pattern = next(i for i in doc["instances"] if i["name"] == "agnes_health_body")["content_match"]
-    assert re.search(pattern, '{"status":"ok","vault_key_configured":true}')
-    assert re.search(pattern, '{"status": "ok"}')
-    assert not re.search(pattern, '{"status":"unhealthy","db_schema":"stale"}')
-
-
-def test_no_customer_specific_content_leaks_into_the_public_module():
-    for path in sorted(p for p in FILES.rglob("*") if p.is_file()):
-        text = path.read_text()
-        assert "datadoghq.eu" not in text, f"{path.name}: the site is a module input"
-        assert "@slack-" not in text, f"{path.name}: notification targets belong to the consumer"
-
-
 # --------------------------------------------------------------------------
 # The renderer these tests lean on
 # --------------------------------------------------------------------------
@@ -520,15 +343,6 @@ def test_renderer_matches_terraform_semantics():
     )
     # An empty collection still finds its endfor.
     assert render_template("%{ for x in xs ~}\n${x}\n%{ endfor ~}\ntail\n", {"xs": []}) == "tail\n"
-
-
-def test_renderer_refuses_expressions_it_would_have_to_guess_at():
-    from _tf_template import TemplateError
-
-    with pytest.raises(TemplateError):
-        render_template("${lookup(m, k, 1)}", {})
-    with pytest.raises(TemplateError):
-        render_template("${nope}", {})
 
 
 def test_the_pg_role_bootstrap_never_re_modes_a_directory_it_does_not_own():

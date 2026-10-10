@@ -306,6 +306,7 @@
     {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
     {% set _on_wallet = _path == '/wallet' or _path.startswith('/wallet/') %}
+    {% set _on_metrics = _path == '/metric-catalog' or _path.startswith('/metric-catalog/') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
        in the browse zone otherwise. One element, one id, whichever zone. #}
@@ -478,6 +479,10 @@
             <span class="rail-i-label">Memory</span>
         </a>
         {% endif %}
+        <a class="rail-i {% if _on_metrics %}on{% endif %}" href="/metric-catalog" id="nav-metrics"{% if _on_metrics %} aria-current="page"{% endif %}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            <span class="rail-i-label">Metrics</span>
+        </a>
         {% if can_wallet %}
         <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><rect x="4" y="7.5" width="16" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M15.5 13.25h1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
@@ -654,9 +659,6 @@
                 id="rail-overflow-toggle"
                 aria-expanded="false"
                 aria-label="More navigation items">
-            {# Three dots as an inline SVG glyph — the convention every
-               other rail icon follows, and neither an emoji nor plain text
-               (tests/test_no_ui_emoji.py, tests/test_rail_topbar_overflow.py). #}
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <circle cx="5.5" cy="12" r="1.8" fill="currentColor"/>
                 <circle cx="12" cy="12" r="1.8" fill="currentColor"/>
@@ -1116,7 +1118,6 @@
 {% endif %}
 {% if can_wallet %}{{ _sp('Wallet', '/wallet', 'Page', 'balance purchases spending') }}{% endif %}
 {{ _sp('Activity center', '/me/activity', 'Account', 'usage history my activity') }}
-{{ _sp('Memory mining', '/me/memory-mining', 'Account', 'consent suggestions from my chats') }}
 {{ _sp('Profile', '/me/profile', 'Account', 'account settings name') }}
 {{ _sp('Change password', '/auth/password/change', 'Account', 'reset password') }}
 {{ _sp('API tokens', '/me/profile#tokens', 'Account', 'personal access token pat key') }}

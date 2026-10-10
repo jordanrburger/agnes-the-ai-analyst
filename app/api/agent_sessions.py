@@ -870,6 +870,9 @@ async def post_session_message(
     request: Request,
     principal: SessionRuntimePrincipal = Depends(require_driving_session_principal),
 ) -> StreamingResponse:
+    from app.api.agent_runtime import refuse_paused_agent
+
+    refuse_paused_agent(getattr(principal, "agent", None), (getattr(principal, "user", None) or {}).get("id"))
     _refuse_companion(principal)
     manager = get_current_chat_manager()
     if manager is None:
@@ -1359,7 +1362,7 @@ async def download_session_artifact(
     belongs to a different session — same non-leaking posture
     `require_session_principal` already applies at the session level (a
     cross-agent PAT never even resolves a `principal` to get this far)."""
-    from app.api.chat_session_files import _attachment_headers
+    from app.api.chat_session_files import _ACTIVE_CONTENT_TYPES, _attachment_headers
     from app.chat.artifact_harvest import sanitize_filename
 
     row = agent_artifacts_repo().get(artifact_id)
@@ -1372,6 +1375,8 @@ async def download_session_artifact(
 
     safe_filename = sanitize_filename(row["filename"] or "")
     content_type = row.get("content_type") or "application/octet-stream"
+    if content_type.split(";")[0].strip().lower() in _ACTIVE_CONTENT_TYPES:
+        content_type = "application/octet-stream"
 
     if redirect and hasattr(store, "presign_get"):
         try:

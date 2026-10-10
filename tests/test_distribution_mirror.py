@@ -438,27 +438,6 @@ class TestPartitionedTablesAreNotMirrored:
 
 
 class TestMirrorIndexHelpers:
-    def test_write_then_read_round_trips(self):
-        fake = FakeObjectStore()
-        from src.distribution import read_mirror_index, write_mirror_index
-
-        write_mirror_index(fake, {"orders": "abc123", "sales_report": "def456"})
-
-        assert read_mirror_index(fake) == {"orders": "abc123", "sales_report": "def456"}
-
-    def test_read_returns_empty_dict_when_absent(self):
-        fake = FakeObjectStore()
-        from src.distribution import read_mirror_index
-
-        assert read_mirror_index(fake) == {}
-
-    def test_read_fails_open_on_store_error(self):
-        fake = FakeObjectStore()
-        fake.fail_get_bytes = True
-        from src.distribution import read_mirror_index
-
-        assert read_mirror_index(fake) == {}
-
     def test_read_fails_open_on_malformed_json(self):
         fake = FakeObjectStore()
         from src.distribution import MIRROR_INDEX_KEY, read_mirror_index

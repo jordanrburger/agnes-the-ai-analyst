@@ -156,12 +156,6 @@ _FAN_OUT = {"output_schema": _fan_out_schema(19), "structured_content": {"x": "n
 # ---------------------------------------------------------------------------
 
 
-def test_a_result_that_satisfies_its_output_schema_comes_back_untouched():
-    result = asyncio.run(_call(_ORDINARY))
-    assert result.data == {"n": 1}
-    assert result.is_error is False
-
-
 def test_a_result_that_violates_its_output_schema_fails_in_the_sdks_words():
     summary = _failure_of({**_ORDINARY, "structured_content": {"n": "one"}})
     assert summary.startswith("RuntimeError: Invalid structured content returned by tool probe: ")

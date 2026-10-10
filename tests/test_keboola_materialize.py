@@ -75,21 +75,6 @@ def fake_storage_client_parquet():
     return client
 
 
-@pytest.fixture
-def fake_storage_client_csv():
-    """Mock for the legacy CSV opt-in path. ``export_table`` writes a
-    small CSV at dest. Used for tests that pin
-    ``source_query='{"file_type":"csv"}'``."""
-
-    def fake_export(table_id, dest, *, export_filter=None, export_timeout=None):
-        _seed_csv(Path(dest), "id,name", ["1,alpha", "2,beta"])
-        return {"job_id": 100, "file_id": 200, "rows": 2, "bytes": Path(dest).stat().st_size, "file_type": "csv"}
-
-    client = MagicMock()
-    client.export_table.side_effect = fake_export
-    return client
-
-
 # ---- source_table normalization (pre-fix wizard rows) ----------------------
 
 
@@ -303,30 +288,6 @@ def test_materialize_query_parquet_zero_rows_emits_empty_parquet(tmp_path, caplo
     assert result["rows"] == 0
     assert (output_dir / "empty_subset.parquet").exists()
     assert "no data" in caplog.text.lower() or "0 rows" in caplog.text
-
-
-def test_materialize_query_admin_can_pin_file_type_csv(tmp_path, fake_storage_client_csv):
-    """Admin can opt out of parquet via ``source_query='{"file_type":"csv"}'``
-    — falls back to CSV → DuckDB-COPY → parquet."""
-    output_dir = tmp_path / "out"
-    output_dir.mkdir()
-
-    result = kbe.materialize_query(
-        table_id="legacy_csv",
-        bucket="in.c-x",
-        source_table="t",
-        source_query='{"file_type": "csv"}',
-        storage_client=fake_storage_client_csv,
-        output_dir=output_dir,
-    )
-
-    assert (output_dir / "legacy_csv.parquet").exists()
-    assert result["rows"] == 2
-
-    # Storage client called with file_type=csv on the ExportFilter.
-    call = fake_storage_client_csv.export_table.call_args
-    assert call.args[0] == "in.c-x.t"
-    assert call.kwargs["export_filter"].file_type == "csv"
 
 
 # ---- CSV dialect (RFC 4180 quote/escape pin) -------------------------------

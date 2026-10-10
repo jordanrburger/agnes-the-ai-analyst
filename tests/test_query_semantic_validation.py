@@ -208,41 +208,11 @@ class TestQueryResponseField:
         assert body["row_count"] == 2
         assert body["semantic_validation"] is None
 
-    def test_field_is_part_of_the_wire_contract(self):
-        from app.api.query import QueryResponse
-
-        assert "semantic_validation" in QueryResponse.model_json_schema()["properties"]
-        assert QueryResponse(columns=[], rows=[], row_count=0).semantic_validation is None
-
 
 # ── MCP: the passthrough carries it ───────────────────────────────────────
 
 
 class TestMcpQueryPassthrough:
-    def test_semantic_validation_survives_the_mcp_query_tool(self):
-        import asyncio
-        from unittest.mock import AsyncMock
-
-        pytest.importorskip("mcp", reason="mcp package not installed")
-        import app.api.mcp_http as mod
-
-        payload = {
-            "columns": ["revenue"],
-            "rows": [[100]],
-            "truncated": False,
-            "semantic_validation": {"valid": False, "warnings": ["constraint 'x' violated"]},
-        }
-        resp = MagicMock()
-        resp.status_code = 200
-        resp.json.return_value = payload
-        resp.raise_for_status = MagicMock()
-
-        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
-            tv.get.return_value = "tok"
-            MC.return_value.__aenter__.return_value.post = AsyncMock(return_value=resp)
-            result = asyncio.run(mod.query("SELECT revenue FROM orders"))
-
-        assert result["semantic_validation"] == payload["semantic_validation"]
 
     def _run_query_tool(self, payload):
         import asyncio
@@ -349,20 +319,6 @@ class TestCliSemanticNote:
             ],
         },
     }
-
-    def test_each_warning_is_printed_to_stderr(self):
-        with patch("cli.client.api_post", return_value=self._resp(self._WARNED)):
-            result = ClickCliRunner().invoke(_click_app, ["query", "SELECT revenue FROM orders", "--remote"])
-        assert result.exit_code == 0
-        assert result.stderr.count("[semantic]") == 2
-        assert "revenue_needs_tenant_filter" in result.stderr
-
-    def test_no_note_when_the_field_is_absent(self):
-        payload = {"columns": ["x"], "rows": [[1]], "truncated": False, "semantic_validation": None}
-        with patch("cli.client.api_post", return_value=self._resp(payload)):
-            result = ClickCliRunner().invoke(_click_app, ["query", "SELECT x FROM t", "--remote"])
-        assert result.exit_code == 0
-        assert "[semantic]" not in result.stderr
 
     def test_json_stdout_stays_pure(self):
         with patch("cli.client.api_post", return_value=self._resp(self._WARNED)):

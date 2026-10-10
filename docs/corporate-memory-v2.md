@@ -239,7 +239,7 @@ without waiting for the hourly session-analysis pass. It is written as a
 proposal's evidence links to the conversation and purging the conversation
 deletes the capture. Direct signals carry `prompt_version = 0` and
 `signal_ordinal = 0`; `capture_id` is the server's id for the call (migration
-`0252_memory_explicit_capture`).
+`0256_memory_explicit_capture`).
 
 **The line path.** `remember` with `scope: "organization"` and a confirm line
 writes the same pending row in `agent_memories` that the personal line writes

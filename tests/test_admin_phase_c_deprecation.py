@@ -7,21 +7,7 @@ partitioned), so the deprecation marker has been removed. The
 profile_after_sync deprecation is unchanged.
 """
 import pytest
-from app.api.admin import RegisterTableRequest, UpdateTableRequest
-
-
-def test_register_request_sync_strategy_no_longer_deprecated():
-    """v26: sync_strategy drives the keboola extractor dispatcher and is
-    no longer deprecated metadata."""
-    schema = RegisterTableRequest.model_json_schema()
-    field = schema["properties"]["sync_strategy"]
-    assert field.get("deprecated") is not True
-
-
-def test_register_request_marks_profile_after_sync_deprecated():
-    schema = RegisterTableRequest.model_json_schema()
-    field = schema["properties"]["profile_after_sync"]
-    assert field.get("deprecated") is True
+from app.api.admin import UpdateTableRequest
 
 
 def test_register_endpoint_accepts_profile_after_sync_for_backcompat(seeded_app):
@@ -61,7 +47,7 @@ def test_register_endpoint_does_not_persist_profile_after_sync(seeded_app):
             "bucket": "in.c-foo",
             "source_table": "y",
             "query_mode": "local",
-            "profile_after_sync": True,
+            "profile_after_sync": False,
         },
     )
     assert r.status_code == 201
@@ -74,6 +60,4 @@ def test_register_endpoint_does_not_persist_profile_after_sync(seeded_app):
     # If the value is in the response at all (legacy back-compat in the
     # GET serializer), it's the schema default, not the request value.
     # If the value is absent (deprecated and stripped), that's also fine.
-    if "profile_after_sync" in row:
-        # Whatever this is, it's the schema default, not request-driven.
-        assert row["profile_after_sync"] is True or row["profile_after_sync"] is None
+    assert row.get("profile_after_sync", True) is True

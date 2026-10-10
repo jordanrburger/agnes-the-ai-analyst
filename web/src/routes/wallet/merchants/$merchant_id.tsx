@@ -3,7 +3,10 @@ import { useEffect } from 'react'
 import {
   MERCHANT_NOT_FOUND,
   merchantAside,
+  Origin,
   merchantSections,
+  merchantStatusBadge,
+  useMerchantControls,
   useMerchantRecord,
 } from '../../../features/wallet/detail/merchant'
 import type { Merchant } from '../../../features/wallet/api/merchants'
@@ -21,6 +24,7 @@ function WalletMerchantRoute() {
   const shell = useWalletShell('merchants')
   const canControl = shell.overview.data?.can_control === true
   const query = useMerchantRecord(merchant_id)
+  const controls = useMerchantControls(query.data, canControl)
 
   useEffect(() => {
     if (query.data)
@@ -31,19 +35,23 @@ function WalletMerchantRoute() {
     <DetailPage<Merchant>
       query={query}
       header={(merchant) => ({
-        ...shell.header,
         eyebrow: 'Merchant',
         title: merchantName(merchant),
+        subtitle: merchant.display_name ? <Origin origin={merchant.origin} /> : undefined,
+        status: merchantStatusBadge(merchant),
+        secondaryAction: controls.secondaryAction,
+        menu: controls.menu,
         back: { href: '/wallet/merchants', label: 'Merchants' },
       })}
       notes={() => shell.notice}
       sections={merchantSections}
-      aside={merchantAside(canControl)}
+      aside={merchantAside}
       loading={<StateView state="loading" message="Loading merchant…" />}
       failed={<StateView state="failed" message="Failed to load this merchant." />}
       notFound={<StateView state="not_found" message={MERCHANT_NOT_FOUND} />}
     >
       {shell.toasts}
+      {controls.dialogs}
     </DetailPage>
   )
 }

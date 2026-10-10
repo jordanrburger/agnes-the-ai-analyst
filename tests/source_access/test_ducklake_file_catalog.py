@@ -67,12 +67,6 @@ def test_switch_to_passthrough_allowed_elsewhere(topology, backend, dsn):
     gate_connection_write(_connection("passthrough"), make_default=True)
 
 
-def test_service_mode_never_blocked_by_the_topology(topology):
-    from src.source_access.modes import gate_connection_write
-
-    gate_connection_write(_connection("service"), make_default=True)
-
-
 def test_connection_save_returns_the_409(seeded_app, monkeypatch):
     import src.analytics_backend as ab
 

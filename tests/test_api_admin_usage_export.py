@@ -193,16 +193,29 @@ def test_export_admin_only(seeded_app, analyst_user):
     assert resp.status_code in (401, 403)
 
 
-def test_parquet_stream_is_in_memory():
-    """Source-level check: _stream_parquet builds the file in memory (pyarrow +
-    BytesIO) — no temp file to leak, no DuckDB COPY (the export must work
-    identically on both state backends)."""
-    import inspect
+def test_parquet_stream_is_in_memory(monkeypatch):
+    import asyncio
+    import tempfile
+
+    import duckdb as ddb
+    import pyarrow.parquet as pq
+
     from app.api.admin_usage import _stream_parquet
-    src = inspect.getsource(_stream_parquet)
-    assert "BytesIO" in src
-    assert "NamedTemporaryFile" not in src
-    assert "COPY" not in src
+
+    def _refuse(*args, **kwargs):
+        raise AssertionError("the parquet export touched the filesystem or DuckDB")
+
+    for name in ("mkstemp", "mkdtemp", "NamedTemporaryFile", "TemporaryFile", "SpooledTemporaryFile"):
+        monkeypatch.setattr(tempfile, name, _refuse)
+    monkeypatch.setattr(ddb, "connect", _refuse)
+
+    response = _stream_parquet(["a", "b"], [(1, "x"), (2, "y")])
+
+    async def _collect():
+        return b"".join([chunk async for chunk in response.body_iterator])
+
+    body = asyncio.run(_collect())
+    assert pq.read_table(io.BytesIO(body)).to_pylist() == [{"a": 1, "b": "x"}, {"a": 2, "b": "y"}]
 
 
 def test_export_parquet_empty_result_is_valid(seeded_app, admin_user, tmp_path):

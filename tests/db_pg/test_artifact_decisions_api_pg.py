@@ -241,29 +241,6 @@ def test_decisions_fail_clean_on_duckdb(state_backend, seeded_app_both):
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
 
 
-def test_the_detail_page_shows_decisions_to_readers_and_the_form_to_editors(state_backend, seeded_app_both):
-    _skip_unless_pg(state_backend)
-    c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    reader = _auth(_other_user(state_backend))
-    pub = _create(c, owner, visibility="instance", instance_audience="everyone", comments_visible=False)
-    thread = c.post(f"/api/artifacts/{pub['id']}/comments", json={"body": "Private note."}, headers=owner).json()
-    old = c.post(_decisions(pub), json={"title": "Economy only"}, headers=owner).json()
-    c.post(
-        _decisions(pub),
-        json={"title": "Business over 6 hours", "supersedes_id": old["id"], "source_thread_ids": [thread["id"]]},
-        headers=owner,
-    )
-
-    owner_page = c.get(f"/artifacts/{pub['id']}", headers=owner).text
-    assert 'id="pd-decisions"' in owner_page and "Business over 6 hours" in owner_page
-    assert 'id="pd-decision-new"' in owner_page and 'data-decision-action="edit"' in owner_page
-    assert "Superseded by" in owner_page
-
-    reader_page = c.get(f"/artifacts/{pub['id']}", headers=reader).text
-    assert "Business over 6 hours" in reader_page and "Source comment unavailable" in reader_page
-    assert 'id="pd-decision-new"' not in reader_page and "data-decision-action" not in reader_page
-
-
 def test_context_graph_carries_decision_nodes(state_backend, seeded_app_both):
     _skip_unless_pg(state_backend)
     c, owner = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])

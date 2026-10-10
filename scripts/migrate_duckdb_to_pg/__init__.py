@@ -96,6 +96,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "agent_execution_profiles": ["agent_id"],
     "agent_tool_approvals": ["agent_id", "grant_key"],
     "mcp_source_member_access": ["source_id"],
+    "chat_upload_conversions": ["upload_id"],
+    "metric_owners": ["metric_id"],
     "mcp_source_status": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
@@ -137,8 +139,6 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "data_package_tools": ["package_id", "tool_id"],
     # v68 cloud-chat tables (chat_sessions / chat_messages use id PK)
     "user_workdirs": ["user_email"],
-    # v81 memory-mining consent — PK is the user's email, not an id.
-    "memory_mining_consent": ["user_email"],
     # v79 named source connections (source_connections uses id PK)
     "connection_secrets": ["connection_id"],
     # v80 OAuth 2.1 MCP connector — non-`id` primary keys.
