@@ -34,9 +34,7 @@ interface IndexPageBase {
       sits under the Jinja twin's hero. Omitted (not merely empty) on a page
       below its section's lenses, e.g. a detail page. */
   tabs?: ReactNode
-  /** The view tab row (`ViewTabs`), between the section tabs and the toolbar. */
   views?: ReactNode
-  /** The page's one primary action; rendered in the page header, never the toolbar. */
   primaryAction?: PrimaryAction
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
@@ -64,11 +62,7 @@ export interface IndexPageSingle<T> {
   /** A control on the toolbar's leading side, after the search — e.g. an
       `ExclusiveFacetFilter` that picks which rows the query loads. */
   filter?: ReactNode
-  /** The Filter menu (multi-select categories) in the toolbar, with the applied
-      chips and an "N of M" count under it. Same shape as `IndexSection`'s. */
   facets?: ListFacets<T> & { noun?: string }
-  /** The Display menu (`DisplayMenu`) at the toolbar's right. Owns layout, so
-      the cards toggle does not render beside it. */
   display?: ReactNode
   cards?: IndexCards<T>
   body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card'>

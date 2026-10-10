@@ -29,17 +29,14 @@ export interface DisplayMenuProps {
   layout?: { value: DisplayLayout; onChange: (next: DisplayLayout) => void }
   ordering?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
   grouping?: { items: readonly DisplayChoice[]; value: string; onChange: (next: string) => void }
-  /** The "Show on each <thing>" checkboxes. `label` is the group's heading. */
   fields?: {
     label: string
     items: readonly DisplayField[]
     shown: readonly string[]
     onChange: (shown: string[]) => void
   }
-  /** Something differs from the default: the button gets a dot. */
   changed?: boolean
   onReset?: () => void
-  /** Icon-only button, for a page with a side pane open or a phone. */
   compact?: boolean
 }
 
@@ -58,9 +55,6 @@ function Row({ id, label, children }: { id: string; label: string; children: Rea
   )
 }
 
-/** "How the results look", never which records: layout, ordering, grouping and
-    the fields shown on each record, in one popover. Every section is optional;
-    pass only what the list can do. */
 export function DisplayMenu({
   layout,
   ordering,

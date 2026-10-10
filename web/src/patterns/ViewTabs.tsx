@@ -16,9 +16,7 @@ export interface ViewTab {
   label: string
   count?: number
   href: string
-  /** The viewer changed this view's filters without saving them. */
   changed?: boolean
-  /** A view the viewer saved: shown with a layers icon and editable. */
   saved?: boolean
 }
 
@@ -31,19 +29,13 @@ export interface ViewPlace {
 
 export interface ViewTabsProps {
   views: readonly ViewTab[]
-  /** The open view; `null` while a place is open. */
   activeId: string | null
   places?: readonly ViewPlace[]
   activePlaceId?: string | null
-  /** Shows the "+" that saves the current filters as a view. */
   onNew?: () => void
-  /** Edits a saved view (`saved: true`). */
   onEdit?: (id: string) => void
-  /** Called on a plain click or a menu pick instead of navigating to `href`. */
   onSelect?: (id: string, kind: 'view' | 'place') => void
-  /** Icon-only places, for a page with a side pane open. */
   compact?: boolean
-  /** Phone: the views and places become one dropdown. */
   narrow?: boolean
 }
 
@@ -163,12 +155,6 @@ function useFit(
   return fit
 }
 
-/** The tab row above a list's toolbar: each tab is a named filter preset
-    ("which set of records"), optionally with a count. Built-in views sit on the
-    left; viewer-saved views follow, and a "+" saves the current filters as one.
-    Sibling collections ("places") sit on the right after a divider, each with
-    an icon so they read as places, not filters. Tabs that do not fit collapse
-    into a "N more" menu; on a phone everything becomes one dropdown. */
 export function ViewTabs({
   views,
   activeId,
