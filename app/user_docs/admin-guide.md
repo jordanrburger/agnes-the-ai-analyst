@@ -240,7 +240,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   and a short message with credentials removed). It is a record of the last
   call, not a live health check, so the age is always shown; **Test
   connection** (`agnes admin mcp source test`) makes a fresh one, and says
-  "not checked" when the URL policy, a disabled source or a missing sign-in
+  "not checked" when the URL policy, a disabled source, a missing sign-in or
+  your own sign-in that could not be read just then (try again in a moment)
   stopped it before it dialed. A failure on one person's own sign-in or on an
   agent's own credential does not count against the source. Changing the
   URL, the credential or the OAuth client starts the record afresh. The same

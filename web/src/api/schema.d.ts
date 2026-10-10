@@ -4521,7 +4521,8 @@ export interface paths {
          * @description Connectivity probe. Returns ``{ok, tool_count, error, checked,
          *     blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
          *     can render the diagnostic. A test blocked before dialing (``url_policy``,
-         *     ``disabled``, ``missing_credential``) records no observation.
+         *     ``disabled``, ``missing_credential``, ``credential_unreadable``) records no
+         *     observation.
          */
         post: operations["test_mcp_source_api_admin_mcp_sources__source_id__test_post"];
         delete?: never;

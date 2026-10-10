@@ -1041,6 +1041,16 @@ def _merge_tool_patch(existing: dict[str, Any], patch: UpdateToolRequest) -> dic
     }
 
 
+def _probe_caller_or_refuse(src: dict[str, Any], user: dict) -> str | None:
+    from app.api.mcp_policy import credential_read_refusal
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    try:
+        return _probe_caller_user_id(src, user)
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(src)) from exc
+
+
 def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     """Caller identity for the admin connect probes (introspect/classify/test).
 
@@ -1060,18 +1070,20 @@ def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     """
     if (src.get("scope") or "shared").strip().lower() != "per_user":
         return None
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
     try:
         if per_user_secrets_repo().get(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(src["id"]) from exc
     try:
         from src.repositories import mcp_user_oauth_tokens_repo
 
         if mcp_user_oauth_tokens_repo().has(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(src["id"]) from exc
     return None
 
 
@@ -2401,10 +2413,11 @@ async def introspect_mcp_source(
     # `enabled`, but these do not, so "a disabled source is never dialed"
     # held for the forwards and not for here (Devin Review on #1204).
     await _check_source_url_or_400(src)
+    caller_user_id = _probe_caller_or_refuse(src, user)
     try:
         # introspect_source_async — async-safe; the sync variant calls
         # asyncio.run() which blows up inside FastAPI's running loop.
-        tools = await mcp_extractor.introspect_source_async(src, caller_user_id=_probe_caller_user_id(src, user))
+        tools = await mcp_extractor.introspect_source_async(src, caller_user_id=caller_user_id)
     except Exception as exc:
         logger.exception("introspect failed for source %s", source_id)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
@@ -2440,10 +2453,11 @@ async def classify_mcp_source(
     # `enabled`, but these do not, so "a disabled source is never dialed"
     # held for the forwards and not for here (Devin Review on #1204).
     await _check_source_url_or_400(src)
+    caller_user_id = _probe_caller_or_refuse(src, user)
     try:
         from connectors.mcp.client import list_tools_async as _list_tools_async
 
-        tool_infos = await _list_tools_async(src, caller_user_id=_probe_caller_user_id(src, user))
+        tool_infos = await _list_tools_async(src, caller_user_id=caller_user_id)
     except Exception as exc:
         logger.exception("classify (list_tools) failed for source %s", source_id)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {_exc_summary(exc)}")
@@ -2491,7 +2505,13 @@ class MCPSourceTestResult(BaseModel):
 def _test_blocked_reason(src: dict[str, Any], user: dict) -> str | None:
     if not src.get("enabled", True):
         return "disabled"
-    if (src.get("auth_method") or "").lower() == "oauth" and _probe_caller_user_id(src, user) is None:
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    try:
+        caller_user_id = _probe_caller_user_id(src, user)
+    except PerUserCredentialUnavailable:
+        return "credential_unreadable"
+    if (src.get("auth_method") or "").lower() == "oauth" and caller_user_id is None:
         return "missing_credential"
     return None
 
@@ -2509,7 +2529,8 @@ async def test_mcp_source(
     """Connectivity probe. Returns ``{ok, tool_count, error, checked,
     blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
     can render the diagnostic. A test blocked before dialing (``url_policy``,
-    ``disabled``, ``missing_credential``) records no observation."""
+    ``disabled``, ``missing_credential``, ``credential_unreadable``) records no
+    observation."""
     from connectors.mcp import extractor as mcp_extractor
     from connectors.mcp.client import exc_summary as _exc_summary
 
