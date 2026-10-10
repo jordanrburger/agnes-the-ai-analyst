@@ -1,7 +1,6 @@
 """StackResolver — unified browse + stack + local-download resolver.
 
-Scope: ``DATA_PACKAGE`` + ``MEMORY_DOMAIN`` resource types, plus a
-``MEMORY_ITEM`` helper for item-level Required override. Marketplace
+Scope: ``DATA_PACKAGE`` + ``MEMORY_DOMAIN`` resource types. Marketplace
 plugins keep their own resolver in ``src/marketplace_filter.py`` per
 design D1.
 
@@ -53,10 +52,6 @@ admin's own raw ``user_stack_subscriptions`` rows also count even without a
 backing grant — admins can self-serve a local copy of a resource their own
 groups were never granted (the historical "Add to stack worked but My
 Stack stayed empty" fix). This does not extend to non-admins.
-
-Memory item-level Required precedence: per-group MEMORY_ITEM grants
-override the global ``knowledge_items.is_required`` flag. See the
-``memory_item_is_required`` method docstring for the full rule.
 """
 
 from __future__ import annotations
@@ -546,41 +541,6 @@ class StackResolver:
         if self.is_required(user_id, resource_type, resource_id):
             raise HTTPException(status_code=400, detail="cannot_remove_required")
         self._subscriptions_repo().unsubscribe(user_id, str(resource_type), resource_id)
-
-    # -- Memory item-level resolver -----------------------------------------
-
-    def memory_item_is_required(
-        self,
-        user_id: str,
-        item_id: str,
-        item_is_required: bool,
-    ) -> bool:
-        """Per-user effective is_required flag for a single memory item.
-
-        Precedence (top-down):
-        1. Any group grant ``MEMORY_ITEM, required`` for this item → True
-        2. Any group grant ``MEMORY_ITEM, available`` for this item → False
-           (per-group override "this item is NOT required for our group")
-        3. Item's global ``knowledge_items.is_required = TRUE`` → True
-        4. Otherwise → False
-
-        The required→available precedence within the per-group layer
-        follows the same required-beats-available OR rule as the
-        DATA_PACKAGE/MEMORY_DOMAIN resolver above. Both required and
-        available per-group grants override the global flag.
-        """
-        groups = self._user_group_ids(user_id)
-        if not groups:
-            return item_is_required
-        rows = [
-            r for r in self._grants_repo().list_for_groups(list(groups), "memory_item") if r["resource_id"] == item_id
-        ]
-        if not rows:
-            return item_is_required
-        # Per-group grants exist → they override the global flag.
-        # Within the per-group layer, required wins over available.
-        requirements = {r.get("requirement") for r in rows}
-        return "required" in requirements
 
     # -- Domain entry fetch (private) --------------------------------------
 

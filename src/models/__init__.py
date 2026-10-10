@@ -90,16 +90,8 @@ from src.models.group_sync_state import GroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
-    KnowledgeContradiction,
-    KnowledgeItem,
-    KnowledgeItemDomain,
-    KnowledgeItemFollowUp,
-    KnowledgeItemRelation,
-    KnowledgeItemUserDismissed,
-    KnowledgeVote,
     MemoryDomain,
     MemoryDomainSuggestion,
-    VerificationEvidence,
 )
 from src.models.knowledge_digests import KnowledgeDigest
 from src.models.llm_observability import ChatMessageFeedback, LlmCall
@@ -325,14 +317,7 @@ __all__ = [
     "IssueCommentAttachment",
     "IssueReport",
     "Job",
-    "KnowledgeContradiction",
     "KnowledgeDigest",
-    "KnowledgeItem",
-    "KnowledgeItemDomain",
-    "KnowledgeItemFollowUp",
-    "KnowledgeItemRelation",
-    "KnowledgeItemUserDismissed",
-    "KnowledgeVote",
     "LlmCall",
     "LlmUsage",
     "MCPOAuthFlow",
@@ -425,7 +410,6 @@ __all__ = [
     "UserStoreInstall",
     "UserSyncSettings",
     "UserWorkdir",
-    "VerificationEvidence",
     "ViewOwnership",
     "WebJourneySample",
     "AgentInstructionArtifact",
