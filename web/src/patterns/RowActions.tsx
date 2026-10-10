@@ -38,7 +38,9 @@ export function RowActions({ actions }: RowActionsProps) {
         if (action.href && !action.disabled) {
           return (
             <Button key={action.label} asChild {...common}>
-              <a href={action.href}>{content}</a>
+              <a href={action.href} type={undefined}>
+                {content}
+              </a>
             </Button>
           )
         }

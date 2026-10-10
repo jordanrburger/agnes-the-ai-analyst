@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import json
+import os
+from urllib.parse import urlsplit
+
+import pytest
+
+try:
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    PLAYWRIGHT_AVAILABLE = True
+except ImportError:
+    PlaywrightError = Exception
+    sync_playwright = None
+    PLAYWRIGHT_AVAILABLE = False
+
+ORIGIN = "http://testserver"
+AGENTS = {
+    "data": [
+        {"id": "d0", "slug": "agnes", "name": "Agnes", "is_default": True, "mine": True, "status": "ready"},
+        {"id": "a1", "slug": "pipeline", "name": "Pipeline digest", "mine": True, "status": "ready"},
+        {"id": "a2", "slug": "churn", "name": "Churn watch", "mine": True, "status": "ready"},
+        {"id": "a3", "slug": "close", "name": "Close checker", "mine": True, "status": "ready"},
+    ]
+}
+
+
+@pytest.fixture(scope="module")
+def browser():
+    if not PLAYWRIGHT_AVAILABLE:
+        pytest.skip("playwright not installed")
+    pw = sync_playwright().start()
+    try:
+        launched = pw.chromium.launch(
+            executable_path=os.environ.get("AGNES_E2E_UI_CHROMIUM") or None,
+            args=["--no-sandbox"],
+        )
+    except PlaywrightError as exc:
+        pw.stop()
+        pytest.skip(f"chromium not available: {exc}")
+    yield launched
+    launched.close()
+    pw.stop()
+
+
+@pytest.fixture
+def page(browser, seeded_app):
+    from app.chat.config import ChatConfig
+
+    client = seeded_app["client"]
+    client.app.state.chat_config = ChatConfig(enabled=True)
+    token = seeded_app["admin_token"]
+    client.post(
+        "/api/admin/register-table",
+        json={"name": "orders", "source_type": "keboola"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    context = browser.new_context(viewport={"width": 1440, "height": 900})
+
+    def serve(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if f"{parts.scheme}://{parts.netloc}" != ORIGIN:
+            route.abort()
+            return
+        if parts.path.rstrip("/") == "/api/v1/agents":
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(AGENTS))
+            return
+        if request.method == "GET" and parts.path.rstrip("/") == "/api/chat/sessions" and not parts.query:
+            route.fulfill(status=200, content_type="application/json", body="[]")
+            return
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        response = client.request(
+            request.method,
+            target,
+            headers={"Accept": request.headers.get("accept", "*/*"), "Authorization": f"Bearer {token}"},
+            content=request.post_data_buffer,
+            follow_redirects=False,
+        )
+        skipped = {"content-length", "content-encoding", "transfer-encoding"}
+        route.fulfill(
+            status=response.status_code,
+            headers={k: v for k, v in response.headers.items() if k.lower() not in skipped},
+            body=response.content,
+        )
+
+    context.route("**/*", serve)
+    tab = context.new_page()
+    tab.goto(ORIGIN + "/chat")
+    tab.wait_for_selector("#chat-agent-select-btn:not([disabled])")
+    tab.wait_for_load_state("networkidle")
+    yield tab
+    context.close()
+
+
+def _focused(page) -> str:
+    return page.evaluate(
+        "(() => { const el = document.activeElement;"
+        " const name = el.querySelector('.cloud-chat-agent-select-item-name');"
+        " return name ? name.textContent : el.id; })()"
+    )
+
+
+def _open(page) -> bool:
+    return page.evaluate("!document.getElementById('chat-agent-select-menu').hidden")
+
+
+def test_arrow_keys_walk_the_agent_list_and_enter_picks(page):
+    page.focus("#chat-agent-select-btn")
+    page.keyboard.press("ArrowDown")
+    assert _open(page) is True
+    assert _focused(page) == "Agnes"
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    assert _focused(page) == page.evaluate(
+        "document.querySelectorAll('#chat-agent-select-list [role=option]')[2]"
+        ".querySelector('.cloud-chat-agent-select-item-name').textContent"
+    )
+    page.keyboard.press("End")
+    last = _focused(page)
+    page.keyboard.press("Home")
+    assert _focused(page) == "Agnes"
+    page.keyboard.press("End")
+    page.keyboard.press("Enter")
+    assert _open(page) is False
+    assert page.text_content("#chat-agent-select-label") == last
+
+
+def test_escape_closes_and_returns_focus_to_the_trigger(page):
+    page.focus("#chat-agent-select-btn")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Escape")
+    assert _open(page) is False
+    assert _focused(page) == "chat-agent-select-btn"
+
+
+def test_typing_a_letter_jumps_to_the_matching_agent(page):
+    page.focus("#chat-agent-select-btn")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("c")
+    first = _focused(page)
+    page.keyboard.press("c")
+    assert {first, _focused(page)} == {"Churn watch", "Close checker"}

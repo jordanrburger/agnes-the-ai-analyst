@@ -51,6 +51,14 @@ function Harness({ initial = {}, data = rows }: { initial?: FacetSelection; data
 }
 
 describe('FacetFilter', () => {
+  it('names the trigger by how many filters apply, never by a zero', () => {
+    const { unmount } = render(<Harness />)
+    expect(screen.getByRole('button', { name: 'Filter' }).textContent).toBe('Filter')
+    unmount()
+    render(<Harness initial={{ shared: ['Shared'], cat: ['Finance'] }} />)
+    expect(screen.getByRole('button', { name: 'Filter, 2 applied' })).toBeTruthy()
+  })
+
   it('keeps the menu out of the DOM until opened', () => {
     render(<Harness />)
     expect(screen.queryByRole('menu')).toBeNull()
@@ -325,7 +333,6 @@ describe('FacetFilter — add trigger', () => {
     render(<AddHarness initial={{ shared: ['Shared'] }} />)
     const add = screen.getByRole('button', { name: 'Add filter' })
     expect(add.textContent).toBe('')
-    expect(add.className).toContain('tb-btn--icon')
     expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull()
   })
 

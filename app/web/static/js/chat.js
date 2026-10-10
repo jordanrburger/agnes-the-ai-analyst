@@ -5638,12 +5638,17 @@ function _renderAgentSelectMenu(filter) {
   // "Your agents" only appears once there is a second group to tell it from.
   const hasShared = rows.some(a => a._shared);
   let ownList = null;
+  let firstOption = null;
+  let anyCurrent = false;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
     li.setAttribute("role", "option");
-    li.tabIndex = 0;
     const isCurrent = a.is_default ? currentId === null : a.id === currentId;
+    li.tabIndex = isCurrent ? 0 : -1;
+    li.dataset.agentKey = a.is_default ? "" : String(a.id);
+    if (!firstOption) firstOption = li;
+    if (isCurrent) anyCurrent = true;
     li.setAttribute("aria-selected", isCurrent ? "true" : "false");
     if (isCurrent) li.classList.add("is-current");
 
@@ -5764,6 +5769,54 @@ function _renderAgentSelectMenu(filter) {
         list.appendChild(li);
       }
     }
+  }
+  if (firstOption && !anyCurrent) firstOption.tabIndex = 0;
+}
+
+function _agentSelectOptions() {
+  const list = $("chat-agent-select-list");
+  return list ? Array.from(list.querySelectorAll('[role="option"]')) : [];
+}
+
+function _focusAgentOption(option) {
+  if (!option) return;
+  for (const o of _agentSelectOptions()) o.tabIndex = o === option ? 0 : -1;
+  option.focus();
+}
+
+let _agentTypeahead = "";
+let _agentTypeaheadAt = 0;
+
+function _onAgentListKey(e) {
+  const options = _agentSelectOptions();
+  const at = options.indexOf(document.activeElement);
+  if (at < 0) return;
+  const filter = $("chat-agent-select-filter");
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    _focusAgentOption(options[Math.min(at + 1, options.length - 1)]);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (at === 0 && filter && !filter.hidden) filter.focus();
+    else _focusAgentOption(options[Math.max(at - 1, 0)]);
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    _focusAgentOption(options[0]);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    _focusAgentOption(options[options.length - 1]);
+  } else if (e.key === "Tab") {
+    _closeAgentSelect();
+  } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const now = Date.now();
+    _agentTypeahead = (now - _agentTypeaheadAt > 700 ? "" : _agentTypeahead) + e.key.toLowerCase();
+    _agentTypeaheadAt = now;
+    const nameOf = o => (o.querySelector(".cloud-chat-agent-select-item-name") || o).textContent.trim().toLowerCase();
+    const query = /^(.)\1+$/.test(_agentTypeahead) ? _agentTypeahead[0] : _agentTypeahead;
+    const from = query.length > 1 ? at : at + 1;
+    const ordered = options.slice(from).concat(options.slice(0, from));
+    const hit = ordered.find(o => nameOf(o).startsWith(query));
+    if (hit) _focusAgentOption(hit);
   }
 }
 
@@ -6479,6 +6532,24 @@ async function initAgentSelect() {
   const menu = $("chat-agent-select-menu");
   const filter = $("chat-agent-select-filter");
   if (btn && menu) {
+    const focusedKey = () => {
+      const el = document.activeElement;
+      return el && el.getAttribute("role") === "option" && menu.contains(el) ? el.dataset.agentKey : null;
+    };
+    const focusChosen = (edge) => {
+      const options = _agentSelectOptions();
+      const start = options.find(o => o.tabIndex === 0);
+      _focusAgentOption(edge === "last" && !start ? options[options.length - 1] : (start || options[0]));
+    };
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (btn.disabled) return;
+      e.preventDefault();
+      if (menu.hidden) btn.click();
+      focusChosen(e.key === "ArrowUp" ? "last" : "first");
+    });
+    const list = $("chat-agent-select-list");
+    if (list) list.addEventListener("keydown", _onAgentListKey);
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!menu.hidden) { _closeAgentSelect(); return; }
@@ -6523,14 +6594,24 @@ async function initAgentSelect() {
         `${Math.max(140, Math.round(_side - _chrome))}px`,
       );
       if (filter && !filter.hidden) filter.focus();
+      else if (e.detail === 0) focusChosen("first");
       _refreshAgents().then(() => {
-        if (!menu.hidden) _renderAgentSelectMenu(filter ? filter.value : "");
+        if (!menu.hidden) {
+          const key = focusedKey();
+          _renderAgentSelectMenu(filter ? filter.value : "");
+          if (key !== null) _focusAgentOption(_agentSelectOptions().find(o => o.dataset.agentKey === key));
+        }
         _syncAgentSelect();
       });
     });
     if (filter) {
       filter.addEventListener("input", () => _renderAgentSelectMenu(filter.value));
       filter.addEventListener("click", (e) => e.stopPropagation());
+      filter.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowDown") return;
+        e.preventDefault();
+        focusChosen("first");
+      });
     }
     document.addEventListener("click", (e) => {
       if (menu.hidden) return;

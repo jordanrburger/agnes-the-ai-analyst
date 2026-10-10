@@ -79,6 +79,7 @@
         "--ds-accent-success-ink": "#166534",
         "--ds-accent-success-line": "#16a34a",
         "--ds-accent-warn-bg": "#fff8e6",
+        "--ds-accent-warn-icon": "#d47206",
         "--ds-accent-warn-ink": "#6e4d00",
         "--ds-accent-warn-line": "#f5c84b",
         "--ds-agnes": "#047857",
