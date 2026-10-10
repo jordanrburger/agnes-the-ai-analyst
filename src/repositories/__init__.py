@@ -212,6 +212,7 @@ __all__ = [
     # Semantic-layer feedback queue (F4.5) — Postgres-only
     "semantic_feedback_repo",
     "metric_owners_repo",
+    "certified_queries_repo",
     "metric_approvals_repo",
     "metric_execution_policies_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
@@ -825,6 +826,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "metric_owners": {
         PG: ("src.repositories.metric_owners_pg", "MetricOwnersPgRepository"),
     },
+    "certified_queries": {
+        PG: ("src.repositories.certified_queries_pg", "CertifiedQueriesPgRepository"),
+    },
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
     },
@@ -1198,6 +1202,10 @@ def metric_approvals_repo() -> Any:
 
 def metric_execution_policies_repo() -> Any:
     return _build("metric_execution_policies")
+
+
+def certified_queries_repo() -> Any:
+    return _build("certified_queries")
 
 
 def glossary_repo() -> Any:

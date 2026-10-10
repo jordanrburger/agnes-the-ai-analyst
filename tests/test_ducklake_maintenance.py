@@ -150,6 +150,7 @@ class TestRegistration:
             "artifacts-reconcile",
             "artifacts-index",
             "artifacts-expiry-reminders",
+            "certified-queries-check",
             "artifacts-usage-telemetry-flush",
             "artifacts-usage-daily",
             "wallet-reconcile",

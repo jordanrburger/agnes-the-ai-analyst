@@ -6,8 +6,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0259_metric_filter_policy"
-down_revision: str | Sequence[str] | None = "0258_metric_execution_policy"
+revision: str = "0262_metric_filter_policy"
+down_revision: str | Sequence[str] | None = "0261_metric_execution_policy"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

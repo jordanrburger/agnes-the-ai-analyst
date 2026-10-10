@@ -1617,6 +1617,32 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
     ),
+    "certified_query.create": AuditEvent(
+        "certified_query.create", "mutation", "A certified query (a parameterised SELECT answering a question) was created."
+    ),
+    "certified_query.update": AuditEvent(
+        "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
+    ),
+    "certified_query.delete": AuditEvent(
+        "certified_query.delete", "mutation", "A certified query was deleted and its certifications were revoked."
+    ),
+    "certified_query.certify": AuditEvent(
+        "certified_query.certify",
+        "mutation",
+        "A certified query was certified against a reference result by its owner or an admin.",
+    ),
+    "certified_query.revoke": AuditEvent(
+        "certified_query.revoke", "mutation", "The certifications of a certified query were revoked."
+    ),
+    "certified_query.owner_assign": AuditEvent(
+        "certified_query.owner_assign", "mutation", "An admin assigned or replaced the owner of a certified query."
+    ),
+    "certified_query.owner_remove": AuditEvent(
+        "certified_query.owner_remove", "mutation", "An admin removed the owner of a certified query."
+    ),
+    "certified_query.check_request": AuditEvent(
+        "certified_query.check_request", "mutation", "An admin queued an immediate check of a certified query."
+    ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
     ),

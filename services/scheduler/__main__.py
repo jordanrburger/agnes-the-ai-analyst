@@ -585,6 +585,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
     return "every 15m"
 
 
+def _certified_queries_check_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no certified-queries-check row")
+        return None
+    return "daily 02:30"
+
+
 def _wallet_reconcile_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -913,6 +925,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "certified-queries-check": {
+        "kind": "certified-queries-check",
+        "idempotency_key": "certified-queries-check",
     },
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
@@ -1441,6 +1457,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    certified_checks_sched = _certified_queries_check_schedule()
+    if certified_checks_sched is not None:
+        jobs.append(
+            (
+                "certified-queries-check",
+                certified_checks_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["certified-queries-check"],
             )
         )
 

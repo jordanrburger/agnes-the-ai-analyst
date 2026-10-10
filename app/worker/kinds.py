@@ -2204,6 +2204,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_certified_queries_check(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_checks import run_certified_queries_check
+
+    return run_certified_queries_check(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -2583,6 +2589,15 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # No retry: the next 15-minute tick picks up whatever is still
             # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="certified-queries-check",
+            handler=_run_certified_queries_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

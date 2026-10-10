@@ -1162,7 +1162,23 @@ class ArtifactsPgRepository:
                 "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
                 "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
                 "AS m(query_name text, metric_id text, approval_id text) "
-                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL"
+                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "AND m.metric_id IS NOT NULL"
+            ),
+            {"id": artifact_id},
+        )
+        conn.execute(sa.text("DELETE FROM artifact_certified_query_usage WHERE artifact_id = :id"), {"id": artifact_id})
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_certified_query_usage "
+                "(artifact_id, query_name, certified_query_id, certification_id) "
+                "SELECT a.id, m.query_name, m.certified_query_id, m.certification_id "
+                "FROM artifacts a "
+                "JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = a.head_version AND v.state = 'live' "
+                "CROSS JOIN LATERAL jsonb_to_recordset(v.queries_metrics) "
+                "AS m(query_name text, certified_query_id text, certification_id text) "
+                "WHERE a.id = :id AND a.status <> 'trashed' AND v.queries_metrics IS NOT NULL "
+                "AND m.certified_query_id IS NOT NULL"
             ),
             {"id": artifact_id},
         )

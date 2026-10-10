@@ -1211,9 +1211,25 @@ def _numbers_item(item: dict) -> str:
     status = str(verification["status"])
     reason = verification.get("reason")
     label = f"{status} \u00b7 {reason}" if reason else status
+    if verification.get("kind") == "certified_query":
+        origin = [
+            (
+                "Certified query",
+                html.escape(
+                    str(verification.get("certified_query_title") or verification.get("certified_query_slug") or "")
+                ),
+            ),
+            ("Certified by", html.escape(str(verification.get("certified_by_email") or "unknown"))),
+            ("Daily check", html.escape(str(verification.get("check_health") or "none"))),
+            ("Last check", html.escape(str(verification.get("last_check_at") or "never"))),
+        ]
+    else:
+        origin = [
+            ("Metric", _numbers_metric(item, verification)),
+            ("Approved by", html.escape(str(verification.get("approved_by_email") or "unknown"))),
+        ]
     facts = [
-        ("Metric", _numbers_metric(item, verification)),
-        ("Approved by", html.escape(str(verification.get("approved_by_email") or "unknown"))),
+        *origin,
         ("Data as of", html.escape(str(verification.get("data_as_of") or "unknown"))),
         ("Valid until", html.escape(str(verification.get("expires_at") or "not applicable"))),
         ("Checked at", html.escape(str(verification.get("checked_at") or ""))),

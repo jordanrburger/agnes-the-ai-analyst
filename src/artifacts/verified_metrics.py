@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.artifacts import provenance
+from src.artifacts import certified_entries, provenance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import MetricRefused, Query
 from src.semantic.metric_compiler import CompiledQuery, CompileError, compile_metric_request
@@ -19,7 +19,7 @@ SQL_ENTRY = "sql_entry"
 VIEWER_MODE = "viewer_mode"
 TRUNCATED = "truncated"
 
-WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED})
+WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED}) | certified_entries.WITHHOLDING_LAPSES
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,10 @@ class Resolution:
     metric: dict[str, Any] | None = None
     compiled: CompiledQuery | None = None
     approver_email: str | None = None
+
+    @property
+    def sql(self) -> str | None:
+        return self.compiled.sql if self.compiled is not None else None
 
 
 def _iso(value: datetime | None) -> str | None:
@@ -185,6 +189,11 @@ def _projection(
         "metric_id": query.metric_id if query is not None and is_metric else None,
         "metric_name": evidence.get("metric_name"),
         "approved_by_email": evidence.get("approved_by_email"),
+        "certified_query_slug": None,
+        "certified_query_title": None,
+        "certified_by_email": None,
+        "check_health": None,
+        "last_check_at": None,
         "data_as_of": evidence.get("data_as_of"),
         "expires_at": evidence.get("expires_at"),
         "checked_at": now.isoformat(),
@@ -200,7 +209,14 @@ def evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
+    identity_user_id: str | None = None,
 ) -> dict[str, Any]:
+    if query is not None and query.certified is not None:
+        if mode != "shared":
+            return certified_entries.projection(query, "unverified", VIEWER_MODE, now)
+        return certified_entries.evaluate(
+            query, row=row, has_object=has_object, now=now, identity_user_id=identity_user_id
+        )
     if mode != "shared":
         return _projection(query, "unverified", VIEWER_MODE, now)
     if query is None or query.metric is None:
@@ -235,6 +251,8 @@ def evaluate(
 
 
 def unavailable(query: Query | None, now: datetime) -> dict[str, Any]:
+    if query is not None and query.certified is not None:
+        return certified_entries.projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
     return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now)
 
 
@@ -243,6 +261,8 @@ def withholds_rows(verification: dict[str, Any]) -> bool:
 
 
 def detail(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    if isinstance(evidence, dict) and evidence.get("kind") == certified_entries.KIND:
+        return certified_entries.detail(evidence)
     if not isinstance(evidence, dict) or evidence.get("kind") != "metric" or evidence.get("lapsed"):
         return None
     return {

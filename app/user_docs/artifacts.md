@@ -419,6 +419,13 @@ while it is kept; a number computed for one reader in a per-reader report
 stays unverified. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
+A query can also name a certified query by its slug, with fixed parameters.
+It needs a current certification to publish, and its number is marked
+*verified* only while that certification stands, its daily check passes and
+the artifact's data runs under the account the query was certified as. If the
+artifact runs as a different account, such as a service account, the number is
+shown as unverified.
+
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,
