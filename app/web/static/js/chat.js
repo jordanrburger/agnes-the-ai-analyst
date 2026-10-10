@@ -10685,7 +10685,7 @@ const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
 
 const _CLI_HEADER_QUOTED_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?(["']))([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)/g;
-const _CLI_HEADER_BARE_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)(?:(["'])((?:\\.|(?!\4)[^\n\\])*)|([^\s"']+))/g;
+const _CLI_HEADER_BARE_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)(?:(["'])((?:\\.|(?!\4)[^\n\\])*)|([^\s"']+(?:[ \t]+(?!-)[^\s"']+)*))/g;
 
 function _isCredentialName(name) {
   return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
@@ -11082,7 +11082,7 @@ function renderApprovalRequest(frame) {
       const parsed = JSON.parse(cmdText);
       if (parsed && typeof parsed === "object") cmdText = JSON.stringify(_maskSecretHeaders(parsed), null, 2);
     } catch {
-      /* not JSON — keep as-is */
+      cmdText = _maskSecretHeaders(cmdText);
     }
     const pre = document.createElement("pre");
     pre.className = "cloud-chat-approval-cmd";
