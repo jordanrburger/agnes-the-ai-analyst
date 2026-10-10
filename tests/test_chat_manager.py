@@ -2974,6 +2974,41 @@ def test_paused_ttl_really_kills(tmp_path):
     asyncio.run(_run())
 
 
+def test_a_resume_clears_the_paused_marker_before_it_reconnects_the_sandbox(tmp_path):
+    async def _run():
+        mgr = _make_pause_manager(tmp_path, linger_seconds=0)
+        monkeypatch_workdir(mgr)
+        provider = mgr._provider
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(mgr.attach(s.id, ws))
+        await _wait_until(lambda: _ws_seated(mgr, s.id, ws))
+        await mgr.detach_sink(s.id, ws)
+        await _wait_until(lambda: provider.paused)
+        assert mgr._repo.get_session(s.id).sandbox_paused_at is not None
+        seen = {}
+        original_resume = provider.resume
+
+        async def resume(**kwargs):
+            seen["paused_at"] = mgr._repo.get_session(s.id).sandbox_paused_at
+            return await original_resume(**kwargs)
+
+        provider.resume = resume
+        ws2 = FakeWS()
+        resume_task = asyncio.create_task(mgr.attach(s.id, ws2))
+        await _wait_until(lambda: "paused_at" in seen)
+        attach_task.cancel()
+        resume_task.cancel()
+        for task in (attach_task, resume_task):
+            try:
+                await task
+            except (asyncio.CancelledError, Exception):
+                pass
+        return seen["paused_at"]
+
+    assert asyncio.run(_run()) is None
+
+
 def test_max_session_seconds_counts_active_time_only(tmp_path):
     """max_session_seconds uses accumulated active time; pause stops the clock."""
 

@@ -8,7 +8,7 @@ import pytest
 
 from app.chat import durable_turns
 from app.chat.persistence import ChatRepository
-from app.chat.types import SessionState
+from app.chat.types import SessionState, Surface
 from app.coordination.factory import reset_coordination_for_tests
 from tests._fake_chat_turns import FakeTurnsRepo
 from tests._system_db import migrated_system_db
@@ -1340,3 +1340,111 @@ def test_a_local_only_drop_leaves_the_session_wide_broker_tickets_alone(tmp_path
     recovered, after_stop, after_kill, killed_chat = asyncio.run(run())
     assert recovered is True and after_stop == []
     assert after_kill == [killed_chat]
+
+
+def _expire_pause(mgr, chat_id):
+    from datetime import UTC, datetime, timedelta
+
+    mgr._repo.set_sandbox_paused_at(chat_id, datetime.now(UTC) - timedelta(seconds=mgr._config.paused_ttl_seconds + 1))
+
+
+async def _settled_dead_stop_session(mgr, provider, fake):
+    session, _ws, live = await _open(mgr)
+    await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+    fake.request_stop(session.id, "t1", "u")
+    provider.verify_results = [None]
+    await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+    fake.turn(session.id, "t1").update(
+        exec_state="ended", outcome="failed", evidence="unverified", stop_signal_attempts=99
+    )
+    return session, live
+
+
+def test_a_local_only_drop_marks_the_session_so_the_paused_sweep_destroys_the_sandbox(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, live = await _settled_dead_stop_session(mgr, provider, fake)
+        await mgr._finish_settled_stop_teardown(session.id, live)
+        marked = mgr._repo.get_session(session.id)
+        before = (marked.sandbox_id, marked.sandbox_paused_at is not None, session.id in mgr._live)
+        destroyed_before = provider.destroyed.count("fake-sbx-0")
+        _expire_pause(mgr, session.id)
+        await mgr._reap_once()
+        after = mgr._repo.get_session(session.id)
+        snapshot = (before, destroyed_before, provider.destroyed.count("fake-sbx-0"), after.sandbox_id)
+        await _stop(mgr, provider)
+        return snapshot
+
+    before, destroyed_before, destroyed_after, ref_after = asyncio.run(run())
+    assert before == ("fake-sbx-0", True, False)
+    assert destroyed_after == destroyed_before + 1
+    assert ref_after is None
+
+
+def test_a_takeover_with_a_new_sandbox_before_the_drop_is_never_marked_or_swept(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, live = await _settled_dead_stop_session(mgr, provider, fake)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id="sbx-b", runner_pid=2)
+        await mgr._finish_settled_stop_teardown(session.id, live)
+        row = mgr._repo.get_session(session.id)
+        marked = row.sandbox_paused_at is not None
+        destroyed_before = list(provider.destroyed)
+        await mgr._reap_once()
+        after = mgr._repo.get_session(session.id)
+        snapshot = (marked, row.sandbox_id, after.sandbox_id, list(provider.destroyed) == destroyed_before)
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (False, "sbx-b", "sbx-b", True)
+
+
+def test_a_resume_of_the_same_sandbox_between_the_sweeps_list_and_destroy_makes_the_claim_lose(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        sandbox_id = mgr._repo.get_session(session.id).sandbox_id
+        mgr._live.clear()
+        _expire_pause(mgr, session.id)
+        original = mgr._repo.list_paused_sessions
+
+        def listing_then_resumed(**kwargs):
+            listed = original(**kwargs)
+            mgr._repo.set_sandbox_paused_at(session.id, None)
+            return listed
+
+        mgr._repo.list_paused_sessions = listing_then_resumed
+        destroyed_before = list(provider.destroyed)
+        await mgr._reap_once()
+        row = mgr._repo.get_session(session.id)
+        snapshot = (sandbox_id, row.sandbox_id, list(provider.destroyed) == destroyed_before)
+        await _stop(mgr, provider)
+        return snapshot
+
+    sandbox_id, ref_after, no_destroy = asyncio.run(run())
+    assert ref_after == sandbox_id and no_destroy is True
+
+
+def test_a_normally_paused_expired_session_is_still_reaped(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    durable(mgr._repo)
+
+    async def run():
+        session = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        mgr._repo.set_sandbox_ref(session.id, sandbox_id="sbx-old", runner_pid=1)
+        _expire_pause(mgr, session.id)
+        await mgr._reap_once()
+        return list(provider.destroyed), mgr._repo.get_session(session.id).sandbox_id
+
+    destroyed, ref = asyncio.run(run())
+    assert destroyed == ["sbx-old"] and ref is None

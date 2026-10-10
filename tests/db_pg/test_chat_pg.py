@@ -845,6 +845,32 @@ def test_sandbox_ref_roundtrip(_chat_env):
     assert (got3.sandbox_id, got3.runner_pid, got3.sandbox_paused_at) == (None, None, None)
 
 
+def test_the_paused_sweep_claim_and_the_mark_are_fenced_on_the_sandbox_id(_chat_env):
+    repo = _chat_env
+    s = repo.create_session(user_email="u@example.com", surface=Surface.WEB)
+    repo.set_sandbox_ref(s.id, sandbox_id="sbx_a", runner_pid=1)
+    when = datetime(2026, 6, 10, 12, 0, tzinfo=timezone.utc)
+
+    assert repo.mark_paused_if_current(s.id, "sbx_other", when) is False
+    assert repo.get_session(s.id).sandbox_paused_at is None
+    assert repo.mark_paused_if_current(s.id, "sbx_a", when) is True
+    assert repo.mark_paused_if_current(s.id, "sbx_a", when + timedelta(hours=1)) is False
+    assert repo.get_session(s.id).sandbox_paused_at is not None
+
+    assert repo.clear_sandbox_ref_if_paused(s.id, "sbx_other", when + timedelta(days=1)) is False
+    assert repo.clear_sandbox_ref_if_paused(s.id, "sbx_a", when - timedelta(seconds=1)) is False
+    assert repo.get_session(s.id).sandbox_id == "sbx_a"
+
+    repo.set_sandbox_paused_at(s.id, None)
+    assert repo.clear_sandbox_ref_if_paused(s.id, "sbx_a", when + timedelta(days=1)) is False
+
+    repo.set_sandbox_paused_at(s.id, when)
+    assert repo.clear_sandbox_ref_if_paused(s.id, "sbx_a", when + timedelta(days=1)) is True
+    got = repo.get_session(s.id)
+    assert (got.sandbox_id, got.runner_pid, got.sandbox_paused_at) == (None, None, None)
+    assert repo.clear_sandbox_ref_if_paused(s.id, "sbx_a", when + timedelta(days=1)) is False
+
+
 def test_sandbox_ref_roundtrip_after_messages(_chat_env):
     """Repeat the full sandbox-ref roundtrip AFTER append_message() has inserted
     chat_messages rows.

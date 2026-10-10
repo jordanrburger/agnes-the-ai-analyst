@@ -2398,6 +2398,9 @@ class ChatManager:
                 "stop teardown of %s settled without this manager's verified cleanup; dropping the local session only",
                 chat_id,
             )
+            own_sandbox = getattr(live.handle, "sandbox_id", None)
+            if own_sandbox:
+                await asyncio.to_thread(self._repo.mark_paused_if_current, chat_id, own_sandbox, datetime.now(UTC))
             live.cancel_teardown_pending = False
             live.stop_teardown_pending = False
             await self._kill_locked(chat_id, reason="stop_teardown", local_only=True)
@@ -4653,6 +4656,7 @@ class ChatManager:
                 return
             import time as _t
 
+            self._repo.set_sandbox_paused_at(live.chat_id, None)
             try:
                 handle = await self._provider.resume(
                     sandbox_id=session.sandbox_id,
@@ -10229,11 +10233,12 @@ class ChatManager:
                     # clear_sandbox_ref (DB hiccup) previously aborted the
                     # sweep. Each session makes as much progress as it can.
                     try:
+                        if not self._repo.clear_sandbox_ref_if_paused(session.id, session.sandbox_id, paused_cutoff):
+                            continue
                         try:
                             await self._provider.destroy(sandbox_id=session.sandbox_id)
                         except Exception:
                             logger.debug("destroy sandbox %s failed (already gone?)", session.sandbox_id)
-                        self._repo.clear_sandbox_ref(session.id)
                         # Drop any in-memory entry
                         self._live.pop(session.id, None)
                         self._drop_run_dispatch(session.id)
