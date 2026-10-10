@@ -446,7 +446,7 @@ class _RenumberedRevisionRepair(TypedDict):
 #: ``ensure_pg_at_head()`` applies a matching entry automatically at
 #: startup; ``assert_pg_at_head()`` never does — it only names the repair
 #: (see its STRANDED message). This map is append-only, like
-#: ``migrations/shipped_revision_ids.txt``: a past renumbering incident
+#: ``migrations/shipped/``: a past renumbering incident
 #: stays listed forever, because an operator's database may still be
 #: sitting on the stranded id years later.
 RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
