@@ -1111,7 +1111,8 @@ def test_a_saturated_glossary_count_is_not_stated_as_an_exact_total():
     """`_glossary_terms_count` reads at most `_GLOSSARY_COUNT_LIMIT` rows, so
     at or past that limit the number it returns IS the limit. Rendering it
     bare states a cap as a total (Devin Review on #2069)."""
-    from app.web.router import _GLOSSARY_COUNT_LIMIT, _glossary_count_label
+    from app.services.semantic_layer_list import GLOSSARY_COUNT_LIMIT as _GLOSSARY_COUNT_LIMIT
+    from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
 
     assert _glossary_count_label(0) == "0"
     assert _glossary_count_label(_GLOSSARY_COUNT_LIMIT - 1) == str(_GLOSSARY_COUNT_LIMIT - 1)

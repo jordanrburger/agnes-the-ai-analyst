@@ -45138,6 +45138,610 @@
         "title": "SemanticGlossaryDetail",
         "type": "object"
       },
+      "SemanticLayerFacet": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerFacetOption"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "options"
+        ],
+        "title": "SemanticLayerFacet",
+        "type": "object"
+      },
+      "SemanticLayerFacetOption": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label",
+          "count"
+        ],
+        "title": "SemanticLayerFacetOption",
+        "type": "object"
+      },
+      "SemanticLayerGlossaryTerm": {
+        "properties": {
+          "defined_in_label": {
+            "title": "Defined In Label",
+            "type": "string"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "definition_text": {
+            "title": "Definition Text",
+            "type": "string"
+          },
+          "facet_model": {
+            "title": "Facet Model",
+            "type": "string"
+          },
+          "facet_source": {
+            "title": "Facet Source",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "see_also": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerSeeAlso"
+            },
+            "title": "See Also",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "term",
+          "definition",
+          "definition_text",
+          "source",
+          "see_also",
+          "defined_in_label",
+          "facet_model",
+          "facet_source"
+        ],
+        "title": "SemanticLayerGlossaryTerm",
+        "type": "object"
+      },
+      "SemanticLayerList": {
+        "properties": {
+          "can_author_model": {
+            "title": "Can Author Model",
+            "type": "boolean"
+          },
+          "facets": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerFacet"
+            },
+            "title": "Facets",
+            "type": "array"
+          },
+          "glossary": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerGlossaryTerm"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "glossary_count_label": {
+            "title": "Glossary Count Label",
+            "type": "string"
+          },
+          "metric_governance": {
+            "title": "Metric Governance",
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "source_filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticLayerSourceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tabs",
+          "models",
+          "metrics",
+          "glossary",
+          "glossary_count_label",
+          "facets",
+          "can_author_model",
+          "metric_governance"
+        ],
+        "title": "SemanticLayerList",
+        "type": "object"
+      },
+      "SemanticLayerMetric": {
+        "properties": {
+          "catalog_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Href"
+          },
+          "defined_in_label": {
+            "title": "Defined In Label",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "description_is_html": {
+            "title": "Description Is Html",
+            "type": "boolean"
+          },
+          "description_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Markdown"
+          },
+          "description_text": {
+            "title": "Description Text",
+            "type": "string"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression"
+          },
+          "facet_domain": {
+            "title": "Facet Domain",
+            "type": "string"
+          },
+          "facet_model": {
+            "title": "Facet Model",
+            "type": "string"
+          },
+          "facet_source": {
+            "title": "Facet Source",
+            "type": "string"
+          },
+          "filters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Href"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          },
+          "sql_variants": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sql Variants",
+            "type": "object"
+          },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "time_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Column"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description_text",
+          "description_is_html",
+          "tables",
+          "dimensions",
+          "synonyms",
+          "sql",
+          "sql_variants",
+          "filters",
+          "notes",
+          "source",
+          "defined_in_label",
+          "facet_model",
+          "facet_domain",
+          "facet_source"
+        ],
+        "title": "SemanticLayerMetric",
+        "type": "object"
+      },
+      "SemanticLayerModel": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/SemanticLayerModelCounts"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dialects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dialects",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "is_imported": {
+            "title": "Is Imported",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Label"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "validation_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Validation Errors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "dialects",
+          "is_imported",
+          "validation_errors",
+          "counts"
+        ],
+        "title": "SemanticLayerModel",
+        "type": "object"
+      },
+      "SemanticLayerModelCounts": {
+        "properties": {
+          "constraints": {
+            "default": 0,
+            "title": "Constraints",
+            "type": "integer"
+          },
+          "datasets": {
+            "default": 0,
+            "title": "Datasets",
+            "type": "integer"
+          },
+          "glossary": {
+            "default": 0,
+            "title": "Glossary",
+            "type": "integer"
+          },
+          "metrics": {
+            "default": 0,
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "relationships": {
+            "default": 0,
+            "title": "Relationships",
+            "type": "integer"
+          }
+        },
+        "title": "SemanticLayerModelCounts",
+        "type": "object"
+      },
+      "SemanticLayerSeeAlso": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "kind"
+        ],
+        "title": "SemanticLayerSeeAlso",
+        "type": "object"
+      },
+      "SemanticLayerSourceFilter": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "name"
+        ],
+        "title": "SemanticLayerSourceFilter",
+        "type": "object"
+      },
+      "SemanticLayerTab": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count"
+        ],
+        "title": "SemanticLayerTab",
+        "type": "object"
+      },
       "SemanticMetricDetail": {
         "properties": {
           "expressions": {
@@ -122050,6 +122654,78 @@
         ]
       }
     },
+    "/api/semantic-layer/overview": {
+      "get": {
+        "description": "The semantic layer's browse view as JSON \u2014 the read model of the `/semantic-layer` page.\n\nLists the semantic models, metrics and glossary terms the caller can read, with the\nfacets their filters offer. ``source_ref`` narrows the models to one semantic source.",
+        "operationId": "get_semantic_layer_overview_api_semantic_layer_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Ref"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticLayerList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Layer Overview",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
     "/api/semantic-models/apply": {
       "post": {
         "description": "Apply a hand-authored Ossie document \u2014 the one semantic-layer write\nsurface for chat, CLI, and the studio builder.\n\nWhat \"apply\" means depends on the caller's authority, and the response\nlabels the outcome so callers (human or agent) never have to guess:\n\n- **admin** \u2192 the document is validated, stored as a ``source='manual'``\n  model (create-or-replace by slug), and projected into the flat tables.\n  Response: ``{\"outcome\": \"applied\", \"model\": {...}}``.\n- **non-admin** \u2192 the document is validated, then queued as an\n  ``authoring_suggestions`` row (domain ``semantic-layer``) for admin\n  moderation \u2014 it never touches ``semantic_models`` before approval.\n  Response: ``{\"outcome\": \"submitted_for_review\", \"suggestion_id\": ...}``.\n\nShared guards, both roles: schema-invalid documents 422; a slug owned by\nan imported source 409 ``source_owned``; a supplied\n``expected_content_hash`` that no longer matches 409 ``stale_document``.\nThe non-admin branch additionally 409s ``duplicate_pending`` while an\nearlier proposal for the same slug awaits review, and 403s\n``studio_disabled`` when the instance-level Studio toggle is off (the\nadmin branch is a plain admin write, not Studio-gated).",
@@ -144793,7 +145469,6 @@
     },
     "/semantic-layer": {
       "get": {
-        "description": "Level 1 \u2014 the semantic layer's front door, in three tabs.\n\n**Models** (default) \u2014 every semantic model the caller can read, with its\nobject counts, SQL dialect(s) and validation status. A ``status='invalid'``\nrow still lists (an invalid import must be visible, not silent) and renders\nits stored ``validation_errors`` instead of object counts, since an invalid\ndocument's ``document_json`` may be stale or absent.\n\n**All metrics** / **All glossary** \u2014 the flat ``metric_definitions`` and\n``glossary_terms`` projections, folded in from ``/catalog/semantics``\n(#1707 N5, which is now a 308 onto this page). They are the SAME two\ntables that page read, filtered by the SAME row predicate, and they hold\nrows no model card can show.\n\n``q`` is the deep link's filter term, carried in the query string because\nthe fragment the old links used (``#metrics``) never reaches the server.\nIt is applied client-side over the rendered rows, exactly as it was on the\nflat page \u2014 the scale is tens-to-low-hundreds and there is no search\nendpoint to add.\n\nONE ``_can_read_model`` sweep serves all three tabs (the #1850 memo): the\nmodel cards, the per-metric \"Open in the model\" links and the browse gate\nare three answers off one list. The check resolves a model's Data Packages\nper row, so a second sweep doubles the page's cost for an answer it has.",
         "operationId": "semantic_layer_list_semantic_layer_get",
         "parameters": [
           {
