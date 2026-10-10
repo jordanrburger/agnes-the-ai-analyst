@@ -10,105 +10,30 @@ import sqlalchemy as sa
 
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
-from tests.db_pg._memory_delivery_util import memory_world
+from tests.db_pg._memory_check_util import (
+    CONFIG,
+    DraftingExtractor,
+    RecordedTurnExecutor,
+    check_world,
+    grant_everyone,
+)
 
 pytestmark = pytest.mark.pg
 
-RUNNER = "memory-check-runner@system.local"
 OLD = "BENCH-OLD Bench is anyone with zero billable hours."
 NEW = "BENCH-NEW Bench is the is_bench flag."
 RIGHT = "Count the consultants where is_bench is true."
 WRONG = "Anyone with zero billable hours is on bench."
 PLANNED_ONE_CHECK = 4
 _USAGE = {"input_tokens": 100, "output_tokens": 10, "cache_read_tokens": 0, "cache_creation_tokens": 0}
-CONFIG = {
-    "enabled": True,
-    "approval_policy": "review",
-    "min_distinct_users": 2,
-    "check_runs_per_arm": 2,
-    "check_margin": 0.5,
-    "check_daily_budget_usd": 5.0,
-}
-DRAFT = {
-    "title": "Bench",
-    "question": "How many consultants are on bench this month?",
-    "must_contain": ["is_bench"],
-    "must_not_contain": ["zero billable hours"],
-    "tables": ["staffing.assignments"],
-    "metrics": ["made/up_metric"],
-}
-
-
-class RecordedTurnExecutor:
-    def __init__(
-        self,
-        *,
-        marker: str,
-        right: str,
-        wrong: str,
-        errors: dict | None = None,
-        cost: float = 0.01,
-        prefix: str = "s",
-        on_call=None,
-    ):
-        self.marker, self.right, self.wrong = marker, right, wrong
-        self.errors = errors or {}
-        self.cost = cost
-        self.prefix = prefix
-        self.on_call = on_call
-        self.calls = 0
-        self.sessions: list[str] = []
-
-    def run(self, *, question, on_session_created, timeout_s):
-        from app.chat.check_executor import TurnOutcome
-        from app.chat.memory_rules import render_check_session_rules
-
-        self.calls += 1
-        session_id = f"{self.prefix}{self.calls}"
-        self.sessions.append(session_id)
-        on_session_created(session_id)
-        if self.calls in self.errors:
-            if self.on_call:
-                self.on_call(self.calls, session_id)
-            return TurnOutcome(session_id, "", [], False, self.errors[self.calls], 0.0)
-        session = SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, is_co_session=False, started_at=None)
-        rules = "\n".join((render_check_session_rules(session) or {}).values())
-        answer = self.right if self.marker in rules else self.wrong
-        if self.on_call:
-            self.on_call(self.calls, session_id)
-        return TurnOutcome(session_id, answer, [{"parts": [{"type": "text", "text": answer}]}], False, None, self.cost)
-
-
-class DraftingExtractor:
-    def __init__(self, checks=None):
-        self.checks = [DRAFT] if checks is None else checks
-        self.calls = 0
-
-    def extract_json(self, **kwargs):
-        self.calls += 1
-        return {"checks": [dict(c) for c in self.checks]}
 
 
 @pytest.fixture
 def world(pg_engine_with_schema, monkeypatch, tmp_path):
-    from app.auth.system_users import ensure_memory_check_runner_user
-    from src.corporate_memory import check_runner, delivery, review
-
-    w = memory_world(pg_engine_with_schema, monkeypatch, tmp_path)
-    ensure_memory_check_runner_user()
+    w = check_world(pg_engine_with_schema, monkeypatch, tmp_path)
     w.add_domain("md_company", "md_company", "md_company")
-    _grant_everyone("md_company")
-    w.config = dict(CONFIG)
-    for module in (check_runner, delivery, review):
-        monkeypatch.setattr(module, "get_memory_config", lambda: w.config)
+    grant_everyone("md_company")
     return w
-
-
-def _grant_everyone(domain_id):
-    from src.grant_scopes import EVERYONE, carrier_group_id
-    from src.repositories import resource_grants_repo
-
-    resource_grants_repo().create(carrier_group_id(), "memory_domain", domain_id, assigned_by="admin1", scope=EVERYONE)
 
 
 def _executor(**kwargs):
