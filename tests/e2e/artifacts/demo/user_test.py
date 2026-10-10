@@ -321,23 +321,57 @@ def section_title(page: Page, title: str) -> str:
     return norm(_h2(page, title).first.inner_text())
 
 
+def list_items(page: Page):
+    main = page.get_by_role("main")
+    return main.get_by_role("article").or_(main.get_by_role("row").filter(has=page.get_by_role("cell")))
+
+
+def list_item(page: Page, title: str):
+    return list_items(page).filter(has=page.get_by_role("link", name=title, exact=True))
+
+
 def list_titles(page: Page) -> list[str]:
-    """Titles of the rows in the artifacts list, in order."""
+    """Titles of the artifacts in the list (cards or list rows), in order."""
     page.wait_for_load_state("networkidle")
-    titles = []
-    for row in page.locator("table tbody tr").all():
-        link = row.locator("td").first.locator("a").first
-        if link.count():
-            titles.append(norm(link.inner_text()))
-    return titles
+    page.get_by_role("main").get_by_role("heading", level=1).wait_for()
+    more = page.get_by_role("button", name="Load more")
+    previous = None
+    for _ in range(20):
+        while more.count() and more.is_visible():
+            more.click()
+            page.wait_for_load_state("networkidle")
+        titles = [norm(item.get_by_role("link").first.inner_text()) for item in list_items(page).all()]
+        if titles == previous:
+            return titles
+        previous = titles
+        page.wait_for_timeout(500)
+    return previous
 
 
 def list_filter(page: Page, name: str) -> None:
-    """Click a filter tab/link in the artifacts list toolbar."""
-    tab = page.get_by_role("tab", name=name, exact=True)
-    target = tab if tab.count() else page.get_by_role("link", name=name, exact=True).first
-    target.click()
+    """Switch the artifacts list to one of its views (My work, Sent to me, Trash, ...)."""
+    href = page.get_by_role("navigation", name="Views").get_by_role("link", name=name, exact=True).get_attribute("href")
+    goto(page, MAIN + href)
+
+
+def list_facet(page: Page, category: str, value: str) -> None:
+    page.get_by_role("button", name=re.compile(r"^Filter\s*\d*$")).first.click()
+    menu = page.get_by_role("menu", name="Filter artifacts")
+    menu.get_by_role("button", name=category, exact=True).click()
+    menu.get_by_role("checkbox", name=re.compile(r"^" + re.escape(value) + r"\s*\d*$")).click()
+    menu.get_by_role("button", name="Done").click()
     page.wait_for_load_state("networkidle")
+
+
+def list_layout(page: Page, layout: str) -> None:
+    page.get_by_role("button", name="Display", exact=True).click()
+    page.get_by_role("radiogroup", name="Layout").get_by_role("radio", name=layout, exact=True).click()
+    page.keyboard.press("Escape")
+
+
+def list_cell(page: Page, title: str, header: str) -> str:
+    headers = [norm(h.inner_text()) for h in page.get_by_role("columnheader").all()]
+    return norm(list_item(page, title).get_by_role("cell").nth(headers.index(header)).inner_text())
 
 
 def comment_items(page: Page):
@@ -992,18 +1026,23 @@ def s7(r: Run) -> None:
 @check("7.1")
 def c7_1(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
-    list_filter(page, "Shared with me")
+    list_filter(page, "All I can see")
+    list_facet(page, "Owner", "Alice Finance")
     titles = list_titles(page)
-    need(titles == [T["07"]], f"Shared with me: {titles}")
-    owner = norm(page.locator("table tbody tr").first.locator("td").nth(1).inner_text())
+    need(titles == [T["07"]], f"All I can see, owner Alice Finance: {titles}")
+    list_layout(page, "List")
+    owner = list_cell(page, T["07"], "Made by")
     need(owner == "Alice Finance", f"owner shown as {owner!r}")
-    return "only the travel policy, owner Alice Finance"
+    list_filter(page, "My work")
+    need(T["07"] not in list_titles(page), "Test 07 is under My work")
+    return "owner Alice Finance: only the travel policy; not under My work"
 
 
 @check("7.2")
 def c7_2(r: Run) -> str:
-    page = r.admin(f"{MAIN}/artifacts?view=shared")
-    page.get_by_role("link", name=T["07"], exact=True).click()
+    page = r.admin(f"{MAIN}/artifacts")
+    list_item(page, T["07"]).get_by_role("link", name=T["07"], exact=True).click()
+    page.get_by_role("link", name=re.compile(r"^Open details")).click()
     page.wait_for_load_state("networkidle")
     need(_h2(page, "Webhooks").count() == 0, "the admin sees Webhooks")
     open_section(page, "Watch this artifact")
@@ -1149,10 +1188,9 @@ def c8_3(r: Run) -> str:
         guide.get_by_role("button", name="Close").click()
     page.locator("#pd-webhooks-tbody tr").filter(has_text=WEBHOOK_URL).wait_for(timeout=10_000)
     goto(page, f"{MAIN}/artifacts")
-    list_filter(page, "Mine")
-    row = page.locator("table tbody tr").filter(has=page.get_by_role("link", name=T["08"], exact=True))
-    need(row.get_by_text("1 webhook ✓").count() == 1, "Test 08 has no '1 webhook ✓' badge under Mine")
-    obs = f"listed; '1 webhook ✓' under Mine; Send test: '{test_result}'"
+    list_filter(page, "My work")
+    need(T["08"] in list_titles(page), "Test 08 is not under My work")
+    obs = f"listed; Test 08 under My work; Send test: '{test_result}'"
     if not re.search(r"answered HTTP \d+|succeeded|delivered", test_result, re.IGNORECASE):
         raise Skip(obs + " (no answer from the receiver: egress)")
     return obs + " (the test POST reached example.com, which is not a webhook receiver)"
@@ -1718,13 +1756,10 @@ def cX_1(r: Run) -> str:
 def cX_2(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
     list_filter(page, "Trash")
-    row = page.locator("table tbody tr").filter(has=page.get_by_role("link", name=T["14"], exact=True))
-    row.get_by_role("button", name="Restore").click()
-    confirm = page.get_by_role("dialog").get_by_role("button", name=re.compile(r"^Restore"))
-    if confirm.count() and confirm.first.is_visible():
-        confirm.first.click()
+    list_item(page, T["14"]).get_by_role("button", name=f"Actions for {T['14']}").click()
+    page.get_by_role("menuitem", name="Restore", exact=True).click()
+    page.get_by_text("Restored as a draft").wait_for()
     page.wait_for_load_state("networkidle")
-    page.wait_for_timeout(800)
     goto(page, r.detail_url("14"))
     need(section_title(page, "Lifecycle").endswith("Draft"), f"restored as {section_title(page, 'Lifecycle')!r}")
     goto(page, r.reader_url("14"))
@@ -1737,8 +1772,6 @@ def cX_2(r: Run) -> str:
 @check("X.3")
 def cX_3(r: Run) -> str:
     page = r.admin(f"{MAIN}/artifacts")
-    # The list remembers the last view (8.3 left it on Mine); Test 07 is
-    # not the admin's own, so search where everything is listed.
     list_filter(page, "All I can see")
     box = page.get_by_role("searchbox", name="Search artifacts")
     box.fill("policy")
@@ -1751,9 +1784,14 @@ def cX_3(r: Run) -> str:
 
 
 def _clear_all(page: Page) -> None:
-    link = page.get_by_role("link", name="Clear all")
-    if link.count():
-        link.first.click()
+    clear = page.get_by_role("button", name="Clear all", exact=True)
+    if clear.count():
+        clear.first.click()
+        page.wait_for_load_state("networkidle")
+    box = page.get_by_role("searchbox", name="Search artifacts")
+    if box.count() and box.input_value():
+        box.fill("")
+        page.wait_for_url(lambda url: "q=" not in url)
         page.wait_for_load_state("networkidle")
 
 
@@ -1763,29 +1801,27 @@ def cX_4(r: Run) -> str:
     if "/artifacts" not in page.url:
         goto(page, f"{MAIN}/artifacts?q=policy")
     _clear_all(page)
-    page.get_by_role("complementary", name="My tags").get_by_role("link", name=re.compile(r"^live-data\b")).click()
-    page.wait_for_load_state("networkidle")
+    list_facet(page, "Tags", "live-data")
     tagged = sorted(list_titles(page))
     need(tagged == sorted(T[k] for k in ("01", "02", "09")), f"tag live-data: {tagged}")
     _clear_all(page)
-    page.get_by_role("link", name="Has live data").click()
-    page.wait_for_load_state("networkidle")
+    list_facet(page, "Data", "Live data")
     live = sorted(list_titles(page))
-    need(live == sorted(T[k] for k in ("01", "02", "03", "09", "15")), f"Has live data: {live}")
-    return "tag live-data: Test 01, 02, 09; Has live data: Test 01, 02, 03, 09, 15"
+    need(live == sorted(T[k] for k in ("01", "02", "03", "09", "15")), f"Data: Live data: {live}")
+    return "tag live-data: Test 01, 02, 09; Data: Live data: Test 01, 02, 03, 09, 15"
 
 
 @check("X.5")
 def cX_5(r: Run) -> str:
     page = r.admin()
     if "/artifacts" not in page.url:
-        goto(page, f"{MAIN}/artifacts?live=1")
+        goto(page, f"{MAIN}/artifacts?data=Live+data")
     _clear_all(page)
     everything = {T[k] for k in T if k != "16" and (k != "14" or r.state.get("restored_14"))}
     got = {}
     for tab, want in (
-        ("Mine", everything - {T["07"]}),
-        ("Shared with me", {T["07"]}),
+        ("My work", everything - {T["07"]}),
+        ("Sent to me", set()),
         ("All I can see", everything),
     ):
         list_filter(page, tab)
@@ -1794,15 +1830,14 @@ def cX_5(r: Run) -> str:
         got[tab] = len(titles)
     # Active filters show as chips under the bar: set a status and a tag
     # filter and expect a removable chip for each plus "Clear all".
-    list_filter(page, "Draft")
-    page.get_by_role("complementary", name="My tags").get_by_role("link", name=re.compile(r"^finance\b")).click()
-    page.wait_for_load_state("networkidle")
-    chips = [norm(x.inner_text()) for x in page.get_by_role("link", name=re.compile(r"^Clear ")).all()]
-    need(page.get_by_role("link", name="Clear status filter").count() == 1, f"no status chip; clear links: {chips}")
-    need(page.get_by_role("link", name=re.compile(r"^Clear tag")).count() >= 1, f"no tag chip; clear links: {chips}")
-    need(page.get_by_role("link", name="Clear all").count() == 1, "no 'Clear all'")
+    list_facet(page, "Status", "Draft")
+    list_facet(page, "Tags", "finance")
+    chips = [norm(x.inner_text()) for x in page.get_by_role("button", name=re.compile(r"^Clear ")).all()]
+    need(page.get_by_role("button", name="Clear Status filter").count() == 1, f"no status chip; clear buttons: {chips}")
+    need(page.get_by_role("button", name="Clear Tags filter").count() == 1, f"no tag chip; clear buttons: {chips}")
+    need(page.get_by_role("button", name="Clear all", exact=True).count() == 1, "no 'Clear all'")
     _clear_all(page)
-    return f"Mine {got['Mine']} (all but Test 07, 16), Shared with me 1 (Test 07), All I can see {got['All I can see']} (all but Test 16); filters shown as chips"
+    return f"My work {got['My work']} (all but Test 07, 16), Sent to me 0 (Test 07 is shared with everyone, not sent), All I can see {got['All I can see']} (all but Test 16); filters shown as chips"
 
 
 # ---------------------------------------------------------------------------
