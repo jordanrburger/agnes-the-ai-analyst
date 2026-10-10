@@ -56,3 +56,14 @@ def test_a_writing_style_is_refused_as_the_recommended_document_type():
     admin._validate_artifacts_reports_refs(
         {"artifacts": {"reports": {"recommended_content_system": "agnes/data-report@2"}}}, {"id": "admin"}
     )
+
+
+def test_content_system_text_is_escaped_and_every_component_group_is_placed():
+    sections = [{"id": "intro", "title": "<script>alert(1)</script>", "answers": "<b>x</b>", "presence": "required"}]
+    page = report_starter.skeleton_html(sections)
+    assert "<script>alert" not in page
+    assert "&lt;script&gt;" in page
+    for tag in ("agnes-kpi", "agnes-chart", "agnes-table", "agnes-provenance"):
+        assert f"<{tag} " in page
+    assert "<b>x</b>" not in report_starter.skeleton_markdown(sections)
+    assert report_starter.skeleton_markdown(sections).count(report_starter.NOT_CONFIGURED) == 2

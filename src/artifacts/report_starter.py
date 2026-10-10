@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import html
+import re
 from typing import Any
 
 from src.artifacts.errors import ArtifactError, _Coded
@@ -27,36 +29,48 @@ class UnknownStarter(_Coded):
     STATUS = 404
 
 
+_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+_GROUPS = (
+    (STATUS_SECTION, (*_KPIS, _CHART), "Key numbers and the trend chart"),
+    (VERIFICATION_SECTION, (_TABLE, _PROVENANCE), "The detail table and the provenance line"),
+)
+
+
 def _starting_sections(payload: dict | None) -> list[dict]:
     if not payload:
         return []
-    return [s for s in payload.get("sections") or [] if s.get("presence") == "required" and not s.get("variant")]
+    return [
+        s
+        for s in payload.get("sections") or []
+        if s.get("presence") == "required" and not s.get("variant") and _ID_RE.match(str(s.get("id") or ""))
+    ]
 
 
-def _components_for(section_id: str, section_ids: set[str]) -> list[str]:
-    if STATUS_SECTION in section_ids or VERIFICATION_SECTION in section_ids:
-        if section_id == STATUS_SECTION:
-            return [*_KPIS, _CHART]
-        if section_id == VERIFICATION_SECTION:
-            return [_TABLE, _PROVENANCE]
-    return []
+def _text(value: Any) -> str:
+    return html.escape(str(value), quote=True)
 
 
 def _prompt(section: dict) -> str:
-    return section.get("answers") or section["title"]
+    return _text(section.get("answers") or section["title"])
+
+
+def _unplaced(ids: set[str]) -> list[tuple[str, tuple[str, ...], str]]:
+    return [group for group in _GROUPS if group[0] not in ids]
 
 
 def skeleton_html(sections: list[dict]) -> str:
     ids = {s["id"] for s in sections}
-    anchored = STATUS_SECTION in ids or VERIFICATION_SECTION in ids
     body = ["<h1>Decision report</h1>", f"<p>{LEAD}</p>"]
-    if not anchored:
-        body.extend([*_KPIS, _CHART, _TABLE, _PROVENANCE])
+    for _, components, _ in _unplaced(ids):
+        body.extend(components)
     for section in sections:
         body.append(f"<!-- cs:{section['id']} -->")
-        body.append(f"<h2>{section['title']}</h2>")
+        body.append(f"<h2>{_text(section['title'])}</h2>")
         body.append(f"<p>{_prompt(section)}</p>")
-        body.extend(_components_for(section["id"], ids))
+        for anchor, components, _ in _GROUPS:
+            if anchor == section["id"]:
+                body.extend(components)
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         "<title>Decision report</title>\n"
@@ -67,9 +81,15 @@ def skeleton_html(sections: list[dict]) -> str:
 
 
 def skeleton_markdown(sections: list[dict]) -> str:
+    ids = {s["id"] for s in sections}
     lines = ["# Decision report", "", LEAD, ""]
+    for _, _, label in _unplaced(ids):
+        lines.extend([f"{label}: {NOT_CONFIGURED}.", ""])
     for section in sections:
-        lines.extend([f"<!-- cs:{section['id']} -->", f"## {section['title']}", "", _prompt(section), ""])
+        lines.extend([f"<!-- cs:{section['id']} -->", f"## {_text(section['title'])}", "", _prompt(section), ""])
+        for anchor, _, label in _GROUPS:
+            if anchor == section["id"]:
+                lines.extend([f"{label}: {NOT_CONFIGURED}.", ""])
     return "\n".join(lines)
 
 
