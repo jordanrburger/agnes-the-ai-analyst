@@ -231,6 +231,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
+                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
             )
         )
@@ -246,6 +247,7 @@ class ImprovementProposalsPgRepository:
             .join(proposals, proposals.c.id == evidence.c.proposal_id)
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
+                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
                 proposals.c.status.in_(OPEN_STATUSES),
             )

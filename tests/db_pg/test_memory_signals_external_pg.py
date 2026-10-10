@@ -191,3 +191,16 @@ def test_evidence_carries_the_upstream_approval(pg_engine_with_schema, monkeypat
             )
         }
     assert {"approved_upstream", "withdrawn_at"} <= columns
+
+
+def test_an_approval_flip_is_stored_without_reopening_the_signal(repo, pg_engine_with_schema):
+    _upsert(repo, approved=True)
+    (claimed,) = _claim(repo)
+    repo.mark_direct_consumed(claimed["id"], claimed_until=claimed["claimed_until"], proposal_id="p1")
+    (before,) = _rows(pg_engine_with_schema)
+    assert _upsert(repo, approved=False) == "unchanged"
+    (after,) = _rows(pg_engine_with_schema)
+    assert after["approved_upstream"] is False
+    for column in ("consumed_at", "consumed_by_proposal_id", "claimed_until", "attempts", "statement", "content_hash"):
+        assert after[column] == before[column]
+    assert _claim(repo) == []

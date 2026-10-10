@@ -294,3 +294,170 @@ def test_an_unknown_evidence_kind_is_still_refused(store):
             payload=_payload("x"),
             evidence=[{"evidence_kind": "rumour", "statement": "x"}],
         )
+
+
+class _Scripted:
+    def __init__(self, *replies):
+        self.replies = list(replies)
+
+    def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
+        return self.replies.pop(0)
+
+
+def test_a_signal_re_teaching_a_withdrawn_fact_does_not_support_its_retirement(store, monkeypatch):
+    import time
+
+    from src.corporate_memory import review
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.corporate_memory.withdrawal import withdraw_evidence
+    from src.repositories import memory_signals_repo
+
+    monkeypatch.setattr(
+        review, "get_memory_config", lambda: {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    )
+    proposals, _ = store
+    _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
+    (retire_id,) = withdraw_evidence([_kai_signal()])["retire_proposals"]
+    before = proposals.get(retire_id)
+    assert proposals.open_proposal_with_statement("our fiscal year starts in july.") is None
+    memory_signals_repo().record_direct(
+        origin="explicit_capture",
+        source="chat",
+        thread_id="s9",
+        user_id="u7",
+        subject="fiscal year",
+        statement="Our fiscal year starts in July.",
+        pii_findings=[],
+        confirmed_by_user=True,
+        turn_id="t1",
+        capture_id="c1",
+    )
+    create = {
+        "action": "create",
+        "target_id": "",
+        "conflict_item_ids": [],
+        "title": "fiscal year",
+        "statement": "Our fiscal year starts in July.",
+        "domain_ids": ["md_finance"],
+        "reason": "new",
+    }
+    stats = run_improvement(_Scripted(create), deadline=time.monotonic() + 60, direct_only=True)
+    (new_id,) = stats["proposal_ids"]
+    assert new_id != retire_id
+    assert proposals.get(new_id)["action"] == "create"
+    after = proposals.get(retire_id)
+    assert after["evidence"] == before["evidence"]
+    assert after["support_distinct_users"] == before["support_distinct_users"] == 0
+
+
+def test_withdrawal_evidence_does_not_mark_a_statement_handled(store):
+    proposals, _ = store
+    proposals.create(
+        action="retire",
+        subject="fiscal year",
+        payload=_payload("Our fiscal year starts in July."),
+        target_id="mem_x",
+        evidence=[{"evidence_kind": "withdrawal", "source": KAI, "thread_id": "conn1/n3", "statement": "Our fiscal year starts in July."}],
+    )
+    assert proposals.handled_statements(source=KAI, thread_id="conn1/n3") == set()
+    assert proposals.open_proposal_with_statement("our fiscal year starts in july.") is None
+
+
+def test_no_revert_is_opened_when_the_supported_text_is_already_current(store):
+    from src.corporate_memory.withdrawal import withdraw_evidence
+
+    proposals, items = store
+    item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_chat_evidence()])
+    _approve(
+        proposals,
+        action="update",
+        target_id=item["id"],
+        statement="Our  fiscal year starts in JULY.",
+        evidence=[_kai_evidence(statement="Our fiscal year starts in July.")],
+    )
+    result = withdraw_evidence([_kai_signal()])
+    assert result["update_proposals"] == []
+    assert result["retire_proposals"] == []
+    assert result["recheck_items"] == [item["id"]]
+    assert items.get(item["id"])["status"] == "active"
+
+
+def test_checks_run_for_committed_proposals_when_a_later_signal_fails(store, monkeypatch):
+    from src.corporate_memory import withdrawal
+
+    proposals, items = store
+    item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
+    calls = []
+    monkeypatch.setattr(withdrawal, "request_memory_checks", lambda ids: calls.append(list(ids)) or {})
+    real = type(proposals).withdraw_evidence_rows
+
+    def failing(self, *, source, thread_id, conn=None):
+        if thread_id == "conn1/boom":
+            raise RuntimeError("boom")
+        return real(self, source=source, thread_id=thread_id, conn=conn)
+
+    monkeypatch.setattr(type(proposals), "withdraw_evidence_rows", failing)
+    with pytest.raises(RuntimeError, match="boom"):
+        withdrawal.withdraw_evidence([_kai_signal(), _kai_signal(external_id="boom")])
+    (retire,) = _open_proposals(proposals, item["id"], "retire")
+    assert calls == [[retire["id"]]]
+
+
+def test_a_revision_without_a_proposal_counts_as_live_support(store):
+    from src.corporate_memory.withdrawal import withdraw_evidence
+
+    proposals, items = store
+    items.create_item(
+        item_id="mem_legacy",
+        title="fiscal year",
+        statement="Our fiscal year starts in July.",
+        entities=[],
+        audience="all",
+        domain_ids=["md_finance"],
+        provenance="legacy",
+        proposal_id=None,
+        created_by="u1",
+    )
+    _approve(
+        proposals,
+        action="update",
+        target_id="mem_legacy",
+        statement="Our fiscal year starts on 1 July.",
+        evidence=[_kai_evidence(statement="Our fiscal year starts on 1 July.")],
+    )
+    result = withdraw_evidence([_kai_signal()])
+    assert result["retire_proposals"] == []
+    (update_id,) = result["update_proposals"]
+    assert proposals.get(update_id)["payload"]["statement"] == "Our fiscal year starts in July."
+    assert items.get("mem_legacy")["status"] == "active"
+
+
+def test_a_retired_item_is_ignored(store):
+    from src.corporate_memory.review import retire_item
+    from src.corporate_memory.withdrawal import withdraw_evidence
+
+    proposals, items = store
+    item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
+    retire_item(item["id"])
+    result = withdraw_evidence([_kai_signal()])
+    assert result["withdrawn_evidence"] == 1
+    assert result["retire_proposals"] == result["update_proposals"] == result["recheck_items"] == []
+    assert items.get(item["id"])["status"] == "retired"
+
+
+def test_an_open_retire_by_someone_else_blocks_a_new_one(store):
+    from src.corporate_memory.withdrawal import withdraw_evidence
+
+    proposals, items = store
+    item = _approve(proposals, action="create", statement="Our fiscal year starts in July.", evidence=[_kai_evidence()])
+    proposals.create(
+        action="retire",
+        subject="fiscal year",
+        payload=_payload("Our fiscal year starts in July."),
+        target_id=item["id"],
+        created_by="reviewer",
+    )
+    result = withdraw_evidence([_kai_signal()])
+    assert result["retire_proposals"] == []
+    assert len(_open_proposals(proposals, item["id"], "retire")) == 1
+    assert items.get(item["id"])["status"] == "active"

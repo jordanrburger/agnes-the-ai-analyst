@@ -9,7 +9,7 @@ from src.corporate_memory.checks import request_memory_checks
 from src.corporate_memory.improvement_agent import IMPROVEMENT_AGENT_ACTOR
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_WITHDRAWAL
+from src.repositories.improvement_proposals_pg import EVIDENCE_KIND_WITHDRAWAL, normalise_statement
 from src.repositories.memory_items_pg import ITEM_ACTIVE
 
 RETIRE_REASON = "its only evidence, a Kai note, was deleted upstream"
@@ -99,6 +99,10 @@ def _assess(conn: Connection, item_id: str, signal: dict, out: dict[str, Any]) -
         if item_id not in out["recheck_items"]:
             out["recheck_items"].append(item_id)
         return
+    if normalise_statement(supported[-1]["statement"]) == normalise_statement(item["statement"]):
+        if item_id not in out["recheck_items"]:
+            out["recheck_items"].append(item_id)
+        return
     proposal_id = _propose_revert(conn, item, supported[-1], signal)
     if proposal_id is not None:
         out["update_proposals"].append(proposal_id)
@@ -108,18 +112,24 @@ def withdraw_evidence(signals: Sequence[dict]) -> dict:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
     out: dict[str, Any] = {"withdrawn_evidence": 0, "retire_proposals": [], "update_proposals": [], "recheck_items": []}
-    for signal in signals:
-        if not signal.get("source") or not signal.get("thread_id"):
-            continue
-        with items.transaction() as conn:
-            touched = proposals.withdraw_evidence_rows(
-                source=signal["source"], thread_id=signal["thread_id"], conn=conn
-            )
+    try:
+        for signal in signals:
+            if not signal.get("source") or not signal.get("thread_id"):
+                continue
+            with items.transaction() as conn:
+                found: dict[str, Any] = {"retire_proposals": [], "update_proposals": [], "recheck_items": []}
+                touched = proposals.withdraw_evidence_rows(
+                    source=signal["source"], thread_id=signal["thread_id"], conn=conn
+                )
+                item_ids = items.active_ids_from_proposals(touched, conn=conn)
+                statuses = items.lock_items(item_ids, conn=conn)
+                for item_id in item_ids:
+                    if statuses.get(item_id) == ITEM_ACTIVE:
+                        _assess(conn, item_id, signal, found)
             out["withdrawn_evidence"] += len(touched)
-            item_ids = items.active_ids_from_proposals(touched, conn=conn)
-            statuses = items.lock_items(item_ids, conn=conn)
-            for item_id in item_ids:
-                if statuses.get(item_id) == ITEM_ACTIVE:
-                    _assess(conn, item_id, signal, out)
-    out["checks"] = request_memory_checks(out["retire_proposals"] + out["update_proposals"])
+            out["retire_proposals"].extend(found["retire_proposals"])
+            out["update_proposals"].extend(found["update_proposals"])
+            out["recheck_items"].extend(i for i in found["recheck_items"] if i not in out["recheck_items"])
+    finally:
+        out["checks"] = request_memory_checks(out["retire_proposals"] + out["update_proposals"])
     return out
