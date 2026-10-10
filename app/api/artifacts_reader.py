@@ -3196,7 +3196,10 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
             raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
         raise ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
     if ctx.user is None and isinstance(snapshot.get("verification"), dict):
-        snapshot = {**snapshot, "verification": {**snapshot["verification"], "approved_by_email": None}}
+        snapshot = {
+            **snapshot,
+            "verification": {**snapshot["verification"], "approved_by_email": None, "certified_by_email": None},
+        }
     return _data_json(snapshot)
 
 

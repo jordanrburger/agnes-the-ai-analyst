@@ -318,6 +318,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "
         "compares registry table names against the caller's grants and reads or returns no row, column or value"
     ),
+    "app/api/certified_queries.py::__init__": (
+        "resolves the caller's accessible table ids to decide which certified queries are visible; it returns "
+        "ids only and reads or returns no row, column or value"
+    ),
     "app/api/metric_catalog.py::_allowed_tables": (
         "turns the caller's accessible table ids into the set that gates which metrics the catalog lists; it "
         "returns ids only and reads or returns no row, column or value"

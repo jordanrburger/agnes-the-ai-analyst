@@ -915,6 +915,43 @@ bundle) compiles the SQL:
   approval_id)` lists the metric entries of the HEAD version of every
   artifact that is not in the bin. It is rewritten in the same transaction as
   every head move, trash and restore; a purge removes it with the artifact.
+- **Certified query entries.** A `queries.json` entry may name a certified
+  query instead of SQL or a metric: `{"name", "certified_query": "<slug>",
+  "params": {...}, "max_rows"}` (exactly one of `sql`, `metric`,
+  `certified_query`). Publishing needs a current certification (not revoked,
+  its definition hash and reference owner equal to the query's now), else
+  `422 certified_query_not_certified`; the stored entry pins
+  `certification_id`, `definition_hash`, the reference owner and the tables
+  read, and carries the parameters resolved against the declared ones (typed,
+  allowed values, min/max) so a refresh binds exactly those values with the
+  certified-query binder. With `metric_governance` off, publishing such an
+  entry answers `422 feature_disabled` and existing entries are served
+  `unverified` `feature_disabled` (revoked or changed ones still withhold their
+  rows). The entry runs under the artifact's data identity.
+  It is `verified` only when all of these hold, on top of the provenance,
+  freshness, `result_id` and truncation checks above: the pinned
+  certification is current (revoked → `lapsed` `certification_revoked`; the
+  query or its owner changed → `lapsed` `definition_changed`; a newer
+  certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
+  is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
+  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`); and the
+  artifact's data identity (now and when the rows were produced) is the
+  certification's reference owner, otherwise `unverified`
+  `identity_mismatch`. A certification made by a human owner therefore does
+  not verify an artifact that runs as a service account: the check proves the
+  result as that person, and access policies can give another account other
+  rows. `shared_identity` is not a difference: it only makes BigQuery
+  passthrough tables refuse, never widens what is read. `certification_revoked`
+  and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
+  26 hours after its `data_as_of` (no certification carries its own max age, so
+  the check's overdue window is used; a table synced less often than daily will
+  show it). The projection adds `certified_query_slug`,
+  `certified_query_title`, `certified_by_email` (signed-in readers only),
+  `check_health` and `last_check_at`; REST, CLI and MCP return the same object
+  and the inspection page shows it. `artifact_certified_query_usage` lists the
+  certified entries of the HEAD version of every artifact outside the bin,
+  rewritten in the same transaction as `artifact_metric_usage`, and the first
+  publish enqueues the certification's first daily check.
 
 ### Report components
 

@@ -56,7 +56,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import provenance, verified_metrics
+from src.artifacts import certified_entries, provenance, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
 from src.semantic.metric_compiler import CompileError
@@ -73,6 +73,7 @@ _LAPSE_TEXT = {
     verified_metrics.DEFINITION_CHANGED: (
         "this metric changed after it was approved; publish a new version to use the updated definition"
     ),
+    **certified_entries.LAPSE_TEXT,
 }
 
 
@@ -340,19 +341,33 @@ class LiveDataService:
             # valid empty answer, so say it is unavailable instead — no rows,
             # no count — and let the reader chrome show the error.
             return {
-                "columns": row.get("columns") or [],
+                "columns": [],
                 "row_count": None,
                 "truncated": False,
                 "refreshed_at": _iso(refreshed),
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": row.get("generation") or 0,
                 "last_error": "snapshot_unavailable",
-                "verification": verified_metrics.evaluate(query, mode="shared", row=row, has_object=False, now=now),
+                "verification": verified_metrics.evaluate(
+                    query,
+                    mode="shared",
+                    row=row,
+                    has_object=False,
+                    now=now,
+                    identity_user_id=artifact.get("data_identity_user_id"),
+                ),
             }
-        verification = verified_metrics.evaluate(query, mode="shared", row=row, has_object=has_object, now=now)
+        verification = verified_metrics.evaluate(
+            query,
+            mode="shared",
+            row=row,
+            has_object=has_object,
+            now=now,
+            identity_user_id=artifact.get("data_identity_user_id"),
+        )
         withheld = verified_metrics.withholds_rows(verification)
         return {
-            "columns": row.get("columns") or (payload or {}).get("columns") or [],
+            "columns": [] if withheld else row.get("columns") or (payload or {}).get("columns") or [],
             "rows": [] if withheld else (payload or {}).get("rows") or [],
             "row_count": None if withheld else row.get("row_count") or 0,
             "truncated": False if withheld else bool(row.get("truncated")),
@@ -458,15 +473,15 @@ class LiveDataService:
             tables: list[str] | None = None
             try:
                 sql = query.sql
-                if query.metric is not None:
-                    resolution = verified_metrics.resolve_for_run(query, clock)
+                if query.metric is not None or query.certified is not None:
+                    resolution = self._resolve_entry(query, clock)
                     if resolution.lapse is not None:
                         message = _LAPSE_TEXT[resolution.lapse]
                         results[query.name] = {"error": message, "row_count": 0}
                         writes.append(self._lapsed_write(query, resolution.lapse, message))
                         continue
-                    assert resolution.compiled is not None
-                    sql = resolution.compiled.sql
+                    assert resolution.sql is not None
+                    sql = resolution.sql
                     self._assert_executable_sql(sql)
                     tables = self._query_tables(sql)
                     registry_rows = self.catalog.list_all()
@@ -479,9 +494,13 @@ class LiveDataService:
                 evidence = None
                 if resolution is not None and tables is not None:
                     after = provenance.read_versions(tables, registry_rows)
-                    evidence = verified_metrics.build_evidence(
-                        resolution, provenance.pinned_through_run(before, after), clock
-                    )
+                    dependencies = provenance.pinned_through_run(before, after)
+                    if isinstance(resolution, certified_entries.Resolution):
+                        evidence = certified_entries.build_evidence(
+                            resolution, dependencies, clock, artifact.get("data_identity_user_id")
+                        )
+                    else:
+                        evidence = verified_metrics.build_evidence(resolution, dependencies, clock)
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
                 log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)
@@ -809,12 +828,18 @@ class LiveDataService:
     # internals
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _resolve_entry(query: Any, clock: datetime) -> Any:
+        if query.certified is not None:
+            return certified_entries.resolve_for_run(query)
+        return verified_metrics.resolve_for_run(query, clock)
+
     def _query_table_ids(self, query: Any) -> list[str]:
-        if query.metric is not None:
-            table = (query.pin or {}).get("table")
-            if not table:
-                raise ValueError("a metric query without a pin names no table")
-            return [str(table)]
+        if query.metric is not None or query.certified is not None:
+            tables = query.pinned_tables
+            if not tables:
+                raise ValueError("a pinned query without a pin names no table")
+            return tables
         return self._query_tables(query.sql)
 
     def _tables_of(self, query: Any) -> list[str] | None:
@@ -826,16 +851,17 @@ class LiveDataService:
             return None
 
     def _executable_sql(self, query: Any) -> str:
-        if query.metric is None:
+        if query.metric is None and query.certified is None:
             return query.sql
         try:
-            resolution = verified_metrics.resolve_for_run(query, datetime.now(UTC))
+            resolution = self._resolve_entry(query, datetime.now(UTC))
         except CompileError as exc:
             raise ArtifactError("invalid_queries", 422, exc.message) from exc
         if resolution.lapse is not None:
-            raise ArtifactError("metric_lapsed", 409, _LAPSE_TEXT[resolution.lapse])
-        assert resolution.compiled is not None
-        sql = resolution.compiled.sql
+            code = "certified_query_lapsed" if query.certified is not None else "metric_lapsed"
+            raise ArtifactError(code, 409, _LAPSE_TEXT[resolution.lapse])
+        assert resolution.sql is not None
+        sql = resolution.sql
         self._assert_executable_sql(sql)
         return sql
 
@@ -860,7 +886,11 @@ class LiveDataService:
             "succeeded": False,
             "source_bases": None,
             "result_id": None,
-            "evidence": verified_metrics.lapsed_evidence(query, reason),
+            "evidence": (
+                certified_entries.lapsed_evidence(query, reason)
+                if query.certified is not None
+                else verified_metrics.lapsed_evidence(query, reason)
+            ),
         }
 
     def _recheck_pins(
@@ -894,7 +924,7 @@ class LiveDataService:
     ) -> dict | None:
         manifest = self.manifest(artifact)
         query = manifest.get(name)
-        if query is None or query.metric is None or user is None:
+        if query is None or (query.metric is None and query.certified is None) or user is None:
             return None
         row = self._current_rows(artifact, manifest).get(name)
         if not result_id or (row or {}).get("result_id") != result_id:

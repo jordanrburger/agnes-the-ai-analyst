@@ -2521,6 +2521,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/certified-queries/{query_id}/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Certified Query Check
+         * @description Queue an immediate check of a certified query's current certification (admin only).
+         *
+         *     The worker runs the reference parameters as the certification's owner and compares the
+         *     result with the stored expected result; read the outcome in `check` on the query detail.
+         */
+        post: operations["request_certified_query_check_api_admin_certified_queries__query_id__check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/certified-query-owners/{query_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Assign Certified Query Owner
+         * @description Assign (or replace) the owner of a certified query (admin only).
+         *
+         *     The query runs as its owner when it is certified, so a new owner makes the
+         *     existing certification stale until it is repeated.
+         */
+        put: operations["assign_certified_query_owner_api_admin_certified_query_owners__query_id__put"];
+        post?: never;
+        /**
+         * Remove Certified Query Owner
+         * @description Remove the owner of a certified query (admin only). The current certification becomes stale.
+         */
+        delete: operations["remove_certified_query_owner_api_admin_certified_query_owners__query_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/config-surface": {
         parameters: {
             query?: never;
@@ -14348,6 +14398,114 @@ export interface paths {
         get: operations["get_catalog_table_detail_api_catalog_tables__table_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certified-queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Certified Queries
+         * @description List certified queries the caller can read, with their certification state.
+         *
+         *     A query is listed only when the caller can read every table its SQL reads.
+         *     Metadata only: the SQL and the reference result are on the detail route.
+         *     Pages follow `next_cursor` while `has_more` is true.
+         */
+        get: operations["list_certified_queries_api_certified_queries_get"];
+        put?: never;
+        /**
+         * Create Certified Query
+         * @description Create a certified query: a parameterised SELECT with a question it answers.
+         *
+         *     The query starts uncertified and without an owner. Placeholders are `$name`
+         *     and are accepted only where a value stands; every one must be declared in
+         *     `parameters` and every declared parameter must be used.
+         */
+        post: operations["create_certified_query_api_certified_queries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certified-queries/{query_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Certified Query
+         * @description One certified query: SQL, parameters and, for a caller allowed to see it, the reference result.
+         */
+        get: operations["get_certified_query_api_certified_queries__query_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Certified Query
+         * @description Delete a certified query (owner or admin). Its certifications are revoked and kept as history.
+         */
+        delete: operations["delete_certified_query_api_certified_queries__query_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Certified Query
+         * @description Edit a certified query (owner or admin).
+         *
+         *     A change to the SQL, the parameters or the metric changes the definition hash,
+         *     so the current certification stops being current until the query is certified again.
+         */
+        patch: operations["update_certified_query_api_certified_queries__query_id__patch"];
+        trace?: never;
+    };
+    "/api/certified-queries/{query_id}/certification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Certify Certified Query
+         * @description Certify a query against a reference result (owner or admin).
+         *
+         *     The query is run as its assigned owner with `reference_params` and compared with
+         *     `expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a
+         *     bounded diff, a run that fails answers 422 `reference_execution_failed`, and 409
+         *     `definition_changed` means the definition or the owner moved since the review.
+         */
+        put: operations["certify_certified_query_api_certified_queries__query_id__certification_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certified-queries/{query_id}/certification/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Certification
+         * @description Revoke the query's certifications (owner or admin). The rows stay as history.
+         */
+        post: operations["revoke_certification_api_certified_queries__query_id__certification_revoke_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -32572,6 +32730,14 @@ export interface components {
         ArtifactVerification: {
             /** Approved By Email */
             approved_by_email?: string | null;
+            /** Certified By Email */
+            certified_by_email?: string | null;
+            /** Certified Query Slug */
+            certified_query_slug?: string | null;
+            /** Certified Query Title */
+            certified_query_title?: string | null;
+            /** Check Health */
+            check_health?: string | null;
             /** Checked At */
             checked_at: string;
             /** Data As Of */
@@ -32580,6 +32746,8 @@ export interface components {
             expires_at?: string | null;
             /** Kind */
             kind: string;
+            /** Last Check At */
+            last_check_at?: string | null;
             /** Metric Id */
             metric_id?: string | null;
             /** Metric Name */
@@ -32598,6 +32766,8 @@ export interface components {
         ArtifactVerificationDetail: {
             /** Approval Id */
             approval_id?: string | null;
+            /** Certification Id */
+            certification_id?: string | null;
             /** Compiled Sql */
             compiled_sql?: string | null;
             /** Compiler Version */
@@ -33787,6 +33957,221 @@ export interface components {
             icon_key: string;
             /** Name */
             name: string;
+        };
+        /** CertifiedQueryCapabilities */
+        CertifiedQueryCapabilities: {
+            /** Can Manage */
+            can_manage: boolean;
+        };
+        /** CertifiedQueryCertification */
+        CertifiedQueryCertification: {
+            /** Admin Override */
+            admin_override?: boolean | null;
+            /** Certification Id */
+            certification_id?: string | null;
+            /** Certified At */
+            certified_at?: string | null;
+            /** Certified By */
+            certified_by?: string | null;
+            /** Certified By Email */
+            certified_by_email?: string | null;
+            /** Definition Hash */
+            definition_hash?: string | null;
+            /** Reason */
+            reason?: string | null;
+            reference_owner?: components["schemas"]["OwnerRef"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "certified" | "stale" | "uncertified";
+        };
+        /** CertifiedQueryCertifyBody */
+        CertifiedQueryCertifyBody: {
+            /** Expected Definition Hash */
+            expected_definition_hash: string;
+            /** Expected Result */
+            expected_result: {
+                [key: string]: unknown;
+            };
+            /** Reference Params */
+            reference_params?: {
+                [key: string]: unknown;
+            };
+            /** Tolerance */
+            tolerance?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** CertifiedQueryCheckHealth */
+        CertifiedQueryCheckHealth: {
+            /**
+             * Health
+             * @enum {string}
+             */
+            health: "healthy" | "missing" | "lapsed";
+            /** Last Check At */
+            last_check_at?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Status */
+            status?: ("ok" | "mismatch" | "error") | null;
+        };
+        /** CertifiedQueryCheckQueued */
+        CertifiedQueryCheckQueued: {
+            /** Certification Id */
+            certification_id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /**
+             * Status
+             * @constant
+             */
+            status: "queued";
+        };
+        /** CertifiedQueryCreateBody */
+        CertifiedQueryCreateBody: {
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Parameters */
+            parameters?: {
+                [key: string]: unknown;
+            }[];
+            /** Question */
+            question: string;
+            /** Slug */
+            slug: string;
+            /** Sql */
+            sql: string;
+            /** Title */
+            title: string;
+        };
+        /** CertifiedQueryDetail */
+        CertifiedQueryDetail: {
+            capabilities: components["schemas"]["CertifiedQueryCapabilities"];
+            certification: components["schemas"]["CertifiedQueryCertification"];
+            check?: components["schemas"]["CertifiedQueryCheckHealth"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** Definition Hash */
+            definition_hash: string;
+            /** Id */
+            id: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            owner?: components["schemas"]["OwnerRef"] | null;
+            /** Parameters */
+            parameters: {
+                [key: string]: unknown;
+            }[];
+            /** Question */
+            question: string;
+            reference?: components["schemas"]["CertifiedQueryReference"] | null;
+            /** Slug */
+            slug: string;
+            /** Sql */
+            sql: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CertifiedQueryList */
+        CertifiedQueryList: {
+            /** Data */
+            data: components["schemas"]["CertifiedQuerySummary"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** CertifiedQueryOwnerBody */
+        CertifiedQueryOwnerBody: {
+            /** Owner */
+            owner: string;
+        };
+        /** CertifiedQueryReference */
+        CertifiedQueryReference: {
+            /** Certification Id */
+            certification_id: string;
+            /** Expected Result */
+            expected_result: {
+                [key: string]: unknown;
+            };
+            /** Params */
+            params: {
+                [key: string]: unknown;
+            };
+            /** Tolerance */
+            tolerance: {
+                [key: string]: unknown;
+            };
+        };
+        /** CertifiedQueryRevokeBody */
+        CertifiedQueryRevokeBody: {
+            /** Reason */
+            reason: string;
+        };
+        /** CertifiedQuerySummary */
+        CertifiedQuerySummary: {
+            capabilities: components["schemas"]["CertifiedQueryCapabilities"];
+            certification: components["schemas"]["CertifiedQueryCertification"];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Created By Email */
+            created_by_email?: string | null;
+            /** Definition Hash */
+            definition_hash: string;
+            /** Id */
+            id: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            owner?: components["schemas"]["OwnerRef"] | null;
+            /** Parameters */
+            parameters: {
+                [key: string]: unknown;
+            }[];
+            /** Question */
+            question: string;
+            /** Slug */
+            slug: string;
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** CertifiedQueryUpdateBody */
+        CertifiedQueryUpdateBody: {
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Parameters */
+            parameters?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Question */
+            question?: string | null;
+            /** Sql */
+            sql?: string | null;
+            /** Title */
+            title?: string | null;
         };
         /** ChainObservation */
         ChainObservation: {
@@ -53191,6 +53576,149 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_certified_query_check_api_admin_certified_queries__query_id__check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryCheckQueued"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assign_certified_query_owner_api_admin_certified_query_owners__query_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryOwnerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQuerySummary"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_certified_query_owner_api_admin_certified_query_owners__query_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -76815,6 +77343,350 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogTableDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_certified_queries_api_certified_queries_get: {
+        parameters: {
+            query?: {
+                owner?: "all" | "mine";
+                state?: "all" | "certified" | "stale" | "uncertified";
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_certified_query_api_certified_queries_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryCreateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_certified_query_api_certified_queries__query_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_certified_query_api_certified_queries__query_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_certified_query_api_certified_queries__query_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    certify_certified_query_api_certified_queries__query_id__certification_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryCertifyBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_certification_api_certified_queries__query_id__certification_revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertifiedQueryRevokeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertifiedQueryDetail"];
                 };
             };
             /** @description Not authenticated */

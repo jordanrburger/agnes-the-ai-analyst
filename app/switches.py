@@ -968,12 +968,13 @@ SWITCHES: tuple[Switch, ...] = (
         description=(
             "Metric governance: metric approvals and owners, the Metrics catalog "
             "(/metric-catalog), and verified numbers from metrics in Artifacts "
-            "(plus the certified queries and requests that will join them). Off by "
+            "and certified queries (plus the requests that will join them). Off by "
             "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
             "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
-            "responses carry no approval block, publishing a metric entry in an "
-            "Artifact's queries.json is refused and existing ones are served as "
-            "unverified, and the All metrics tab of /semantic-layer works as before."
+            "responses carry no approval block, /api/certified-queries* and "
+            "/api/admin/certified-quer* answer 404 feature_disabled, publishing a "
+            "metric or certified query entry in an Artifact's queries.json is "
+            "refused and existing ones are served as unverified, and the All metrics tab of /semantic-layer works as before."
         ),
     ),
     Switch(

@@ -736,6 +736,8 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     # never to invent.
     "metrics_list",
     "metric_get",
+    "certified_queries_list",
+    "certified_query_get",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -2298,6 +2300,60 @@ def register_foundation_tools(
             r = await c.get(f"{base_url}/api/metrics/{quoted}", headers=headers_fn(), timeout=30)
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True)
+    async def certified_queries_list(
+        owner: str = "all", state: str = "all", limit: int = 100, cursor: str | None = None
+    ) -> dict:
+        """List certified queries: parameterised SELECTs an owner has checked against a reference result.
+
+        Each row carries the `question` it answers, its `parameters`, its
+        `owner` and a `certification` block whose `state` is `certified` (the
+        current definition and owner were checked against a reference
+        result), `stale` (it was certified but the definition or the owner
+        changed since) or `uncertified`. The reply is `{data, has_more, next_cursor}`. Only queries whose every table you
+        can read are listed. You cannot create or certify from here.
+
+        Args:
+            owner: ``all`` (default) or ``mine``.
+            state: ``all`` (default), ``certified``, ``stale`` or ``uncertified``.
+            limit: Page size, 1-500 (default 100).
+            cursor: ``next_cursor`` from a previous page while ``has_more`` is true.
+
+        Mirrors ``GET /api/certified-queries`` and ``agnes certified-query list``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/certified-queries",
+                headers=headers_fn(),
+                params={"owner": owner, "state": state, "limit": limit, **({"cursor": cursor} if cursor else {})},
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def certified_query_get(query_id: str) -> dict:
+        """Read one certified query: its SQL template, parameters and certification state.
+
+        Adapt the SQL by binding its `$name` parameters; use it only as
+        certified when `certification.state` is `certified`. The reference
+        result is not returned here.
+
+        Args:
+            query_id: The query's id or slug as `certified_queries_list` reports it.
+
+        Mirrors ``GET /api/certified-queries/{id}`` and ``agnes certified-query show``.
+        Raises for an unknown query or one that reads tables you cannot reach (404).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/certified-queries/{_path_segment(query_id)}", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            body = r.json()
+            body.pop("reference", None)
+            return body
 
     @tool(read_only=True)
     async def wallet_overview() -> dict:

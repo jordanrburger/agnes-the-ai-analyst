@@ -44,6 +44,7 @@ class _Query:
         self.name = name
         self.description = f"desc of {name}"
         self.metric = None
+        self.certified = None
 
 
 class _Manifest:

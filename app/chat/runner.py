@@ -320,6 +320,8 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_watch_list",
         "artifact_webhook_list",
         "catalog",
+        "certified_queries_list",
+        "certified_query_get",
         "chat_skills",
         "chat_suggestions",
         "collection_file_read",
