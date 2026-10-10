@@ -140,6 +140,7 @@ code is not precedent
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
 | A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); list filters from the shared filter patterns; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar or a `Select` used as a list filter, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
+| A card's corner, or a hover, selected, focus or disabled state (decision D21) | `--ds-radius-card` on every card (`--ds-radius-2xl` on a modal card); `--ds-state-hover` / `--ds-state-pressed`; `--ds-state-selected-*`; `--ds-focus-outline`; `--ds-disabled-opacity` | a literal or other radius step on a card; a hover painted with a fixed grey (`--ds-surface-dim`, `--ds-surface-sunken`, `--border-light`) or a hand-mixed wash; a neutral control that turns blue (`--ds-primary-light`, a `--ds-primary` mix) on hover |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
 
 ## 5. The C4 model names every process, datastore and outside system

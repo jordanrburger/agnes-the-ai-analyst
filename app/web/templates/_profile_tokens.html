@@ -89,7 +89,7 @@
   .token-card {
     background: var(--surface, #fff);
     border: 1px solid var(--border, #e5e7eb);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     padding: 16px 20px;
     display: flex;
     align-items: center;
@@ -104,7 +104,7 @@
     box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
     /* One step stronger than the resting border, in both themes — the
        literal `#cbd5e1` it replaces stayed light-slate on a dark card. */
-    border-color: var(--ds-text-disabled);
+    border-color: var(--ds-border-strong);
   }
   /* Dead tokens read as recessed, not as a lighter card. The literal
      `#fafbfc` this used to carry never adapted, so in dark theme the
@@ -322,7 +322,7 @@
   .tokens-empty .empty-clear:hover {
     border-color: var(--ds-primary);
     color: var(--ds-primary);
-    background: color-mix(in srgb, var(--ds-primary) 4%, transparent);
+    background: var(--ds-state-hover);
   }
 
   /* ── Modal ─────────────────────────────────────────────────────────────── */
@@ -339,7 +339,7 @@
   .modal-backdrop.is-open { display: flex; }
   .modal-card {
     background: var(--surface, #fff);
-    border-radius: 16px;
+    border-radius: var(--ds-radius-2xl);
     padding: 32px;
     width: 100%;
     max-width: 480px;
