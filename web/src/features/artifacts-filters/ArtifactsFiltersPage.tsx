@@ -477,7 +477,7 @@ export function ArtifactsFiltersPage({
           ? `Worked examples: ${parts.join(', ')}`
           : 'Every worked example is already current',
       )
-      return queryClient.invalidateQueries({ queryKey: ['artifacts-filters', 'list'] })
+      return queryClient.invalidateQueries({ queryKey: KEYS.all })
     },
     onError: (error) => toast.error(readableError(error)),
   })

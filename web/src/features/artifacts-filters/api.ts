@@ -14,6 +14,7 @@ export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
 export const WATCHES_PATH = '/me/artifact-watches'
 
 const CONTENT_SYSTEMS_PAGE = 200
+const CONTENT_SYSTEMS_MAX = 10_000
 
 export const KEYS = {
   all: ['artifacts-filters'] as const,
@@ -175,16 +176,17 @@ export function artifactsFiltersApi(api: ApiClient) {
       unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
     designSystems: () => unwrap(api.GET('/api/design-systems')),
     contentSystems: async () => {
-      const content_systems: components['schemas']['ContentSystemSummary'][] = []
-      for (;;) {
+      const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()
+      for (let offset = 0; offset < CONTENT_SYSTEMS_MAX; offset += CONTENT_SYSTEMS_PAGE) {
         const page = await unwrap(
           api.GET('/api/content-systems', {
-            params: { query: { limit: CONTENT_SYSTEMS_PAGE, offset: content_systems.length } },
+            params: { query: { limit: CONTENT_SYSTEMS_PAGE, offset } },
           }),
         )
-        content_systems.push(...page.content_systems)
-        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE) return { content_systems }
+        for (const row of page.content_systems) byRef.set(row.ref, row)
+        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE) break
       }
+      return { content_systems: [...byRef.values()] }
     },
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
       unwrap(api.POST('/api/design-systems', { body })),

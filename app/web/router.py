@@ -13486,45 +13486,6 @@ def _content_system_viewer(user: dict) -> str:
     return ArtifactsService.content_system_viewer(user) or human_id(user)
 
 
-def _content_system_cards(user: dict) -> list[dict]:
-    from src.content_systems import resolve, starters
-
-    viewer = _content_system_viewer(user)
-    cards = []
-    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
-        try:
-            found = resolve.resolve(summary["ref"], viewer)
-        except resolve.ContentSystemError:
-            continue
-        payload = found.payload
-        builtin = found.kind == "starter"
-        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
-        example = starters.example_markdown(slug) if slug else None
-        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
-        is_style = found.content_kind == "style"
-        cards.append(
-            {
-                "ref": found.ref,
-                "link": slug or found.ref,
-                "example_title": example_title,
-                "title": found.title,
-                "builtin": builtin,
-                "content_kind": found.content_kind,
-                "purpose": payload["purpose"],
-                "when_to_use": payload.get("when_to_use"),
-                "when_not_to_use": payload.get("when_not_to_use"),
-                "sections": [] if is_style else payload["sections"],
-                "languages": payload.get("languages", []) if is_style else [],
-                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
-                "max_words_in_paragraphs": (
-                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
-                ),
-                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
-            }
-        )
-    return cards
-
-
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
 async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
     from app.instance_config import artifacts_config
@@ -13579,7 +13540,7 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
             "design_systems_count": len(svc.design_systems.list()),
-            "content_systems_count": len(_content_system_cards(user)),
+            "content_systems_count": len(resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS)),
         },
     )
 

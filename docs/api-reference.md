@@ -5046,8 +5046,8 @@ shipped starter (digest listed in
 as a new version (`upgraded`); any other existing slug is a `conflict` and is
 never touched, so re-running it after a new starter file lands imports only
 that one. It is the Add-starter-design-systems button on the Artifacts
-page's Design systems tab (`/artifacts?view=design-systems`) and has no CLI or MCP sibling (`agnes
-design-system version` already covers pushing any single bundle).
+page's Design systems tab (`/artifacts?view=design-systems`), `agnes
+design-system import-examples` and the MCP tool `design_system_import_examples`.
 
 **Postgres-only** (A3 ratchet), same posture as `/api/artifacts` above.
 

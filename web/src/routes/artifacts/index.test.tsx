@@ -1128,6 +1128,33 @@ describe('ArtifactsFiltersPage', () => {
     ).toBeInTheDocument()
   })
 
+  it('the content systems tab lists every content system, past one page', async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => ({
+      ref: `store/system-${i}@1`,
+      kind: 'store',
+      content_kind: 'style',
+      title: `System ${i}`,
+      purpose: 'A style.',
+      publisher: 'ada@example.com',
+      provenance: 'store',
+      digest: `d${i}`,
+      sections: [],
+    }))
+    mount(
+      {
+        'GET /api/content-systems': (req) => {
+          const url = new URL(req.url)
+          const limit = Number(url.searchParams.get('limit'))
+          const offset = Number(url.searchParams.get('offset'))
+          return json({ content_systems: rows.slice(offset, offset + limit) })
+        },
+      },
+      '/artifacts?view=content-systems',
+    )
+    expect(await screen.findByText('System 249')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('250')
+  })
+
   it('an admin imports the worked examples from the content systems tab', async () => {
     const user = userEvent.setup()
     let imports = 0
