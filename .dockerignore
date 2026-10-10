@@ -40,3 +40,4 @@ web/node_modules/
 web/storybook-static/
 web/gates/output/
 app/web/static/spa/
+web/src/routeTree.gen.ts
