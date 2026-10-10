@@ -13476,9 +13476,6 @@ async def artifacts_content_systems_alias(request: Request):
     return RedirectResponse(url=f"{target}&{query}" if query else target, status_code=308)
 
 
-_ALL_CONTENT_SYSTEMS = 1_000_000
-
-
 def _content_system_viewer(user: dict) -> str:
     from app.artifacts.access import human_id
     from src.artifacts.service import ArtifactsService
@@ -13493,10 +13490,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
     if not artifacts_config().get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.artifacts import _service
     from src.content_systems import render, resolve, starters
 
-    svc = _service()
     viewer = _content_system_viewer(user)
     builtin_slug = None
     try:
@@ -13539,8 +13534,7 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
             "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
-            "design_systems_count": len(svc.design_systems.list()),
-            "content_systems_count": len(resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS)),
+            "back_href": "/artifacts?" + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref}),
         },
     )
 

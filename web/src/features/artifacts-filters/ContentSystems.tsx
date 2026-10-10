@@ -1,6 +1,10 @@
-import { Badge, Button, Card } from '@keboola/design'
-import { SidePanel, StateView } from '../../patterns'
+import { Badge, Button, Modal, Tooltip } from '@keboola/design'
+import { Info, Maximize2, X } from '@keboola/design/icons'
+import { useQuery } from '@tanstack/react-query'
+import type { MouseEvent } from 'react'
+import { FitGuide, IndexBody, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
+import { KEYS, type FiltersApi } from './api'
 import { T } from './styles'
 
 export const CONTENT_SYSTEM_PROMPT =
@@ -17,6 +21,13 @@ export interface ContentSystemRow {
   sections?: { id: string; title: string; presence: string }[]
 }
 
+interface ContentSystemPayload {
+  when_not_to_use?: string
+  languages?: string[]
+  sentence?: { max_words_in_lists?: number; max_words_in_paragraphs?: number }
+  paragraph?: { max_sentences?: number }
+}
+
 export function matchesContentSystem(row: ContentSystemRow, q: string | undefined): boolean {
   if (!q) return true
   const needle = q.trim().toLowerCase()
@@ -25,91 +36,88 @@ export function matchesContentSystem(row: ContentSystemRow, q: string | undefine
   )
 }
 
-export function contentSystemHref(row: ContentSystemRow): string {
+export function contentSystemKey(row: ContentSystemRow): string {
   const slug = row.kind === 'starter' ? row.ref.split('/', 2)[1]?.split('@', 1)[0] : undefined
-  return `/artifacts/content-systems/${slug ?? row.ref}`
+  return slug ?? row.ref
 }
 
-function ContentSystemCard({ row }: { row: ContentSystemRow }) {
-  const structure = row.content_kind !== 'style'
+export function contentSystemHref(row: ContentSystemRow): string {
+  return `/artifacts/content-systems/${contentSystemKey(row)}`
+}
+
+const isStyle = (row: ContentSystemRow) => row.content_kind === 'style'
+
+export function contentSystemChatPrompt(row: ContentSystemRow): string {
+  return isStyle(row)
+    ? `Write it in the ${row.title} writing style (Agnes content system ${row.ref}).`
+    : `Write it as a ${row.title}, following the Agnes content system ${row.ref}.`
+}
+
+function plainClick(event: MouseEvent<HTMLElement>): boolean {
+  return !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+}
+
+function ContentSystemCard({
+  row,
+  selected,
+  onSelect,
+}: {
+  row: ContentSystemRow
+  selected: boolean
+  onSelect: () => void
+}) {
   const sections = row.sections?.length ?? 0
   return (
-    <Card bordered padding="medium" className="tw:flex tw:h-full tw:flex-col tw:gap-3">
+    <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
-        <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
-          <h3 className="tw:text-base tw:font-semibold" style={{ color: T.text, margin: 0 }}>
-            {row.title}
-          </h3>
-          <span className="tw:truncate tw:text-xs" style={{ color: T.textMuted }}>
-            {row.publisher}
-          </span>
-        </div>
-        <Badge color="gray-inverse">{row.kind === 'starter' ? 'Built in' : 'Store'}</Badge>
-      </div>
-      <p className="tw:line-clamp-2 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
-        {row.purpose}
-      </p>
-      {structure && row.when_to_use && (
-        <p className="tw:line-clamp-1 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
-          <span style={{ color: T.text }}>When to use:</span> {row.when_to_use}
-        </p>
-      )}
-      <div
-        className="tw:mt-auto tw:flex tw:items-center tw:justify-between tw:gap-3 tw:pt-3 tw:text-xs"
-        style={{ color: T.textMuted, borderTop: `1px solid ${T.borderLight}` }}
-      >
-        <span>{structure && sections > 0 ? `${sections} sections` : null}</span>
         <a
           href={contentSystemHref(row)}
-          className="tw:whitespace-nowrap tw:text-sm"
-          style={{ color: T.link }}
+          aria-current={selected ? 'true' : undefined}
+          onClick={(event) => {
+            if (!plainClick(event)) return
+            event.preventDefault()
+            onSelect()
+          }}
+          className="tw:rounded tw:text-base tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
+          style={{ color: T.text, textDecoration: 'none' }}
         >
-          {structure ? 'Open guide and example' : 'Open guide'}
+          {row.title}
         </a>
+        {row.kind !== 'starter' && <Badge color="gray-inverse">From the Store</Badge>}
       </div>
-    </Card>
-  )
-}
-
-function Group({
-  title,
-  rows,
-  narrow,
-}: {
-  title: string
-  rows: ContentSystemRow[]
-  narrow: boolean
-}) {
-  if (rows.length === 0) return null
-  return (
-    <section className="tw:flex tw:flex-col tw:gap-3" aria-label={title}>
-      <h2 className="tw:text-sm tw:font-semibold" style={{ color: T.textSecondary, margin: 0 }}>
-        {title} <span style={{ color: T.textMuted }}>{rows.length}</span>
-      </h2>
-      <div
-        className="tw:grid tw:gap-4"
-        style={{ gridTemplateColumns: narrow ? '1fr' : 'repeat(auto-fill, minmax(280px, 1fr))' }}
-      >
-        {rows.map((row) => (
-          <ContentSystemCard key={row.ref} row={row} />
-        ))}
-      </div>
-    </section>
+      <p className="tw:line-clamp-3 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+        {row.when_to_use || row.purpose}
+      </p>
+      <span className="tw:mt-auto tw:text-xs" style={{ color: T.textMuted }}>
+        {isStyle(row)
+          ? row.kind === 'starter'
+            ? 'Writing style · built in'
+            : `Writing style · ${row.publisher}`
+          : [
+              sections > 0 ? `${sections} sections` : null,
+              row.kind === 'starter' ? 'worked example' : row.publisher,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+      </span>
+    </div>
   )
 }
 
 export function ContentSystemsList({
   rows,
   state,
-  narrow,
   searching,
+  selectedKey,
+  onSelect,
   onAdd,
   onClearSearch,
 }: {
   rows: ContentSystemRow[]
   state: 'loading' | 'failed' | 'ready'
-  narrow: boolean
   searching: boolean
+  selectedKey: string | undefined
+  onSelect: (row: ContentSystemRow) => void
   onAdd: () => void
   onClearSearch: () => void
 }) {
@@ -139,18 +147,245 @@ export function ContentSystemsList({
       />
     )
   return (
-    <div className="tw:flex tw:flex-col tw:gap-8">
-      <Group
-        title="Document types"
-        rows={rows.filter((r) => r.content_kind !== 'style')}
-        narrow={narrow}
+    <IndexBody<ContentSystemRow>
+      view="cards"
+      columns={[]}
+      rows={rows}
+      rowKey={contentSystemKey}
+      state="ready"
+      messages={{ loading: 'Loading content systems…', empty: null }}
+      selectedKey={selectedKey ?? null}
+      onRowActivate={onSelect}
+      card={(row) => (
+        <ContentSystemCard
+          row={row}
+          selected={selectedKey === contentSystemKey(row)}
+          onSelect={() => onSelect(row)}
+        />
+      )}
+      groups={[
+        {
+          key: 'structure',
+          label: 'Document types',
+          rows: rows.filter((r) => !isStyle(r)),
+        },
+        { key: 'style', label: 'Writing styles', rows: rows.filter(isStyle) },
+      ].filter((group) => group.rows.length > 0)}
+    />
+  )
+}
+
+function styleLimits(payload: ContentSystemPayload): string[] {
+  const out: string[] = []
+  const inParagraphs = payload.sentence?.max_words_in_paragraphs
+  const inLists = payload.sentence?.max_words_in_lists
+  const sentences = payload.paragraph?.max_sentences
+  if (inParagraphs) out.push(`Up to ${inParagraphs} words a sentence in paragraphs`)
+  if (inLists) out.push(`Up to ${inLists} words a sentence in lists`)
+  if (sentences) out.push(`Up to ${sentences} sentences a paragraph`)
+  return out
+}
+
+function languageName(code: string): string {
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code
+  } catch {
+    return code
+  }
+}
+
+export function ContentSystemDetails({
+  row,
+  api,
+  inSheet,
+  onClose,
+  onCopyPrompt,
+  onUse,
+}: {
+  row: ContentSystemRow
+  api: FiltersApi
+  inSheet: boolean
+  onClose: () => void
+  onCopyPrompt: (prompt: string) => void
+  onUse: (row: ContentSystemRow) => void
+}) {
+  const detail = useQuery({
+    queryKey: KEYS.contentSystem(row.ref),
+    queryFn: () => api.contentSystem(row.ref),
+    staleTime: 5 * 60_000,
+  })
+  const payload = (detail.data?.payload ?? {}) as ContentSystemPayload
+  const style = isStyle(row)
+  const guideLabel = style ? 'Open the full guide' : 'Open the full guide and example'
+  const limits = styleLimits(payload)
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-6">
+      <div className="tw:flex tw:flex-col tw:gap-3">
+        <div className="tw:flex tw:items-center tw:justify-between tw:gap-1">
+          <span className="tw:text-xs tw:font-medium" style={{ color: T.textMuted }}>
+            {style ? 'Writing style' : 'Document type'}
+          </span>
+          <span className="tw:flex tw:items-center tw:gap-1">
+            <Tooltip tooltip={guideLabel} triggerAsChild>
+              <Button asChild variant="invisible" size="small">
+                <a href={contentSystemHref(row)} aria-label={guideLabel}>
+                  <Maximize2 aria-hidden size={16} />
+                </a>
+              </Button>
+            </Tooltip>
+            {!inSheet && (
+              <Button
+                type="button"
+                variant="invisible"
+                size="small"
+                aria-label="Close details"
+                onClick={onClose}
+              >
+                <X aria-hidden size={16} />
+              </Button>
+            )}
+          </span>
+        </div>
+        <h2 className="tw:text-xl tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+          {row.title}
+        </h2>
+        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0, lineHeight: 1.5 }}>
+          {row.purpose}
+        </p>
+      </div>
+      <FitGuide
+        fits={row.when_to_use ? [row.when_to_use] : []}
+        misfits={payload.when_not_to_use ? [payload.when_not_to_use] : []}
       />
-      <Group
-        title="Writing styles"
-        rows={rows.filter((r) => r.content_kind === 'style')}
-        narrow={narrow}
-      />
+      {!style && (row.sections?.length ?? 0) > 0 && (
+        <section className="tw:flex tw:flex-col tw:gap-2" aria-label="Outline">
+          <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+            Outline
+          </h3>
+          <ol
+            className="tw:flex tw:list-decimal tw:flex-col tw:gap-1 tw:pl-5 tw:text-sm"
+            style={{ color: T.textSecondary, margin: 0 }}
+          >
+            {row.sections?.map((section) => (
+              <li
+                key={section.id}
+                style={section.presence === 'required' ? undefined : { color: T.textMuted }}
+              >
+                {section.title}
+                {section.presence !== 'required' && ' (when it applies)'}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {style && (limits.length > 0 || (payload.languages?.length ?? 0) > 0) && (
+        <section className="tw:flex tw:flex-col tw:gap-2" aria-label="Limits">
+          <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+            Limits
+          </h3>
+          <ul
+            className="tw:flex tw:list-disc tw:flex-col tw:gap-1 tw:pl-5 tw:text-sm"
+            style={{ color: T.textSecondary, margin: 0 }}
+          >
+            {limits.map((limit) => (
+              <li key={limit}>{limit}</li>
+            ))}
+            {(payload.languages?.length ?? 0) > 0 && (
+              <li>Written for {payload.languages?.map(languageName).join(', ')}</li>
+            )}
+          </ul>
+        </section>
+      )}
+      <section className="tw:flex tw:flex-col tw:gap-2" aria-label="Use it">
+        <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+          Use it
+        </h3>
+        <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+          {style
+            ? 'Ask your agent to write in this style, or pick it under Writing style when you add an artifact.'
+            : 'Ask your agent to write the document this way, or pick it under Document type when you add an artifact.'}
+        </p>
+        <span className="tw:flex tw:flex-wrap tw:gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            size="small"
+            onClick={() => onCopyPrompt(contentSystemChatPrompt(row))}
+          >
+            Copy chat prompt
+          </Button>
+          <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
+            Use in new artifact
+          </Button>
+        </span>
+      </section>
+      <a href={contentSystemHref(row)} className="tw:text-sm" style={{ color: T.link }}>
+        {guideLabel}
+      </a>
     </div>
+  )
+}
+
+const LAYERS = [
+  {
+    title: 'Document type',
+    text: 'How the document is composed: its sections, their order and what each one answers.',
+    example: 'Data report: frame, results, interpretation, limitations, method.',
+  },
+  {
+    title: 'Writing style',
+    text: 'How its sentences read: length limits, rules and words to avoid.',
+    example: 'Plain language: everyday words, up to 25 words a sentence.',
+  },
+  {
+    title: 'Design system',
+    text: 'How it looks: colours, fonts and components.',
+    example: 'Executive report: navy and gold, serif headings.',
+  },
+]
+
+export function SystemsExplainerButton() {
+  const label = 'How documents are put together'
+  return (
+    <Modal>
+      <Tooltip tooltip={label} triggerAsChild>
+        <Modal.Trigger asChild>
+          <Button type="button" variant="invisible" size="icon-xs" aria-label={label}>
+            <Info aria-hidden size={18} />
+          </Button>
+        </Modal.Trigger>
+      </Tooltip>
+      <Modal.Content size="medium">
+        <Modal.Header description="Every artifact can combine three independent choices. Pick any, all or none.">
+          {label}
+        </Modal.Header>
+        <Modal.Body>
+          <div className="tw:flex tw:flex-col tw:gap-3">
+            {LAYERS.map((layer) => (
+              <section
+                key={layer.title}
+                className="tw:flex tw:flex-col tw:gap-1 tw:rounded-xl tw:p-4"
+                style={{ background: T.surfaceDim }}
+              >
+                <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
+                  {layer.title}
+                </h3>
+                <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+                  {layer.text}
+                </p>
+                <p className="tw:text-xs" style={{ color: T.textMuted, margin: 0 }}>
+                  {layer.example}
+                </p>
+              </section>
+            ))}
+            <p className="tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+              When they disagree on wording, the writing style wins. It never removes a section or
+              changes a fact, and the design system only changes the look.
+            </p>
+          </div>
+        </Modal.Body>
+      </Modal.Content>
+    </Modal>
   )
 }
 

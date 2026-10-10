@@ -97,10 +97,12 @@ user sees there, and when to send them.
   starter systems to add. Its *Content systems* tab
   (`/artifacts?view=content-systems`) lists the ways to compose and write a
   document, in two groups: *Document types* (how it is composed) and *Writing
-  styles* (how its sentences are written), built-in and Store ones, each with
-  a guide at `/artifacts/content-systems/{slug}` (a worked example only for
-  built-in document types, not Store ones), *Add content system* (a prompt to
-  give an agent) and, for admins, *Add worked examples*. An
+  styles* (how its sentences are written), built-in and Store ones. Selecting
+  one opens its details beside the list (good fit / not a fit, outline or
+  limits, *Copy chat prompt*, *Use in new artifact*), with a full guide at
+  `/artifacts/content-systems/{slug}` (a worked example only for built-in
+  document types, not Store ones). The tab also has *Add content system* (a
+  prompt to give an agent) and, for admins, *Add worked examples*. An
   artifact's full page is `/artifacts/{id}`, opened from its details or its
   row menu — link (copy/rotate/password), People & access (the
   Reader / Commenter / Editor roles, who may comment and who sees the

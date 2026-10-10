@@ -172,8 +172,13 @@ export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGui
   return row ? { id: row.id, title: row.title || 'Walkthrough' } : null
 }
 
-function copyText(text: string): Promise<void> {
-  if (navigator.clipboard) return navigator.clipboard.writeText(text)
+export function copyText(text: string): Promise<void> {
+  if (navigator.clipboard)
+    return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
+  return copyWithSelection(text)
+}
+
+function copyWithSelection(text: string): Promise<void> {
   return new Promise((resolve, reject) => {
     const area = document.createElement('textarea')
     area.value = text

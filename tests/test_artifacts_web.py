@@ -1265,12 +1265,9 @@ def test_content_system_detail_renders_guide(web_client, owner_headers):
     assert "--content-system agnes/data-report@" in r.text
 
 
-def test_content_system_detail_tabs_open_the_artifacts_page_and_keep_the_add_dialog(web_client, owner_headers):
+def test_content_system_guide_leads_back_to_its_card_on_the_artifacts_page(web_client, owner_headers):
     text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
-    assert 'href="/artifacts?view=content-systems"' in text
-    assert 'href="/artifacts?view=design-systems"' in text
-    prompt = text.split('id="cs-add-prompt"')[1].split("</textarea>")[0]
-    assert "document type" in prompt and "writing style" in prompt
+    assert 'href="/artifacts?view=content-systems&amp;sel=data-report"' in text
 
 
 def test_content_system_detail_by_ref(web_client, owner_headers):

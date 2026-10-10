@@ -49,12 +49,20 @@ import {
   useDisplay,
   type DisplayPrefs,
 } from './Display'
-import { ArtifactExamples, ArtifactExamplesButton, useArtifactsGuide } from './ArtifactExamples'
+import {
+  ArtifactExamples,
+  ArtifactExamplesButton,
+  copyText,
+  useArtifactsGuide,
+} from './ArtifactExamples'
 import { ArtifactPreview } from './ArtifactPreview'
 import {
   AddContentSystemPanel,
+  ContentSystemDetails,
   ContentSystemsList,
+  contentSystemKey,
   matchesContentSystem,
+  SystemsExplainerButton,
   type ContentSystemRow,
 } from './ContentSystems'
 import { LoadMoreOnScroll } from './LoadMoreOnScroll'
@@ -208,7 +216,9 @@ export function ArtifactsFiltersPage({
   const width = useWidth(rootRef)
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
   const docked =
-    (width === null || width >= DOCK_MIN) && Boolean(search.sel) && !isLibraryView(search.view)
+    (width === null || width >= DOCK_MIN) &&
+    Boolean(search.sel) &&
+    (!isLibraryView(search.view) || search.view === 'content-systems')
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
@@ -333,6 +343,9 @@ export function ArtifactsFiltersPage({
     (contentSystems.data as { content_systems?: ContentSystemRow[] } | undefined)
       ?.content_systems ?? []
   const contentSystemRows = allContentSystems.filter((row) => matchesContentSystem(row, search.q))
+  const selectedContentSystem = isContentSystems
+    ? allContentSystems.find((row) => contentSystemKey(row) === search.sel)
+    : undefined
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
   const examples = useQuery({
@@ -482,6 +495,23 @@ export function ArtifactsFiltersPage({
     onError: (error) => toast.error(readableError(error)),
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
+  const [newArtifactPreset, setNewArtifactPreset] = useState<
+    { contentSystem?: string; writingStyle?: string } | undefined
+  >(undefined)
+  const useContentSystem = (row: ContentSystemRow) => {
+    setNewArtifactPreset(
+      row.content_kind === 'style' ? { writingStyle: row.ref } : { contentSystem: row.ref },
+    )
+    newArtifactOpener.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setNewArtifactOpen(true)
+  }
+  const copyChatPrompt = (prompt: string) => {
+    copyText(prompt).then(
+      () => toast.success('Prompt copied', { description: prompt }),
+      () => toast.error('Your browser blocked the clipboard'),
+    )
+  }
   useEffect(() => {
     if (newArtifactRequest > 0) setNewArtifactOpen(true)
   }, [newArtifactRequest])
@@ -1163,9 +1193,40 @@ export function ArtifactsFiltersPage({
       </span>
     ) : null
 
-  const drawerOpen = Boolean(search.sel) && !isLibrary
+  const contentSystemOpen = isContentSystems && Boolean(search.sel)
+  const drawerOpen = (Boolean(search.sel) && !isLibrary) || contentSystemOpen
+  const drawerLabel = contentSystemOpen ? 'Content system details' : 'Artifact details'
   const renderDrawer = (inSheet: boolean) =>
-    drawerOpen && selectedRow ? (
+    contentSystemOpen ? (
+      selectedContentSystem ? (
+        <ContentSystemDetails
+          key={selectedContentSystem.ref}
+          row={selectedContentSystem}
+          api={api}
+          inSheet={inSheet}
+          onClose={() => patch({ sel: undefined })}
+          onCopyPrompt={copyChatPrompt}
+          onUse={useContentSystem}
+        />
+      ) : contentSystems.isPending ? (
+        <StateView state="loading" message="Loading details…" />
+      ) : (
+        <StateView
+          state="not_found"
+          message="This content system is not in the list you can see."
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="small"
+              onClick={() => patch({ sel: undefined })}
+            >
+              Close
+            </Button>
+          }
+        />
+      )
+    ) : drawerOpen && selectedRow ? (
       <ArtifactDrawer
         inSheet={inSheet}
         row={selectedRow}
@@ -1356,6 +1417,7 @@ export function ArtifactsFiltersPage({
                       </span>
                     )}
                   </h1>
+                  {isLibrary && <SystemsExplainerButton />}
                   {!isLibrary && (
                     <ArtifactExamplesButton
                       narrow={narrow}
@@ -1506,8 +1568,9 @@ export function ArtifactsFiltersPage({
                         ? 'loading'
                         : 'ready'
                   }
-                  narrow={narrow}
                   searching={Boolean(search.q)}
+                  selectedKey={search.sel}
+                  onSelect={(row) => patch({ sel: contentSystemKey(row) })}
                   onAdd={() => setAddContentSystemOpen(true)}
                   onClearSearch={() => onSearch(placeSearch('content-systems'))}
                 />
@@ -1636,7 +1699,7 @@ export function ArtifactsFiltersPage({
             <aside
               ref={drawerRef}
               tabIndex={-1}
-              aria-label="Artifact details"
+              aria-label={drawerLabel}
               className="tw:sticky tw:top-0 tw:overflow-y-auto"
               style={{
                 height: '100vh',
@@ -1657,7 +1720,7 @@ export function ArtifactsFiltersPage({
             onOpenChange={(open) => {
               if (!open) patch({ sel: undefined })
             }}
-            title="Artifact details"
+            title={drawerLabel}
           >
             {renderDrawer(true)}
           </SidePanel>
@@ -1712,6 +1775,7 @@ export function ArtifactsFiltersPage({
           client={client}
           publicLinks={instanceSettings?.public_links ?? true}
           defaultVisibility={instanceSettings?.default_visibility ?? 'instance'}
+          preset={newArtifactPreset}
         />
         <Toaster />
       </div>

@@ -48,6 +48,7 @@ export interface NewArtifactDialogProps {
   publicLinks?: boolean
   defaultVisibility?: Visibility
   onCreated?: (artifact: CreatedArtifact) => void
+  preset?: { contentSystem?: string; writingStyle?: string }
 }
 
 export function openCreatedArtifact(artifact: CreatedArtifact) {
@@ -68,6 +69,7 @@ export function NewArtifactDialog({
   publicLinks = true,
   defaultVisibility = 'instance',
   onCreated = openCreatedArtifact,
+  preset,
 }: NewArtifactDialogProps) {
   const [choices, setChoices] = useState<Choices>({
     visibility: null,
@@ -75,6 +77,11 @@ export function NewArtifactDialog({
     writingStyle: NONE,
     designSystem: NONE,
   })
+  const [appliedPreset, setAppliedPreset] = useState(preset)
+  if (preset !== appliedPreset) {
+    setAppliedPreset(preset)
+    if (preset) setChoices((prev) => ({ ...prev, ...preset }))
+  }
   return (
     <Modal open={open} onOpenChange={onOpenChange}>
       <Modal.Content

@@ -1103,30 +1103,55 @@ describe('ArtifactsFiltersPage', () => {
               publisher: 'Agnes (built in)',
               provenance: 'built in',
               digest: 'd2',
+              when_to_use: 'A report built on numbers.',
               sections: [{ id: 'lead', title: 'Lead', presence: 'required' }],
             },
           ],
+        }),
+      'GET /api/content-systems/agnes%2Fdata-report%402': () =>
+        json({
+          ref: 'agnes/data-report@2',
+          kind: 'starter',
+          content_kind: 'structure',
+          title: 'Data report',
+          purpose: 'Explain what the data supports.',
+          publisher: 'Agnes (built in)',
+          provenance: 'built in',
+          digest: 'd2',
+          payload: { when_not_to_use: 'Proposing a system change.' },
+          brief: '',
+          notice: '',
         }),
     })
     await screen.findByText('Rough notes')
     await user.click(screen.getByRole('link', { name: /Content systems/ }))
     await waitFor(() => expect(history.location.search).toContain('view=content-systems'))
-    const types = await screen.findByRole('region', { name: 'Document types' })
-    expect(within(types).getByText('Data report')).toBeInTheDocument()
-    expect(within(types).getByRole('link', { name: 'Open guide and example' })).toHaveAttribute(
-      'href',
-      '/artifacts/content-systems/data-report',
-    )
-    const styles = screen.getByRole('region', { name: 'Writing styles' })
-    expect(within(styles).getByText('Plain language')).toBeInTheDocument()
+    const report = await screen.findByRole('link', { name: 'Data report' })
+    expect(report).toHaveAttribute('href', '/artifacts/content-systems/data-report')
+    expect(
+      screen
+        .getByText('Document types')
+        .compareDocumentPosition(screen.getByText('Writing styles')),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
+    await user.click(report)
+    await waitFor(() => expect(history.location.search).toContain('sel=data-report'))
+    const details = await screen.findByRole('complementary', { name: 'Content system details' })
+    expect(within(details).getByText('A report built on numbers.')).toBeInTheDocument()
+    expect(await within(details).findByText('Proposing a system change.')).toBeInTheDocument()
+    await user.click(within(details).getByRole('button', { name: 'Use in new artifact' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' })
+    expect(
+      await within(dialog).findByText(/Data report · agnes\/data-report@2/),
+    ).toBeInTheDocument()
+    await user.keyboard('{Escape}')
     expect(screen.queryByRole('button', { name: 'Add worked examples' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Add content system' }))
     const panel = await screen.findByRole('dialog', { name: 'Add content system' })
     expect(
       within(panel).getByText(/model a document type on agnes\/design-proposal/),
     ).toBeInTheDocument()
-  })
+  }, 20_000)
 
   it('the content systems tab lists every content system, past one page', async () => {
     const rows = Array.from({ length: 250 }, (_, i) => ({

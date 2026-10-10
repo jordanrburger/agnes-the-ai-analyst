@@ -22,6 +22,7 @@ export const KEYS = {
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
+  contentSystem: (ref: string) => ['artifacts-filters', 'content-system', ref] as const,
   versions: (id: string) => ['artifacts-filters', 'versions', id] as const,
   one: (id: string) => ['artifacts-filters', 'one', id] as const,
   shares: (id: string) => ['artifacts-filters', 'shares', id] as const,
@@ -188,6 +189,8 @@ export function artifactsFiltersApi(api: ApiClient) {
       }
       return { content_systems: [...byRef.values()] }
     },
+    contentSystem: (ref: string) =>
+      unwrap(api.GET('/api/content-systems/{ref}', { params: { path: { ref } } })),
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
       unwrap(api.POST('/api/design-systems', { body })),
     designSystemExamples: () => unwrap(api.GET('/api/admin/design-systems/examples')),
