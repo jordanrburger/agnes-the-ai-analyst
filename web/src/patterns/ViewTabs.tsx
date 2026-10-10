@@ -1,4 +1,4 @@
-import { Button, DropdownMenu, Tooltip } from '@keboola/design'
+import { Button, DropdownMenu, Tooltip, TooltipProvider } from '@keboola/design'
 import { Check, ChevronDown, Layers, Pencil, Plus } from '@keboola/design/icons'
 import { useRouter } from '@tanstack/react-router'
 import {
@@ -161,7 +161,7 @@ function useFit(
   return fit
 }
 
-export function ViewTabs({
+function ViewTabsBody({
   views,
   activeId,
   places = [],
@@ -416,5 +416,13 @@ export function ViewTabs({
         </div>
       </div>
     </nav>
+  )
+}
+
+export function ViewTabs(props: ViewTabsProps) {
+  return (
+    <TooltipProvider>
+      <ViewTabsBody {...props} />
+    </TooltipProvider>
   )
 }

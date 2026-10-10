@@ -8,6 +8,7 @@ import {
   Separator,
   ToggleGroup,
   Tooltip,
+  TooltipProvider,
   type SelectItem,
 } from '@keboola/design'
 import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
@@ -55,7 +56,7 @@ function Row({ id, label, children }: { id: string; label: string; children: Rea
   )
 }
 
-export function DisplayMenu({
+function DisplayMenuBody({
   layout,
   ordering,
   grouping,
@@ -195,5 +196,13 @@ export function DisplayMenu({
         </div>
       </Popover.Content>
     </Popover>
+  )
+}
+
+export function DisplayMenu(props: DisplayMenuProps) {
+  return (
+    <TooltipProvider>
+      <DisplayMenuBody {...props} />
+    </TooltipProvider>
   )
 }
