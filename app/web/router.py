@@ -427,6 +427,23 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 templates.env.globals["pager_href"] = _pager_href
 
+_HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
+_MACRO_OWNED_ATTRS = frozenset({"type", "class"})
+
+
+def _ds_button_reject_owned_attrs(attrs: str) -> None:
+    for match in _HTML_ATTR.finditer(str(attrs)):
+        name = match.group(1).lower()
+        if name in _MACRO_OWNED_ATTRS:
+            param = "klass" if name == "class" else name
+            raise ValueError(
+                f"ds.button got {name}= inside attrs={attrs!r}; the macro writes {name} itself, "
+                f"so the browser ignores this one. Pass {param}=... as the macro argument."
+            )
+
+
+templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_attrs
+
 # Stateless asset helper — register as a global so EVERY template resolves CSS/JS
 # URLs even on routes that build a minimal context (e.g. the studio pages).
 # Without this, base_ds.html emits <link href=""> and the page renders unstyled.
@@ -6433,6 +6450,7 @@ async def logout_submit(
 _SLACK_BIND_CSRF_COOKIE = "slack_bind_csrf"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/slack/bind", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/slack/bind", response_class=HTMLResponse)
 async def slack_bind(
     request: Request,
@@ -6454,7 +6472,7 @@ async def slack_bind(
     An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
     """
     if user is None:
-        nxt = quote(f"/slack/bind?code={code}", safe="")
+        nxt = quote(f"/slack/bind?code={code}" if code else "/slack/bind", safe="")
         return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
 
     if not code:

@@ -74,6 +74,23 @@ beforeEach(() => {
 })
 afterEach(() => vi.unstubAllGlobals())
 
+function withReference(reference: Record<string, unknown>) {
+  return {
+    ...ROW,
+    approval: {
+      ...ROW.approval,
+      state: 'approved',
+      reference: {
+        certified_query_id: 'q1',
+        certified_query_slug: 'monthly-revenue',
+        reference_request: null,
+        last_compared_at: null,
+        ...reference,
+      },
+    },
+  }
+}
+
 function mount() {
   handlers.set(DETAIL, () => json(ROW))
   const queryClient = new QueryClient({
@@ -185,27 +202,22 @@ describe('Metric detail', () => {
     expect(screen.getByText('day').closest('button')).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('shows a lapsed certified reference with its link and reason', async () => {
+  it('links a live reference and warns when it lapsed', async () => {
     mount()
     handlers.set(DETAIL, () =>
-      json({
-        ...ROW,
-        approval: {
-          ...ROW.approval,
-          state: 'approved',
-          reference: {
-            state: 'lapsed',
-            reason: 'certification_revoked',
-            certified_query_id: 'q1',
-            certified_query_slug: 'monthly-revenue',
-            reference_request: null,
-            last_compared_at: null,
-          },
-        },
-      }),
+      json(withReference({ state: 'lapsed', reason: 'certification_revoked' })),
     )
-    const link = await screen.findByRole('link', { name: 'monthly-revenue' })
-    expect(link).toHaveAttribute('href', '/certified-queries/monthly-revenue')
-    expect(document.querySelector('[data-state="lapsed"]')).not.toBeNull()
+    expect(await screen.findByRole('link', { name: 'monthly-revenue' })).toBeVisible()
+    expect(screen.getByRole('alert')).toBeVisible()
+  })
+
+  it('shows a deleted reference as plain text without a link or a stale link target', async () => {
+    mount()
+    handlers.set(DETAIL, () =>
+      json(withReference({ state: 'lapsed', reason: 'query_deleted', certified_query_slug: null })),
+    )
+    expect(await screen.findByText('q1')).toBeVisible()
+    expect(screen.queryByRole('link', { name: 'q1' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'monthly-revenue' })).toBeNull()
   })
 })

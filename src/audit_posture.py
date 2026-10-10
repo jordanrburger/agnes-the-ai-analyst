@@ -2187,6 +2187,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
+    "GET /_legacy/slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",

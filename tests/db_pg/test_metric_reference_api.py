@@ -29,7 +29,7 @@ def reference_env(tmp_path, monkeypatch, pg_engine):
     import app.api.query as query_module
 
     real = query_module.run_catalog_query
-    state = SimpleNamespace(value=100, before_return=None, metric_runs=0, error=None)
+    state = SimpleNamespace(value=100, before_return=None, metric_runs=0, error=None, truncated=False)
 
     def fake(sql, *, user, **kwargs):
         if '"subs"' not in sql:
@@ -39,7 +39,7 @@ def reference_env(tmp_path, monkeypatch, pg_engine):
             raise state.error
         if state.before_return:
             state.before_return()
-        return SimpleNamespace(columns=["value"], rows=[[state.value]], truncated=False)
+        return SimpleNamespace(columns=["value"], rows=[[state.value]], truncated=state.truncated)
 
     monkeypatch.setattr(query_module, "run_catalog_query", fake)
     assert _assign_owner(client, admin_token).status_code == 200
@@ -266,6 +266,12 @@ def test_a_failing_reference_run_never_leaks_its_error(reference_env):
         "message": "the reference run failed",
     }
     assert "424242" not in failed.text
+
+    state.error = None
+    state.truncated = True
+    too_large = _approve(client, token)
+    assert too_large.status_code == 422
+    assert too_large.json()["detail"]["code"] == "result_too_large"
 
 
 def test_the_coupling_selects_the_query_and_hides_the_request_from_other_viewers(reference_env):

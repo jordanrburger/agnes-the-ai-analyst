@@ -41,6 +41,7 @@ import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
 import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
 import { Route as MetricCatalogRequestsRouteImport } from './routes/metric-catalog/requests'
+import { Route as SlackBindRouteImport } from './routes/slack/bind'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -239,6 +240,11 @@ const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
 const MetricCatalogRequestsRoute = MetricCatalogRequestsRouteImport.update({
   id: '/metric-catalog/requests',
   path: '/metric-catalog/requests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SlackBindRoute = SlackBindRouteImport.update({
+  id: '/slack/bind',
+  path: '/slack/bind',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -469,6 +475,7 @@ export interface FileRoutesByFullPath {
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
   '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -541,6 +548,7 @@ export interface FileRoutesByTo {
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
   '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -614,6 +622,7 @@ export interface FileRoutesById {
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
   '/metric-catalog/requests': typeof MetricCatalogRequestsRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -688,6 +697,7 @@ export interface FileRouteTypes {
     | '/me/memories'
     | '/metric-catalog/$'
     | '/metric-catalog/requests'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -760,6 +770,7 @@ export interface FileRouteTypes {
     | '/me/memories'
     | '/metric-catalog/$'
     | '/metric-catalog/requests'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -832,6 +843,7 @@ export interface FileRouteTypes {
     | '/me/memories'
     | '/metric-catalog/$'
     | '/metric-catalog/requests'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -905,6 +917,7 @@ export interface RootRouteChildren {
   MeMemoriesRoute: typeof MeMemoriesRoute
   MetricCatalogSplatRoute: typeof MetricCatalogSplatRoute
   MetricCatalogRequestsRoute: typeof MetricCatalogRequestsRoute
+  SlackBindRoute: typeof SlackBindRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -1174,6 +1187,13 @@ declare module '@tanstack/react-router' {
       path: '/metric-catalog/requests'
       fullPath: '/metric-catalog/requests'
       preLoaderRoute: typeof MetricCatalogRequestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/slack/bind': {
+      id: '/slack/bind'
+      path: '/slack/bind'
+      fullPath: '/slack/bind'
+      preLoaderRoute: typeof SlackBindRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1473,6 +1493,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeMemoriesRoute: MeMemoriesRoute,
   MetricCatalogSplatRoute: MetricCatalogSplatRoute,
   MetricCatalogRequestsRoute: MetricCatalogRequestsRoute,
+  SlackBindRoute: SlackBindRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,

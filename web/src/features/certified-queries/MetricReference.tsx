@@ -27,7 +27,8 @@ export function lapseText(reason: string | null | undefined): string {
 
 export function MetricReference({ reference }: { reference: MetricReferenceBlock }) {
   const lapsed = reference.state === 'lapsed'
-  const ref = reference.certified_query_slug ?? reference.certified_query_id ?? ''
+  const slug = reference.certified_query_slug
+  const ref = slug ?? reference.certified_query_id ?? ''
   const period = reference.reference_request
   return (
     <div className="tw:flex tw:flex-col tw:gap-3">
@@ -35,7 +36,7 @@ export function MetricReference({ reference }: { reference: MetricReferenceBlock
         facts={[
           {
             label: 'Certified query',
-            value: ref ? <Link href={certifiedQueryPath(ref)}>{ref}</Link> : '',
+            value: slug ? <Link href={certifiedQueryPath(slug)}>{slug}</Link> : ref,
           },
           {
             label: 'Reference',
@@ -56,7 +57,11 @@ export function MetricReference({ reference }: { reference: MetricReferenceBlock
           { label: 'Last compared', value: fmtTime(reference.last_compared_at) },
         ].filter((fact) => fact.value !== '')}
       />
-      {lapsed && <Note tone="warn">{lapseText(reference.reason)}</Note>}
+      {lapsed && (
+        <div role="alert">
+          <Note tone="warn">{lapseText(reference.reason)}</Note>
+        </div>
+      )}
     </div>
   )
 }

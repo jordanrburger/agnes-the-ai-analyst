@@ -192,7 +192,9 @@ def _compare_to_reference(
         raise _coded(422, "invalid_reference_request", e.message, reason=e.code) from None
     try:
         actual = _run_as_owner(owner, compiled.sql)
-    except HTTPException:
+    except HTTPException as e:
+        if isinstance(e.detail, dict) and e.detail.get("code") == "result_too_large":
+            raise _coded(422, "result_too_large", "the reference run returned too many rows") from None
         raise _coded(422, "reference_execution_failed", "the reference run failed") from None
     except Exception:
         raise _coded(422, "reference_execution_failed", "the reference run failed") from None
