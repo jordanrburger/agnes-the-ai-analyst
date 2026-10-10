@@ -327,9 +327,7 @@ class MemorySignalsPgRepository:
         with self._engine.begin() as conn:
             self._lock(conn, source, f"{source_ref}/{external_id}")
             current = conn.execute(
-                sa.select(
-                    table.c.id, table.c.content_hash, table.c.approved_upstream, table.c.withdrawn_at
-                )
+                sa.select(table.c.id, table.c.content_hash, table.c.withdrawn_at)
                 .where(
                     table.c.origin == ORIGIN_EXTERNAL_KB,
                     table.c.source == source,
@@ -358,11 +356,7 @@ class MemorySignalsPgRepository:
                     ),
                 )
                 return "created"
-            if (
-                current.content_hash == content_hash
-                and current.approved_upstream == approved_upstream
-                and current.withdrawn_at is None
-            ):
+            if current.content_hash == content_hash and current.withdrawn_at is None:
                 return "unchanged"
             conn.execute(
                 sa.update(table)

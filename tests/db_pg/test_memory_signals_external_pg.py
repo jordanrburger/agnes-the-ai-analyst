@@ -155,10 +155,22 @@ def test_claim_direct_skips_withdrawn_signals(repo, pg_engine_with_schema):
     assert _claim(repo) == []
 
 
-def test_a_conversation_purge_leaves_external_signals(repo, pg_engine_with_schema):
-    _upsert(repo)
-    assert repo.delete_threads([("chat", "conn1/n1")]) == 0
-    assert len(_rows(pg_engine_with_schema)) == 1
+def test_purging_the_external_key_deletes_the_external_signal(repo, pg_engine_with_schema):
+    _upsert(repo, external_id="n1")
+    _upsert(repo, external_id="n2")
+    assert repo.delete_threads([(SOURCE, "conn1/n1")]) == 1
+    assert [r["thread_id"] for r in _rows(pg_engine_with_schema)] == ["conn1/n2"]
+    assert repo.external_ids(source=SOURCE, source_ref="conn1") == {"n2"}
+
+
+def test_an_approval_flip_with_the_same_statement_is_unchanged(repo, pg_engine_with_schema):
+    _upsert(repo, approved=True)
+    (claimed,) = _claim(repo)
+    repo.mark_direct_consumed(claimed["id"], claimed_until=claimed["claimed_until"], proposal_id="p1")
+    assert _upsert(repo, approved=False) == "unchanged"
+    assert _claim(repo) == []
+    (row,) = _rows(pg_engine_with_schema)
+    assert row["consumed_at"] is not None
 
 
 def test_evidence_carries_the_upstream_approval(pg_engine_with_schema, monkeypatch, tmp_path):

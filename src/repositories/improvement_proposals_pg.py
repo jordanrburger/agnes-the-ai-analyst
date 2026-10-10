@@ -15,7 +15,8 @@ from src.models.improvement_proposals import ImprovementProposal, ImprovementPro
 
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
-EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer")
+EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
+EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL)
 STATUS_UNVERIFIED = "unverified"
 STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
@@ -106,6 +107,7 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.proposal_id == proposal_id,
                 self._evidence.c.user_id.is_not(None),
                 self._evidence.c.confirmed_by_user.is_not(False),
+                self._evidence.c.withdrawn_at.is_(None),
             )
             .scalar_subquery()
         )
@@ -157,6 +159,69 @@ class ImprovementProposalsPgRepository:
             added = self._insert_evidence(c, proposal_id, evidence)
             self._refresh_support(c, proposal_id)
             return added
+
+    def _set_withdrawn(self, *, source: str, thread_id: str, withdrawn: bool, conn: Connection | None) -> list[str]:
+        evidence = self._evidence
+        state = evidence.c.withdrawn_at.is_(None) if withdrawn else evidence.c.withdrawn_at.is_not(None)
+        matching = sa.and_(
+            evidence.c.source == source,
+            evidence.c.thread_id == thread_id,
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            state,
+        )
+        with self._conn(conn) as c:
+            c.execute(
+                sa.select(self._proposals.c.id)
+                .where(self._proposals.c.id.in_(sa.select(evidence.c.proposal_id).where(matching)))
+                .order_by(self._proposals.c.id)
+                .with_for_update()
+            ).all()
+            rows = c.execute(
+                sa.update(evidence)
+                .where(matching)
+                .values(withdrawn_at=sa.func.now() if withdrawn else None)
+                .returning(evidence.c.proposal_id)
+            ).all()
+            proposal_ids = sorted(row.proposal_id for row in rows)
+            for proposal_id in dict.fromkeys(proposal_ids):
+                self._refresh_support(c, proposal_id)
+            return proposal_ids
+
+    def withdraw_evidence_rows(self, *, source: str, thread_id: str, conn: Connection | None = None) -> list[str]:
+        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, conn=conn)
+
+    def restore_evidence(self, *, source: str, thread_id: str, conn: Connection | None = None) -> list[str]:
+        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=False, conn=conn)
+
+    def with_live_evidence(self, proposal_ids: Sequence[str], *, conn: Connection) -> set[str]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return set()
+        evidence = self._evidence
+        stmt = sa.select(sa.distinct(evidence.c.proposal_id)).where(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+        )
+        return {row[0] for row in conn.execute(stmt)}
+
+    def has_open_for_target(
+        self, *, target_id: str, action: str, evidence_kind: str | None = None, conn: Connection
+    ) -> bool:
+        proposals = self._proposals
+        stmt = sa.select(proposals.c.id).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.target_id == target_id,
+            proposals.c.action == action,
+            proposals.c.status.in_(OPEN_STATUSES),
+        )
+        if evidence_kind is not None:
+            stmt = stmt.where(
+                proposals.c.id.in_(
+                    sa.select(self._evidence.c.proposal_id).where(self._evidence.c.evidence_kind == evidence_kind)
+                )
+            )
+        return conn.execute(stmt.limit(1)).first() is not None
 
     def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
