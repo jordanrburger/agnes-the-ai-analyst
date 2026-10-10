@@ -24,6 +24,7 @@ ADMIN_GATED_TOOL_NAMES = {
     "semantic_mutes_list",
     "unmute_semantic_check",
     "semantic_feedback_list",
+    "certification_request_list",
     "semantic_feedback_resolve",
     "semantic_model_detach",
     "semantic_model_reattach",

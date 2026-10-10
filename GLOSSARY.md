@@ -599,6 +599,10 @@ _Avoid_: Metric spec, approval scope
 A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
 _Avoid_: Verified query, approved query, saved query
 
+**Certification Request**:
+A request, filed by a person or an agent, for a metric or certified query to be certified. An open request for the same ask is never duplicated: asking again adds a vote. An admin resolves it as an approved metric, a certified query, a duplicate of another request or declined, and the requester and voters are told.
+_Avoid_: Approval request, ticket
+
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.

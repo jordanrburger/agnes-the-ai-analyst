@@ -738,6 +738,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "certified_queries_list",
     "certified_query_get",
+    "certification_request_suggest",
+    "certification_request_file",
+    "certification_request_list",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -1414,6 +1417,7 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "unmute_semantic_check",
         "semantic_feedback_list",
         "semantic_feedback_resolve",
+        "certification_request_list",
         "semantic_model_detach",
         "semantic_model_reattach",
         "semantic_model_link_package",
@@ -2347,6 +2351,103 @@ def register_foundation_tools(
             body = r.json()
             body.pop("reference", None)
             return body
+
+    @tool(read_only=True)
+    async def certification_request_suggest(query: str) -> dict:
+        """Find what already answers a business question before asking for it to be certified.
+
+        Returns `{metrics, certified_queries, requests}`: metrics and certified
+        queries you can read that match the search (with their approval or
+        certification state), and open certification requests for the same ask.
+        Offer a match to the user first; file a new request only when nothing fits.
+
+        Args:
+            query: Words from the metric or question, 1-200 characters.
+
+        Mirrors ``GET /api/certification-requests/suggestions`` and
+        ``agnes certification-request suggest``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/certification-requests/suggestions",
+                params={"q": query},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=False)
+    async def certification_request_file(
+        question: str,
+        metric_id: str | None = None,
+        certified_query_id: str | None = None,
+        proposed_metric_description: str | None = None,
+        example_expected_value: str | None = None,
+        artifact_id: str | None = None,
+        query_name: str | None = None,
+        result_id: str | None = None,
+    ) -> dict:
+        """Ask for a metric or certified query to be certified. It approves nothing; an admin resolves the request.
+
+        Give one of `metric_id`, `certified_query_id` or
+        `proposed_metric_description`. OFFER it to the user first and file it
+        once they agree. An open request for the same ask is not duplicated:
+        the reply says `outcome: voted` and your user's vote is added to it.
+        Never put result values in `question` or the description.
+
+        Args:
+            question: The business question that needs a certified answer.
+            metric_id: Metric the answer should rely on (e.g. ``revenue/mrr``).
+            certified_query_id: Certified query to certify, id or slug.
+            proposed_metric_description: What a not-yet-existing metric should mean.
+            example_expected_value: The value the user expects, at most 500 characters.
+            artifact_id: Artifact whose unverified number prompted the request.
+            query_name: That artifact's query name.
+            result_id: That artifact's result id.
+
+        Mirrors ``POST /api/certification-requests`` and
+        ``agnes certification-request file``. Needs the Postgres app-state backend.
+        """
+        payload: dict = {
+            "question": question,
+            "metric_id": metric_id,
+            "certified_query_id": certified_query_id,
+            "proposed_metric_description": proposed_metric_description,
+            "example_expected_value": example_expected_value,
+        }
+        if artifact_id:
+            payload["occurrence"] = {"artifact_id": artifact_id, "query_name": query_name, "result_id": result_id}
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/certification-requests",
+                json={k: v for k, v in payload.items() if v is not None},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def certification_request_list(status: str = "open") -> dict:
+        """List certification requests, open first, by votes then age (admin only).
+
+        Args:
+            status: ``open`` (default), ``resolved`` or ``all``.
+
+        Mirrors ``GET /api/admin/certification-requests`` and
+        ``agnes certification-request list``. Requires an admin PAT and the
+        Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/certification-requests",
+                params={"status": status},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "certification_request_list", hint="narrow with `status='open'`")
 
     @tool(read_only=True)
     async def wallet_overview() -> dict:

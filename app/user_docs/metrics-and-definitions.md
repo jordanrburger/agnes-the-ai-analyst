@@ -69,6 +69,14 @@ You only see queries whose every table you can read. List them with `agnes certi
 
 Placeholders are written `$name` and are declared with a type (`string`, `int`, `float`, `bool` or `date`) and optional allowed values or a range. A placeholder can stand only for a value: in a comparison, an IN list, a BETWEEN bound or a function argument, never for a table, column or sort order. Certifying runs the query as its owner, never as the admin who certifies, so the reference result is what the owner is allowed to see. The check compares column names and order, treats NULL as equal only to NULL, compares numeric columns as exact decimals within an optional tolerance, and compares rows in order only when the query ends in an ORDER BY. A tolerance on a result of several rows therefore needs an ORDER BY. A certification vouches for the query's result on the reference run, not for the quality of the underlying data.
 
+### Requesting certification
+
+If a metric has no approval, or you need a number that no metric or certified query covers, ask for it to be certified. Open the metric in the metric catalog and choose **Request certification**, or run `agnes certification-request suggest "<words>"` to see what already matches and `agnes certification-request file "<question>"` to file a request. Agents can file one for you with the `certification_request_suggest` and `certification_request_file` tools; they only ask, a person decides.
+
+You can attach the number you expect (at most 500 characters), and a request filed from an artifact remembers which artifact and query prompted it. Never put real result values in the request. If an open request already covers the same metric or description, your request is added to it as a vote instead of creating a second one, and `agnes certification-request vote <id>` does the same on its own.
+
+An admin works the queue under **Requests** in the metric catalog or with `agnes certification-request list`, and resolves each request as an approved metric, a certified query, a duplicate of another request or declined. You are notified when a request you filed or voted for is resolved.
+
 ### Glossary terms
 
 A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.

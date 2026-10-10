@@ -5,6 +5,8 @@ import { useAppToast } from '../../components/Toaster'
 import { DetailPage, StateView, type DetailSection } from '../../patterns'
 import { metricsApi } from '../../features/metrics/api'
 import { ApprovalSection } from '../../features/metrics/ApprovalSection'
+import { certificationApi } from '../../features/metrics/certificationApi'
+import { RequestCertification } from '../../features/metrics/RequestCertification'
 import { StateBadge, metricTitle } from '../../features/metrics/columns'
 import { DefinitionSection } from '../../features/metrics/DefinitionSection'
 import { LeaveGuard } from '../../features/metrics/LeaveGuard'
@@ -18,6 +20,7 @@ export const Route = createFileRoute('/metric-catalog/$')({
 function MetricDetailRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => metricsApi(api), [api])
+  const certification = useMemo(() => certificationApi(api), [api])
   const toast = useAppToast()
   const href = useRouterState({ select: (state) => state.location.href })
   const metricId = metricIdFromHref(href)
@@ -46,6 +49,21 @@ function MetricDetailRoute() {
           />
         ) : null,
     },
+    ...(row.approval?.state === 'none'
+      ? [
+          {
+            id: 'certification',
+            title: 'Certification',
+            body: (
+              <RequestCertification
+                client={certification}
+                metric={{ id: row.id, label: metricTitle(row) }}
+                toast={toast}
+              />
+            ),
+          },
+        ]
+      : []),
   ]
 
   return (

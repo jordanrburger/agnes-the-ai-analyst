@@ -53,6 +53,7 @@ _REASONS: dict[str, str] = {
     "store_submission": "You submitted this item",
     "corporate_memory_pending": "You review Corporate Memory as an admin",
     "issue_support_reply": "You reported this issue",
+    "certification_request_resolved": "You asked for or voted on this certification request",
     "admin_queue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
