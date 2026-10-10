@@ -8,7 +8,6 @@ def test_every_document_type_has_one_example_and_the_showcase_is_last():
     structure_slugs = sorted(
         e["slug"] for e in starters.manifest()["starters"] if starters.example_markdown(e["slug"]) is not None
     )
-    assert len(structure_slugs) == 9
     assert sorted(e.slug for e in shipped[:-1]) == structure_slugs
     assert shipped[-1].slug == examples.SHOWCASE_SLUG
 

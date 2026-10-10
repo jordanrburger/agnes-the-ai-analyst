@@ -13,6 +13,14 @@ _COLUMNS = (
 )
 
 
+def lock_metrics(conn: Any, metric_ids: Any) -> None:
+    for metric_id in sorted({str(m) for m in metric_ids if m}):
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('metric-approval:' || CAST(:m AS TEXT)))"),
+            {"m": metric_id},
+        )
+
+
 class MetricApprovalsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -31,6 +39,7 @@ class MetricApprovalsPgRepository:
     ) -> dict[str, Any]:
         approval_id = uuid4().hex
         with self._engine.begin() as conn:
+            lock_metrics(conn, [metric_id])
             conn.execute(
                 sa.text(
                     """
@@ -66,6 +75,28 @@ class MetricApprovalsPgRepository:
                 .mappings()
                 .first()
             )
+        return dict(row) if row else None
+
+    def get_in(self, conn: Any, approval_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM metric_approvals WHERE id = :id"),
+                {"id": approval_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def metric_in(self, conn: Any, metric_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM metric_definitions WHERE id = :id"),
+                {"id": metric_id},
+            )
+            .mappings()
+            .first()
+        )
         return dict(row) if row else None
 
     def list_active(self, metric_id: str) -> list[dict[str, Any]]:
@@ -105,6 +136,7 @@ class MetricApprovalsPgRepository:
 
     def revoke_active(self, metric_id: str, revoked_by: str, reason: str) -> list[str]:
         with self._engine.begin() as conn:
+            lock_metrics(conn, [metric_id])
             rows = conn.execute(
                 sa.text(
                     """

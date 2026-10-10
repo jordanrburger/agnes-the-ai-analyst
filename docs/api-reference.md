@@ -1329,7 +1329,10 @@ records the outcome; a failure of a personal or agent credential, a refusal
 before dialing, and a cancelled call do not. `available` is `false` on the
 DuckDB app-state backend, never a 501. `POST …/mcp-sources/{source_id}/test`
 returns `checked`, `blocked_reason` (`url_policy`, `disabled`,
-`missing_credential`) and the fresh `last_check`.
+`missing_credential`, `credential_unreadable`) and the fresh `last_check`.
+When the calling admin's own credential for a per-user source cannot be read,
+the test is not run (`credential_unreadable`), and introspect and classify
+answer `403` instead of probing under the source's shared credential.
 
 `POST …/mcp-sources/{source_id}/grants` grants a group **every** tool registered
 under one source, and `DELETE …/grants/{group_id}` revokes the set. Per-tool
@@ -1365,6 +1368,16 @@ reads it; `DELETE` stops granting future tools and keeps grants already
 written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
 `agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
 for the same reason as the source-wide grant.
+
+`POST /api/admin/mcp-sources` gives a new source Member Access as it is
+created, with write tools off. An OAuth source gets it for **Everyone**; the
+optional body field `member_access_group_ids` names the groups instead and
+also works for a source that is not OAuth. The groups are checked before the
+source is written, so an unknown group (404 `user_group_not_found`) creates
+nothing, and the field answers the typed 501 on the DuckDB app-state backend.
+Without the field, a source that is not OAuth, a Purchased Access source, or
+any source on the DuckDB backend gets only the default Everyone `mcp_source`
+grant. Sources registered earlier are not changed.
 
 ### `/api/admin/memory-domains` — Knowledge domain management (admin)
 
@@ -4904,6 +4917,12 @@ host, all of them for **signed-in readers only**:
   the rows, computed as the caller.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/numbers` — the trusted inspection page for verified
+  numbers (HTML written by Agnes, no author content). Needs a signed-in reader
+  session; the data token is not accepted (`403 sign_in_required`). Lists per
+  query the verification status, the metric, approver, data-as-of, expiry and
+  result id, a bounded sample of values, and the compiled SQL and tables read
+  only for a reader who may read every one of those tables.
 - `POST /p/{share_id}/data/token` — trade a still-valid data token for a
   fresh one: `200 {token, expires_in}`. Every check a data call makes is
   re-run, plus the password gate; the new token keeps the same binding.

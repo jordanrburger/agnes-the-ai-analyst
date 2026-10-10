@@ -4319,6 +4319,13 @@ def register_foundation_tools(
         person opens the ``connect_url`` from a refusal (or runs
         ``agnes sources connect bigquery``) in their own browser; a tool
         cannot do it for them.
+
+        This covers data-source credentials only. External MCP connections
+        (Notion, Slack, …) are never listed here, so an absent one does not
+        mean it is unconnected or missing: a connected MCP source reaches you
+        as its own tools, and the person manages it on their My connections
+        page (``/me/connections``). A connected source with no tools yet
+        needs an admin to enable its tools on ``/admin/mcp-sources``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/source-credentials", headers=headers_fn(), timeout=30)
@@ -9814,9 +9821,12 @@ def register_foundation_tools(
 
         Returns ``{"artifact_id", "title", "share_id", "url", "name", "mode",
         "columns", "rows", "row_count", "truncated", "refreshed_at",
-        "description", "error", "stale_seconds"?, "untrusted", "notice"}`` —
+        "description", "error", "stale_seconds"?, "verification", "untrusted", "notice"}`` —
         cite the artifact as ``[title](url)`` and ``refreshed_at`` alongside
-        any number you quote from ``rows``. Mirrors
+        any number you quote from ``rows``. ``verification.status`` says whether
+        the numbers come from an approved metric (``verified``), from SQL or
+        data Agnes cannot vouch for (``unverified``) or from an approval that
+        no longer holds (``lapsed``); only quote a number as verified when it is. Mirrors
         ``GET /api/artifacts/{id}/data/{name}``. A first read in
         ``"viewer"`` mode may take a while (up to minutes): it runs the
         artifact's queries to compute the caller's own rows.

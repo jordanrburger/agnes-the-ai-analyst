@@ -1,7 +1,7 @@
 """memory_signals: explicit-capture origin, per-signal consumption and claims; evidence confirmation
 
-Revision ID: 0257_memory_explicit_capture
-Revises: 0256_semantic_annotations
+Revision ID: 0258_memory_explicit_capture
+Revises: 0257_artifact_verified_numbers
 Create Date: 2026-10-09
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0257_memory_explicit_capture"
-down_revision: str | None = "0256_semantic_annotations"
+revision: str = "0258_memory_explicit_capture"
+down_revision: str | None = "0257_artifact_verified_numbers"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
