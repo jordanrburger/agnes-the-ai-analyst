@@ -3360,7 +3360,7 @@ This task gives it a body. The proposals it names are queued for checking ahead 
 - Modify: `src/repositories/improvement_proposals_pg.py` (`claim_for_evaluation` gains `proposal_ids`)
 - Modify: `src/corporate_memory/check_runner.py` (`run_checks` gains `proposal_ids`)
 - Modify: `tests/test_corporate_memory_improve_job.py`, if M5a has merged: its assertion `out["checks"] == {"status": "not_available", ...}` becomes the real result
-- Test: `tests/test_memory_check_request.py`, plus additions to `tests/db_pg/test_improvement_proposal_states_pg.py` and `tests/db_pg/test_memory_check_runner_pg.py`
+- Test: `tests/test_memory_check_request.py`, `tests/db_pg/test_memory_check_request_pg.py`, plus additions to `tests/db_pg/test_improvement_proposal_states_pg.py` and `tests/db_pg/test_memory_check_runner_pg.py`
 
 **Interfaces:**
 - Consumes: Task 3's `claim_for_evaluation` and `requeue_for_evaluation`; Task 10's `run_checks` and job kind; `jobs_repo().enqueue(kind, payload, *, priority, max_attempts, idempotency_key, ...)` (`src/repositories/jobs_pg.py:172`); `app.worker.registry.job_max_attempts`.
@@ -3407,126 +3407,117 @@ The job then behaves like the tick, for those proposals only. `run_corporate_mem
 
 - [ ] **Step 1: Write the failing tests**
 
-`tests/test_memory_check_request.py`:
+These tests use no mock of the repository's own code (CLAUDE.md, *Tests are the exception, not the default*). Configuration comes from a real overlay: write `corporate_memory_v2` into `$DATA_DIR/state/instance.yaml` and call `app.instance_config.reset_cache()`. The backend is real too: the default DuckDB backend in a plain test, and `pg_engine_with_schema` for Postgres. Each test names its exception in the PR description:
+- exception 2 for the never-raises contract, a security and robustness property of the call site;
+- exception 3 for the eligibility and request-generation logic.
+
+`tests/test_memory_check_request.py` (no database: the default backend is DuckDB):
 
 ```python
 from __future__ import annotations
 
 import pytest
+import yaml
 
 from src.corporate_memory import checks
 
 
 @pytest.fixture
-def ready(monkeypatch):
-    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
-    monkeypatch.setattr(checks, "_require_postgres", lambda: None)
+def overlay(tmp_path, monkeypatch):
+    import app.instance_config as ic
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    (tmp_path / "state").mkdir()
+
+    def write(block: dict) -> None:
+        (tmp_path / "state" / "instance.yaml").write_text(yaml.safe_dump({"corporate_memory_v2": block}))
+        ic.reset_cache()
+
+    return write
 
 
-def test_eligible_proposals_are_queued_in_one_prioritised_job(ready, monkeypatch):
-    rows = [{"id": "prop_1"}, {"id": "prop_2"}]
-    monkeypatch.setattr(checks, "_eligible", lambda ids, config: (rows, ["prop_9"]))
-    queued = []
-    monkeypatch.setattr(checks, "_enqueue", lambda proposals: queued.append([p["id"] for p in proposals]) or {"id": "job_1"})
-    out = checks.request_memory_checks(["prop_2", "prop_1", "prop_9"])
-    assert out == {"status": "queued", "proposal_ids": ["prop_1", "prop_2"], "skipped": ["prop_9"], "job_id": "job_1"}
-    assert queued == [["prop_1", "prop_2"]]
+class Unprintable:
+    def __str__(self) -> str:
+        raise ZeroDivisionError
 
 
-def test_nothing_eligible_queues_nothing(ready, monkeypatch):
-    monkeypatch.setattr(checks, "_eligible", lambda ids, config: ([], list(ids)))
-    monkeypatch.setattr(checks, "_enqueue", lambda proposals: pytest.fail("must not enqueue"))
-    assert checks.request_memory_checks(["prop_9"])["status"] == "none"
-
-
-@pytest.mark.parametrize(
-    ("config", "reason"),
-    [(None, "corporate_memory_v2 disabled"), ({"enabled": True, "check_daily_budget_usd": 0.0}, "check budget is 0")],
-)
-def test_disabled_says_why(monkeypatch, config, reason):
-    monkeypatch.setattr(checks, "get_memory_config", lambda: config)
-    monkeypatch.setattr(checks, "_require_postgres", lambda: None)
-    out = checks.request_memory_checks(["prop_1"])
-    assert (out["status"], out["reason"]) == ("disabled", reason)
-
-
-def test_duckdb_is_disabled_not_an_error(monkeypatch):
-    from src.repository_errors import RequiresPostgresBackend
-
-    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
-
-    def no_pg():
-        raise RequiresPostgresBackend("memory checks")
-
-    monkeypatch.setattr(checks, "_require_postgres", no_pg)
-    assert checks.request_memory_checks(["prop_1"])["status"] == "disabled"
-
-
-def test_a_failed_enqueue_never_raises(ready, monkeypatch):
-    monkeypatch.setattr(checks, "_eligible", lambda ids, config: ([{"id": i} for i in ids], []))
-
-    def boom(proposals):
-        raise RuntimeError("queue down")
-
-    monkeypatch.setattr(checks, "_enqueue", boom)
-    assert checks.request_memory_checks(["prop_1"]) == {
-        "status": "error", "reason": "enqueue_failed", "proposal_ids": ["prop_1"],
-    }
-
-
-@pytest.mark.parametrize("stage", ["get_memory_config", "_require_postgres", "_eligible", "budget_left"])
-def test_a_failure_anywhere_inside_returns_error_and_never_raises(monkeypatch, stage):
-    monkeypatch.setattr(checks, "get_memory_config", lambda: {"enabled": True, "check_daily_budget_usd": 5.0})
-    monkeypatch.setattr(checks, "_require_postgres", lambda: None)
-
-    def boom(*_args, **_kwargs):
-        raise RuntimeError(f"{stage} broke")
-
-    if stage == "budget_left":
-        monkeypatch.setattr("src.corporate_memory.check_budget.budget_left", boom)
-        monkeypatch.setattr(
-            checks, "_eligible", lambda ids, config: checks._rerun_allowed("prop_1", {"reason": "budget_exhausted"}, config, None)
-        )
-    else:
-        monkeypatch.setattr(checks, stage, boom)
-    out = checks.request_memory_checks(["prop_1"])
-    assert out["status"] == "error"
-    assert out["proposal_ids"] == ["prop_1"]
-
-
-@pytest.mark.parametrize("argument", [None, 42, [object.__new__(type("Unprintable", (), {"__str__": lambda self: 1 / 0}))]])
-def test_an_unreadable_argument_still_returns_a_result(monkeypatch, argument):
-    monkeypatch.setattr(checks, "get_memory_config", lambda: None)
+@pytest.mark.parametrize("argument", [None, 42, [Unprintable()]])
+def test_an_unreadable_argument_still_returns_a_result(overlay, argument):
+    overlay({"enabled": False})
     assert checks.request_memory_checks(argument) == {
         "status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": [],
     }
 
 
-def test_the_job_is_prioritised_and_keyed_by_request_generation(monkeypatch):
-    from datetime import UTC, datetime, timedelta
+def test_disabled_says_why(overlay):
+    overlay({"enabled": False})
+    assert checks.request_memory_checks(["prop_1"])["reason"] == "corporate_memory_v2 disabled"
+    overlay({"enabled": True, "check_daily_budget_usd": 0})
+    assert checks.request_memory_checks(["prop_1"])["status"] == "disabled"
 
-    from app.worker import kinds_memory_checks as mod
 
-    seen = []
-
-    class Jobs:
-        def enqueue(self, kind, payload, **kw):
-            seen.append((kind, payload, kw["priority"], kw["idempotency_key"]))
-            return {"id": f"job_{len(seen)}", "deduped": False}
-
-    monkeypatch.setattr(mod, "jobs_repo", lambda: Jobs())
-    t0 = datetime(2026, 10, 9, 12, tzinfo=UTC)
-    mod.enqueue_memory_checks([{"id": "prop_2", "updated_at": t0}, {"id": "prop_1", "updated_at": t0}])
-    mod.enqueue_memory_checks([{"id": "prop_1", "updated_at": t0}, {"id": "prop_2", "updated_at": t0}])
-    mod.enqueue_memory_checks([{"id": "prop_1", "updated_at": t0 + timedelta(minutes=3)}, {"id": "prop_2", "updated_at": t0}])
-    assert seen[0][0] == "corporate-memory-check"
-    assert seen[0][1] == {"proposal_ids": ["prop_1", "prop_2"]}
-    assert seen[0][2] == mod.CHECK_REQUEST_PRIORITY > 0
-    assert seen[0][3] == seen[1][3]
-    assert seen[2][3] != seen[0][3]
+def test_duckdb_is_disabled_not_an_error(overlay):
+    overlay({"enabled": True, "check_daily_budget_usd": 5})
+    out = checks.request_memory_checks(["prop_1"])
+    assert (out["status"], out["reason"]) == ("disabled", "requires the Postgres app-state backend")
 ```
 
-The third call is the case review found on #3974. `prop_1` was re-queued (`updated_at` moved) after the job holding the first key had already finished it. It must get a new job, not be absorbed by the running one.
+If `test_disabled_says_why`'s second case reaches the backend check before the budget check on the DuckDB default, assert `disabled` alone, as above. Both reasons are `disabled`, and the order is the code's.
+
+`tests/db_pg/test_memory_check_request_pg.py` (real Postgres; take the fixture shape from `tests/db_pg/test_improvement_proposal_states_pg.py`, plus the overlay writer above):
+
+```python
+def test_drafted_proposals_are_queued_in_one_prioritised_job(pg_world):
+    first, second = pg_world.drafted(2)
+    out = checks.request_memory_checks([second["id"], first["id"], "prop_missing"])
+    assert out["status"] == "queued"
+    assert out["proposal_ids"] == sorted([first["id"], second["id"]])
+    assert out["skipped"] == ["prop_missing"]
+    job = pg_world.job(out["job_id"])
+    assert job["kind"] == "corporate-memory-check"
+    assert job["priority"] > 0
+    assert job["payload"] == {"proposal_ids": sorted([first["id"], second["id"]])}
+
+
+def test_a_repeat_request_reuses_the_queued_job_and_a_requeued_proposal_gets_a_new_one(pg_world):
+    proposal = pg_world.drafted(1)[0]
+    first = checks.request_memory_checks([proposal["id"]])
+    assert checks.request_memory_checks([proposal["id"]])["job_id"] == first["job_id"]
+    pg_world.finish_unverified(proposal["id"], reason="error")
+    again = checks.request_memory_checks([proposal["id"]])
+    assert again["status"] == "queued" and again["job_id"] != first["job_id"]
+
+
+def test_nothing_eligible_queues_nothing(pg_world):
+    applied = pg_world.applied(1)[0]
+    out = checks.request_memory_checks([applied["id"]])
+    assert out == {"status": "none", "proposal_ids": [], "skipped": [applied["id"]]}
+    assert pg_world.jobs_of_kind("corporate-memory-check") == []
+
+
+def test_an_unreachable_database_returns_error_and_never_raises(overlay, monkeypatch):
+    from src import db_pg
+
+    overlay({"enabled": True, "check_daily_budget_usd": 5})
+    monkeypatch.setenv("AGNES_DB_URL", "postgresql://agnes@127.0.0.1:1/agnes")
+    db_pg.dispose()
+    out = checks.request_memory_checks(["prop_1"])
+    assert out["status"] == "error"
+    assert out["proposal_ids"] == ["prop_1"]
+```
+
+`pg_world` is a small fixture in that file:
+- It points the backend at `pg_engine_with_schema`, the same way the states test does.
+- It writes the overlay `{"enabled": True, "check_daily_budget_usd": 5}`.
+- It offers `drafted(n)`, which creates proposals through `improvement_proposals_repo().create`.
+- It offers `applied(n)` (create, then `review.decide` to approve) and `finish_unverified(id, reason)`. The latter uses `claim_for_evaluation`, then `open_evaluation` and `close_evaluation` with that reason, then `finish_evaluation`.
+- It offers `job(id)` and `jobs_of_kind(kind)`, both read through `jobs_repo()`.
+
+Selecting the backend through the URL is how the `tests/db_pg` fixtures already do it (`AGNES_DB_URL` + `db_pg.dispose()`). That makes the unreachable-database test a real failure at a real boundary, not a patched internal function.
+
+The second test is the case review found on #3974. A proposal re-queued after the job holding its first key had already finished it moves `updated_at`. It must get a new job, not be absorbed by the running one.
+
+None of these tests patches `get_memory_config`, `_require_postgres`, `_eligible`, `budget_left`, `_enqueue` or `jobs_repo`. The never-raises guarantee for every other stage comes from the structure of the code: `request_memory_checks` wraps all of `_request` in one `except Exception`. The unreachable-database test shows that the wrapper works.
 
 Add to `tests/db_pg/test_improvement_proposal_states_pg.py`:
 
@@ -3554,7 +3545,7 @@ If M5a is on `main`, also change its `tests/test_corporate_memory_improve_job.py
 
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `.venv/bin/pytest tests/test_memory_check_request.py tests/db_pg/test_improvement_proposal_states_pg.py tests/db_pg/test_memory_check_runner_pg.py -q`
+Run: `.venv/bin/pytest tests/test_memory_check_request.py tests/db_pg/test_memory_check_request_pg.py tests/db_pg/test_improvement_proposal_states_pg.py tests/db_pg/test_memory_check_runner_pg.py -q`
 Expected: FAIL.
 
 - [ ] **Step 3: Implement**
@@ -3701,7 +3692,7 @@ Confirm that a higher `priority` is claimed first: `grep -n "priority" src/repos
 
 - [ ] **Step 4: Run to verify they pass**
 
-Run: `.venv/bin/pytest tests/test_memory_check_request.py tests/db_pg/test_improvement_proposal_states_pg.py tests/db_pg/test_memory_check_runner_pg.py tests/test_memory_check_job.py -q`. If M5a is on main, add `tests/test_corporate_memory_improve_job.py`.
+Run: `.venv/bin/pytest tests/test_memory_check_request.py tests/db_pg/test_memory_check_request_pg.py tests/db_pg/test_improvement_proposal_states_pg.py tests/db_pg/test_memory_check_runner_pg.py tests/test_memory_check_job.py -q`. If M5a is on main, add `tests/test_corporate_memory_improve_job.py`.
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
