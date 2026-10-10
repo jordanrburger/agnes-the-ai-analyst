@@ -7,7 +7,13 @@ from app.auth.access import is_admin_session
 from app.auth.dependencies import require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.rbac import get_accessible_tables
-from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo, metric_repo
+from src.repositories import (
+    RequiresPostgresBackend,
+    metric_approvals_repo,
+    metric_execution_policies_repo,
+    metric_owners_repo,
+    metric_repo,
+)
 from src.semantic.metric_approval import STATE_UNAVAILABLE, approver_emails, evaluate_approval
 
 SUMMARY_FIELDS = (
@@ -128,10 +134,11 @@ def _load_governance():
         active: dict[str, list[dict[str, Any]]] = {}
         for approval in metric_approvals_repo().list_all_active():
             active.setdefault(approval["metric_id"], []).append(approval)
+        refreshing = metric_execution_policies_repo().refresh_on_open_ids(list(active))
     except RequiresPostgresBackend:
         return None
     emails = approver_emails([approval for rows in active.values() for approval in rows])
-    return owners, active, emails
+    return owners, active, emails, refreshing
 
 
 def _tally(values) -> dict[str, int]:
@@ -185,9 +192,11 @@ def build_catalog(
                 blocks[row["id"]] = dict(UNAVAILABLE_BLOCK)
                 caps[row["id"]] = dict(NO_CAPABILITIES)
                 continue
-            owners, active, emails = governance
+            owners, active, emails, refreshing = governance
             owner_row = owners.get(row["id"])
-            blocks[row["id"]] = evaluate_approval(row, active.get(row["id"], []), owner_row, emails)
+            blocks[row["id"]] = evaluate_approval(
+                row, active.get(row["id"], []), owner_row, emails, refresh_on_open=row["id"] in refreshing
+            )
             caps[row["id"]] = capabilities_for(person, user, owner_row["owner_user_id"] if owner_row else None)
 
     facets = {

@@ -1233,6 +1233,7 @@ def context(request: Request) -> Response:
                 "/p/{share_id}/data",
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
+                "/p/{share_id}/data/auto-refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
                 "/p/{share_id}/data/token",
             ],
@@ -3117,6 +3118,8 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         # page whose viewer data is held.
         manifest["can_refresh"] = False
         manifest["next_allowed_at"] = None if hold else manifest.get("next_allowed_at")
+        for entry in manifest["queries"]:
+            entry["auto_refresh_due"] = False
     manifest["held"] = hold
     return _data_json(manifest)
 
@@ -3252,6 +3255,42 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
             "job_id": job_id,
             "generation": manifest.get("generation"),
             "next_allowed_at": manifest.get("next_allowed_at"),
+            "max_wait_s": _artifacts_refresh_lease_ttl_s(),
+        },
+        status_code=202,
+    )
+
+
+@router.post("/p/{share_id}/data/auto-refresh", dependencies=[Depends(_require_host_scope)])
+def data_auto_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Refresh, when a reader opens the report, only the verified-metric entries whose owner allows it.
+
+    Selects the head's metric entries whose pinned approval is current, whose
+    metric's live policy has refresh-on-open on, and whose own snapshot is
+    older than the artifact's refresh floor. Free-SQL entries and ineligible
+    metric entries are never touched. ``202`` with the job id when a worker
+    job was queued (one per artifact, deduplicated), ``200 {enqueued: false}``
+    when nothing is due or the artifact is not in ``shared`` mode.
+    """
+    if (ctx.artifact.get("data_mode") or "none") != "shared":
+        return _data_json({"enqueued": False})
+    names = live.auto_refresh_candidates(ctx.artifact)
+    if not names:
+        return _data_json({"enqueued": False})
+    job_id = live.enqueue_auto_refresh(ctx.artifact_id, ctx.user_id, names)
+    log_safe(
+        user_id=ctx.user_id,
+        action="artifact.data.refresh",
+        resource=f"artifact:{ctx.artifact['share_id']}",
+        params={"job": job_id, "mode": "shared", "surface": "reader_host", "auto": True, "entries": len(names)},
+    )
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
+    return _data_json(
+        {
+            "enqueued": True,
+            "job_id": job_id,
+            "generation": live.data_repo.latest_generation(ctx.artifact_id),
             "max_wait_s": _artifacts_refresh_lease_ttl_s(),
         },
         status_code=202,

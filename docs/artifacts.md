@@ -906,6 +906,24 @@ bundle) compiles the SQL:
   metric in the main origin's metric catalog, the approver, *data as of*, when
   it expires, the result id and a bounded sample of values; SQL and
   dependencies only for a reader who can read every dependency table.
+- **Refresh on open.** A metric's owner can switch on a live policy
+  (`metric_execution_policies.refresh_on_open`, see `docs/semantic-layer.md`).
+  On load the helper calls `POST /p/{share_id}/data/auto-refresh` (data token,
+  signed-in reader, `shared` mode) once when the manifest reports an entry with
+  `auto_refresh_due`. The server selects ONLY metric entries of the head whose
+  pinned approval is current, whose metric's policy is on and whose own
+  snapshot (latest success or attempt) is older than the artifact's
+  `refresh_min_interval_s`; SQL entries and ineligible metric entries are
+  never touched. It queues one `artifacts-refresh` job per artifact
+  (`idempotency_key=artifacts-refresh:auto:{id}`, payload `auto` and `only`)
+  and answers `202 {enqueued, job_id, generation, max_wait_s}`, or `200
+  {enqueued: false}` when nothing is due. The worker passes `only` and `auto`
+  to `refresh_shared`, which recomputes eligibility and the policy, runs just
+  those entries under the usual fence, evidence and per-entry `result_id`
+  rules, leaves the other entries' snapshots as they are and charges one run
+  of the daily refresh cap per entry. A policy switched off between admission
+  and execution makes the worker skip the run. The helper follows the job and
+  fires `onData` when the new snapshots land; `Agnes.refresh()` is unchanged.
 - **Usage.** `artifact_metric_usage(artifact_id, query_name, metric_id,
   approval_id)` lists the metric entries of the HEAD version of every
   artifact that is not in the bin. It is rewritten in the same transaction as

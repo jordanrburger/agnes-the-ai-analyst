@@ -720,6 +720,7 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
     "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
     "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
+    "PUT /api/metric-approvals/{metric_id:path}/policy": "metric.policy_update",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
     # -- app.api.my_stack ------------------------------------------------------
@@ -1056,6 +1057,7 @@ POSTURE: dict[str, str] = {
     # for the SHARED path (it can name the job the middleware cannot); the
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     # Renewing a live-data token re-issues, every ~10 minutes per open page,
     # the same authority the page render already granted (and the render's

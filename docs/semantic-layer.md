@@ -925,7 +925,17 @@ not, so a re-synced identical metric keeps its approval. `metric_owners` holds t
 the hash with the submitted contract or the metric-only hash from
 `approval-preview`, so an approver can edit the prefilled contract.
 
-Both tables are **Postgres-only**; on the DuckDB backend the write routes answer
+`metric_execution_policies` holds the owner's live execution policy for a metric
+(`refresh_on_open`, default off), set with `PUT /api/metric-approvals/{id}/policy`
+by the owner or an admin with a person credential and audited as
+`metric.policy_update`. It is deliberately outside the definition hash: changing
+it never invalidates an approval or a verified number, and it is read live at
+admission and again in the worker. It is shown as `refresh_on_open` in the
+`approval` block (`metric_get`, the catalog) and set with `agnes admin metrics
+policy <id> --refresh-on-open|--no-refresh-on-open`. Deleting the metric deletes
+its policy.
+
+The tables are **Postgres-only**; on the DuckDB backend the write routes answer
 `501 requires_postgres_backend` and the `approval` block of `GET
 /api/metrics/{id}` reports `state: unavailable`. The owner or an admin may
 approve; a restricted principal (co-session or agent token) may not.

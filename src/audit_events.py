@@ -1567,6 +1567,11 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "metric.policy_update": AuditEvent(
+        "metric.policy_update",
+        "mutation",
+        "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
+    ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
     ),

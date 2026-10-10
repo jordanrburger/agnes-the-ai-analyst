@@ -1220,6 +1220,10 @@ _EXEMPT: dict[str, str] = {
         "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
         "needs is the `approval` block of `metric_get`, so there is no MCP tool"
     ),
+    "/api/metric-approvals/{metric_id}/policy": (
+        "the owner's refresh-on-open switch, reached by `agnes admin metrics policy`; an agent reads it in the "
+        "`approval` block of `metric_get` and cannot change it, so there is no MCP tool"
+    ),
     "/api/metric-approvals/{metric_id}/revoke": (
         "revoking a metric approval is an owner/admin governance decision, reached by "
         "`agnes admin metrics revoke`; it is never agent-callable, so there is no MCP tool"

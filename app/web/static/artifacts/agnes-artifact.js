@@ -315,6 +315,23 @@
     });
   }
 
+  function autoRefresh() {
+    var queries = (manifest && manifest.queries) || [];
+    var due = false;
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i].auto_refresh_due) { due = true; }
+    }
+    if (!due || disconnected || refreshing) { return; }
+    call("/auto-refresh", { method: "POST" }).then(function (body) {
+      if (!body || !body.enqueued || !body.job_id) { return; }
+      return waitForJob(body.job_id, body.max_wait_s).then(function (job) {
+        if (job && job.status === "pending") { return; }
+        cache = {};
+        return loadManifest().then(announce);
+      });
+    }).catch(function () {});
+  }
+
   function queryEntry(name) {
     var queries = (manifest && manifest.queries) || [];
     for (var i = 0; i < queries.length; i++) {
@@ -532,6 +549,7 @@
     loadManifest().then(function () {
       announce();
       document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
+      autoRefresh();
     }, function () { /* no data is not a reason to break the document */ });
   }
 })();

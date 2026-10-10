@@ -251,9 +251,15 @@ async def delete_metric(
 
 
 def _drop_governance(metric_id: str, user: dict) -> None:
-    from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo
+    from src.repositories import (
+        RequiresPostgresBackend,
+        metric_approvals_repo,
+        metric_execution_policies_repo,
+        metric_owners_repo,
+    )
 
     try:
+        metric_execution_policies_repo().delete(metric_id)
         revoked = metric_approvals_repo().revoke_active(metric_id, user["id"], "metric deleted")
         owner = metric_owners_repo().get(metric_id)
         if owner:

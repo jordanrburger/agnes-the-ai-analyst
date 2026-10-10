@@ -4045,6 +4045,17 @@
             ],
             "title": "Reason"
           },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
+          },
           "scope": {
             "anyOf": [
               {
@@ -37941,6 +37952,19 @@
           "name"
         ],
         "title": "PluginResponse",
+        "type": "object"
+      },
+      "PolicyBody": {
+        "properties": {
+          "refresh_on_open": {
+            "title": "Refresh On Open",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "refresh_on_open"
+        ],
+        "title": "PolicyBody",
         "type": "object"
       },
       "PolicyCompileRequest": {
@@ -115635,6 +115659,81 @@
           }
         },
         "summary": "Approve Metric",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/metric-approvals/{metric_id}/policy": {
+      "put": {
+        "description": "Set whether a report may refresh this metric's numbers when a reader opens it (owner or admin).\n\nThe policy is live and sits outside the definition hash: changing it never\ninvalidates an approval or a verified number, and it is checked again by\nthe worker when the refresh runs.",
+        "operationId": "set_metric_policy_api_metric_approvals__metric_id__policy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Metric Policy",
         "tags": [
           "metrics"
         ]

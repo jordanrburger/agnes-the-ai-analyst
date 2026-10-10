@@ -386,3 +386,20 @@ def metric_revoke(
     if resp.status_code != 200:
         _fail(resp)
     typer.echo(f"Revoked the approval of {metric_id}.")
+
+
+@admin_metrics_app.command("policy")
+def metric_policy(
+    metric_id: str = typer.Argument(..., help="Metric id, e.g. revenue/mrr"),
+    refresh_on_open: bool = typer.Option(
+        ...,
+        "--refresh-on-open/--no-refresh-on-open",
+        help="Let reports refresh this metric's numbers when a reader opens them",
+    ),
+):
+    """Set the refresh-on-open policy of a metric (metric owner or admin)."""
+    resp = api_put(f"/api/metric-approvals/{metric_id}/policy", json={"refresh_on_open": refresh_on_open})
+    if resp.status_code != 200:
+        _fail(resp)
+    state = "on" if resp.json().get("refresh_on_open") else "off"
+    typer.echo(f"Refresh on open is {state} for {metric_id}.")

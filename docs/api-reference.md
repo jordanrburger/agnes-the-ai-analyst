@@ -4887,7 +4887,7 @@ validates a local store root without creating it, so a root the process
 cannot create reaches this 503 at request time.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
-`data_mode` is `shared` or `viewer` serves five extra routes on the reader
+`data_mode` is `shared` or `viewer` serves six extra routes on the reader
 host, all of them for **signed-in readers only**:
 
 - `GET /p/{share_id}/data` — the manifest: `mode`, `queries` (each with
@@ -4902,6 +4902,11 @@ host, all of them for **signed-in readers only**:
   worker job under the artifact's backing account, or `200` with the last
   result when the call is inside the author's cadence; `viewer`: `200` with
   the rows, computed as the caller.
+- `POST /p/{share_id}/data/auto-refresh` — `shared`: `202 {enqueued, job_id,
+  generation, max_wait_s}` after queueing a refresh of only the verified-metric
+  entries whose metric allows refresh on open and whose snapshot is due, or
+  `200 {enqueued: false}` when none is. Each manifest query carries
+  `auto_refresh_due`.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
 - `GET /p/{share_id}/numbers` — the trusted inspection page for verified
@@ -7218,7 +7223,12 @@ personal access token; sandbox and agent credentials get 403.
 - `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
   `reason` and revokes the metric's non-revoked approvals.
 
-Audited as `metric.approve` and `metric.revoke`. Postgres app-state only.
+- `PUT /api/metric-approvals/{metric_id}/policy` (owner or admin) takes
+  `refresh_on_open` and sets whether reports may refresh the metric's verified
+  numbers when a reader opens them. It returns the `approval` block, which
+  carries `refresh_on_open`. The policy is outside the definition hash.
+
+Audited as `metric.approve`, `metric.revoke` and `metric.policy_update`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 

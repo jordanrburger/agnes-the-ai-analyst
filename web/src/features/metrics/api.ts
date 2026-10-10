@@ -60,6 +60,13 @@ export function metricsApi(api: ApiClient) {
           body: { reason },
         }),
       ),
+    setPolicy: (metricId: string, refreshOnOpen: boolean): Promise<ApprovalBlock> =>
+      unwrap(
+        api.PUT('/api/metric-approvals/{metric_id}/policy', {
+          params: { path: { metric_id: metricId } },
+          body: { refresh_on_open: refreshOnOpen },
+        }),
+      ),
     assignOwner: (metricId: string, owner: string) =>
       unwrap(
         api.PUT('/api/admin/metric-owners/{metric_id}', {

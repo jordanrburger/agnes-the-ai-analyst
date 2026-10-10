@@ -1670,6 +1670,8 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             artifact,
             actor_user_id=payload.get("requested_by"),
             by_principal=bool(payload.get("requested_by_principal")),
+            only=payload.get("only"),
+            auto=bool(payload.get("auto")),
         )
         log_safe(
             user_id=payload.get("requested_by"),

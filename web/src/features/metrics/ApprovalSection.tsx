@@ -4,6 +4,7 @@ import { Note } from '../../patterns'
 import type { metricsApi } from './api'
 import { ApprovalEditor } from './ApprovalEditor'
 import { OwnerAdmin } from './OwnerAdmin'
+import { RefreshPolicy } from './RefreshPolicy'
 import { SavedApproval } from './SavedApproval'
 import type { ApprovalBlock, Capabilities, EditorMetric } from './types'
 
@@ -61,10 +62,22 @@ export function ApprovalSection({
     />
   ) : null
 
+  const policy = (
+    <RefreshPolicy
+      client={client}
+      metricId={metric.id}
+      approval={approval}
+      canManage={canManage}
+      onChanged={refresh}
+      toast={toast}
+    />
+  )
+
   if (!canManage) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-4">
         <SavedApproval approval={approval} />
+        {policy}
         {owner}
       </div>
     )
@@ -101,6 +114,7 @@ export function ApprovalSection({
     <div className="tw:flex tw:flex-col tw:gap-4">
       {owner}
       {editor}
+      {policy}
     </div>
   )
 }

@@ -12,7 +12,13 @@ from app.auth.dependencies import _get_db, get_current_user, require_person_cred
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.rbac import get_accessible_tables, table_not_in_stack_message
-from src.repositories import metric_approvals_repo, metric_owners_repo, metric_repo, users_repo
+from src.repositories import (
+    metric_approvals_repo,
+    metric_execution_policies_repo,
+    metric_owners_repo,
+    metric_repo,
+    users_repo,
+)
 from src.semantic.metric_approval import (
     approval_block,
     approver_emails,
@@ -43,6 +49,10 @@ class ApprovalBody(BaseModel):
     contract: dict[str, Any]
     max_age_s: int = Field(ge=60, le=MAX_AGE_CEILING_S)
     expected_definition_hash: str = Field(min_length=1, max_length=128)
+
+
+class PolicyBody(BaseModel):
+    refresh_on_open: bool
 
 
 class RevokeBody(BaseModel):
@@ -219,6 +229,39 @@ def preview_metric_approval(
     }
 
 
+@router.put("/api/metric-approvals/{metric_id:path}/policy", response_model=ApprovalBlock)
+def set_metric_policy(
+    metric_id: str,
+    body: PolicyBody,
+    user: dict = Depends(require_person_credential),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Set whether a report may refresh this metric's numbers when a reader opens it (owner or admin).
+
+    The policy is live and sits outside the definition hash: changing it never
+    invalidates an approval or a verified number, and it is checked again by
+    the worker when the refresh runs.
+    """
+    policies = metric_execution_policies_repo()
+    metric = _load_metric(metric_id)
+    owner = metric_owners_repo().get(metric_id)
+    _authorize(user, metric, owner, conn)
+    previous = policies.get(metric_id)
+    policies.set_refresh_on_open(metric_id, body.refresh_on_open, user["id"])
+    log_safe(
+        user_id=user.get("id"),
+        action="metric.policy_update",
+        resource=f"metric:{metric_id}"[:256],
+        params={
+            "refresh_on_open": body.refresh_on_open,
+            "previous_refresh_on_open": bool(previous and previous["refresh_on_open"]),
+        },
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return approval_block(metric)
+
+
 @router.put("/api/metric-approvals/{metric_id:path}", response_model=ApprovalBlock)
 def approve_metric(
     metric_id: str,
@@ -283,7 +326,10 @@ def approve_metric(
     )
     fresh = metric_repo().get(metric_id) or metric
     active = approvals.list_active(metric_id)
-    return evaluate_approval(fresh, active, owner, approver_emails(active))
+    policy = metric_execution_policies_repo().get(metric_id)
+    return evaluate_approval(
+        fresh, active, owner, approver_emails(active), refresh_on_open=bool(policy and policy["refresh_on_open"])
+    )
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)

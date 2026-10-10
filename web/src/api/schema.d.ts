@@ -20844,6 +20844,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/metric-approvals/{metric_id}/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Metric Policy
+         * @description Set whether a report may refresh this metric's numbers when a reader opens it (owner or admin).
+         *
+         *     The policy is live and sits outside the definition hash: changing it never
+         *     invalidates an approval or a verified number, and it is checked again by
+         *     the worker when the refresh runs.
+         */
+        put: operations["set_metric_policy_api_metric_approvals__metric_id__policy_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/metric-approvals/{metric_id}/preview": {
         parameters: {
             query?: never;
@@ -31053,6 +31077,8 @@ export interface components {
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Reason */
             reason?: string | null;
+            /** Refresh On Open */
+            refresh_on_open?: boolean | null;
             /** Scope */
             scope?: string | null;
             /** State */
@@ -42458,6 +42484,11 @@ export interface components {
             source_type?: string | null;
             /** Version */
             version?: string | null;
+        };
+        /** PolicyBody */
+        PolicyBody: {
+            /** Refresh On Open */
+            refresh_on_open: boolean;
         };
         /**
          * PolicyCompileRequest
@@ -88836,6 +88867,57 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RevokeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_metric_policy_api_metric_approvals__metric_id__policy_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyBody"];
             };
         };
         responses: {

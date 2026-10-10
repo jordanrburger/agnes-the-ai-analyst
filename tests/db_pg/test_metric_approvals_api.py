@@ -302,3 +302,28 @@ def test_metric_page_lookup_follows_the_api_readability(approvals_env):
     assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(admin_token)).status_code == 200
     assert client.get(f"/metric-catalog/{METRIC_ID}", headers=_h(analyst_token)).status_code == 404
     assert client.get("/metric-catalog/no/such", headers=_h(admin_token)).status_code == 404
+
+
+def test_refresh_on_open_policy_is_owner_or_admin_only_and_never_touches_the_approval(approvals_env):
+    client, admin_token, analyst_token = approvals_env
+    _assign_owner(client, admin_token)
+    assert _approve(client, admin_token).status_code == 200
+    before = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()["approval"]
+    assert before["refresh_on_open"] is False
+    url = f"/api/metric-approvals/{METRIC_ID}/policy"
+    body = {"refresh_on_open": True}
+
+    assert client.put(url, json=body, headers=_h(analyst_token)).status_code == 403
+
+    from app.auth.jwt import create_access_token
+
+    sandbox = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat-sandbox"})
+    assert client.put(url, json=body, headers=_h(sandbox)).status_code == 403
+
+    enabled = client.put(url, json=body, headers=_h(admin_token))
+    assert enabled.status_code == 200
+    assert enabled.json()["refresh_on_open"] is True
+    after = client.get(f"/api/metrics/{METRIC_ID}", headers=_h(admin_token)).json()["approval"]
+    assert after["refresh_on_open"] is True
+    assert after["approval_id"] == before["approval_id"]
+    assert after["state"] == "approved"
