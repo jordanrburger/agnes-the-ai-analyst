@@ -3374,6 +3374,12 @@ _EXEMPT: dict[str, str] = {
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/chat/overview": (
+        "read model for the /chats web page — the caller's own conversations "
+        "the rail and `agnes chat sessions` already read through /api/chat/sessions, "
+        "with the page's filter tallies; no new agent-reachable data, so no "
+        "separate CLI/MCP surface"
+    ),
     "/api/chat/journey": (
         "chat-driven onboarding backend foundation — internal state read/write "
         "for the in-chat onboarding UI (a follow-up task), self-scoped to the "

@@ -112,6 +112,16 @@ def _artifacts_available() -> bool:
     return _artifacts_enabled() and use_pg()
 
 
+def _chat_page_available(request: Request, user: dict[str, Any] | None) -> bool:
+    from app.auth.access import can_access
+    from app.resource_types import ResourceType
+
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled or not isinstance(user, dict):
+        return False
+    return can_access(user["id"], ResourceType.CHAT.value, "chat")
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
@@ -123,6 +133,9 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
+}
+REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
+    "chat": _chat_page_available,
 }
 NOT_FOUND_GUARDS: Final = frozenset({"metric_governance"})
 ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
@@ -517,7 +530,7 @@ def parse_spa_routes(data: dict[str, Any]) -> list[SpaRoute]:
             raise ValueError(f"web/pages: path must start with '/': {route.path!r}")
         if route.chrome not in CHROMES:
             raise ValueError(f"web/pages: unknown chrome {route.chrome!r} for {route.path}")
-        if route.guard is not None and route.guard not in GUARDS:
+        if route.guard is not None and route.guard not in GUARDS and route.guard not in REQUEST_GUARDS:
             raise ValueError(f"web/pages: unknown guard {route.guard!r} for {route.path}")
         if route.access is not None and route.access not in ACCESS:
             raise ValueError(f"web/pages: unknown access {route.access!r} for {route.path}")
@@ -1019,7 +1032,10 @@ def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]
             target = REDIRECTS[route.redirect]()
             if target:
                 return RedirectResponse(target, status_code=302)
-        if route.guard and not GUARDS[route.guard]():
+        if route.guard in REQUEST_GUARDS:
+            if not await run_in_threadpool(REQUEST_GUARDS[route.guard], request, user):
+                return RedirectResponse("/")
+        elif route.guard and not GUARDS[route.guard]():
             if route.guard in NOT_FOUND_GUARDS:
                 raise HTTPException(status_code=404, detail="Not found")
             return RedirectResponse("/", status_code=302)

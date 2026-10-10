@@ -14612,6 +14612,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chats Overview
+         * @description The caller's conversations as the `/chats` page lists them.
+         *
+         *     Own conversations (archived included) plus co-drive conversations shared with the
+         *     caller, each with its agent, surface and lifecycle state, and the tallies the
+         *     page's filters offer.
+         */
+        get: operations["get_chats_overview_api_chat_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions": {
         parameters: {
             query?: never;
@@ -34356,6 +34380,43 @@ export interface components {
             /** Observed At */
             observed_at: string | null;
         };
+        /** ChatCounts */
+        ChatCounts: {
+            /**
+             * Active
+             * @default 0
+             */
+            active: number;
+            /**
+             * All
+             * @default 0
+             */
+            all: number;
+            /**
+             * Archived
+             * @default 0
+             */
+            archived: number;
+            /**
+             * Pinned
+             * @default 0
+             */
+            pinned: number;
+            /**
+             * Shared
+             * @default 0
+             */
+            shared: number;
+        };
+        /** ChatFacetOption */
+        ChatFacetOption: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** N */
+            n: number;
+        };
         /**
          * ChatLlmRuntime
          * @description The last classified LLM-credential failure chat hit at runtime.
@@ -34420,6 +34481,46 @@ export interface components {
              */
             unmetered_caps: string[];
         };
+        /** ChatRow */
+        ChatRow: {
+            /** Agent Initials */
+            agent_initials: string;
+            /** Agent Key */
+            agent_key: string;
+            /**
+             * Agent Kind
+             * @enum {string}
+             */
+            agent_kind: "default" | "named" | "gone" | "none";
+            /** Agent Label */
+            agent_label: string;
+            /** Archived */
+            archived: boolean;
+            /** Href */
+            href: string;
+            /** Id */
+            id: string;
+            /** Owned */
+            owned: boolean;
+            /** Pinned */
+            pinned: boolean;
+            /** Search */
+            search: string;
+            /** Shared */
+            shared: boolean;
+            /** Status */
+            status: string;
+            /** Surface */
+            surface: string;
+            /** Surface Label */
+            surface_label: string;
+            /** Title */
+            title: string;
+            /** Unattended */
+            unattended: boolean;
+            /** Updated Iso */
+            updated_iso: string;
+        };
         /** ChatSecretState */
         ChatSecretState: {
             /** Required */
@@ -34482,6 +34583,16 @@ export interface components {
             upload_id?: string | null;
             /** Workspace Path */
             workspace_path: string;
+        };
+        /** ChatsList */
+        ChatsList: {
+            /** Agent Options */
+            agent_options: components["schemas"]["ChatFacetOption"][];
+            counts: components["schemas"]["ChatCounts"];
+            /** Rows */
+            rows: components["schemas"]["ChatRow"][];
+            /** Surface Options */
+            surface_options: components["schemas"]["ChatFacetOption"][];
         };
         /** CheckFinding */
         CheckFinding: {
@@ -78133,6 +78244,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_chats_overview_api_chat_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatsList"];
                 };
             };
             /** @description Not authenticated */

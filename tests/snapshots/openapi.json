@@ -14240,6 +14240,60 @@
         "title": "ChainObservation",
         "type": "object"
       },
+      "ChatCounts": {
+        "properties": {
+          "active": {
+            "default": 0,
+            "title": "Active",
+            "type": "integer"
+          },
+          "all": {
+            "default": 0,
+            "title": "All",
+            "type": "integer"
+          },
+          "archived": {
+            "default": 0,
+            "title": "Archived",
+            "type": "integer"
+          },
+          "pinned": {
+            "default": 0,
+            "title": "Pinned",
+            "type": "integer"
+          },
+          "shared": {
+            "default": 0,
+            "title": "Shared",
+            "type": "integer"
+          }
+        },
+        "title": "ChatCounts",
+        "type": "object"
+      },
+      "ChatFacetOption": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "n"
+        ],
+        "title": "ChatFacetOption",
+        "type": "object"
+      },
       "ChatLlmRuntime": {
         "description": "The last classified LLM-credential failure chat hit at runtime.",
         "properties": {
@@ -14375,6 +14429,105 @@
           "ready"
         ],
         "title": "ChatReadinessResponse",
+        "type": "object"
+      },
+      "ChatRow": {
+        "properties": {
+          "agent_initials": {
+            "title": "Agent Initials",
+            "type": "string"
+          },
+          "agent_key": {
+            "title": "Agent Key",
+            "type": "string"
+          },
+          "agent_kind": {
+            "enum": [
+              "default",
+              "named",
+              "gone",
+              "none"
+            ],
+            "title": "Agent Kind",
+            "type": "string"
+          },
+          "agent_label": {
+            "title": "Agent Label",
+            "type": "string"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owned": {
+            "title": "Owned",
+            "type": "boolean"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "search": {
+            "title": "Search",
+            "type": "string"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "surface_label": {
+            "title": "Surface Label",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unattended": {
+            "title": "Unattended",
+            "type": "boolean"
+          },
+          "updated_iso": {
+            "title": "Updated Iso",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "href",
+          "agent_label",
+          "agent_key",
+          "agent_initials",
+          "agent_kind",
+          "surface",
+          "surface_label",
+          "unattended",
+          "updated_iso",
+          "pinned",
+          "archived",
+          "shared",
+          "owned",
+          "status",
+          "search"
+        ],
+        "title": "ChatRow",
         "type": "object"
       },
       "ChatSecretState": {
@@ -14605,6 +14758,42 @@
           "hint"
         ],
         "title": "ChatUploadResponse",
+        "type": "object"
+      },
+      "ChatsList": {
+        "properties": {
+          "agent_options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFacetOption"
+            },
+            "title": "Agent Options",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ChatCounts"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ChatRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "surface_options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFacetOption"
+            },
+            "title": "Surface Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "counts",
+          "agent_options",
+          "surface_options"
+        ],
+        "title": "ChatsList",
         "type": "object"
       },
       "CheckFinding": {
@@ -58408,7 +58597,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -100216,6 +100405,62 @@
           }
         },
         "summary": "Update Journey",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/overview": {
+      "get": {
+        "description": "The caller's conversations as the `/chats` page lists them.\n\nOwn conversations (archived included) plus co-drive conversations shared with the\ncaller, each with its agent, surface and lifecycle state, and the tallies the\npage's filters offer.",
+        "operationId": "get_chats_overview_api_chat_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chats Overview",
         "tags": [
           "chat"
         ]

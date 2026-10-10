@@ -10830,231 +10830,7 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
-def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int], list[tuple]]:
-    """Project the caller's conversations into Chats-page rows.
-
-    Returns ``(rows, bucket_counts, agent_options)``. Rows are what the template
-    renders and the client-side toolbar filters over; ``bucket_counts`` fills the
-    four segment badges; ``agent_options`` is the Filter menu's Agent category.
-
-    Scope is the caller's OWN sessions — archived ones included, because the page
-    is the only surface that can list and undo that state — plus co-drive
-    sessions someone else owns and shared with them (``shared_with_me``). Those
-    last ones are read-only here: pin / rename / archive / delete are all
-    owner-only server-side (404 for anyone else), so the row offers none of them
-    rather than showing four controls that would fail.
-    """
-    repo = getattr(request.app.state, "chat_repo", None)
-    if repo is None:
-        return [], {"all": 0, "pinned": 0, "shared": 0, "archived": 0}, []
-
-    email = user.get("email") or ""
-    try:
-        own = repo.list_sessions(email, include_archived=True)
-    except Exception:
-        logger.exception("/chats: listing own sessions failed")
-        own = []
-    # Co-drive sessions the caller takes part in. The owner is a participant of
-    # their own co-session too (see fork_session_as_co_session), so this list
-    # overlaps `own` — dedupe on id and keep the owned reading, which is the one
-    # that carries the row actions.
-    try:
-        shared_with_me = [s for s in repo.list_sessions_for_participant(email) if s.user_email != email]
-    except Exception:
-        logger.exception("/chats: listing shared sessions failed")
-        shared_with_me = []
-
-    # WHO answered, for each session's Agent column. Resolved through the shared
-    # `app.chat.agent_display` rather than a local read, because this page had
-    # the bug that module exists to prevent: it resolved names through
-    # `list_for_user`, which filters SOFT-DELETED agents out, so every
-    # conversation with a removed agent fell through to a "Default agent" label
-    # — a false claim about who answered, made out of a name the database still
-    # holds. `GET /api/chat/sessions` renders the same fact for the rail, and
-    # the two must not be able to disagree about it again.
-    from app.chat.agent_display import (
-        hidden_session_agent_ids,
-        resolve_agent_display,
-        unattended_session_ids,
-    )
-
-    # A /skills Preview's scratch session is machinery, not a conversation —
-    # its agent row is invisible everywhere else, and the session was the one
-    # place it leaked into the caller's own history. Resolved once for both
-    # lists rather than per row (this page reads archived sessions too, so the
-    # list is the longest one in the product).
-    # Which conversations nobody started — from the run's own trigger, not the
-    # surface. Empty where runs cannot be read, which is the honest answer.
-    _unattended = unattended_session_ids([s.id for s in own] + [s.id for s in shared_with_me])
-    _hidden = hidden_session_agent_ids(
-        user.get("id") or "",
-        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
-    )
-    if _hidden:
-        own = [s for s in own if s.agent_id not in _hidden]
-        shared_with_me = [s for s in shared_with_me if s.agent_id not in _hidden]
-
-    agent_display = resolve_agent_display(
-        user.get("id") or "",
-        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
-    )
-    # What the DEFAULT agent is called here, matching the rail's own answer
-    # (`.rail[data-brand-short]`, read by js/components/agent_mark.js).
-    brand_short = get_instance_brand_short()
-
-    SURFACE_LABELS = {
-        "web": "Web",
-        "slack_dm": "Slack DM",
-        "slack_thread": "Slack thread",
-        "teams_dm": "Teams DM",
-        # The TRANSPORT, said plainly. It is emphatically not "Automated":
-        # `agnes chat <slug>` opens a session on this surface too, so the
-        # label would tell someone the conversation they were typing in their
-        # terminal was machine-generated. Whether nobody started it is a
-        # different question, answered per row below from the run's own
-        # trigger.
-        "api": "CLI / API",
-    }
-
-    rows: list[dict] = []
-    seen: set[str] = set()
-    for s, owned in [(s, True) for s in own] + [(s, False) for s in shared_with_me]:
-        if s.id in seen:
-            continue
-        seen.add(s.id)
-        archived = bool(s.archived)
-        # An archived conversation is never presented as pinned. `archive_session`
-        # clears `pinned_at` and the pin endpoint refuses a pin on an archived
-        # row, so the invariant holds at the source going forward — this is what
-        # makes it hold for rows written BEFORE it existed, on every instance, in
-        # place of a data migration the frozen DuckDB ladder could not carry.
-        pinned = owned and s.pinned_at is not None and not archived
-        shared = bool(s.is_co_session) or not owned
-        # The LIFECYCLE STATE the page's `Show` radios filter on — one
-        # `exclusive` facet over `data-status` (filter_toolbar.js), so exactly
-        # one of Active / Archived / All is ever chosen. A set rather than a
-        # single value only so that `all` can be a token every row carries and
-        # the option of that name can mean what it says.
-        #
-        # `active` is the facet's `whenEmpty` value — what the list rests on
-        # before anything is chosen — which is how archived conversations stay
-        # out of the default view without a special case in the engine.
-        #
-        # Pinned and Shared are NOT in here. They are ATTRIBUTES, not states: a
-        # conversation carries them on either side of the archive, they are
-        # independent of each other, and they are independent toggle facets over
-        # the `data-pinned` / `data-shared` the row already carries. Mixing the
-        # two dimensions into one OR-group is what made combinations like
-        # "All + Shared" mean nothing.
-        status = ["all", "archived" if archived else "active"]
-        # The default agent is called by the instance's own name — its row is
-        # literally named "Default", which answers "who am I talking to" with
-        # the mechanism. A REMOVED agent keeps the name its owner gave it and
-        # says that it is gone. A session with no agent at all (one predating
-        # the column, or a Preview's scratch identity) claims nothing rather
-        # than being attributed to the default agent, which is what it used to
-        # do and what made a deleted agent's chats lie about their author.
-        shown = agent_display.get(s.agent_id or "")
-        if shown is not None and not shown.name and not shown.is_default:
-            # Resolved and came back empty: we tried to read this agent and
-            # could not (`agent_display.UNRESOLVED`). Say so, rather than
-            # falling through to the default agent below — that would be a
-            # confident claim about who answered, assembled out of a failed
-            # query, which is the exact bug this resolver exists to prevent.
-            agent_label = "Agent unavailable"
-            agent_initials = ""
-            agent_kind = "none"
-        elif shown is None:
-            # No agent recorded. Before `chat_sessions.agent_id` existed there
-            # was one chat and it was this one, so "not recorded" and "the
-            # default agent" describe the same conversation — which is what
-            # this page said, deliberately, before the shared resolver existed.
-            # Saying "we do not know" instead is true of the COLUMN and false
-            # about the world, and it cost every pre-agents conversation its
-            # mark and grew a "Not recorded" bucket in the agent filter.
-            agent_label = brand_short
-            agent_initials = ""
-            agent_kind = "default"
-        elif shown.is_default:
-            agent_label = brand_short
-            agent_initials = ""
-            agent_kind = "default"
-        elif shown.deleted:
-            agent_label = f"{shown.name} · removed"
-            agent_initials = shown.initials
-            agent_kind = "gone"
-        else:
-            agent_label = shown.name
-            agent_initials = shown.initials
-            agent_kind = "named"
-        updated = s.last_message_at or s.started_at
-        title = (s.title or "").strip() or "Untitled chat"
-        rows.append(
-            {
-                "id": s.id,
-                "title": title,
-                "href": f"/chat?session={quote(s.id, safe='')}",
-                "agent_label": agent_label,
-                "agent_key": agent_label.lower(),
-                # The 20px mark, drawn here in Jinja and by
-                # js/components/agent_mark.js on the rail's copy of this list.
-                # `agent_initials` is empty for the default agent and for a name
-                # carrying no identity of its own — both render the glyph.
-                "agent_initials": agent_initials,
-                "agent_kind": agent_kind,
-                "surface": s.surface.value,
-                "surface_label": SURFACE_LABELS.get(s.surface.value, "Web"),
-                # Nobody was at the keyboard for this one. Its own fact, kept
-                # apart from the surface: the two answer different questions
-                # and conflating them mislabelled interactive CLI sessions.
-                "unattended": s.id in _unattended,
-                # No message count: it says nothing about WHICH conversation a
-                # row is, and as a column of small numbers it was the kind of
-                # furniture that made the list read as a table.
-                "updated_iso": updated.isoformat() if updated else "",
-                "pinned": pinned,
-                "archived": archived,
-                "shared": shared,
-                "owned": owned,
-                "status": "|".join(status),
-                # What the page's search box matches on — lowercased here so the
-                # engine's own lowercased query is a plain substring test.
-                "search": " ".join([title, agent_label, SURFACE_LABELS.get(s.surface.value, "")]).lower(),
-            }
-        )
-
-    # Pinned first, then most-recent-first — the same order the rail's list uses,
-    # so the page opens on the ordering the caller already knows. One `reverse`
-    # covers both keys because both want descending (True before False, and ISO
-    # 8601 sorts lexicographically). Archived rows keep their recency order
-    # inside their own segment.
-    rows.sort(key=lambda r: (r["pinned"], r["updated_iso"] or ""), reverse=True)
-
-    # The UNFILTERED tally per option — the same convention every other Filter
-    # menu in the app uses. `all` is the whole list, because that is what the
-    # option means now.
-    #
-    # `pinned` is live-only by construction (archiving unpins, and an archived
-    # row is never presented as pinned above), so the tally needs no `archived`
-    # clause. `shared` is genuinely orthogonal to the state — an archived
-    # co-session is coherent — so it spans the archive.
-    counts = {
-        "all": len(rows),
-        "active": sum(1 for r in rows if not r["archived"]),
-        "archived": sum(1 for r in rows if r["archived"]),
-        "pinned": sum(1 for r in rows if r["pinned"]),
-        "shared": sum(1 for r in rows if r["shared"]),
-    }
-
-    # Facet options carry the UNFILTERED tally per value, matching how every
-    # other Filter menu in the app counts (see the Library's categories).
-    agent_tally: dict[str, int] = {}
-    for r in rows:
-        agent_tally[r["agent_label"]] = agent_tally.get(r["agent_label"], 0) + 1
-    agent_options = [(label.lower(), label, n) for label, n in sorted(agent_tally.items())]
-    return rows, counts, agent_options
-
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/chats", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/chats", response_class=HTMLResponse)
 async def chats_page(
     request: Request,
@@ -11080,7 +10856,8 @@ async def chats_page(
     and the bulk bar are all client-side over those rows
     (static/js/chats_page.js).
     """
-    if not request.app.state.chat_config.enabled:
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled:
         return RedirectResponse("/")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -11088,26 +10865,14 @@ async def chats_page(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         return RedirectResponse("/")
 
-    rows, counts, agent_options = _chats_rows(request, user)
-    surface_tally: dict[str, tuple[str, int]] = {}
-    for r in rows:
-        key = r["surface"]
-        label, n = surface_tally.get(key, (r["surface_label"], 0))
-        surface_tally[key] = (label, n + 1)
-    surface_options = [(k, label, n) for k, (label, n) in sorted(surface_tally.items())]
+    from app.services.chats_list import build_chats_context
 
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         current_user=user,
-        chat_rows=rows,
-        chat_bucket_counts=counts,
-        chat_agent_options=agent_options,
-        # Only offered when it can change the list: a caller who has only ever
-        # used the web composer would get a one-option category that filters
-        # nothing.
-        chat_surface_options=surface_options if len(surface_options) > 1 else [],
+        **build_chats_context(request.app, user),
     )
     return templates.TemplateResponse(request, "chats.html", ctx)
 
