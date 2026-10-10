@@ -625,7 +625,7 @@ function SectionForm({
   const formId = `${section.id}-form`
   return (
     <>
-      {section.intro}
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
       </form.Subscribe>

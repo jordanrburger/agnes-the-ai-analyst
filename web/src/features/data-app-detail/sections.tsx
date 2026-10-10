@@ -1,23 +1,15 @@
-import {
-  Button,
-  ButtonGroup,
-  FormGroup,
-  Label,
-  Select,
-  TextInput,
-  type SelectItem,
-} from '@keboola/design'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import { CodeBlock, ConfirmAction, FactList, type DetailSection, type Fact } from '../../patterns'
 import { useAppToast } from '../../components/Toaster'
+import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY } from './keys'
 import type { DataAppDetail, DataAppPatchResult } from './types'
 
-const IDENTITY_OPTIONS: SelectItem[] = [
+const IDENTITY_OPTIONS: SelectOption[] = [
   { value: 'owner', label: "Owner — runs under the app owner's grants" },
   { value: 'viewer', label: "Viewer — runs under each viewer's own grants" },
 ]
@@ -38,6 +30,7 @@ function errMessage(error: unknown): string {
 interface SectionsContext {
   api: ApiClient
   canManage: boolean
+  form: FormSections
 }
 
 export function factsSection(app: DataAppDetail): DetailSection {
@@ -58,41 +51,52 @@ export function factsSection(app: DataAppDetail): DetailSection {
       <code>{app.url}</code>
     ),
   })
-  return { id: 'facts', title: 'Details', body: <FactList facts={facts} layout="grid" /> }
+  return {
+    id: 'facts',
+    title: 'Details',
+    frame: true,
+    body: <FactList facts={facts} layout="grid" />,
+  }
 }
 
 function IdentitySection({
   api,
   app,
   canEdit,
+  form,
 }: {
   api: ApiClient
   app: DataAppDetail
   canEdit: boolean
+  form: FormSections
 }) {
-  return (
-    <>
-      <p>
-        {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
-      </p>
-      {canEdit && <IdentityForm api={api} app={app} />}
-    </>
+  const note = (
+    <p>
+      {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
+    </p>
   )
+  if (!canEdit) return note
+  return <IdentityForm api={api} app={app} form={form} intro={note} />
 }
 
-function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function IdentityForm({
+  api,
+  app,
+  form,
+  intro,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+  intro: ReactNode
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const [value, setValue] = useState<'owner' | 'viewer'>(app.data_identity)
-  const [serverValue, setServerValue] = useState(app.data_identity)
-  if (serverValue !== app.data_identity) {
-    setServerValue(app.data_identity)
-    setValue(app.data_identity)
-  }
   const [confirmation, setConfirmation] = useState<{
     hint: string
     identity: 'owner' | 'viewer'
   } | null>(null)
+  const [generation, setGeneration] = useState(0)
   const toast = useAppToast()
 
   const patch = useMutation({
@@ -136,28 +140,30 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
 
   return (
     <>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          setConfirmation(null)
-          patch.mutate({ identity: value, confirmBroadShare: false })
-        }}
-      >
-        <FormGroup>
-          <Label htmlFor="dda-identity">Data identity</Label>
-          <Select
-            id="dda-identity"
-            items={IDENTITY_OPTIONS}
-            value={value}
-            onValueChange={(next) => setValue(next as 'owner' | 'viewer')}
-          />
-        </FormGroup>
-        <ButtonGroup>
-          <Button type="submit" variant="primary" disabled={patch.isPending}>
-            Save
-          </Button>
-        </ButtonGroup>
-      </form>
+      {form.body(
+        {
+          id: 'identity',
+          title: 'Data identity',
+          intro,
+          fields: [
+            {
+              kind: 'select',
+              name: 'data_identity',
+              label: 'Data identity',
+              required: true,
+              options: IDENTITY_OPTIONS,
+            },
+          ],
+          values: { data_identity: app.data_identity },
+          submitDisabled: patch.isPending,
+          onSubmit: async (values) => {
+            setConfirmation(null)
+            const identity = values.data_identity === 'viewer' ? 'viewer' : 'owner'
+            await patch.mutateAsync({ identity, confirmBroadShare: false }).catch(() => undefined)
+          },
+        },
+        `${app.slug}:${app.data_identity}:${generation}`,
+      )}
       <ConfirmAction
         open={confirmation !== null}
         title="This change needs confirmation"
@@ -165,7 +171,10 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         confirmLabel="Proceed anyway"
         busy={patch.isPending}
         tone="danger"
-        onCancel={() => setConfirmation(null)}
+        onCancel={() => {
+          setConfirmation(null)
+          setGeneration((g) => g + 1)
+        }}
         onConfirm={() =>
           confirmation && patch.mutate({ identity: confirmation.identity, confirmBroadShare: true })
         }
@@ -187,48 +196,46 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
   return <CodeBlock code={text} label="Logs" />
 }
 
-function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function DescriptionOverrideSection({
+  api,
+  app,
+  form,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const [value, setValue] = useState(app.description_override ?? '')
 
-  const patch = useMutation({
-    mutationFn: () => client.patch(app.slug, { description: value, confirm_broad_share: false }),
-    onSuccess: () => {
-      toast('Saved', 'success')
-      return queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+  return form.body(
+    {
+      id: 'description-override',
+      title: 'Description override',
+      intro: (
+        <p>
+          The ingest sync refreshes this app&apos;s description; a value here pins your own and
+          won&apos;t be clobbered.
+        </p>
+      ),
+      fields: [
+        {
+          kind: 'text',
+          name: 'description',
+          label: 'Description override',
+          placeholder: 'Custom description…',
+        },
+      ],
+      values: { description: app.description_override ?? '' },
+      onSubmit: async (values) => {
+        const description = typeof values.description === 'string' ? values.description : ''
+        await client.patch(app.slug, { description, confirm_broad_share: false })
+        toast('Saved', 'success')
+        await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+      },
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-
-  return (
-    <>
-      <p>
-        The ingest sync refreshes this app&apos;s description; a value here pins your own and
-        won&apos;t be clobbered.
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          patch.mutate()
-        }}
-      >
-        <FormGroup>
-          <TextInput
-            aria-label="Description override"
-            value={value}
-            placeholder="Custom description…"
-            onValueChange={setValue}
-          />
-        </FormGroup>
-        <ButtonGroup>
-          <Button type="submit" variant="primary" disabled={patch.isPending}>
-            Save
-          </Button>
-        </ButtonGroup>
-      </form>
-    </>
+    `${app.slug}:${app.description_override ?? ''}`,
   )
 }
 
@@ -238,7 +245,14 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     sections.push({
       id: 'identity',
       title: 'Data identity',
-      body: <IdentitySection api={ctx.api} app={app} canEdit={ctx.canManage && !app.is_draft} />,
+      body: (
+        <IdentitySection
+          api={ctx.api}
+          app={app}
+          canEdit={ctx.canManage && !app.is_draft}
+          form={ctx.form}
+        />
+      ),
     })
   }
   if (ctx.canManage && app.kind === 'hosted') {
@@ -252,7 +266,7 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     sections.push({
       id: 'description-override',
       title: 'Description override',
-      body: <DescriptionOverrideSection api={ctx.api} app={app} />,
+      body: <DescriptionOverrideSection api={ctx.api} app={app} form={ctx.form} />,
     })
   }
   return sections
