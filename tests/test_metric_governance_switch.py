@@ -29,7 +29,7 @@ def test_approval_and_owner_apis_answer_feature_disabled(seeded_app):
         assert resp.json()["detail"]["code"] == "feature_disabled"
 
 
-def test_publishing_a_metric_entry_is_refused():
+def test_publishing_a_metric_entry_is_refused(e2e_env):
     query = Query(name="mrr", sql="", description=None, max_rows=10, metric={"id": "revenue/mrr"})
     with pytest.raises(ArtifactError) as raised:
         pin_entry(query)
@@ -42,7 +42,7 @@ def test_switch_on_serves_the_catalog_page(seeded_app, monkeypatch):
     assert resp.status_code == 200
 
 
-def test_revoked_approval_still_withholds_rows_when_off():
+def test_revoked_approval_still_withholds_rows_when_off(e2e_env):
     from datetime import UTC, datetime
 
     from src.artifacts.verified_metrics import evaluate, withholds_rows

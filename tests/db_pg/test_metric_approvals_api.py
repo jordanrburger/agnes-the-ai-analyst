@@ -14,7 +14,8 @@ def _h(token: str) -> dict:
 
 
 @pytest.fixture(autouse=True)
-def _metric_governance_on(monkeypatch):
+def _metric_governance_on(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     enable_metric_governance(monkeypatch)
 
 
