@@ -3,6 +3,7 @@ from __future__ import annotations
 import builtins
 import hashlib
 import re
+from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
@@ -35,6 +36,14 @@ SELECT f.*,
 """
 
 
+class RequestNotAuthorized(Exception):
+    pass
+
+
+class MergeTargetClosed(Exception):
+    pass
+
+
 class CertificationRequestsPgRepository:
     def __init__(self, engine: Engine):
         self._engine = engine
@@ -49,6 +58,7 @@ class CertificationRequestsPgRepository:
         proposed_metric_description: str | None = None,
         example_expected_value: str | None = None,
         occurrence: dict[str, Any] | None = None,
+        authorize: Callable[[dict[str, Any]], bool] | None = None,
     ) -> dict[str, Any]:
         key = dedup_key(metric_id, certified_query_id, proposed_metric_description)
         for _ in range(_FILE_RETRIES):
@@ -83,13 +93,22 @@ class CertificationRequestsPgRepository:
                 if created:
                     request_id = new_id
                 else:
-                    existing = conn.execute(
-                        sa.text(f"SELECT id FROM semantic_feedback WHERE normalized_key = :key AND {OPEN_PREDICATE}"),
-                        {"key": key},
-                    ).first()
+                    existing = (
+                        conn.execute(
+                            sa.text(
+                                "SELECT * FROM semantic_feedback "
+                                f"WHERE normalized_key = :key AND {OPEN_PREDICATE} FOR UPDATE"
+                            ),
+                            {"key": key},
+                        )
+                        .mappings()
+                        .first()
+                    )
                     if existing is None:
                         continue
-                    request_id = existing[0]
+                    if authorize is not None and not authorize(dict(existing)):
+                        raise RequestNotAuthorized
+                    request_id = existing["id"]
                 voted = self._add_vote(conn, request_id, requester_user_id)
                 if occurrence:
                     self._add_occurrence(conn, request_id, occurrence, requester_user_id)
@@ -207,6 +226,21 @@ class CertificationRequestsPgRepository:
         resolution_note: str | None = None,
     ) -> bool:
         with self._engine.begin() as conn:
+            if resolution_kind == "duplicate" and resolution_ref:
+                locked = {
+                    row[0]: row[1]
+                    for row in conn.execute(
+                        sa.text(
+                            "SELECT id, status FROM semantic_feedback "
+                            "WHERE id IN (:a, :b) AND kind = 'certification_request' ORDER BY id FOR UPDATE"
+                        ),
+                        {"a": request_id, "b": resolution_ref},
+                    ).all()
+                }
+                if locked.get(request_id, "resolved") == "resolved":
+                    return False
+                if resolution_ref == request_id or locked.get(resolution_ref, "resolved") == "resolved":
+                    raise MergeTargetClosed
             updated = conn.execute(
                 sa.text(
                     """

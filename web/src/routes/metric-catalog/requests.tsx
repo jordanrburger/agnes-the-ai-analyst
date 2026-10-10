@@ -26,6 +26,7 @@ function CertificationRequestsRoute() {
         columns: queue.columns,
         rowKey: (row) => row.id,
         rowActions: queue.rowActions,
+        onRowActivate: queue.onRowActivate,
         messages: {
           loading: 'Loading…',
           empty: <p>No open certification requests.</p>,

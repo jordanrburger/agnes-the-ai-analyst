@@ -178,12 +178,27 @@ def test_resolving_notifies_requester_and_voters_and_merges_duplicates(cr_env):
     )
     assert missing_ref.status_code == 422
 
-    approved = client.post(
+    unapproved = client.post(
         f"/api/admin/certification-requests/{target['id']}/resolve",
         json={"resolution_kind": "approved_metric", "resolution_ref": "growth/signups"},
         headers=_h(admin_token),
     )
+    assert unapproved.status_code == 409
+    assert unapproved.json()["detail"]["code"] == "metric_not_approved"
+
+    approved = client.post(
+        f"/api/admin/certification-requests/{target['id']}/resolve",
+        json={"resolution_kind": "declined"},
+        headers=_h(admin_token),
+    )
     assert approved.status_code == 200
+
+    closed_target = client.post(
+        f"/api/admin/certification-requests/{other['id']}/resolve",
+        json={"resolution_kind": "duplicate", "resolution_ref": target["id"]},
+        headers=_h(admin_token),
+    )
+    assert closed_target.status_code == 409
 
     from src.repositories import notifications_inbox_repo
 
@@ -191,3 +206,45 @@ def test_resolving_notifies_requester_and_voters_and_merges_duplicates(cr_env):
     for user_id in ("admin1", "analyst1"):
         kinds = [row["kind"] for row in inbox.list_for_user(user_id)]
         assert "certification_request_resolved" in kinds
+
+
+def test_dedup_never_leaks_a_request_that_targets_a_restricted_query(cr_env):
+    client, admin_token, analyst_token = cr_env
+    created = client.post(
+        "/api/certified-queries",
+        json={
+            "slug": "big-subs",
+            "title": "Big subs",
+            "question": "Which subs are big?",
+            "sql": "SELECT amount FROM subs WHERE amount > $n",
+            "parameters": [{"name": "n", "type": "int", "min": 0}],
+        },
+        headers=_h(admin_token),
+    )
+    assert created.status_code == 201
+    from src.repositories import certification_requests_repo
+
+    repo = certification_requests_repo()
+    planted = repo.file(
+        requester_user_id="admin1",
+        question="Certify signups against the subs query",
+        metric_id="growth/signups",
+        certified_query_id=created.json()["id"],
+    )["request"]
+
+    refused = _file(client, analyst_token, metric_id="growth/signups")
+    assert refused.status_code == 404
+    assert repo.get(planted["id"])["votes"] == 1
+
+    both = _file(client, analyst_token, metric_id="growth/signups", proposed_metric_description="Signups")
+    assert both.status_code == 422
+    assert both.json()["detail"]["code"] == "single_target_required"
+
+
+def test_suggestions_match_requests_by_question_for_readable_metrics(cr_env):
+    client, admin_token, analyst_token = cr_env
+    assert _file(client, admin_token, metric_id="growth/signups", question="Weekly churn?").status_code == 201
+    found = client.get(
+        "/api/certification-requests/suggestions", params={"q": "churn"}, headers=_h(analyst_token)
+    ).json()
+    assert [r["metric_id"] for r in found["requests"]] == ["growth/signups"]

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from app.api.certified_queries import STATE_UNCERTIFIED, _certification_block, _find, _Reach
-from app.api.metric_catalog import build_catalog, readable_metric
+from app.api.metric_catalog import _load_governance, build_catalog, readable_metric, readable_metrics
 from app.artifacts import access as artifact_access
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user, require_person_credential
@@ -19,7 +19,12 @@ from src.repositories import (
     metric_repo,
     users_repo,
 )
-from src.repositories.certification_requests_pg import normalize_description
+from src.repositories.certification_requests_pg import (
+    MergeTargetClosed,
+    RequestNotAuthorized,
+    normalize_description,
+)
+from src.semantic.metric_approval import evaluate_approval
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["certification-requests"])
@@ -221,7 +226,7 @@ def certification_request_suggestions(
         }
         for m in catalog["metrics"][:MAX_SUGGESTIONS]
     ]
-    readable_metric_ids = {m["id"] for m in catalog["metrics"]}
+    readable_metric_ids = {m["id"] for m in readable_metrics(user, conn)}
 
     queries_repo = certified_queries_repo()
     reach = _Reach(user, conn)
@@ -256,6 +261,16 @@ def certification_request_suggestions(
     return {"metrics": metrics, "certified_queries": certified_queries, "requests": requests}
 
 
+def _may_see_request(user: Any, conn: Any, row: dict[str, Any]) -> bool:
+    if row.get("metric_id") and readable_metric(row["metric_id"], user, conn) is None:
+        return False
+    if row.get("certified_query_id"):
+        query = certified_queries_repo().get(row["certified_query_id"])
+        if query is None or not _Reach(user, conn).readable(query["sql"]):
+            return False
+    return True
+
+
 def _query_visible(queries_repo: Any, reach: Any, query_id: str) -> bool:
     query = queries_repo.get(query_id)
     return query is not None and reach.readable(query["sql"])
@@ -283,11 +298,11 @@ def file_certification_request(
         raise _coded(422, "missing_question", "question is required")
     if description is not None and not normalize_description(description):
         description = None
-    if not (metric_id or query_ref or description):
+    if sum(1 for target in (metric_id, query_ref, description) if target) != 1:
         raise _coded(
             422,
-            "missing_target",
-            "give a metric_id, a certified_query_id or a proposed_metric_description to certify",
+            "single_target_required",
+            "give exactly one of metric_id, certified_query_id or proposed_metric_description",
         )
     actor = artifact_access.human_id(user)
     if metric_id:
@@ -298,15 +313,19 @@ def file_certification_request(
         _require_readable_artifact(user, body.occurrence.artifact_id)
         occurrence = body.occurrence.model_dump()
 
-    outcome = repo.file(
-        requester_user_id=actor,
-        question=question,
-        metric_id=metric_id,
-        certified_query_id=query_id,
-        proposed_metric_description=description,
-        example_expected_value=_clean(body.example_expected_value),
-        occurrence=occurrence,
-    )
+    try:
+        outcome = repo.file(
+            requester_user_id=actor,
+            question=question,
+            metric_id=metric_id,
+            certified_query_id=query_id,
+            proposed_metric_description=description,
+            example_expected_value=_clean(body.example_expected_value),
+            occurrence=occurrence,
+            authorize=lambda row: _may_see_request(user, conn, row),
+        )
+    except RequestNotAuthorized:
+        raise _coded(404, "certification_request_not_found", "no such open certification request") from None
     if not outcome["created"]:
         response.status_code = 200
     return {
@@ -327,12 +346,8 @@ def vote_certification_request(
     row = repo.get(request_id)
     if row is None or row["status"] == "resolved":
         raise _coded(404, "certification_request_not_found", "no such open certification request")
-    if row.get("metric_id"):
-        _require_readable_metric(user, conn, row["metric_id"])
-    if row.get("certified_query_id"):
-        query = certified_queries_repo().get(row["certified_query_id"])
-        if query is None or not _Reach(user, conn).readable(query["sql"]):
-            raise _coded(404, "certification_request_not_found", "no such open certification request")
+    if not _may_see_request(user, conn, row):
+        raise _coded(404, "certification_request_not_found", "no such open certification request")
     if repo.vote(request_id, artifact_access.human_id(user)) is None:
         raise _coded(404, "certification_request_not_found", "no such open certification request")
     return _public(repo.get(request_id))
@@ -361,16 +376,32 @@ def _validated_resolution(body: CertificationRequestResolveBody, request_id: str
     if kind == "approved_metric":
         if metric_repo().get(ref) is None:
             raise _coded(422, "metric_not_found", f"metric '{ref}' does not exist")
+        if _approval_state(ref) != "approved":
+            raise _coded(409, "metric_not_approved", f"metric '{ref}' does not have a current approval")
         return ref
     if kind == "certified_query":
         query = _find(ref)
         if query is None:
             raise _coded(422, "certified_query_not_found", f"certified query '{ref}' does not exist")
+        cert = certified_queries_repo().newest_active_certifications([query["id"]]).get(query["id"])
+        if _certification_block(query, cert, {}).get("state") != "certified":
+            raise _coded(409, "certified_query_not_certified", f"certified query '{ref}' is not currently certified")
         return query["id"]
     target = repo.get(ref)
-    if ref == request_id or target is None or target["status"] == "resolved":
-        raise _coded(422, "duplicate_target_invalid", "the duplicate target must be a different, open request")
+    if ref == request_id or target is None:
+        raise _coded(422, "duplicate_target_invalid", "the duplicate target must be a different request")
+    if target["status"] == "resolved":
+        raise _coded(409, "duplicate_target_closed", "the duplicate target was already resolved")
     return ref
+
+
+def _approval_state(metric_id: str) -> str | None:
+    metric = metric_repo().get(metric_id)
+    governance = _load_governance()
+    if metric is None or governance is None:
+        return None
+    owners, active, emails = governance
+    return evaluate_approval(metric, active.get(metric_id, []), owners.get(metric_id), emails)["state"]
 
 
 def _notify_resolution(row: dict[str, Any], repo: Any, kind: str, ref: str | None) -> None:
@@ -424,13 +455,17 @@ def resolve_certification_request(
     if row["status"] == "resolved":
         raise _coded(409, "already_resolved", "this certification request was already resolved")
     ref = _validated_resolution(body, request_id, repo)
-    if not repo.resolve(
-        request_id,
-        resolved_by=admin.get("id"),
-        resolution_kind=body.resolution_kind,
-        resolution_ref=ref,
-        resolution_note=_clean(body.resolution_note),
-    ):
+    try:
+        resolved_ok = repo.resolve(
+            request_id,
+            resolved_by=admin.get("id"),
+            resolution_kind=body.resolution_kind,
+            resolution_ref=ref,
+            resolution_note=_clean(body.resolution_note),
+        )
+    except MergeTargetClosed:
+        raise _coded(409, "duplicate_target_closed", "the duplicate target was already resolved") from None
+    if not resolved_ok:
         raise _coded(409, "already_resolved", "this certification request was already resolved")
     _notify_resolution(row, repo, body.resolution_kind, ref)
     resolved = repo.get(request_id)

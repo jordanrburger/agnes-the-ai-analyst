@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
-import { ConfirmAction, type Column } from '../../patterns'
+import { ConfirmAction, FactList, SidePanel, type Column } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import {
   certificationApi,
@@ -43,6 +43,7 @@ export interface CertificationQueue {
   }
   columns: Column<CertificationRequestRow>[]
   rowActions: (row: CertificationRequestRow) => ReactNode
+  onRowActivate: (row: CertificationRequestRow) => void
   dialog: ReactNode
 }
 
@@ -63,6 +64,9 @@ export function useCertificationQueue(
   const [ref, setRef] = useState('')
   const [note, setNote] = useState('')
   const [busy, setBusy] = useState(false)
+  const [inspectedId, setInspectedId] = useState<string | null>(null)
+  const inspected = list.data?.find((row) => row.id === inspectedId) ?? null
+  const duplicateTargets = (list.data ?? []).filter((row) => row.id !== resolving?.id)
   const spec = KINDS.find((item) => item.value === kind)
 
   const close = () => {
@@ -110,6 +114,21 @@ export function useCertificationQueue(
           onValueChange={(value) => setKind(String(value) as ResolutionKind)}
         />
       </FormGroup>
+      {kind === 'duplicate' && (
+        <FormGroup>
+          <Label htmlFor="cr-pick">Pick the request it duplicates</Label>
+          <Select
+            id="cr-pick"
+            sizing="medium"
+            items={duplicateTargets.map((row) => ({
+              value: row.id,
+              label: `${row.id} — ${row.question}`.slice(0, 120),
+            }))}
+            value={duplicateTargets.some((row) => row.id === ref) ? ref : ''}
+            onValueChange={(value) => setRef(String(value))}
+          />
+        </FormGroup>
+      )}
       {spec?.ref && (
         <FormGroup>
           <Label htmlFor="cr-ref">{spec.ref}</Label>
@@ -129,6 +148,58 @@ export function useCertificationQueue(
     </ConfirmAction>
   )
 
+  const panel = (
+    <SidePanel
+      open={inspected !== null}
+      onOpenChange={(open) => !open && setInspectedId(null)}
+      title="Certification request"
+      subtitle={inspected?.id}
+    >
+      {inspected && (
+        <div className="tw:flex tw:flex-col tw:gap-4">
+          <FactList
+            facts={[
+              { label: 'Request id', value: inspected.id },
+              {
+                label: 'Target',
+                value: inspected.metric_id
+                  ? `Metric ${inspected.metric_id}`
+                  : inspected.certified_query_id
+                    ? `Certified query ${inspected.certified_query_id}`
+                    : 'New metric',
+              },
+              { label: 'Question', value: inspected.question },
+              {
+                label: 'Proposed metric description',
+                value: inspected.proposed_metric_description ?? '',
+              },
+              { label: 'Expected value', value: inspected.example_expected_value ?? '' },
+              { label: 'Votes', value: String(inspected.votes) },
+              { label: 'Requested by', value: inspected.requester_email ?? '' },
+              { label: 'Filed', value: fmtTime(inspected.created_at) },
+            ]}
+          />
+          <h3 className="tw:text-sm tw:font-semibold">Reported in</h3>
+          {inspected.occurrences.length === 0 ? (
+            <p>No artifact reported this request.</p>
+          ) : (
+            <ul className="tw:flex tw:flex-col tw:gap-1">
+              {inspected.occurrences.map((occurrence) => (
+                <li key={occurrence.id}>
+                  <a href={`/artifacts/${encodeURIComponent(occurrence.artifact_id)}`}>
+                    {occurrence.artifact_id}
+                  </a>
+                  {occurrence.query_name ? ` · ${occurrence.query_name}` : ''}
+                  {occurrence.version_number ? ` · v${occurrence.version_number}` : ''}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </SidePanel>
+  )
+
   return {
     query: {
       data: list.data,
@@ -142,6 +213,12 @@ export function useCertificationQueue(
         Resolve
       </Button>
     ),
-    dialog,
+    onRowActivate: (row) => setInspectedId(row.id),
+    dialog: (
+      <>
+        {panel}
+        {dialog}
+      </>
+    ),
   }
 }
