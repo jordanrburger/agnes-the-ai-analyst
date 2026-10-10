@@ -167,3 +167,18 @@ def test_a_stale_diagnosis_written_after_the_matching_one_does_not_hide_it(tmp_p
         ],
     )
     assert report.build(settings, [item], None)["arms"]["b1"]["locomo"]["outcomes"] == {"never written": 1}
+
+
+def test_a_judge_error_in_this_run_is_not_counted_as_a_decline(tmp_path: Path, monkeypatch) -> None:
+    from scripts.bench_memory import dev
+
+    monkeypatch.chdir(tmp_path)
+    previous = dev.DEV_ROOT / "20261001T000000Z"
+    _write(previous / "b1" / "judged.jsonl", [_row("q1", "single-hop", True), _row("q2", "single-hop", True)])
+    (previous / "bench.json").write_text("{}")
+    settings = _settings(tmp_path)
+    settings.run_dir = dev.DEV_ROOT / "20261002T000000Z"
+    failed = _row("q2", "single-hop", False) | {"j": {"correct": False, "label": "ERROR", "reasoning": ""}}
+    result = report._vs_previous(settings, {"b1": [_row("q1", "single-hop", True), failed]})
+    assert result["arms"]["b1"]["locomo"]["n"] == 1
+    assert result["arms"]["b1"]["locomo"]["delta"] == 0.0
