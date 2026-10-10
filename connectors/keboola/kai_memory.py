@@ -45,12 +45,14 @@ def read_approved_notes(client: MetastoreClient) -> KaiRead:
         raise MetastoreApiError("kai-memory list returned a non-list data field", status=200)
     notes: list[KaiNote] = []
     unreadable: list[str] = []
+    listed = 0
     for item in items:
         uuid = item.get("id") if isinstance(item, dict) else None
         if not isinstance(uuid, str) or not uuid:
             logger.warning("kai-memory list entry has no usable id")
             unreadable.append(_NO_ID)
             continue
+        listed += 1
         attributes = item.get("attributes")
         failing = _failing_field(attributes)
         if failing is not None:
@@ -78,7 +80,7 @@ def read_approved_notes(client: MetastoreClient) -> KaiRead:
                 last_updated=_parse_timestamp(meta.get("lastUpdated"), uuid),
             )
         )
-    return KaiRead(tuple(notes), tuple(unreadable), False, len(items))
+    return KaiRead(tuple(notes), tuple(unreadable), False, listed)
 
 
 def _failing_field(attributes: Any) -> Optional[str]:

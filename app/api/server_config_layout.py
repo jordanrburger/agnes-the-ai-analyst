@@ -2879,6 +2879,15 @@ FIELDS: dict[str, _Field] = {
         "help": "How many different people's conversations must support a proposal before "
         "it is applied automatically. Between 1 and 50.",
     },
+    "corporate_memory_v2.trust_upstream_approval": {
+        "label": "Trust notes Kai already approved",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Apply a note a Keboola Kai admin already approved without a second person, "
+        "when its check passes. Applies nothing yet, because memory checks aren't built.",
+        "control": "toggle",
+    },
     "voice.switchboard_number": {
         "label": "Switchboard number",
         "area": "ai",

@@ -201,8 +201,16 @@ def test_a_note_deleted_upstream_is_withdrawn_and_its_evidence_too(env, monkeypa
 
 
 def test_deleting_the_last_approved_note_withdraws_it_when_other_objects_remain(env):
-    approved = {"type": "kai-memory", "id": FIRST, "attributes": {"content": "A note.", "status": "approved", "chatId": "chat-x"}}
-    pending = {"type": "kai-memory", "id": SECOND, "attributes": {"content": "Another.", "status": "pending", "chatId": "chat-y"}}
+    approved = {
+        "type": "kai-memory",
+        "id": FIRST,
+        "attributes": {"content": "A note.", "status": "approved", "chatId": "chat-x"},
+    }
+    pending = {
+        "type": "kai-memory",
+        "id": SECOND,
+        "attributes": {"content": "Another.", "status": "pending", "chatId": "chat-y"},
+    }
     _sync(FakeClient([approved]))
     result = _sync(FakeClient([pending]))
     assert result["approved"] == 0
@@ -219,6 +227,14 @@ def test_a_synced_note_that_becomes_unreadable_is_not_withdrawn(env):
     result = _sync(FakeClient(broken))
     assert result["withdrawn"] == 0
     assert FIRST in result["unreadable_ids"]
+    assert all(r["withdrawn_at"] is None for r in _rows(env["engine"]))
+
+
+def test_a_read_whose_entries_all_lack_an_id_withdraws_nothing(env):
+    _sync(FakeClient(FIXTURE["data"]))
+    idless = [{"type": "kai-memory", "attributes": {"content": "A note.", "status": "approved", "chatId": "c"}}]
+    result = _sync(FakeClient(idless))
+    assert result["withdrawn"] == 0
     assert all(r["withdrawn_at"] is None for r in _rows(env["engine"]))
 
 

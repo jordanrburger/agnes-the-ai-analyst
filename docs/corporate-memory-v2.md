@@ -3,7 +3,7 @@
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b, M3 and M5a ship. Nothing is imported from the legacy
+page covers what M2a, M2b, M3, M5a and M5b ship. Nothing is imported from the legacy
 corporate-memory store (knowledge items, duplicate candidates, the
 `/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
 new store starts empty and fills only through reviewed proposals. Turning
@@ -318,9 +318,11 @@ review unless the instance opts in (see below).
 
 **Where it runs.** `sync_kai_memory(connection_id)` in
 `src/corporate_memory/external_kb.py` is called from the semantic-sources
-sweep (`app/api/semantic_sources_refresh.py`) for each Keboola connection, right
-after that connection's semantic layer is synced. There is no separate
-schedule; the sweep's per-source result carries a `kai_memory` entry with the
+sweep (`app/api/semantic_sources_refresh.py`) for each enabled Keboola Metastore
+semantic source that names a `connection_id` (not legacy credentials), right
+after that source's import succeeds. A connection with no such source never
+syncs Kai's notes, and a sweep where the import fails skips the Kai read for
+that source. There is no separate schedule; the sweep's per-source result carries a `kai_memory` entry with the
 counts (`approved`, `created`, `changed`, `unchanged`, `withdrawn`,
 `returned`, `restored`, `superseded`, `retire_proposals`, `update_proposals`,
 `recheck_items`, `unreadable_ids`, `schema_missing`). A created or changed note
@@ -334,9 +336,11 @@ count. Nothing is ever written back to Kai.
 **One signal per note and connection.** The signal has `origin =
 'external_kb'`, `source = 'keboola_kai_memory'`, `source_ref = <connection id>`,
 `external_id = <note uuid>` and `thread_id = <connection_id>/<note uuid>`
-(migration `0263_memory_external_signals`). The same Keboola project registered
-under two connections gives two signals and two evidence trails. The signal is
-marked `approved_upstream`.
+(migration `0263_memory_external_signals`). The key is per connection: if a
+different connection becomes the one that syncs a project, its notes form a new
+evidence trail and never overwrite the old one. The sweep imports a project
+through one source only (`skipped_duplicate_project`), so one connection reads a
+given project per sweep. The signal is marked `approved_upstream`.
 
 **Idempotent.** `upsert_external` stores a SHA-256 of the statement. Reading an
 unchanged note again changes nothing. A changed note updates the signal and
@@ -409,8 +413,9 @@ audience hint of `org-wide` or none. Neither `approval_policy` nor
 person. The setting is inert until M4: only `verified` proposals qualify and
 nothing sets `verified` before memory checks exist. A Kai note that arrives
 while a proposal with the same statement is already open only adds evidence to
-that proposal. The proposal's payload is not changed, so it carries no
-`approved_upstream` mark and trust never applies to it.
+that proposal, whether the same-statement attach or the model's own `attach`
+decision made it. The payload is unchanged, so the proposal carries no
+`approved_upstream` mark and trust never applies to an attached proposal.
 
 ## What is out of scope here
 
