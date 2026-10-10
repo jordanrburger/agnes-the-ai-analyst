@@ -1,13 +1,19 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { detailBackFor } from '../../../bootstrap'
 import { DetailPage } from '../../../patterns'
 import { StateView } from '../../../patterns/StateView'
 import { ToastStack, useToasts } from '../../../components/Toaster'
 import { packageDetailApi } from '../../../features/catalog-package-detail/api'
-import { HeaderActions } from '../../../features/catalog-package-detail/HeaderActions'
-import { asideSections, mainSections } from '../../../features/catalog-package-detail/sections'
+import { headerActions } from '../../../features/catalog-package-detail/HeaderActions'
+import {
+  AvailabilityNote,
+  availabilityStatus,
+  headerFacts,
+  mainSections,
+  WatchOut,
+} from '../../../features/catalog-package-detail/sections'
 import type { DataPackageDetail } from '../../../features/catalog-package-detail/types'
 
 type PackageDetailSearch = { from?: string; source?: string }
@@ -31,9 +37,11 @@ function CatalogPackageDetailRoute() {
   const { from, source } = Route.useSearch()
   const { api, bootstrap } = Route.useRouteContext()
   const canChat = bootstrap.user.can_chat === true
+  const brand = bootstrap.instance.brand_short || bootstrap.instance.brand || 'Agnes'
   const client = useMemo(() => packageDetailApi(api), [api])
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
+  const [tableSearch, setTableSearch] = useState('')
 
   const queryKey = ['catalog-package-detail', slug, source ?? null]
   const query = useQuery({
@@ -83,18 +91,28 @@ function CatalogPackageDetailRoute() {
         title: pkg.name,
         subtitle: pkg.description || undefined,
         back: backFor(pkg),
-        actions: (
-          <HeaderActions
-            pkg={pkg}
-            canChat={canChat}
-            pending={pkg.materialized ? unsubscribe.isPending : subscribe.isPending}
-            onSubscribe={() => subscribe.mutate(pkg)}
-            onUnsubscribe={() => unsubscribe.mutate(pkg)}
-          />
-        ),
+        kind: 'data',
+        facts: headerFacts(pkg),
+        status: availabilityStatus(pkg),
+        ...headerActions({
+          pkg,
+          canChat,
+          brand,
+          isAdmin: bootstrap.user.is_admin,
+          pending: pkg.materialized ? unsubscribe.isPending : subscribe.isPending,
+          onSubscribe: () => subscribe.mutate(pkg),
+          onUnsubscribe: () => unsubscribe.mutate(pkg),
+        }),
       })}
-      sections={mainSections}
-      aside={(pkg) => asideSections(pkg, bootstrap.user.is_admin)}
+      notes={(pkg) => (
+        <>
+          <AvailabilityNote pkg={pkg} />
+          <WatchOut pkg={pkg} />
+        </>
+      )}
+      sections={(pkg) => mainSections(pkg, canChat, { term: tableSearch, setTerm: setTableSearch })}
+      wide
+      variant="showcase"
       loading={<StateView state="loading" message="Loading package…" />}
       failed={<StateView state="failed" message="Failed to load this package." />}
       notFound={<StateView state="not_found" message="This package no longer exists." />}

@@ -8,6 +8,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platforms
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
@@ -84,6 +85,11 @@ class CatalogTableDetail(BaseModel):
     pairs_well_with: list[CatalogRelatedTable]
     sample_questions: list[str]
     things_to_know: str
+    grain: str | None = None
+    platforms: list[str] = []
+    partition_col: str | None = None
+    history: str | None = None
+    gotchas: list[TableGotcha] = []
 
 
 def _profile_restriction(table_name: str, user: dict) -> dict | None:
@@ -330,6 +336,11 @@ def get_catalog_table_detail(
         "pairs_well_with": pairs,
         "sample_questions": table.get("sample_questions") or [],
         "things_to_know": table.get("things_to_know") or "",
+        "grain": table.get("grain"),
+        "platforms": normalize_platforms(table.get("platforms")),
+        "partition_col": table.get("partition_col"),
+        "history": table.get("history"),
+        "gotchas": normalize_gotchas(table.get("gotchas")),
     }
 
 

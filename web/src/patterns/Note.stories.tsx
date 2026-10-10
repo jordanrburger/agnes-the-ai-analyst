@@ -44,3 +44,11 @@ export const WarnWithButtonAction: Story = {
     action: { label: 'Show only these', onClick: () => {}, variant: 'primary' },
   },
 }
+
+export const WarnWithHeading: Story = {
+  args: {
+    tone: 'warn',
+    heading: 'Watch out for',
+    children: 'Amounts are in the deal currency. Convert before summing across regions.',
+  },
+}
