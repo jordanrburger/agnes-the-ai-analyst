@@ -517,9 +517,11 @@
   };
 
   window.Agnes = window.Agnes || Agnes;
-  document.addEventListener("visibilitychange", function () {
-    if (!document.hidden) { cache = {}; fetchedAt = {}; }
-  });
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) { cache = {}; fetchedAt = {}; }
+    });
+  }
   if (window.Agnes !== Agnes) {
     /* Somebody (the author, or a second injection) already defined it. Do not
        fight over the global; the first one wins and this one stays inert. */

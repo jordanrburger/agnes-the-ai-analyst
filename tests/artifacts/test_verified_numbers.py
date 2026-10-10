@@ -234,12 +234,12 @@ def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_tab
     assert verification["data_as_of"] and verification["expires_at"]
     assert "compiled_sql" not in json.dumps(snapshot)
 
-    allowed = live.verification_detail(pub, "mrr_by_country", {"id": "u1"})
+    allowed = live.verification_detail(pub, "mrr_by_country", {"id": "u1"}, verification["result_id"])
     assert allowed["compiled_sql"].startswith("SELECT")
     assert [d["table_id"] for d in allowed["dependencies"]] == ["subs_tbl"]
 
     access.denied.add(("u2", "subs_tbl"))
-    assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}) is None
+    assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}, verification["result_id"]) is None
 
 
 def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos, metrics, live):
