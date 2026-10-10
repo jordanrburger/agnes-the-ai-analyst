@@ -10,6 +10,9 @@ import type {
 } from './types'
 
 export const NEW_ARTIFACT_PATH = '/artifacts?new=1'
+export const NEW_REPORT_PROMPT =
+  'Build a decision report from the Agnes report starter: read it with artifact_starter_get, publish it with artifact_create (starter "report"), then replace every "not configured" number with a query on approved data and give me the link. Ask me for the decision first.'
+export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}`
 export const WATCHES_PATH = '/me/artifact-watches'
 
 export const KEYS = {

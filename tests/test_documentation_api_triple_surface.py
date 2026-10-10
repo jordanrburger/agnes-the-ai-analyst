@@ -419,6 +419,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
     "/api/artifacts/facets": ("artifact facets", "artifact_facets"),
+    "/api/artifact-starters/{kind}": ("artifact starter", "artifact_starter_get"),
     "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
     "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.

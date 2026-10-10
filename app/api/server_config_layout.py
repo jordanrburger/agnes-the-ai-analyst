@@ -706,6 +706,22 @@ FIELDS: dict[str, _Field] = {
         "unit": "bytes",
         "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
     },
+    "artifacts.reports.recommended_design_system": {
+        "label": "Recommended report design system",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The design system a new report starts with, as name@version. Leave empty to start "
+        "without one. Existing reports keep the version they were created with.",
+    },
+    "artifacts.reports.recommended_content_system": {
+        "label": "Recommended report document type",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The document type a new report follows, as agnes/name@version or an item from the Store. "
+        "Leave empty to use the built-in decision report. A writing style is refused.",
+    },
     "session_analysis.enabled": {
         "label": "Learn from conversations",
         "area": "knowledge",

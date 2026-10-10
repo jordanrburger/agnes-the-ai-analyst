@@ -5491,6 +5491,19 @@
             ],
             "title": "Reader Menu Hidden"
           },
+          "starter": {
+            "anyOf": [
+              {
+                "const": "report",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from an Artifact starter ('report'). Fills the design system and content system the instance recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. Anything sent explicitly wins; design_system: null starts without a design system.",
+            "title": "Starter"
+          },
           "summary": {
             "anyOf": [
               {
@@ -9311,6 +9324,68 @@
           "created"
         ],
         "title": "ArtifactRelatedCreated",
+        "type": "object"
+      },
+      "ArtifactStarter": {
+        "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "queries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "skeleton_html": {
+            "title": "Skeleton Html",
+            "type": "string"
+          },
+          "skeleton_markdown": {
+            "title": "Skeleton Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "notes",
+          "skeleton_html",
+          "skeleton_markdown",
+          "queries"
+        ],
+        "title": "ArtifactStarter",
         "type": "object"
       },
       "ArtifactStoreStatus": {
@@ -93454,6 +93529,71 @@
         "summary": "Builder Turn",
         "tags": [
           "agents"
+        ]
+      }
+    },
+    "/api/artifact-starters/{kind}": {
+      "get": {
+        "description": "The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.\n\nToday the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.",
+        "operationId": "get_artifact_starter_api_artifact_starters__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactStarter"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Starter",
+        "tags": [
+          "artifacts"
         ]
       }
     },

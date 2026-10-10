@@ -5013,6 +5013,18 @@ after `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE` is the
 only way to remove the row.
 
+### `/api/artifact-starters` — Artifact starters
+
+What a new artifact begins from. `GET /api/artifact-starters/{kind}` (any
+signed-in person; the only kind is `report`) returns `{kind, design_system,
+content_system, notes, skeleton_html, skeleton_markdown, queries}`: the
+recommended design system and document type the caller can use, a skeleton with
+no queries, and a note for each recommendation that was not available.
+`POST /api/artifacts` with `"starter": "report"` creates from it; explicit
+fields win.
+
+- /api/artifact-starters/{kind}
+
 ### `/api/design-systems` — Design systems (spec §12)
 
 Versioned design-token bundles (DTCG tokens, role aliases, a small

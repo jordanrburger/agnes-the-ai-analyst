@@ -99,7 +99,10 @@ function DesignSystemsRoute() {
         subtitle: 'Versioned token and component bundles an Artifact can render against.',
       }}
       tabs={
-        <DesignSystemsTabs count={rows.length} contentSystemsCount={contentSystems.data ?? null} />
+        <DesignSystemsTabs
+          count={list.isPending || list.isError ? null : rows.length}
+          contentSystemsCount={contentSystems.data ?? null}
+        />
       }
       notice={
         showStarterCallout ? (
@@ -112,7 +115,7 @@ function DesignSystemsRoute() {
       }
       query={{
         data: rows,
-        isPending: list.isPending,
+        isPending: list.isPending || (isAdmin && examples.isPending),
         isError: list.isError,
         error: list.error,
       }}

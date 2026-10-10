@@ -313,6 +313,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_read",
         "artifact_reads",
         "artifact_share_get",
+        "artifact_starter_get",
         "artifact_tag_list",
         "artifact_versions",
         "artifact_watch_channel_list",

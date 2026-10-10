@@ -59,7 +59,7 @@ function DataAppDetailRoute() {
       notes={(app) => (app.state_detail ? <Note tone="warn">{app.state_detail}</Note> : null)}
       sections={(app) => mainSections(app, { api, canManage, form })}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading data app…" />}
+      loading="Loading data app…"
       failed={<StateView state="failed" message="Failed to load this data app." />}
       notFound={<StateView state="not_found" message="This data app no longer exists." />}
     >

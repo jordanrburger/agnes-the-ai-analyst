@@ -64,7 +64,7 @@ function MetricDetailRoute() {
           : { href: METRICS_PATH, label: 'Metrics' },
       })}
       sections={sections}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load this metric." />}
       notFound={
         <StateView state="not_found" message="This metric does not exist or you cannot read it." />
