@@ -12,6 +12,7 @@ import {
   type ServerConfigApi,
   type SettingsResponse,
 } from '../api'
+import { StateView } from '../../../patterns/StateView'
 
 export interface ConnectionContext {
   data: SettingsResponse
@@ -36,7 +37,7 @@ export function Loading({ failed, what }: { failed: boolean; what: string }) {
       Couldn't load {what}. Reload the page to try again.
     </p>
   ) : (
-    <p className="settings__hint">Loading {what}…</p>
+    <StateView state="loading" message={`Loading ${what}…`} />
   )
 }
 

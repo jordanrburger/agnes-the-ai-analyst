@@ -5,7 +5,13 @@ paths: ["web/src/**"]
 # Frontend patterns
 
 Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
-read it before asking one.
+read it before asking one. The quick map from what a page needs to the pattern
+that does it is `web/src/patterns/README.md`: read it before planning a page,
+and look a need up there before writing any markup of your own.
+
+These rules win over generic Keboola UI skills (for example a design-system
+skill that says to import `@keboola/design` components into a page): in Agnes
+the page's layout comes from an archetype and its slots from these patterns.
 
 ## Find the archetype first
 
@@ -81,8 +87,9 @@ plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
 fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
-first and these only when the settings outgrow it. Both sit in `SideNavPage`
-(`patterns/SideNavPage`), the layout for any page with a secondary sidebar: a
+first and these only when the settings outgrow it. Both render `SideNavPage`
+(`patterns/SideNavPage`) themselves; it is not an archetype a route can root
+in. It is the layout for a surface with a secondary sidebar: a
 `SideNav` column of sections that is part of the app chrome (full height, flush
 with the main menu, never scrolling with the content, a dropdown on phones), with
 the site footer moved into the content column while the page is shown. Use it for
@@ -97,13 +104,28 @@ component imported directly into a route.
 
 If a page needs something `web/src/patterns/` does not offer yet — a new
 column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story, never
-copied into a local, one-off component next to the route. The story is
-enforced by `web/src/patterns/stories-coverage.test.ts` and published at
+`web/src/patterns/` in its own PR, with its own story and a row in the
+catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
+component next to the route. The catalogue row is enforced by
+`web/src/patterns/catalogue-coverage.test.ts`, the story by
+`web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
 Storybook*). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
+
+## Filters come from the patterns
+
+A list's filters go in `IndexPage`'s `filter` slot (or `IndexSection`'s
+`facets`) and are built only from the shared filter patterns: at most one
+`ExclusiveFacetFilter` for an always-on scope or status, every optional filter
+in one `FacetFilter` menu (an on/off filter is a facet in that menu;
+`FacetToggle` has no page styles yet). `IndexSection`'s `facets` lays out the
+menu, the applied `FacetChips` and the count; a single-list `IndexPage` has no
+chips row yet, so a list that needs one grows `IndexPage` as a pattern change
+instead of placing the chips itself. A feature does not build its own filter bar, and a
+design-system `Select` is not a list filter. The filter bars already in
+`web/src/features/` predate this rule; do not copy them.
 
 ## Design-system components, not page CSS
 
@@ -114,6 +136,32 @@ components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
+
+## Loading is the archetype's job
+
+A page's or a list's first load is a skeleton, never a spinner, a `DotsLoader`
+or "Loading…" text. Pass the archetype its query and a short `loading` string
+("Loading package…"); the archetype draws the skeleton while `query.isPending`
+and the string is what a screen reader hears. `IndexPage` keeps its real header
+and toolbar and fills the table or card grid with skeleton rows; `DetailPage`,
+`FormPage`, `ProseView`, `SettingsOverview` and `SettingsArea` draw their own
+skeleton kind (`PageSkeleton`, `web/src/patterns/`). A part that loads after the
+page is shown (a panel, a sheet, a section's own query) renders
+`<StateView state="loading" message="…" />` in its slot, which is a skeleton
+too. While data is pending a page shows no counts or totals ("0 packages" reads
+as an empty list); `IndexSection` holds back its `meta` and count. A button's own
+busy label ("Saving…") is not a page load and stays. `agnes/no-loading-text`
+(`web/eslint.config.js`) fails hand-written "Loading…" text in routes and
+features.
+
+Before the bundle runs, the SPA shell serves the skeleton of the route's own
+archetype: the build reads each route's archetype (the same reading the
+archetype guard uses) and renders the matching skeleton to HTML. A bespoke
+screen gets the generic one unless the build plugin
+(`web/src/build-plugins/page-skeleton.ts`) names its own, as the inbox does.
+The router shows `PageSkeleton` while a page's code loads; a route whose layout
+outlives the page (a secondary nav) sets its own `pendingComponent` that keeps
+that layout, as `/admin/server-config` does.
 
 ## Spacing belongs to the pattern
 

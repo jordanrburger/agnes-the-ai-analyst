@@ -13,6 +13,7 @@ import {
 import { overviewKeys } from '../api/overview'
 import { errorText } from '../format'
 import { useWalletApi } from '../shell/useWalletOverview'
+import { StateView } from '../../../patterns/StateView'
 
 const ELIGIBILITY_TEXT: Record<NoticeSettings['eligible_for'], { label: string; detail: string }> =
   {
@@ -158,7 +159,7 @@ export function NotificationSettings() {
           {`Failed to load notification settings: ${errorText(settings.error)}`}
         </p>
       ) : (
-        <p className="tw:m-0">Loading notification settings…</p>
+        <StateView state="loading" message="Loading notification settings…" />
       )}
     </SectionCard>
   )

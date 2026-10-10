@@ -134,7 +134,13 @@ from src.models.misc import (
     TableProfile,
     TelegramLink,
 )
-from src.models.metric_approvals import MetricApproval, MetricOwner
+from src.models.certified_queries import (
+    ArtifactCertifiedQueryUsage,
+    CertifiedQuery,
+    CertifiedQueryCertification,
+    CertifiedQueryCheck,
+)
+from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
@@ -376,7 +382,12 @@ __all__ = [
     "ScriptRegistry",
     "SemanticAnnotation",
     "SemanticFeedback",
+    "ArtifactCertifiedQueryUsage",
+    "CertifiedQuery",
+    "CertifiedQueryCertification",
+    "CertifiedQueryCheck",
     "MetricApproval",
+    "MetricExecutionPolicy",
     "MetricOwner",
     "SemanticHealthMute",
     "SemanticModel",

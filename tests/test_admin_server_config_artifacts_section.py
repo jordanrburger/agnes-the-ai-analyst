@@ -72,13 +72,19 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "external_access",
         "object_store",
         "limits",
+        "reports",
     }
     assert fields["external_access"]["kind"] == "select"
     assert fields["external_access"]["options"] == ["allow", "deny"]
     assert fields["external_access"]["default"] == "allow"
     assert fields["external_access"]["env_locked"] is False
     assert set(fields["object_store"]["fields"]) == {"endpoint_url", "region"}
-    assert set(fields["limits"]["fields"]) == {"form_response_max_bytes"}
+    assert set(fields["limits"]["fields"]) == {
+        "form_response_max_bytes",
+        "max_filtered_runs_per_hour",
+        "max_filtered_runs_per_identity_per_hour",
+        "max_filtered_cache_bytes_per_artifact",
+    }
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert fields["chat"]["fields"]["selection_images"]["kind"] == "int"

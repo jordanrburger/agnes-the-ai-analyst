@@ -59,10 +59,20 @@ postgres() {
       -p "127.0.0.1:$PG_PORT:5432" postgres:16 >/dev/null
   fi
   docker start agnes-bench-pg >/dev/null
-  for _ in $(seq 1 30); do docker exec agnes-bench-pg pg_isready -U bench >/dev/null 2>&1 && break; sleep 2; done
+  for _ in $(seq 1 60); do
+    docker exec agnes-bench-pg pg_isready -h 127.0.0.1 -U bench >/dev/null 2>&1 && break
+    sleep 2
+  done
   for db in agnes_bench kai_agent_db; do
+    for _ in $(seq 1 15); do
+      if docker exec agnes-bench-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" 2>/dev/null \
+        | grep -q 1; then
+        break
+      fi
+      docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE $db" >/dev/null 2>&1 || sleep 2
+    done
     docker exec agnes-bench-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 \
-      || docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE $db" >/dev/null
+      || { echo "could not create database $db; see: docker logs agnes-bench-pg" >&2; return 1; }
   done
 }
 

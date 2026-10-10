@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SideNavPage } from './SideNavPage'
+import { StateView } from './StateView'
 import { SectionCard } from './SectionCard'
 import {
   AppLink,
@@ -13,6 +14,7 @@ import {
   SearchBox,
   SearchResults,
   SettingsFrame,
+  SettingsPending,
   useOpenTopResult,
   type AreaNavProps,
   type HistoryEntry,
@@ -274,8 +276,12 @@ function OverviewBody<T>({
 }
 
 export function SettingsOverview<T>({ query, loading, failed, ...rest }: SettingsOverviewProps<T>) {
-  if (query.isPending) return <SettingsFrame>{loading}</SettingsFrame>
+  if (query.isPending) return <SettingsPending label={loading} />
   if (query.isError || query.data === undefined)
-    return <SettingsFrame>{failed ?? loading}</SettingsFrame>
+    return (
+      <SettingsFrame nav={null}>
+        {failed ?? <StateView state="failed" message="Couldn't load these settings." />}
+      </SettingsFrame>
+    )
   return <OverviewBody data={query.data} {...rest} />
 }

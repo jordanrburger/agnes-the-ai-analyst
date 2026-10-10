@@ -3,7 +3,7 @@ import { Copy, Info } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { ChoiceList } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
+import { T } from './styles'
 import type { FiltersApi } from './api'
 import { NewArtifactButton } from './Menus'
 
@@ -173,14 +173,21 @@ export function useArtifactsGuide(api: FiltersApi, enabled = true): ArtifactsGui
 }
 
 function copyText(text: string): Promise<void> {
-  if (navigator.clipboard) return navigator.clipboard.writeText(text)
+  if (navigator.clipboard)
+    return navigator.clipboard.writeText(text).catch(() => copyWithSelection(text))
+  return copyWithSelection(text)
+}
+
+function copyWithSelection(text: string): Promise<void> {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const host = active?.closest('[role="dialog"]') ?? document.body
   return new Promise((resolve, reject) => {
     const area = document.createElement('textarea')
     area.value = text
     area.setAttribute('readonly', '')
     area.style.position = 'fixed'
     area.style.opacity = '0'
-    document.body.appendChild(area)
+    host.appendChild(area)
     area.select()
     try {
       if (document.execCommand('copy')) resolve()
@@ -188,7 +195,8 @@ function copyText(text: string): Promise<void> {
     } catch (error) {
       reject(error)
     } finally {
-      document.body.removeChild(area)
+      host.removeChild(area)
+      active?.focus()
     }
   })
 }

@@ -22,6 +22,19 @@ class MetricOwner(Base):
     __table_args__ = (Index("ix_metric_owners_owner_user_id", "owner_user_id"),)
 
 
+class MetricExecutionPolicy(Base):
+    __tablename__ = "metric_execution_policies"
+
+    metric_id: Mapped[str] = mapped_column(String, primary_key=True)
+    refresh_on_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
+    filterable_dimensions: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    reader_time_range: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))
+    updated_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
+    )
+
+
 class MetricApproval(Base):
     __tablename__ = "metric_approvals"
 

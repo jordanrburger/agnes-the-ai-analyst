@@ -183,7 +183,7 @@ class FakeManifest:
 
         if self._description is None:
             return None
-        return SimpleNamespace(name=name, description=self._description, metric=None)
+        return SimpleNamespace(name=name, description=self._description, metric=None, certified=None)
 
 
 class FakeLive:

@@ -1,0 +1,2 @@
+### Added
+- Artifacts: report filters. `<agnes-filter>` and `<agnes-time-filter>` let a reader narrow the report components through server-side filtered runs, with a pending state, the applied selection echoed by the result, "Filter not applicable" where a query does not allow it, and a verification chip and *Check numbers* link bound to the filtered result. New `Agnes.run(name, {filters, time_range})` helper.

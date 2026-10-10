@@ -71,7 +71,7 @@ function DatasourceCredentialsRoute() {
       )}
       sections={(s) => [gwsSection(s, deps(s)), bigQuerySection(s, deps(s))]}
       danger={(s) => clearActions(s, deps(s))}
-      loading={<StateView state="loading" message="Loading secrets…" />}
+      loading="Loading secrets…"
       failed={<StateView state="failed" message="Failed to load secrets" />}
     >
       <ToastStack toasts={toasts} />

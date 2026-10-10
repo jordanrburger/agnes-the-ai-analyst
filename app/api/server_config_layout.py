@@ -684,6 +684,44 @@ FIELDS: dict[str, _Field] = {
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
     },
+    "artifacts.limits.max_filtered_runs_per_hour": {
+        "label": "Filtered runs per report per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one report may start per hour. Cache hits are not counted. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_runs_per_identity_per_hour": {
+        "label": "Filtered runs per account per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
+        "label": "Filtered result cache per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
+    },
+    "artifacts.reports.recommended_design_system": {
+        "label": "Recommended report design system",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The design system a new report starts with, as name@version. Leave empty to start "
+        "without one. Existing reports keep the version they were created with.",
+    },
+    "artifacts.reports.recommended_content_system": {
+        "label": "Recommended report document type",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "The document type a new report follows, as agnes/name@version or an item from the Store. "
+        "Leave empty to use the built-in decision report. A writing style is refused.",
+    },
     "session_analysis.enabled": {
         "label": "Learn from conversations",
         "area": "knowledge",
@@ -1276,6 +1314,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A page with news about Agnes for everyone.",
         "control": "toggle",
     },
+    "features.metric_governance_enabled": {
+        "label": "Metric governance",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in "
+        "Artifacts. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",
@@ -1346,16 +1393,6 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "Lets the MCP server start faster on Windows by skipping some "
         "console setup. Off by default until verified on Windows.",
-    },
-    "features.artifacts_list_preview": {
-        "label": "Offer new artifacts list preview",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "basic",
-        "help": "Invites every user to try the new artifacts list, with a "
-        "banner, a preview page and a thumbs vote with optional "
-        "comment. Off hides all of it.",
-        "hidden": "internal",
     },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
