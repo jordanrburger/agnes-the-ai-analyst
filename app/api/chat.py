@@ -62,7 +62,6 @@ from app.chat.message_parts import (
     parts_to_tool_results,
     tool_history_at_or_before,
 )
-from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import (
     profile_subject_id,
