@@ -108,12 +108,11 @@ log = logging.getLogger(__name__)
 
 
 @functools.lru_cache(maxsize=512)
-def _bundle_swatches(bundle_key: str) -> dict[str, Any]:
+def _bundle_swatches(store: Any, bundle_key: str) -> dict[str, Any]:
     from src.artifacts.designkit import role_values
-    from src.artifacts.store import artifacts_object_store
     from src.artifacts.tokens import validate_document
 
-    raw = artifacts_object_store().get_bytes(bundle_key)
+    raw = store.get_bytes(bundle_key)
     if raw is None:
         raise LookupError(bundle_key)
     bundle = json.loads(raw.decode("utf-8"))
@@ -130,7 +129,11 @@ def head_swatches(meta: dict, repo: Any = None) -> dict[str, Any] | None:
         return None
     try:
         version = (repo or _repo()).get_version(meta["id"], int(head))
-        return dict(_bundle_swatches(version["bundle_key"])) if version else None
+        if not version:
+            return None
+        from src.artifacts.store import artifacts_object_store
+
+        return dict(_bundle_swatches(artifacts_object_store(), version["bundle_key"]))
     except Exception:
         log.debug("design-system swatches unavailable for %s", meta.get("id"), exc_info=True)
         return None

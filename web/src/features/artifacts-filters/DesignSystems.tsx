@@ -45,12 +45,9 @@ function useDesignSystemFonts() {
 }
 
 export function fontName(stack: string | undefined): string | undefined {
-  return (
-    stack
-      ?.split(',')[0]
-      ?.trim()
-      .replace(/^["']|["']$/g, '') || undefined
-  )
+  const first = stack?.trim().match(/^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,]*))/)
+  const name = (first?.[1] ?? first?.[2] ?? first?.[3])?.replace(/\\(.)/g, '$1').trim()
+  return name || undefined
 }
 
 function Specimen({ swatches, large = false }: { swatches: Swatches; large?: boolean }) {

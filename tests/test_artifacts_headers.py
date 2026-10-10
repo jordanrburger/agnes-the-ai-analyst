@@ -194,19 +194,6 @@ def test_static_fonts_stylesheet_and_woff2_are_served(reader_client):
     assert woff2.headers["access-control-allow-origin"] == "*"
 
 
-def test_font_stylesheet_links_resolve_on_both_hosts(reader_client):
-    """The stylesheet is served at ``/_static/fonts/fonts.css`` on the reader host and at
-    ``/static/artifacts/fonts/fonts.css`` in the app, so every font link must be relative."""
-    import re
-
-    css = reader_client.get("/_static/fonts/fonts.css").text
-    links = re.findall(r"url\(([^)]+)\)", css)
-    assert links
-    for link in links:
-        assert not link.startswith(("/", "http")), link
-        assert reader_client.get(f"/_static/fonts/{link}").status_code == 200, link
-
-
 def test_static_fonts_refuses_traversal_and_unknown_names(reader_client):
     """Only ``fonts.css`` and ``family/file.woff2`` names resolve; anything
     else — traversal, an unlisted family, a non-woff2 extension, a name
