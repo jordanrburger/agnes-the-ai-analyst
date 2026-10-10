@@ -94,9 +94,8 @@ function IdentityForm({
   const queryClient = useQueryClient()
   const [confirmation, setConfirmation] = useState<{
     hint: string
-    identity: 'owner' | 'viewer'
+    resolve: (confirmed: boolean) => void
   } | null>(null)
-  const [generation, setGeneration] = useState(0)
   const toast = useAppToast()
 
   const patch = useMutation({
@@ -106,7 +105,6 @@ function IdentityForm({
         confirm_broad_share: vars.confirmBroadShare,
       }),
     onSuccess: (patched: DataAppPatchResult) => {
-      setConfirmation(null)
       const redeploy = (patched.redeploy ?? {}) as {
         triggered?: boolean
         ok?: boolean
@@ -124,19 +122,33 @@ function IdentityForm({
       }
       void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
     },
-    onError: (error: unknown, vars) => {
-      const needed = asBroadShareConfirmation(error)
-      if (needed) {
-        setConfirmation({ hint: needed.hint, identity: vars.identity })
-        return
-      }
-      if (error instanceof ApiError && error.status === 501) {
-        toast('Requires the Postgres app-state backend.', 'error')
-        return
-      }
-      toast('Failed: ' + errMessage(error), 'error')
-    },
   })
+
+  const save = async (identity: 'owner' | 'viewer') => {
+    try {
+      await patch.mutateAsync({ identity, confirmBroadShare: false })
+    } catch (error) {
+      const needed = asBroadShareConfirmation(error)
+      if (!needed) {
+        if (error instanceof ApiError && error.status === 501) {
+          throw new Error('Requires the Postgres app-state backend.', { cause: error })
+        }
+        throw error
+      }
+      const confirmed = await new Promise<boolean>((resolve) =>
+        setConfirmation({ hint: needed.hint, resolve }),
+      )
+      if (!confirmed) {
+        setConfirmation(null)
+        throw new Error('Not saved: the change was not confirmed.', { cause: error })
+      }
+      try {
+        await patch.mutateAsync({ identity, confirmBroadShare: true })
+      } finally {
+        setConfirmation(null)
+      }
+    }
+  }
 
   return (
     <>
@@ -156,13 +168,9 @@ function IdentityForm({
           ],
           values: { data_identity: app.data_identity },
           submitDisabled: patch.isPending,
-          onSubmit: async (values) => {
-            setConfirmation(null)
-            const identity = values.data_identity === 'viewer' ? 'viewer' : 'owner'
-            await patch.mutateAsync({ identity, confirmBroadShare: false }).catch(() => undefined)
-          },
+          onSubmit: (values) => save(values.data_identity === 'viewer' ? 'viewer' : 'owner'),
         },
-        `${app.slug}:${app.data_identity}:${generation}`,
+        app.slug,
       )}
       <ConfirmAction
         open={confirmation !== null}
@@ -171,13 +179,8 @@ function IdentityForm({
         confirmLabel="Proceed anyway"
         busy={patch.isPending}
         tone="danger"
-        onCancel={() => {
-          setConfirmation(null)
-          setGeneration((g) => g + 1)
-        }}
-        onConfirm={() =>
-          confirmation && patch.mutate({ identity: confirmation.identity, confirmBroadShare: true })
-        }
+        onCancel={() => confirmation?.resolve(false)}
+        onConfirm={() => confirmation?.resolve(true)}
       />
     </>
   )
@@ -235,7 +238,7 @@ function DescriptionOverrideSection({
         await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
       },
     },
-    `${app.slug}:${app.description_override ?? ''}`,
+    app.slug,
   )
 }
 
