@@ -23,7 +23,7 @@ Phase 1 is too large for one plan. It is cut into milestones; each ships as its 
 | M3 — Delivery | one selection function over `memory_items` for the agent bundle, per-domain bundle and manifest hash; approved means delivered; core-set budget; `knowledge_search` re-pointed; `memory_item_usage` attribution | §5.6, §5.7 (attribution) | 5 |
 | M4 — Memory checks | `memory_checks` / runs, drafting, candidate overlay, k-of-n runner, scoring, daily budget; `auto` policy becomes reachable | §5.4 | 1, 6, 11 |
 | M5 — More signal sources | `remember` with `scope: organization` (replacing its `501 organization_scope_unavailable`) + **Suggest for everyone** on the line, diff-based `CLAUDE.local.md`, annotations, thumbs-down reasons, chip mining, Kai Metastore import | §5.1 table, §5.8, §5.9 | 9, 10 |
-| M6 — Surfaces and cutover | React `/admin/memory`, `/memory` user view, user docs, legacy jobs stop when the switch is on, re-check lifecycle, labelled corpus, Impact tab | §5.7, §7, §10, §12.2–3 | 2, 7 |
+| M6 — Surfaces and cutover | React `/admin/improvement` (spec §7), `/memory` user view, user docs, legacy jobs stop when the switch is on, re-check lifecycle, labelled corpus, Impact tab | §5.7, §7, §10, §12.2–3 | 2, 7 |
 | M7 — Clean-up | delete legacy modules, routes, templates, tables and docs (§9) right after M2 | §9, §12.4 | — |
 
 `memory_signals` gains its other columns with the milestone that first writes them: `confirmed_by_user`, `approved_upstream`, `turn_id` and `capture_id` with their unique keys (§6) in M5. Consumption is recorded per conversation in `memory_signal_captures`, not per signal. A `personal` audience hint is stored in M1 and routed away from the organisation in M2.

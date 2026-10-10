@@ -6,7 +6,7 @@
 - **Not started:** M6 surfaces, re-checks, labelled corpus and Impact tab (#3837).
 - **Neighbouring designs:** semantic annotations, spec #3821 (slice 1 is #3979; tracking #3839); memory benchmarks, spec #3829 and runner #3863 (tracking #3840); the company-brain benchmark, spec #3932.
 
-Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12). Decisions marked **provisional** in §13 are in effect as built and wait for the product owner's confirmation.
+Legacy corporate memory is removed right after M2 (decided 2026-10-08, §12).
 **Date:** 2026-10-01
 **Author:** Jordan Burger
 **Tracking:** #3258 / TEAG-293; in-chat capture and Kai's knowledge base, #3326. Related: #2522 / TEAG-23 (session analysis), TEAG-283 (memory switched on for a pilot instance).
@@ -441,15 +441,14 @@ Semantic proposals get no memory check; their data probe stands in (§5.10).
 headless one-shot chat turn, as `memory-check-runner@system.local`. The runner
 holds the access every person has, never Admin, so a question that needs a
 group-restricted table fails in both arms and the proposal waits for a person
-(row 21, **provisional**). Because the runner cannot act as a group, only a
+(row 21). Because the runner cannot act as a group, only a
 proposal addressed to everyone is checked; a group-addressed proposal ends
 `unverified` with reason `audience_not_checkable` before anything is drafted
 or spent. Both arms receive the memory domains granted to everyone, which is
 what an everyone-addressed item's real readers receive (row 32). The runner's
 sessions never reach session analysis, signals, usage or anyone's history, and
 each attempt closes its sandbox. The runner is also bound by the chat
-per-sender cap `chat.daily_anthropic_spend_usd`; it is not exempt (row 34,
-**provisional**).
+per-sender cap `chat.daily_anthropic_spend_usd`; it is not exempt (row 34).
 
 **Running.** Each check runs `k` times **without** the candidate and `k`
 times **with** it. "With" needs one new mechanism: a **candidate overlay** — the
@@ -497,7 +496,7 @@ stays so until a person re-queues it (`POST
 `check_daily_budget_usd` (default 5), `check_runs_per_arm` (`k`, default 3)
 and `check_margin` (default 0.5); a budget of `0` runs no checks. Fixed in
 code: at most two drafted checks and two regression checks per proposal
-(row 26, **provisional**).
+(row 26).
 
 **When.** The check job runs every ten minutes, and `request_memory_checks`
 queues a named proposal ahead of that batch (M5's explicit capture uses it,
@@ -647,8 +646,8 @@ chat surface can only suggest an organisation fact where a personal note can
 be written: the default agent in a solo session, with the person's notebook
 not switched `off`. Someone who turns off memory about themselves therefore
 also loses the line's **Suggest for everyone**, and a named agent or a shared
-chat has no line. Accepted for phase 1 on 2026-10-09 and in effect, but
-**provisional** until the product owner confirms it (row 19); the fix is a
+chat has no line. Accepted for phase 1 on 2026-10-09 and confirmed by the
+product owner on 2026-10-10 (row 19); the fix is a
 draft store of its own for organisation suggestions, separate from the
 notebook.
 
@@ -1119,7 +1118,7 @@ can regress anything.
 
 ## 13. Decisions
 
-Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09. Rows 21–34 answer M4 planning's questions (#3974) on 2026-10-10 by adopting the plan's default, which revises row 5; row 35 records the switch's future. Rows marked **provisional** are product calls put to the product owner on #3273; until answered, the default is what is built.
+Settled on 2026-10-02, before planning. Each row records the decision; rows 1–4 were chosen explicitly, rows 5–11 adopt the recommendation. Rows 12–14 were settled with #3113 on 2026-10-04, and row 1 was revised then. Rows 15–16 were settled on 2026-10-07 after scoring the pilot instance's first signals, and row 17 on 2026-10-08. Rows 6 and 14 were revised on 2026-10-08 by the decision to remove legacy memory right after M2, which row 18 records. Rows 19–20, and the revision to row 4, answer M5 planning's questions on 2026-10-09. Rows 21–34 answer M4 planning's questions (#3974) on 2026-10-10 by adopting the plan's default, which revises row 5; row 35 records the switch's future. Rows 19, 21, 26 and 34 were product calls, confirmed by Jordan Burger on 2026-10-10.
 
 | # | Question | Decision |
 |---|---|---|
@@ -1141,14 +1140,14 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 16 | One admin page for memory, or for the whole loop? | For the whole loop: memory and source gaps now, skills and prompts later (§7; 2026-10-07). |
 | 17 | How does an approved fix reach agents when a source owns the semantic model? | Through a semantic annotation merged into the effective document; the source wins on change, and the PR or feedback row is the handoff, not the apply step. Data facts are verified by a data probe before a proposal opens, one `semantic_model` target kind covers datasets, fields, metrics and glossary terms, and reviewers can retarget between semantic and memory (§5.3, §5.10, §7; adopted from #3821's amendments, 2026-10-08). Amendment 1 changes how source-owned models behave; signed off by Jordan Burger as the semantic layer owner on 2026-10-08. |
 | 18 | When is legacy corporate memory removed? | Right after M2, with no import (§6, §12; M7 #3838). Decided 2026-10-08: the legacy store came from the defective detector, the pilot's items are being wiped, and turning v2 on already stops every legacy job (#3827). |
-| 19 | Where does an unconfirmed organisation suggestion wait, and what does that cost? | **Provisional.** In the pending personal note #3352 already writes; **Suggest for everyone** writes the signal and marks the note `suggested` in one transaction. Cost, accepted for phase 1: a chat surface can suggest only where a personal note can be written (default agent, solo session, notebook not `off`). The fix is a separate draft store (§5.8; 2026-10-09). |
+| 19 | Where does an unconfirmed organisation suggestion wait, and what does that cost? | In the pending personal note #3352 already writes; **Suggest for everyone** writes the signal and marks the note `suggested` in one transaction. Cost, accepted for phase 1: a chat surface can suggest only where a personal note can be written (default agent, solo session, notebook not `off`). The fix is a separate draft store (§5.8; 2026-10-09). Decided 2026-10-10. |
 | 20 | Which other capture sources ship with M5? | M5a ships explicit capture and Kai's notes. Chip mining is dropped (deleted in M7). Session annotations, thumbs-down reasons and `CLAUDE.local.md` diffs move to M5c, after M6, because the first two produce mostly `knowledge_missing`, which nothing consumes before M6, and the third needs its own baseline and personal/organisational rule (§5.1; 2026-10-09). |
-| 21 | Who does a memory check run as? | **Provisional.** `memory-check-runner@system.local`, with the access every person has, never Admin. A fact that needs a group-restricted table always waits for a person, and only proposals addressed to everyone are checked; a group-addressed one ends `unverified` / `audience_not_checkable` with nothing spent. Group-faithful checks, where the runner holds a group's data access for the run, are not built (§5.4). |
+| 21 | Who does a memory check run as? | `memory-check-runner@system.local`, with the access every person has, never Admin. A fact that needs a group-restricted table always waits for a person, and only proposals addressed to everyone are checked; a group-addressed one ends `unverified` / `audience_not_checkable` with nothing spent. Group-faithful checks, where the runner holds a group's data access for the run, are not built (§5.4). Decided 2026-10-10. |
 | 22 | What is the result-side expectation called? | `expected_source`, one mapping, as in the company-brain benchmark (#3932 §4.3): `{"memory_item": <id>}` or `{"annotation": <address>}`. Promotion into the CBB renames `memory_item` to `memory_item_for` (§5.4, §8.4). |
 | 23 | Does grounding decide whether a check passes? | No. It is recorded on every attempt and left out of the verdict, because the overlay delivers the candidate by construction (§5.4). |
 | 24 | Is a check with only `must_contain` accepted? | Yes, when it has an expectation on the answer: the with/without contrast is the signal. A `must_contain` phrase already in the question is dropped (§5.4). |
 | 25 | Does a budget-exhausted proposal re-queue itself? | No. It stays `unverified` until a person re-queues it through `POST /api/memory/proposals/{id}/evaluations` (§5.4). |
-| 26 | Check defaults. | **Provisional.** 5 USD a day, `k = 3`, margin 0.5, at most two drafted checks and two regression checks per proposal (§5.4). |
+| 26 | Check defaults. | 5 USD a day, `k = 3`, margin 0.5, at most two drafted checks and two regression checks per proposal (§5.4). Decided 2026-10-10. |
 | 27 | Is `approved` a proposal state? | No. Approving applies (M2a), so the lifecycle is `drafted → evaluating → verified / unverified → applied / rejected` (§6). |
 | 28 | Who drafts checks? | The check job, with its own fixed prompt (`memory_check_draft`), not the improvement agent. The drafting policy is not editable in phase 1 (§5.4). |
 | 29 | Does editing a statement before approval re-run its checks? | No. The checks are adopted unchanged and the scheduled re-check (M6) catches a mismatch (§5.4). |
@@ -1156,5 +1155,5 @@ Settled on 2026-10-02, before planning. Each row records the decision; rows 1–
 | 31 | Are `retire` and `resolve_conflict` proposals checked? | Yes, for the reviewer, although policy never applies them (§5.4). |
 | 32 | Which memory domains does a check see? | The domains granted to everyone, in both arms: what an everyone-addressed item's readers receive. Not narrowed to the proposal's own domains (§5.4). |
 | 33 | "Candidate overlay" and "effective document" both touch the word overlay. | Both terms stand; each glossary entry's _Avoid_ list names the other, and "overlay" alone is not used (§4). |
-| 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | **Provisional.** No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). |
+| 34 | Is the check runner exempt from `chat.daily_anthropic_spend_usd`? | No. The runner is bound by the per-sender chat cap as well as the check budget; raising the check budget above the chat cap has no effect until the chat cap is raised too (§5.4). Decided 2026-10-10. |
 | 35 | What does `corporate_memory_v2` mean once legacy memory is gone? | It stays as the rebuild's on/off switch. Off means the instance has no corporate memory (§12). |
