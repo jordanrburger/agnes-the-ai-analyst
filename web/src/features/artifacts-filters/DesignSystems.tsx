@@ -92,13 +92,14 @@ function DesignSystemCard({
             href={designSystemHref(row)}
             aria-current={selected ? 'true' : undefined}
             data-row-title={designSystemKey(row)}
+            data-card-title=""
             onClick={(event) => {
               if (!plainClick(event)) return
               event.preventDefault()
               onSelect()
             }}
-            className="tw:rounded tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
-            style={{ color: T.text, textDecoration: 'none' }}
+            className="tw:rounded tw:text-foreground tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50"
+            style={{ textDecoration: 'none' }}
           >
             {row.name || row.slug}
           </a>
