@@ -200,6 +200,28 @@ def test_a_note_deleted_upstream_is_withdrawn_and_its_evidence_too(env, monkeypa
     assert [s["thread_id"] for s in seen[-1]] == [f"{CID}/{SECOND}"]
 
 
+def test_deleting_the_last_approved_note_withdraws_it_when_other_objects_remain(env):
+    approved = {"type": "kai-memory", "id": FIRST, "attributes": {"content": "A note.", "status": "approved", "chatId": "chat-x"}}
+    pending = {"type": "kai-memory", "id": SECOND, "attributes": {"content": "Another.", "status": "pending", "chatId": "chat-y"}}
+    _sync(FakeClient([approved]))
+    result = _sync(FakeClient([pending]))
+    assert result["approved"] == 0
+    assert result["withdrawn"] == 1
+    assert {r["external_id"]: r["withdrawn_at"] is not None for r in _rows(env["engine"])} == {FIRST: True}
+
+
+def test_a_synced_note_that_becomes_unreadable_is_not_withdrawn(env):
+    _sync(FakeClient(FIXTURE["data"]))
+    broken = [
+        {**item, "attributes": {**item["attributes"], "content": 7}} if item["id"] == FIRST else item
+        for item in FIXTURE["data"]
+    ]
+    result = _sync(FakeClient(broken))
+    assert result["withdrawn"] == 0
+    assert FIRST in result["unreadable_ids"]
+    assert all(r["withdrawn_at"] is None for r in _rows(env["engine"]))
+
+
 def test_evidence_stranded_by_a_failed_withdrawal_is_withdrawn_on_the_next_sync(env, monkeypatch):
     from src.corporate_memory import external_kb
     from src.repositories import improvement_proposals_repo

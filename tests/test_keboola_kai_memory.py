@@ -53,6 +53,7 @@ def test_fixture_yields_two_notes_and_two_unreadable_ids():
     assert [n.uuid for n in result.notes] == [FIRST, SECOND]
     assert result.unreadable_ids == (ARCHIVED, NO_CONTENT)
     assert result.schema_missing is False
+    assert result.listed == len(FIXTURE["data"])
     assert session.get.call_args.args[0].endswith(f"/repository/{KAI_MEMORY_TYPE}")
 
 
@@ -114,7 +115,7 @@ def test_unparseable_last_updated_does_not_make_the_note_unreadable():
 
 def test_not_found_means_schema_missing():
     client, _ = _client(status=404, body={"error": "schema not found"})
-    assert read_approved_notes(client) == KaiRead((), (), True)
+    assert read_approved_notes(client) == KaiRead((), (), True, 0)
 
 
 def test_server_error_is_raised():
@@ -132,7 +133,7 @@ def test_unauthorised_is_raised():
 
 def test_empty_list_is_no_notes_and_not_schema_missing():
     client, _ = _client(body={"data": []})
-    assert read_approved_notes(client) == KaiRead((), (), False)
+    assert read_approved_notes(client) == KaiRead((), (), False, 0)
 
 
 def test_note_over_the_cap_is_unreadable():
@@ -173,7 +174,7 @@ def test_malformed_attributes_are_unreadable(attributes):
 )
 def test_missing_or_non_object_attributes_are_unreadable(item):
     client, _ = _client(body={"data": [item]})
-    assert read_approved_notes(client) == KaiRead((), (FIRST,), False)
+    assert read_approved_notes(client) == KaiRead((), (FIRST,), False, 1)
 
 
 def test_non_object_entries_and_missing_ids_are_reported_with_the_sentinel():
@@ -197,13 +198,13 @@ def test_non_list_data_field_raises(body):
 @pytest.mark.parametrize("status", ["pending", "rejected"])
 def test_blank_content_on_a_non_approved_note_is_not_unreadable(status):
     client, _ = _client(body={"data": [_approved(FIRST, status=status, content="")]})
-    assert read_approved_notes(client) == KaiRead((), (), False)
+    assert read_approved_notes(client) == KaiRead((), (), False, 1)
 
 
 @pytest.mark.parametrize("content", ["", "   \n\t"])
 def test_blank_content_on_an_approved_note_is_unreadable(content):
     client, _ = _client(body={"data": [_approved(FIRST, content=content)]})
-    assert read_approved_notes(client) == KaiRead((), (FIRST,), False)
+    assert read_approved_notes(client) == KaiRead((), (FIRST,), False, 1)
 
 
 def test_untrusted_ids_are_logged_with_repr(caplog):

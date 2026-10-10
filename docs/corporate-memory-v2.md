@@ -348,13 +348,17 @@ so the improvement agent decides it as a new fact. The note text goes through
 
 - `404 Schema not found`: the project has no `kai-memory` type. No notes, and
   `schema_missing` is true. Nothing is failing.
-- An empty list: no notes. Nothing is withdrawn.
+- An empty list: no notes. Nothing is withdrawn. A list that holds objects but
+  no approved note is a real answer: the notes it no longer approves are
+  withdrawn. So a note deleted while it was the last object in the schema is
+  not seen until another object exists.
 - Any other error (network, auth, a non-list answer): the connection's entry is
   `error`, and **nothing is withdrawn**. A failed read is never read as "every
   note was deleted".
 - An object that does not parse (no id, a missing or mistyped field, blank
   content, content over 4000 characters): skipped, named in `unreadable_ids`
-  and logged. The other notes are still synced.
+  and logged. The other notes are still synced, and a note already synced
+  whose object turns unreadable is never withdrawn on that account.
 
 **Absent, not failing.** With corporate memory off, on the DuckDB backend, or
 for a connection that is not a usable Keboola connection (no credentials), the
@@ -387,7 +391,7 @@ that evidence reached:
 Withdrawal never retires or changes an item by itself. Both proposals go to a
 reviewer, are opened once per item, and are asked for checks through
 `request_memory_checks` like any other. The sweep skips withdrawal when the
-read returned no approved notes at all.
+read listed no objects at all.
 
 **A restored note.** When a withdrawn note is approved again (same text) or
 changes (new text), the signal's `withdrawn_at` is cleared, its evidence rows

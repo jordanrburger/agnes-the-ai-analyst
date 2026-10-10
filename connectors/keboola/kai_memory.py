@@ -31,6 +31,7 @@ class KaiRead:
     notes: tuple[KaiNote, ...]
     unreadable_ids: tuple[str, ...]
     schema_missing: bool
+    listed: int
 
 
 def read_approved_notes(client: MetastoreClient) -> KaiRead:
@@ -38,7 +39,7 @@ def read_approved_notes(client: MetastoreClient) -> KaiRead:
         items = client.list_items(KAI_MEMORY_TYPE)
     except MetastoreApiError as exc:
         if exc.status == 404:
-            return KaiRead((), (), True)
+            return KaiRead((), (), True, 0)
         raise
     if not isinstance(items, list):
         raise MetastoreApiError("kai-memory list returned a non-list data field", status=200)
@@ -77,7 +78,7 @@ def read_approved_notes(client: MetastoreClient) -> KaiRead:
                 last_updated=_parse_timestamp(meta.get("lastUpdated"), uuid),
             )
         )
-    return KaiRead(tuple(notes), tuple(unreadable), False)
+    return KaiRead(tuple(notes), tuple(unreadable), False, len(items))
 
 
 def _failing_field(attributes: Any) -> Optional[str]:

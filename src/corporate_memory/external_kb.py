@@ -164,10 +164,12 @@ def sync_kai_memory(connection_id: str, *, client_factory: Callable[[str, str], 
                 result["restored"] += 1
             result["superseded"] += _supersede(KAI_MEMORY_SOURCE, thread_id)
 
-    if read.notes:
-        gone = signals.external_ids(source=KAI_MEMORY_SOURCE, source_ref=connection_id) - {
-            note.uuid for note in read.notes
-        }
+    if read.listed > 0:
+        gone = (
+            signals.external_ids(source=KAI_MEMORY_SOURCE, source_ref=connection_id)
+            - {note.uuid for note in read.notes}
+            - set(read.unreadable_ids)
+        )
         _withdraw(signals, KAI_MEMORY_SOURCE, connection_id, gone, result)
 
     if result["created"] + result["changed"] > 0:
