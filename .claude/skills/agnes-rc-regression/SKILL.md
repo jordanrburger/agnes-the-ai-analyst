@@ -348,7 +348,7 @@ AGNES_RC_RUN_ID=<run_id> python -m tests.remote._purge
 It lists every kind first and deletes nothing when a listing fails. It then
 deletes the artifacts, agents, design systems, knowledge digests, store
 entities, contributed skills, semantic sources and models, metrics, memory
-items (revoked) and domains, data packages, collections, PATs, users (hard
+domains, data packages, collections, PATs, users (hard
 delete) and groups (with their grants) whose name, slug, title or owner
 starts with `rcqa-<run_id>-`, or with `rcqa_<run_id>_` for the SQL-safe
 metric and semantic-model names. Issue reports cannot be deleted; the tests
