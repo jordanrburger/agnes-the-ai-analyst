@@ -102,7 +102,7 @@ def _require_source(source_id: str) -> dict[str, Any]:
     return src
 
 
-def _resolve_groups(group_ids: Iterable[str]) -> list[str]:
+def resolve_groups(group_ids: Iterable[str]) -> list[str]:
     from src.repositories import user_groups_repo
 
     wanted = sorted({(g or "").strip() for g in group_ids} - {""})
@@ -204,7 +204,7 @@ def set_member_access(
     source_id: str, *, group_ids: Iterable[str], allow_writes: bool, actor_id: str
 ) -> tuple[dict[str, Any], GrantSync]:
     _require_source(source_id)
-    groups = _resolve_groups(group_ids)
+    groups = resolve_groups(group_ids)
     held = get_member_access(source_id)
     writes_unchanged = held is not None and bool(held["allow_writes"]) == bool(allow_writes)
     row = _repo().upsert(source_id, allow_writes=allow_writes, actor_id=actor_id)
@@ -219,18 +219,22 @@ def set_member_access(
     return {**row, "group_ids": groups}, sync
 
 
-def grant_everyone_by_default(source_id: str, *, actor_id: str) -> bool:
+def share_new_source(source_id: str, *, group_ids: list[str] | None, actor_id: str) -> list[str] | None:
     from src.repositories import user_groups_repo
     from src.wallet.access_classify import is_purchased_source
 
-    everyone = user_groups_repo().get_by_name("Everyone")
-    if everyone is None or is_purchased_source(source_id):
-        return False
+    if is_purchased_source(source_id):
+        return None
+    if group_ids is None:
+        everyone = user_groups_repo().get_by_name("Everyone")
+        if everyone is None:
+            return None
+        group_ids = [everyone["id"]]
     try:
-        set_member_access(source_id, group_ids=[everyone["id"]], allow_writes=False, actor_id=actor_id)
+        row, _ = set_member_access(source_id, group_ids=group_ids, allow_writes=False, actor_id=actor_id)
     except RequiresPostgresBackend:
-        return False
-    return True
+        return None
+    return row["group_ids"]
 
 
 def revoke_group(source_id: str, group_id: str) -> GrantSync:

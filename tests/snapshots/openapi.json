@@ -16152,6 +16152,22 @@
             ],
             "title": "Env"
           },
+          "member_access_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.",
+            "title": "Member Access Group Ids"
+          },
           "name": {
             "title": "Name",
             "type": "string"

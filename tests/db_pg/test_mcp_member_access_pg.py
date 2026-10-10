@@ -517,8 +517,8 @@ class TestMemberVisibility:
 
 
 class TestOAuthSharedByDefault:
-    def _create(self, c) -> str:
-        r = c.post(
+    def _post(self, c, **extra):
+        return c.post(
             "/api/admin/mcp-sources",
             json={
                 "name": "tracker_oauth",
@@ -526,9 +526,13 @@ class TestOAuthSharedByDefault:
                 "url": "https://mcp.example.com/mcp",
                 "auth_method": "oauth",
                 "scope": "per_user",
+                **extra,
             },
             headers=_h(self.admin),
         )
+
+    def _create(self, c, **extra) -> str:
+        r = self._post(c, **extra)
         assert r.status_code == 201, r.text
         return r.json()["id"]
 
@@ -568,16 +572,21 @@ class TestOAuthSharedByDefault:
         assert r.status_code == 200, r.text
         assert "search_issues" in {t["exposed_name"] for t in r.json()}
 
-    def test_groups_the_admin_picks_replace_everyone(self, pg):
+    def test_groups_chosen_at_registration_replace_everyone(self, pg):
         pytest.importorskip("mcp", reason="mcp SDK not installed")
+        from src.repositories import mcp_sources_repo
+
         c, self.admin = pg["client"], pg["admin_token"]
         self._join_everyone()
-        source_id = self._create(c)
+        r = self._post(c, member_access_group_ids=["no-such-group"])
+        assert r.status_code == 404, r.text
+        assert mcp_sources_repo().get_by_name("tracker_oauth") is None
+
         ops = _group("Ops")
-        r = c.put(_url(source_id), json={"group_ids": [ops]}, headers=_h(self.admin))
-        assert r.status_code == 200, r.text
+        source_id = self._create(c, member_access_group_ids=[ops])
         assert _source_grant_groups(source_id) == {ops}
-        assert source_id not in {s["id"] for s in c.get("/api/me/connections", headers=_h(pg["analyst_token"])).json()["sources"]}
+        r = c.get("/api/me/connections", headers=_h(pg["analyst_token"]))
+        assert source_id not in {s["id"] for s in r.json()["sources"]}
 
 
 class TestOAuthConnect:

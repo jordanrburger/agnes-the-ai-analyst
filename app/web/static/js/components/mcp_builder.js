@@ -800,6 +800,10 @@
     render();
     var body = Object.assign({ name: draft.name.trim(), enabled: true, scope: sourceScope() },
                              connectionPayload());
+    if (signsInPerUser() && draft.groups.length) {
+      body.member_access_group_ids = draft.groups.map(function (g) { return g.id; });
+    }
+    var resumed = !!savedId;
     var step = savedId
       ? Promise.resolve({ id: savedId })
       : postJson(SOURCES_API, body).then(function (res) { savedId = res.id; return res; });
@@ -831,7 +835,7 @@
         });
       })
       .then(function () {
-        if (!draft.groups.length) return null;
+        if (!draft.groups.length || (signsInPerUser() && !resumed)) return null;
         var granting = signsInPerUser()
           ? setMemberAccess(savedId, false)
           : Promise.all(draft.groups.map(function (g) { return grantGroup(savedId, g); }));

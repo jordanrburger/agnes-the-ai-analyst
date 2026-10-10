@@ -5,7 +5,8 @@
   as they are added; tools that change data stay off until an admin allows
   them. Before, such a source showed **Access: Everyone** but stayed hidden
   from members until an admin set Member Access on its edit page. Choosing
-  groups in the builder (or `agnes admin mcp source member-access set`) still
-  replaces Everyone with exactly those groups. Sources registered earlier are
+  groups in the builder registers the source with exactly those groups, never
+  passing through Everyone; `POST /api/admin/mcp-sources` takes them as
+  `member_access_group_ids`. Sources registered earlier are
   unchanged: save **Access** once on the source's edit page to share them.
   Instances on the DuckDB app-state backend keep the previous behaviour.

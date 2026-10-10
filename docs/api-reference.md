@@ -1366,6 +1366,16 @@ written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
 `agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
 for the same reason as the source-wide grant.
 
+`POST /api/admin/mcp-sources` gives a new source Member Access as it is
+created, with write tools off. An OAuth source gets it for **Everyone**; the
+optional body field `member_access_group_ids` names the groups instead and
+also works for a source that is not OAuth. The groups are checked before the
+source is written, so an unknown group (404 `user_group_not_found`) creates
+nothing, and the field answers the typed 501 on the DuckDB app-state backend.
+Without the field, a source that is not OAuth, a Purchased Access source, or
+any source on the DuckDB backend gets only the default Everyone `mcp_source`
+grant. Sources registered earlier are not changed.
+
 ### `/api/admin/memory-domains` — Knowledge domain management (admin)
 
 - /api/admin/memory-domains
