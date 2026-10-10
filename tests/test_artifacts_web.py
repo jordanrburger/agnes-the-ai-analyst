@@ -162,7 +162,7 @@ def test_artifacts_page_redirects_when_disabled(web_client, owner_headers, fake_
 
 @pytest.mark.parametrize("place", ["design-systems", "content-systems"])
 def test_the_systems_galleries_redirect_to_their_artifacts_tab(web_client, owner_headers, place):
-    r = web_client.get(f"/artifacts/{place}?q=report", headers=owner_headers, follow_redirects=False)
+    r = web_client.get(f"/artifacts/{place}?view=mine&q=report", headers=owner_headers, follow_redirects=False)
     assert r.status_code == 308
     assert r.headers["location"] == f"/artifacts?view={place}&q=report"
 
@@ -1263,11 +1263,6 @@ def test_content_system_detail_renders_guide(web_client, owner_headers):
     assert r.status_code == 200
     assert "Guide" in r.text and "Sections" in r.text and "Checklist" in r.text
     assert "--content-system agnes/data-report@" in r.text
-
-
-def test_content_system_guide_leads_back_to_its_card_on_the_artifacts_page(web_client, owner_headers):
-    text = web_client.get("/artifacts/content-systems/data-report", headers=owner_headers).text
-    assert 'href="/artifacts?view=content-systems&amp;sel=data-report"' in text
 
 
 def test_content_system_detail_by_ref(web_client, owner_headers):

@@ -17,7 +17,6 @@ export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}
 export const WATCHES_PATH = '/me/artifact-watches'
 
 const CONTENT_SYSTEMS_PAGE = 200
-const CONTENT_SYSTEMS_MAX = 10_000
 
 export const KEYS = {
   all: ['artifacts-filters'] as const,
@@ -181,14 +180,15 @@ export function artifactsFiltersApi(api: ApiClient) {
     designSystems: () => unwrap(api.GET('/api/design-systems')),
     contentSystems: async () => {
       const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()
-      for (let offset = 0; offset < CONTENT_SYSTEMS_MAX; offset += CONTENT_SYSTEMS_PAGE) {
+      for (let offset = 0; ; offset += CONTENT_SYSTEMS_PAGE) {
         const page = await unwrap(
           api.GET('/api/content-systems', {
             params: { query: { limit: CONTENT_SYSTEMS_PAGE, offset } },
           }),
         )
+        const before = byRef.size
         for (const row of page.content_systems) byRef.set(row.ref, row)
-        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE) break
+        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE || byRef.size === before) break
       }
       return { content_systems: [...byRef.values()] }
     },

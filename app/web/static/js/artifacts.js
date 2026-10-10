@@ -1,15 +1,6 @@
 /* =====================================================================
  * artifacts.js — the Artifacts web section (plan Task 11).
  *
- * Two pages share this one file (guarded by element presence, the same
- * convention chat.js/library.js use for their multi-purpose scripts):
- *
- *   - /artifacts                — "New artifact" modal
- *   - /artifacts/{id}              — every detail-page action: the compare
- *                                    modal, data panel, access analytics,
- *                                    (webhooks/watches: js/artifact_watch.js),
- *                                    comments (write / mark addressed)
- *
  * Every write is a `fetch` against the REST API (`credentials:
  * "same-origin"` — Origin-gated, no CSRF token needed) built in
  * `app/api/artifacts.py` / `app/api/artifact_comments.py` /

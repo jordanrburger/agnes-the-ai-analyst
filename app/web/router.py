@@ -13462,18 +13462,19 @@ async def artifacts_index_alias(request: Request):
     return RedirectResponse(url=f"/artifacts?{query}" if query else "/artifacts", status_code=308)
 
 
+def _systems_tab_url(view: str, request: Request) -> str:
+    kept = [(k, v) for k, v in request.query_params.multi_items() if k != "view"]
+    return "/artifacts?" + urlencode([("view", view), *kept])
+
+
 @router.get("/artifacts/design-systems", response_class=HTMLResponse)
 async def artifacts_design_systems_alias(request: Request):
-    query = request.url.query
-    target = "/artifacts?view=design-systems"
-    return RedirectResponse(url=f"{target}&{query}" if query else target, status_code=308)
+    return RedirectResponse(url=_systems_tab_url("design-systems", request), status_code=308)
 
 
 @router.get("/artifacts/content-systems", response_class=HTMLResponse)
 async def artifacts_content_systems_alias(request: Request):
-    query = request.url.query
-    target = "/artifacts?view=content-systems"
-    return RedirectResponse(url=f"{target}&{query}" if query else target, status_code=308)
+    return RedirectResponse(url=_systems_tab_url("content-systems", request), status_code=308)
 
 
 def _content_system_viewer(user: dict) -> str:
