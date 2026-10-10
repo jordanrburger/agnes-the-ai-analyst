@@ -17,11 +17,12 @@ _CREDENTIAL_HEADER_RE = re.compile(
 )
 _CREDENTIAL_SUFFIX_RE = re.compile(r".+[-_](token|secret|key|password|signature)", re.IGNORECASE)
 _CLI_HEADER_QUOTED_RE = re.compile(
-    r"""((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=)(["']))"""
+    r"""((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?(["']))"""
     r"""([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)"""
 )
 _CLI_HEADER_BARE_RE = re.compile(
-    r"""((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=))([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)([^\s"']+)"""
+    r"""((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)"""
+    r"""(?:(["'])((?:\\.|(?!\4)[^\n\\])*)|([^\s"']+))"""
 )
 MASKED_HEADER_VALUE = "•" * 8
 
@@ -40,9 +41,11 @@ def _mask_cli_headers(line: str) -> str:
         return f"{m.group(1)}{m.group(3)}{m.group(4)}{MASKED_HEADER_VALUE}"
 
     def bare(m: re.Match[str]) -> str:
-        if not _is_credential_name(m.group(2)):
+        quote = m.group(4)
+        value = m.group(5) if quote else m.group(6)
+        if not (value or "").strip() or not _is_credential_name(m.group(2)):
             return m.group(0)
-        return f"{m.group(1)}{m.group(2)}{m.group(3)}{MASKED_HEADER_VALUE}"
+        return f"{m.group(1)}{m.group(2)}{m.group(3)}{quote or ''}{MASKED_HEADER_VALUE}"
 
     return _CLI_HEADER_BARE_RE.sub(bare, _CLI_HEADER_QUOTED_RE.sub(quoted, line))
 
@@ -75,6 +78,24 @@ def _mask_header_lines(text: str) -> str:
     return text if masked == lines else "\n".join(masked)
 
 
+def _mask_header_pairs(items: list[Any]) -> list[Any]:
+    out = items
+    for i, item in enumerate(items):
+        is_pair = (
+            isinstance(item, dict)
+            and isinstance(item.get("name"), str)
+            and isinstance(item.get("value"), str)
+            and item["value"] != ""
+            and _is_credential_name(item["name"])
+        )
+        if not is_pair:
+            continue
+        if out is items:
+            out = list(items)
+        out[i] = {**item, "value": MASKED_HEADER_VALUE}
+    return out
+
+
 def mask_secret_headers(value: Any) -> Any:
     if isinstance(value, str):
         head = value.lstrip()[:1]
@@ -99,19 +120,15 @@ def mask_secret_headers(value: Any) -> Any:
     if not isinstance(value, dict) or not value:
         return value
     out = value
-    mask_pair_value = (
-        isinstance(value.get("name"), str)
-        and isinstance(value.get("value"), str)
-        and value["value"] != ""
-        and _is_credential_name(value["name"])
-    )
-    if mask_pair_value:
-        out = {**value, "value": MASKED_HEADER_VALUE}
     for key, item in value.items():
-        if mask_pair_value and key == "value":
-            continue
-        is_header_map = bool(_HEADER_CONTAINER_RE.search(str(key))) and isinstance(item, dict) and bool(item)
-        masked_item = _mask_header_map(item) if is_header_map else mask_secret_headers(item)
+        in_header_key = bool(_HEADER_CONTAINER_RE.search(str(key)))
+        is_header_map = in_header_key and isinstance(item, dict) and bool(item)
+        if is_header_map:
+            masked_item = _mask_header_map(item)
+        elif in_header_key and isinstance(item, list):
+            masked_item = mask_secret_headers(_mask_header_pairs(item))
+        else:
+            masked_item = mask_secret_headers(item)
         if masked_item is item:
             continue
         if out is value:

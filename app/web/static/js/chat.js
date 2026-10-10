@@ -10684,8 +10684,8 @@ const _HEADER_LINE_RE = /^([ \t]*(?:[<>*][ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)([ 
 const _CREDENTIAL_HEADER_RE = /^(?:(proxy-)?authorization|(set-)?cookie|(x[-_])?api[-_]?key|x-payment(-response)?|payment-signature|token|secret|password|passwd)$/i;
 const _CREDENTIAL_SUFFIX_RE = /^.+[-_](token|secret|key|password|signature)$/i;
 
-const _CLI_HEADER_QUOTED_RE = /((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=)(["']))([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)/g;
-const _CLI_HEADER_BARE_RE = /((?:^|[ \t])(?:-H|--header)(?:[ \t]+|=))([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)([^\s"']+)/g;
+const _CLI_HEADER_QUOTED_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?(["']))([A-Za-z0-9][A-Za-z0-9_-]*)([ \t]*:[ \t]*)((?:\\.|(?!\2)[^\n\\])*)/g;
+const _CLI_HEADER_BARE_RE = /((?:^|[ \t])(?:-H|--header)[ \t]*(?:=[ \t]*)?)([A-Za-z0-9][A-Za-z0-9_-]*)(:[ \t]*)(?:(["'])((?:\\.|(?!\4)[^\n\\])*)|([^\s"']+))/g;
 
 function _isCredentialName(name) {
   return _CREDENTIAL_HEADER_RE.test(name) || _CREDENTIAL_SUFFIX_RE.test(name);
@@ -10696,8 +10696,10 @@ function _maskCliHeaders(line) {
   return line
     .replace(_CLI_HEADER_QUOTED_RE, (all, lead, _q, name, sep, value) =>
       value.trim() && _isCredentialName(name) ? `${lead}${name}${sep}${_MASKED_HEADER_VALUE}` : all)
-    .replace(_CLI_HEADER_BARE_RE, (all, lead, name, sep, value) =>
-      value && _isCredentialName(name) ? `${lead}${name}${sep}${_MASKED_HEADER_VALUE}` : all);
+    .replace(_CLI_HEADER_BARE_RE, (all, lead, name, sep, quote, quoted, bare) =>
+      (quote ? quoted.trim() : bare) && _isCredentialName(name)
+        ? `${lead}${name}${sep}${quote || ""}${_MASKED_HEADER_VALUE}`
+        : all);
 }
 
 function _maskHeaderLine(line) {
@@ -10722,6 +10724,19 @@ function _maskHeaderMap(headers) {
     if (out === headers) out = { ...headers };
     out[name] = _MASKED_HEADER_VALUE;
   }
+  return out;
+}
+
+function _maskHeaderPairs(list) {
+  let out = list;
+  list.forEach((item, i) => {
+    const isPair = item && typeof item === "object" && !Array.isArray(item)
+      && typeof item.name === "string" && typeof item.value === "string"
+      && item.value !== "" && _isCredentialName(item.name);
+    if (!isPair) return;
+    if (out === list) out = list.slice();
+    out[i] = { ...item, value: _MASKED_HEADER_VALUE };
+  });
   return out;
 }
 
@@ -10750,13 +10765,12 @@ function _maskSecretHeaders(value) {
   }
   if (!value || typeof value !== "object") return value;
   let out = value;
-  const maskPairValue = typeof value.name === "string" && typeof value.value === "string"
-    && value.value !== "" && _isCredentialName(value.name);
-  if (maskPairValue) out = { ...value, value: _MASKED_HEADER_VALUE };
   for (const [key, item] of Object.entries(value)) {
-    if (maskPairValue && key === "value") continue;
-    const isHeaderMap = _HEADER_CONTAINER_RE.test(key) && item && typeof item === "object" && !Array.isArray(item);
-    const next = isHeaderMap ? _maskHeaderMap(item) : _maskSecretHeaders(item);
+    const inHeaderKey = _HEADER_CONTAINER_RE.test(key);
+    const isHeaderMap = inHeaderKey && item && typeof item === "object" && !Array.isArray(item);
+    const next = isHeaderMap
+      ? _maskHeaderMap(item)
+      : inHeaderKey && Array.isArray(item) ? _maskSecretHeaders(_maskHeaderPairs(item)) : _maskSecretHeaders(item);
     if (next === item) continue;
     if (out === value) out = { ...value };
     out[key] = next;
