@@ -25,8 +25,11 @@ export type ApprovalFacet = 'all' | 'attention' | 'approved' | 'lapsed' | 'none'
 
 export interface CatalogSearch {
   q?: string
-  domain?: string
-  source?: string
+  domain?: string[]
+  source?: string[]
+  model?: string[]
+  no_model?: boolean
+  from_chat?: string
   owner?: Exclude<OwnerFacet, 'all'>
   approval?: Exclude<ApprovalFacet, 'all'>
 }
@@ -46,6 +49,8 @@ export interface MetricDefinition {
   source?: string
   time_column?: string
   filters?: string[]
+  sql_variants?: Record<string, string>
+  validation?: Record<string, unknown>
 }
 
 export function definitionOf(row: MetricRow): MetricDefinition {

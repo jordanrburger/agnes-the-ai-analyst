@@ -9,19 +9,18 @@ Ask three people to calculate "monthly recurring revenue" and you can get three 
 
 ## Where to find definitions
 
-Open [Definitions](/semantic-layer). The page has three tabs:
+Metrics and glossary terms are browsed in two places. Open [Metrics](/metric-catalog) for every metric you can read, whichever model it came from. Open [Definitions](/semantic-layer) for semantic models and the glossary. The Definitions page has these tabs:
 
 | Tab | What it lists |
 |---|---|
 | **Semantic models** | Structured descriptions of your data: which tables exist, how they relate, and which metrics are defined on them. Open a model to browse its contents. |
-| **All metrics** | Every registered metric you can see, whichever model it came from. |
 | **All glossary** | Business terms and what they mean here, such as "active customer" or "churned account". |
 
-To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). When a search finds nothing on the tab you are on, the page tells you which of the other tabs has matches.
+To go straight to a list, open [Metrics](/metric-catalog) or [All glossary](/semantic-layer?tab=all_glossary). The old **All metrics** address on the Definitions page opens Metrics. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
 
 ### Reading a metric
 
-Click a metric to expand it. Depending on how it was defined, you'll see:
+Click a metric in [Metrics](/metric-catalog) to open it. Depending on how it was defined, you'll see:
 
 - a description of what it measures
 - its type, unit and **grain** (the level it's calculated at, such as per customer per month)
@@ -44,7 +43,7 @@ An approval also records a maximum age for a number, and whether an admin approv
 
 #### Approving a metric
 
-Open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. A metric's expanded detail on the Definitions page links to the same page with **Review approval**. An admin assigns the owner.
+Open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner.
 
 Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
 
@@ -88,13 +87,13 @@ You're usually the first person to notice when a number doesn't make sense, so i
       --metric churn/monthly_churn --comment "Counts paused accounts as churned"
   ```
 
-This kind of reporting isn't available on every instance. If it's missing on yours, the agent or the CLI will tell you. Admins review these reports and fix the definition, the data or the documentation. Only the question is required, so report it even if you can't say exactly what's wrong. A concept that has no definition at all is exactly the kind of gap admins want to hear about.
+This kind of reporting isn't available on every instance. If it's missing on yours, the agent or the CLI will tell you. Admins review these reports and fix the definition, the data or the documentation. Only the question is required, so report it even if you can't say exactly what's wrong. A concept that has no definition at all is exactly the kind of gap admins want to hear about. Where a semantic model is kept in another system, admins on some instances can also add a reviewed caveat or correction to it in {{ brand }}, see [Verified caveats and corrections in semantic models](/documentation/semantic-annotations).
 
 For problems that aren't about definitions, such as a query that fails or a feature that doesn't work, see [Troubleshooting and getting help](/documentation/troubleshooting).
 
 ## Best practices
 
-- **Look before you calculate.** Check [All metrics](/semantic-layer?tab=all_metrics) before building a KPI from scratch. It probably already exists.
+- **Look before you calculate.** Check [Metrics](/metric-catalog) before building a KPI from scratch. It probably already exists.
 - **Use the agreed words.** If the glossary calls it an "active account", use that phrase. Synonyms are matched, but exact terms are clearest.
 - **Keep the period explicit.** "Q2 2026" is better than "last quarter". For an open period like "this year", the agent counts up to today unless you say otherwise.
 - **Read the Notes.** Caveats in a metric's notes, such as excluded segments or late-arriving data, often explain a surprising number.

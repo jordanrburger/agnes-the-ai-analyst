@@ -1,0 +1,206 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import quote, unquote
+
+AGNES_VENDOR = "AGNES"
+_LEAF_KINDS = {"dataset", "metric", "relationship", "glossary"}
+_MODEL = "model"
+_ATTRIBUTES = {"description", "ai_context", "definition"}
+_SHAPES = {
+    ("model",): {"description", "ai_context"},
+    ("dataset",): {"description", "ai_context"},
+    ("dataset", "field"): {"description", "ai_context"},
+    ("metric",): {"description", "ai_context"},
+    ("relationship",): {"ai_context"},
+    ("glossary",): {"definition"},
+}
+_COLLECTIONS = {"dataset": "datasets", "field": "fields", "metric": "metrics", "relationship": "relationships"}
+
+
+class AddressError(ValueError):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Address:
+    model_id: str
+    segments: tuple[tuple[str, str], ...]
+    attribute: str
+
+    @property
+    def model_slug(self) -> str:
+        return self.model_id.rsplit("/", 1)[-1]
+
+    @property
+    def path(self) -> str:
+        parts = [kind if kind == _MODEL else f"{kind}:{quote(name, safe='')}" for kind, name in self.segments]
+        return "/".join([*parts, self.attribute])
+
+    def __str__(self) -> str:
+        return f"{self.model_id}#{self.path}"
+
+
+def parse_address(text: str) -> Address:
+    model_id, sep, path = str(text).rpartition("#")
+    if not sep or not model_id or not path:
+        raise AddressError("invalid_address")
+    parts = path.split("/")
+    attribute = parts[-1]
+    segments: list[tuple[str, str]] = []
+    for part in parts[:-1]:
+        if part == _MODEL:
+            segments.append((_MODEL, ""))
+            continue
+        kind, colon, raw_name = part.partition(":")
+        name = unquote(raw_name)
+        if not colon or not name or (kind not in _LEAF_KINDS and kind != "field"):
+            raise AddressError("invalid_address")
+        segments.append((kind, name))
+    kinds = tuple(kind for kind, _ in segments)
+    if attribute not in _ATTRIBUTES or attribute not in _SHAPES.get(kinds, set()):
+        raise AddressError("invalid_address")
+    return Address(model_id=model_id, segments=tuple(segments), attribute=attribute)
+
+
+def check_op(address: Address, op: str) -> None:
+    if op == "append_caveat" and address.attribute != "ai_context":
+        raise AddressError("op_not_allowed_for_attribute")
+    if op not in ("append_caveat", "replace_text"):
+        raise AddressError("invalid_op")
+
+
+def text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def select_model(document_json: dict, slug: str) -> dict:
+    models = [m for m in (document_json or {}).get("semantic_model") or [] if isinstance(m, dict)]
+    if len(models) == 1:
+        return models[0]
+    for model in models:
+        if str(model.get("name") or "").casefold() == slug.casefold():
+            return model
+    raise AddressError("address_not_found")
+
+
+def _is_agnes(ext: Any) -> bool:
+    return isinstance(ext, dict) and str(ext.get("vendor_name") or "").casefold() == AGNES_VENDOR.casefold()
+
+
+def _decoded(ext: dict) -> dict | None:
+    raw = ext.get("data")
+    if isinstance(raw, dict):
+        return raw
+    try:
+        data = json.loads(raw or "")
+    except (TypeError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def glossary_entries(model: dict) -> list[dict]:
+    entries: list[dict] = []
+    for ext in model.get("custom_extensions") or []:
+        if not _is_agnes(ext):
+            continue
+        data = _decoded(ext)
+        glossary = data.get("glossary") if data else None
+        if isinstance(glossary, list):
+            entries.extend(g for g in glossary if isinstance(g, dict) and g.get("term"))
+    return entries
+
+
+def _named(items: Any, name: str) -> dict:
+    for item in items or []:
+        if isinstance(item, dict) and str(item.get("name") or "").casefold() == name.casefold():
+            return item
+    raise AddressError("address_not_found")
+
+
+def _object(document_json: dict, address: Address) -> dict:
+    current = select_model(document_json, address.model_slug)
+    for kind, name in address.segments:
+        if kind != _MODEL:
+            current = _named(current.get(_COLLECTIONS[kind]), name)
+    return current
+
+
+def _glossary_slot(document_json: dict, address: Address) -> tuple[dict, dict, dict]:
+    model = select_model(document_json, address.model_slug)
+    term = address.segments[0][1].casefold()
+    for ext in model.get("custom_extensions") or []:
+        if not _is_agnes(ext):
+            continue
+        data = _decoded(ext)
+        glossary = data.get("glossary") if data else None
+        for entry in glossary if isinstance(glossary, list) else []:
+            if isinstance(entry, dict) and str(entry.get("term") or "").casefold() == term:
+                return ext, data, entry
+    raise AddressError("address_not_found")
+
+
+def _is_glossary(address: Address) -> bool:
+    return bool(address.segments) and address.segments[0][0] == "glossary"
+
+
+def read_text(document_json: dict, address: Address) -> str:
+    if _is_glossary(address):
+        return str(_glossary_slot(document_json, address)[2].get("definition") or "")
+    value = _object(document_json, address).get(address.attribute)
+    if isinstance(value, dict):
+        return str(value.get("instructions") or "")
+    return str(value or "")
+
+
+def _appended(current: str, text: str) -> str:
+    current = current.rstrip()
+    return f"{current}\n{text}" if current else text
+
+
+def write_text(document_json: dict, address: Address, op: str, text: str) -> None:
+    check_op(address, op)
+    if _is_glossary(address):
+        ext, data, entry = _glossary_slot(document_json, address)
+        entry["definition"] = text
+        ext["data"] = data if isinstance(ext.get("data"), dict) else json.dumps(data, ensure_ascii=False)
+        return
+    obj = _object(document_json, address)
+    current = obj.get(address.attribute)
+    if op == "replace_text":
+        if isinstance(current, dict):
+            raise AddressError("op_not_allowed_for_attribute")
+        obj[address.attribute] = text
+        return
+    if isinstance(current, dict):
+        current["instructions"] = _appended(str(current.get("instructions") or ""), text)
+    elif current:
+        obj[address.attribute] = _appended(str(current), text)
+    else:
+        obj[address.attribute] = {"instructions": text}
+
+
+def provenance_owner(document_json: dict, address: Address) -> dict:
+    if _is_glossary(address):
+        return select_model(document_json, address.model_slug)
+    return _object(document_json, address)
+
+
+def canonical(document_json: dict, address: Address) -> Address:
+    if _is_glossary(address):
+        entry = _glossary_slot(document_json, address)[2]
+        return Address(address.model_id, (("glossary", str(entry["term"])),), address.attribute)
+    current = select_model(document_json, address.model_slug)
+    segments: list[tuple[str, str]] = []
+    for kind, name in address.segments:
+        if kind == _MODEL:
+            segments.append((_MODEL, ""))
+            continue
+        current = _named(current.get(_COLLECTIONS[kind]), name)
+        segments.append((kind, str(current["name"])))
+    return Address(address.model_id, tuple(segments), address.attribute)
