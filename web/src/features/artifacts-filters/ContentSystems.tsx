@@ -88,7 +88,17 @@ function ContentSystemCard({
         </h3>
         {row.kind !== 'starter' && <Badge color="gray-inverse">From the Store</Badge>}
       </div>
-      <p className="tw:line-clamp-3 tw:text-sm" style={{ color: T.textSecondary, margin: 0 }}>
+      <p
+        className="tw:text-sm"
+        style={{
+          color: T.textSecondary,
+          margin: 0,
+          display: '-webkit-box',
+          WebkitLineClamp: 3,
+          WebkitBoxOrient: 'vertical',
+          overflow: 'hidden',
+        }}
+      >
         {row.when_to_use || row.purpose}
       </p>
       <span className="tw:mt-auto tw:text-xs" style={{ color: T.textMuted }}>
@@ -481,7 +491,7 @@ export function AddContentSystemPanel({
     >
       <div className="tw:flex tw:flex-col tw:gap-4">
         <AgentPrompt prompt={CONTENT_SYSTEM_PROMPT} />
-        <div className="tw:flex tw:flex-col tw:gap-2 tw:pt-2">
+        <div className="tw:flex tw:flex-col tw:gap-2" style={{ paddingTop: 8 }}>
           <h3 className="tw:text-sm tw:font-semibold" style={{ color: T.text, margin: 0 }}>
             How it works
           </h3>
