@@ -5,11 +5,13 @@
     "routes/admin/studio/suggestions.tsx",
     "routes/admin/tokens.tsx",
     "routes/agents/schedules.tsx",
+    "routes/chats/index.tsx",
     "routes/me/issues.tsx",
     "routes/metric-catalog/index.tsx"
   ],
   "exclusiveFacetFilter": [
     "features/agent-schedules/ScheduleFilterBar.tsx",
+    "features/chats/toolbar.tsx",
     "features/metrics/CatalogFilters.tsx",
     "features/store-submissions/FilterBar.tsx",
     "features/tokens/TokenFilterBar.tsx",
