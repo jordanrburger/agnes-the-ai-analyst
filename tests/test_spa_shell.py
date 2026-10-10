@@ -1389,10 +1389,7 @@ class TestDocumentationPageShell:
         ({"path": "/p", "spa": True, "chrome": "bare", "public": True, "admin": True}, "public route"),
         ({"path": "/p", "spa": True, "chrome": "app", "admin": False, "public": True}, "go together"),
         ({"path": "/p", "spa": True, "chrome": "bare", "admin": False}, "go together"),
-        (
-            {"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"},
-            "unknown redirect",
-        ),
+        ({"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"}, "unknown redirect"),
     ],
 )
 def test_public_route_rules(entry: dict, needle: str) -> None:
@@ -1410,7 +1407,9 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
     return client
 
 
-def test_public_route_serves_the_bare_shell_without_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_public_route_serves_the_bare_shell_without_a_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")
@@ -1444,14 +1443,7 @@ def test_support_parts_separate_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "href",
-    [
-        "https://",
-        "https:///evil",
-        "https://a b.example",
-        "https://a.example\\@evil",
-        "http:evil.example",
-        "ftp://a.example",
-    ],
+    ["https://", "https:///evil", "https://a b.example", "https://a.example\\@evil", "http:evil.example", "ftp://a.example"],
 )
 def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, href: str) -> None:
     monkeypatch.setattr(spa, "get_instance_support", lambda: f'<a href="{href}">x</a>')
