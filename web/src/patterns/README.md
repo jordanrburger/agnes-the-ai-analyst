@@ -44,16 +44,17 @@ reason. The list is meant to stay around five entries.
 
 ### Lists and tables
 
-| Need                                                                   | Use                                                 |
-| ---------------------------------------------------------------------- | --------------------------------------------------- |
-| The table or card grid of a list                                       | `IndexBody` (via `IndexPage`/`IndexSection` `body`) |
-| A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                   |
-| Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)       |
-| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList`                                   |
-| A long list inside a section, with its own search                      | `LongList` + `ListSearch`                           |
-| Pick one item from a vertical list beside its detail                   | `ChoiceList`                                        |
-| Rows edited in place and saved together                                | `EditableRows`                                      |
-| Related records (rows, chips or inline)                                | `RelatedList`                                       |
+| Need                                                                   | Use                                                                                                  |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The table or card grid of a list                                       | `IndexBody` (via `IndexPage`/`IndexSection` `body`)                                                  |
+| A card that opens a record                                             | `IndexCardLink` + `onRowActivate`                                                                    |
+| Actions on a row                                                       | `RowActions` (`actionsColumn` in `IndexBody`)                                                        |
+| Choose rows and act on them together (archive, delete)                 | `IndexBody` `selection` (checkbox column, "Select all shown") + `BulkBar` with the count and actions |
+| A short list behind "Show N more", or rows that expand to their detail | `CollapsibleList`                                                                                    |
+| A long list inside a section, with its own search                      | `LongList` + `ListSearch`                                                                            |
+| Pick one item from a vertical list beside its detail                   | `ChoiceList`                                                                                         |
+| Rows edited in place and saved together                                | `EditableRows`                                                                                       |
+| Related records (rows, chips or inline)                                | `RelatedList`                                                                                        |
 
 ### Search and filters
 
@@ -129,6 +130,6 @@ feature-specific filter bar or use a `Select` as a list filter:
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: bulk selection and bulk actions, pagination and sort menus, a
+the page: pagination and sort menus, a
 dashboard or KPI page, a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.
