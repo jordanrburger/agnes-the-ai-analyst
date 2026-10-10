@@ -5225,16 +5225,37 @@ def library_graph_section(
     return templates.TemplateResponse(request, template, ctx)
 
 
+def _memory_band_has_row(user: dict, conn) -> bool:
+    from app.api.stack_views import domain_item_audience
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+    from src.corporate_memory.domain_items import counts_by_domain
+
+    try:
+        counts = counts_by_domain(domain_item_audience(user, conn))
+        return any(
+            counts.get(e.id, 0) > 0 or e.requirement == "required"
+            for e in StackResolver(conn).browse(user["id"], ResourceType.MEMORY_DOMAIN)
+        )
+    except Exception:
+        return True
+
+
 @router.get("/corporate-memory", response_class=HTMLResponse)
 async def corporate_memory(
     request: Request,
     user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Retired per-domain Memory browse: 302 to `/memory` when named browse
-    destinations are on, else to the Library's Memory band."""
+    """Retired per-domain Memory browse. 302 to `/memory` when named browse
+    destinations are on, else to the Library's Memory band when it holds a row
+    for the caller; otherwise the Memory listing renders here with its own
+    empty state."""
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
-    return RedirectResponse(url="/library?section=memory_domain", status_code=302)
+    if await run_in_threadpool(_memory_band_has_row, user, conn):
+        return RedirectResponse(url="/library?section=memory_domain", status_code=302)
+    return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
 
 
 @router.get("/memory/d/{slug}", response_class=HTMLResponse)

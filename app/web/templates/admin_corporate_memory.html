@@ -23,6 +23,11 @@
             padding: var(--space-6);
         }
 
+        .cm-domain-delete.btn-danger {
+            background: var(--ds-accent-danger-bg);
+            border-color: var(--ds-accent-danger-line);
+            color: var(--ds-accent-danger-ink);
+        }
         .cm-domains-toolbar {
             display: flex;
             align-items: center;
@@ -565,7 +570,7 @@
                     + '  </div>'
                     + '  <a class="btn btn-secondary" href="/memory/d/' + slug + '" target="_blank" style="font-size:12px;">Open →</a>'
                     + '  <button class="btn btn-secondary" onclick="openEditMemoryDomainModal(\'' + esc(d.id) + '\')" style="font-size:12px;">Edit</button>'
-                    + '  <button class="btn btn-danger" data-del-domain '
+                    + '  <button class="btn btn-danger cm-domain-delete" data-del-domain '
                     +           'data-domain-id="' + esc(d.id) + '" '
                     +           'data-domain-name="' + esc(d.name || d.slug || '') + '" '
                     +           'style="font-size:12px;">Delete</button>'
