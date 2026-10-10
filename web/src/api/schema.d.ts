@@ -14307,6 +14307,8 @@ export interface paths {
          * @description List certified queries the caller can read, with their certification state.
          *
          *     A query is listed only when the caller can read every table its SQL reads.
+         *     `q` keeps queries whose title, slug, question or metric id contains it (case-insensitive)
+         *     and `metric_id` keeps those linked to that metric; both apply after the visibility rule.
          *     Metadata only: the SQL and the reference result are on the detail route.
          *     Pages follow `next_cursor` while `has_more` is true.
          */
@@ -76728,6 +76730,8 @@ export interface operations {
             query?: {
                 owner?: "all" | "mine";
                 state?: "all" | "certified" | "stale" | "uncertified";
+                q?: string | null;
+                metric_id?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };

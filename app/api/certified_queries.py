@@ -369,6 +369,11 @@ def _audit(user: dict, action: str, query_id: str, **params: Any) -> None:
     )
 
 
+def _search_text(query: dict[str, Any]) -> str:
+    fields = (query["title"], query["slug"], query["question"], query.get("metric_id") or "")
+    return "\n".join(fields).casefold()
+
+
 def _encode_cursor(query: dict[str, Any]) -> str:
     raw = f"{query['created_at'].isoformat()}|{query['id']}"
     return base64.urlsafe_b64encode(raw.encode()).decode()
@@ -386,6 +391,8 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 def list_certified_queries(
     owner: Literal["all", "mine"] = Query("all"),
     state: Literal["all", "certified", "stale", "uncertified"] = Query("all"),
+    q: str | None = Query(None, max_length=200),
+    metric_id: str | None = Query(None, max_length=256),
     limit: int = Query(100, ge=1, le=MAX_LIST),
     cursor: str | None = Query(None, max_length=200),
     user: Any = Depends(_pg_ready_read),
@@ -394,6 +401,8 @@ def list_certified_queries(
     """List certified queries the caller can read, with their certification state.
 
     A query is listed only when the caller can read every table its SQL reads.
+    `q` keeps queries whose title, slug, question or metric id contains it (case-insensitive)
+    and `metric_id` keeps those linked to that metric; both apply after the visibility rule.
     Metadata only: the SQL and the reference result are on the detail route.
     Pages follow `next_cursor` while `has_more` is true.
     """
@@ -405,7 +414,12 @@ def list_certified_queries(
         rows = [q for q in rows if (q["created_at"], q["id"]) > after]
     rows = [q for q in rows if reach.readable(q["sql"])]
     if owner == "mine":
-        rows = [q for q in rows if isinstance(user, dict) and q.get("owner_user_id") == user.get("id")]
+        rows = [row for row in rows if isinstance(user, dict) and row.get("owner_user_id") == user.get("id")]
+    if metric_id:
+        rows = [row for row in rows if row.get("metric_id") == metric_id]
+    needle = (q or "").strip().casefold()
+    if needle:
+        rows = [row for row in rows if needle in _search_text(row)]
     certs = repo.newest_active_certifications([q["id"] for q in rows])
     emails = _emails(rows, certs)
     pairs = [(q, _summary(q, certs.get(q["id"]), emails, user)) for q in rows]

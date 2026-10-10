@@ -3,34 +3,31 @@ import { unwrap } from '../../api/errors'
 import type { CertifiedQueryDetail, CertifiedQueryList, CertifyPayload, QuerySearch } from './types'
 
 const PAGE_SIZE = 100
-const MAX_PAGES = 20
 
 export function certifiedQueriesApi(api: ApiClient) {
   const list = (
     search: QuerySearch,
     cursor: string | undefined,
     limit: number,
+    metricId?: string,
   ): Promise<CertifiedQueryList> =>
     unwrap(
       api.GET('/api/certified-queries', {
         params: {
-          query: { owner: search.owner, state: search.state, cursor: cursor ?? null, limit },
+          query: {
+            owner: search.owner,
+            state: search.state,
+            q: search.q,
+            metric_id: metricId,
+            cursor: cursor ?? null,
+            limit,
+          },
         },
       }),
     )
   return {
     page: (search: QuerySearch, cursor?: string) => list(search, cursor, PAGE_SIZE),
-    forMetric: async (metricId: string) => {
-      const rows: CertifiedQueryList['data'] = []
-      let cursor: string | undefined
-      for (let page = 0; page < MAX_PAGES; page += 1) {
-        const result = await list({}, cursor, 500)
-        rows.push(...result.data)
-        if (!result.has_more || !result.next_cursor) break
-        cursor = result.next_cursor
-      }
-      return rows.filter((row) => row.metric_id === metricId)
-    },
+    forMetric: async (metricId: string) => (await list({}, undefined, 500, metricId)).data,
     detail: (ref: string): Promise<CertifiedQueryDetail> =>
       unwrap(api.GET('/api/certified-queries/{query_id}', { params: { path: { query_id: ref } } })),
     certify: (id: string, payload: CertifyPayload): Promise<CertifiedQueryDetail> =>

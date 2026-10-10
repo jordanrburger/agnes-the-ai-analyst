@@ -8,6 +8,7 @@ export type OwnerFacet = 'all' | 'mine'
 export type StateFacet = 'all' | 'certified' | 'stale' | 'uncertified'
 
 export interface QuerySearch {
+  q?: string
   owner?: Exclude<OwnerFacet, 'all'>
   state?: Exclude<StateFacet, 'all'>
 }

@@ -5382,7 +5382,7 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   rendered as literals; the bound statement must equal the template with those
   literals substituted, and passes the same SELECT-only checks as `POST /api/query`.
   Remote-engine tables are not accepted.
-- `GET /api/certified-queries` (`owner=all|mine`, `state`, `limit`, `cursor`) lists the queries
+- `GET /api/certified-queries` (`owner=all|mine`, `state`, `q`, `metric_id`, `limit`, `cursor`) lists the queries
   whose every table the caller can read, oldest first: metadata and `certification` only,
   as `{data, has_more, next_cursor}`.
   `GET /api/certified-queries/{query_id}` adds `sql` and, to an admin or the account the certification ran as (a new owner sees it only after certifying again),

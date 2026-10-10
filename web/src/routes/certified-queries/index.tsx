@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { IndexPage } from '../../patterns'
 import { certifiedQueriesApi } from '../../features/certified-queries/api'
@@ -15,7 +15,8 @@ const STATES = ['certified', 'stale', 'uncertified'] as const
 function validateSearch(raw: Record<string, unknown>): QuerySearch {
   const owner = OWNERS.find((value) => value === raw.owner)
   const state = STATES.find((value) => value === raw.state)
-  return { ...(owner && { owner }), ...(state && { state }) }
+  const q = typeof raw.q === 'string' && raw.q !== '' ? raw.q : undefined
+  return { ...(q && { q }), ...(owner && { owner }), ...(state && { state }) }
 }
 
 export const Route = createFileRoute('/certified-queries/')({
@@ -23,21 +24,27 @@ export const Route = createFileRoute('/certified-queries/')({
   component: CertifiedQueriesRoute,
 })
 
-function matches(row: CertifiedQuery, term: string): boolean {
-  const needle = term.trim().toLowerCase()
-  if (needle === '') return true
-  return [row.title, row.slug, row.question, row.metric_id ?? '']
-    .join('\n')
-    .toLowerCase()
-    .includes(needle)
-}
-
 function CertifiedQueriesRoute() {
   const { api } = Route.useRouteContext()
   const client = useMemo(() => certifiedQueriesApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
-  const [term, setTerm] = useState('')
+  const [term, setTerm] = useState(search.q ?? '')
+
+  useEffect(() => {
+    setTerm(search.q ?? '')
+  }, [search.q])
+
+  useEffect(() => {
+    if (term === (search.q ?? '')) return
+    const timer = window.setTimeout(() => {
+      void navigate({
+        search: (prev) => ({ ...prev, q: term.trim() === '' ? undefined : term.trim() }),
+        replace: true,
+      })
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [term, search.q, navigate])
 
   const list = useInfiniteQuery({
     queryKey: ['certified-queries', 'list', search],
@@ -65,7 +72,7 @@ function CertifiedQueriesRoute() {
         placeholder: 'Search by title, slug, question or metric',
         value: term,
         onChange: setTerm,
-        matches,
+        matches: () => true,
       }}
       filter={
         <QueryFilters

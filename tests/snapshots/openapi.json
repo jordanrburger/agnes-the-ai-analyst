@@ -97697,7 +97697,7 @@
     },
     "/api/certified-queries": {
       "get": {
-        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
+        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\n`q` keeps queries whose title, slug, question or metric id contains it (case-insensitive)\nand `metric_id` keeps those linked to that metric; both apply after the visibility rule.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
         "operationId": "list_certified_queries_api_certified_queries_get",
         "parameters": [
           {
@@ -97728,6 +97728,40 @@
               ],
               "title": "State",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Metric Id"
             }
           },
           {

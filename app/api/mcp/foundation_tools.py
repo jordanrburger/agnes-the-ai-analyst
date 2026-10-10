@@ -2296,7 +2296,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def certified_queries_list(
-        owner: str = "all", state: str = "all", limit: int = 100, cursor: str | None = None
+        owner: str = "all",
+        state: str = "all",
+        query: str | None = None,
+        metric_id: str | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
     ) -> dict:
         """List certified queries: parameterised SELECTs an owner has checked against a reference result.
 
@@ -2310,6 +2315,8 @@ def register_foundation_tools(
         Args:
             owner: ``all`` (default) or ``mine``.
             state: ``all`` (default), ``certified``, ``stale`` or ``uncertified``.
+            query: Keep queries whose title, slug, question or metric id contains this text.
+            metric_id: Keep only queries linked to this metric id.
             limit: Page size, 1-500 (default 100).
             cursor: ``next_cursor`` from a previous page while ``has_more`` is true.
 
@@ -2319,7 +2326,14 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/certified-queries",
                 headers=headers_fn(),
-                params={"owner": owner, "state": state, "limit": limit, **({"cursor": cursor} if cursor else {})},
+                params={
+                    "owner": owner,
+                    "state": state,
+                    "limit": limit,
+                    **({"q": query} if query else {}),
+                    **({"metric_id": metric_id} if metric_id else {}),
+                    **({"cursor": cursor} if cursor else {}),
+                },
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
