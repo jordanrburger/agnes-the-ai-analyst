@@ -342,6 +342,7 @@ agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
 agnes agent memory archive <slug> <memory-id>
+agnes agent memory suggest <slug> <memory-id>   # suggest a pending note to everyone, for a reviewer to decide
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now

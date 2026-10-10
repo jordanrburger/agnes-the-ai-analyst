@@ -40,7 +40,7 @@ needs an interactive session token or a full-surface PAT — a
 ``surface='stack'`` PAT does NOT qualify there, because a memory notebook
 can hold free-text content, the most sensitive of the four read surfaces.
 Every other management subcommand (``create``, ``scope set``, ``token``,
-``delete``, ``memory approve/archive``, schedule create/update/delete) still
+``delete``, ``memory approve/archive/suggest``, schedule create/update/delete) still
 needs an interactive session token — the server 403s any PAT outright
 (`require_session_token`). ``ask`` works with either credential too; the CLI
 doesn't distinguish, it just sends whatever `agnes auth` currently holds and
@@ -1770,6 +1770,31 @@ def memory_archive(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Memory {memory_id} archived (status={body.get('status')})")
+
+
+@memory_app.command("suggest")
+def memory_suggest(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    content: str | None = typer.Option(None, "--content", help="Suggest this text instead of the note's"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Suggest a pending note to everyone: it is queued for a reviewer and leaves the owner's notebook.
+
+    Needs an interactive (web) sign-in; the server refuses personal access tokens.
+    """
+    row = _resolve_agent(slug)
+    payload: dict[str, str] = {"action": "suggest"}
+    if content is not None:
+        payload["content"] = content
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    typer.echo(f"Memory {memory_id} suggested for everyone (queued for review)")
 
 
 @memory_app.command("add")

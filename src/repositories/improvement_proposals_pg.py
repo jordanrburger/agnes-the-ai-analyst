@@ -21,6 +21,7 @@ STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
 OPEN_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
+_CHUNK = 500
 _EVIDENCE_FIELDS = (
     "source",
     "thread_id",
@@ -30,6 +31,7 @@ _EVIDENCE_FIELDS = (
     "evidence_quote",
     "conversation_end",
     "legacy_item_id",
+    "confirmed_by_user",
 )
 
 
@@ -53,6 +55,11 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
         str(evidence.get("legacy_item_id") or ""),
         normalise_statement(evidence.get("statement")),
     ]
+    confirmed = evidence.get("confirmed_by_user")
+    if confirmed is False:
+        parts.append("unconfirmed")
+    elif confirmed is True:
+        parts.append("confirmed")
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
@@ -98,7 +105,11 @@ class ImprovementProposalsPgRepository:
     def _refresh_support(self, conn: Connection, proposal_id: str) -> None:
         support = (
             sa.select(sa.func.count(sa.distinct(self._evidence.c.user_id)))
-            .where(self._evidence.c.proposal_id == proposal_id, self._evidence.c.user_id.is_not(None))
+            .where(
+                self._evidence.c.proposal_id == proposal_id,
+                self._evidence.c.user_id.is_not(None),
+                self._evidence.c.confirmed_by_user.is_not(False),
+            )
             .scalar_subquery()
         )
         conn.execute(
@@ -150,7 +161,26 @@ class ImprovementProposalsPgRepository:
             self._refresh_support(c, proposal_id)
             return added
 
-    def handled_statements(self, *, source: str, thread_id: str) -> set[str]:
+    def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
+        wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
+        evidence = self._evidence
+        touched: set[str] = set()
+        deleted = 0
+        with self._engine.begin() as conn:
+            for start in range(0, len(wanted), _CHUNK):
+                chunk = wanted[start : start + _CHUNK]
+                rows = conn.execute(
+                    sa.delete(evidence)
+                    .where(sa.tuple_(evidence.c.source, evidence.c.thread_id).in_(chunk))
+                    .returning(evidence.c.proposal_id)
+                ).all()
+                deleted += len(rows)
+                touched.update(row[0] for row in rows)
+            for proposal_id in sorted(touched):
+                self._refresh_support(conn, proposal_id)
+        return deleted
+
+    def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.statement)
@@ -161,6 +191,8 @@ class ImprovementProposalsPgRepository:
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
             )
         )
+        if not include_unconfirmed:
+            stmt = stmt.where(evidence.c.confirmed_by_user.is_not(False))
         with self._engine.connect() as conn:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 

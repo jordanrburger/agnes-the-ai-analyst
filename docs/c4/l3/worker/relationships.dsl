@@ -140,7 +140,7 @@ wkMemoryCapture -> wkLlmClient "Catalog refresh, signal extraction, tagging and 
 wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal references" "in-process"
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
 wkMemoryCapture -> stateDisk "Uploaded CLAUDE.local.md files and refresh hashes" "File"
-wkMemoryCapture -> appState "knowledge_items, memory_signals and detection runs" "SQL"
+wkMemoryCapture -> appState "knowledge_items, memory_signals with their claim leases, improvement proposals and detection runs" "SQL"
 wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkSessionAnalysis -> wkLlmClient "Facet extraction" "in-process"
