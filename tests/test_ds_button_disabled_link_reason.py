@@ -102,5 +102,6 @@ class TestTypeIsTheMacroArgument:
         with pytest.raises(ValueError, match="Pass type="):
             _render("{{ ds.button('Search', attrs='type=\"submit\"') }}")
 
-    def test_owned_names_inside_a_quoted_value_render_without_refusal(self):
-        _render("{{ ds.button('Copy', attrs='data-pkg-name=\"Report class=final type=x\"') }}")
+    def test_owned_names_inside_a_quoted_value_reach_the_page_intact(self):
+        html = _render("{{ ds.button('Copy', attrs='data-pkg-name=\"Report class=final type=x\"') }}")
+        assert 'data-pkg-name="Report class=final type=x"' in html
