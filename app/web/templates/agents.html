@@ -81,7 +81,7 @@
   .ag-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
   /* Every card opens the builder, ready or draft, so there is one hover
      treatment (on `.ag-card` below) rather than a state-dependent one. */
-  .ag-card { position: relative; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
+  .ag-card { position: relative; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-card:hover { border-color: var(--ds-primary); box-shadow: var(--ds-shadow-md); }
   .ag-card-top { display: flex; align-items: flex-start; gap: 11px; }
   /* The name block is the mark's height whether or not it has a meta line
@@ -189,12 +189,12 @@
      backdrop); matching the neighbours rather than inventing a token that
      would need a value in all three themes for one dialog's sake. */
   .ag-tpl-back { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 60; }
-  .ag-tpl-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 20px; width: min(520px, 100%); max-height: 80vh; overflow: auto; }
+  .ag-tpl-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); padding: 20px; width: min(520px, 100%); max-height: 80vh; overflow: auto; }
   .ag-tpl-card h3 { margin: 0 0 4px; font-size: 16px; color: var(--ds-text-primary); }
   .ag-tpl-lede { margin: 0 0 14px; font-size: 13px; color: var(--ds-text-secondary); }
   .ag-tpl-list { display: flex; flex-direction: column; gap: 8px; }
   .ag-tpl-row { text-align: left; border: 1px solid var(--ds-border); background: var(--ds-surface-sunken); border-radius: 10px; padding: 11px 13px; cursor: pointer; font-family: inherit; display: flex; flex-direction: column; gap: 3px; }
-  .ag-tpl-row:hover { border-color: var(--ds-primary); background: var(--ds-primary-light); }
+  .ag-tpl-row:hover { border-color: var(--ds-primary); background: var(--ds-state-hover); }
   .ag-tpl-name { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); }
   .ag-tpl-desc { font-size: 12px; color: var(--ds-text-muted); }
   .ag-tpl-foot { display: flex; gap: 10px; align-items: center; margin-top: 16px; }

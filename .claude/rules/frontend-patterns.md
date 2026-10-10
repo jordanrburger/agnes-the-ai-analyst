@@ -109,7 +109,7 @@ A list splits its controls by job, one control per job, in this order:
 3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
 4. **Act**: in the page header, never the toolbar. The same header rule holds on every page type: at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`. Several things to create become one `New` menu (`PrimaryActionButton` with `menu`). The free-form `PageHeader` `actions` slot and hand-built `h1.page-title` heads are frozen by `web/src/patterns/header-actions-guard.test.ts`; a list title's count goes in `PageHeader` `count`, an explainer button in `help` (it explains the page in a dialog; a docs link goes in the ⋯ `menu`).
 
-Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D21 in `frontend-decisions.md`.
+Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
 
 ## A missing element is a pattern change
 

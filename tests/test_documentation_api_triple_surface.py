@@ -3237,6 +3237,13 @@ _EXEMPT: dict[str, str] = {
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
     ),
+    "/api/semantic-layer/overview": (
+        "read model for the /semantic-layer web page — the models, metrics "
+        "and glossary terms the caller can already list via `semantic-model "
+        "search` / MCP `semantic_model_search`, `agnes catalog --metrics` and "
+        "the glossary API; no new agent-reachable data, so no separate "
+        "CLI/MCP surface"
+    ),
     "/api/semantic-models/{slug}/overview": (
         "read model for the /semantic-layer/{slug} web page — the per-tab "
         "object lists of a document the caller can already pull whole via "

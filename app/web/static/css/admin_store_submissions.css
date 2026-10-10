@@ -63,7 +63,7 @@
 }
 .subs-table tbody tr { cursor: pointer; }
 .subs-table tbody tr:last-child td { border-bottom: none; }
-.subs-table tbody tr:hover { background: var(--border-light, #fafafa); }
+.subs-table tbody tr:hover { background: var(--ds-state-hover); }
 .subs-table .ts { white-space: nowrap; color: var(--text-secondary, #6b7280); font-variant-numeric: tabular-nums; }
 .subs-table .submitter a { color: var(--text-secondary, #4b5563); text-decoration: none; font-size: 12px; }
 .subs-table .submitter a:hover { text-decoration: underline; color: var(--text, #111827); }

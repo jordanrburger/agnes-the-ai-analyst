@@ -56,7 +56,7 @@
 a.tmap-chip:hover,
 a.tmap-chip:focus-visible {
   border-color: var(--ds-primary);
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 a.tmap-chip:focus-visible {

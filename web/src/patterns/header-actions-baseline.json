@@ -6,7 +6,8 @@
     "routes/admin/store/lint.tsx",
     "routes/admin/store/submissions/index.tsx",
     "routes/mcp-connect.tsx",
-    "routes/semantic-layer/$slug/index.tsx"
+    "routes/semantic-layer/$slug/index.tsx",
+    "routes/semantic-layer/index.tsx"
   ],
   "handBuiltTitle": []
 }

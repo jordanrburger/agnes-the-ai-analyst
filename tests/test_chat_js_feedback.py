@@ -140,7 +140,7 @@ def test_feedback_css_block_exists_and_uses_only_tokens():
     # (design-system.md; tests/test_design_system_contract.py pins this
     # repo-wide, this just documents the intent locally too).
     assert "var(--primary)" not in block
-    for token in ("--ds-surface-dim", "--ds-text-primary", "--ds-primary", "--ds-border", "--ds-surface"):
+    for token in ("--ds-state-hover", "--ds-text-primary", "--ds-primary", "--ds-border", "--ds-surface"):
         assert token in block
 
 
