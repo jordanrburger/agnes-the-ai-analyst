@@ -90,7 +90,12 @@ export function createStopLine() {
     return stopPollCopy([...entries.values()], visible());
   }
   function merge(turns) {
-    for (const turn of Array.isArray(turns) ? turns : []) {
+    const incoming = Array.isArray(turns) ? turns : [];
+    if (targets) {
+      const fresh = incoming.filter((t) => t && t.stop === "requested" && !targets.has(t.turn_id));
+      if (fresh.length) targets = new Set(fresh.map((t) => t.turn_id));
+    }
+    for (const turn of incoming) {
       if (!turn || typeof turn.turn_id !== "string" || !turn.stop) continue;
       const previous = entries.get(turn.turn_id);
       if (previous && previous.stop === "confirmed") continue;

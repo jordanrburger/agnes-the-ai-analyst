@@ -453,6 +453,19 @@ class ChatTurnsPgRepository:
             ).scalar_one()
         return bool(found)
 
+    def has_exhausted_stops(self, chat_id: str) -> bool:
+        with self._engine.connect() as conn:
+            found = conn.execute(
+                sa.text(
+                    "SELECT EXISTS (SELECT 1 FROM chat_turns WHERE chat_id = :chat_id "
+                    "AND stop_requested_at IS NOT NULL AND stop_confirmed_at IS NULL "
+                    "AND (stop_signal_attempts >= :max_attempts "
+                    "OR stop_requested_at <= now() - make_interval(secs => :expiry)))"
+                ),
+                {"chat_id": chat_id, "max_attempts": MAX_STOP_ATTEMPTS, "expiry": STOP_EXPIRY_SECONDS},
+            ).scalar_one()
+        return bool(found)
+
     def record_stop_attempt(self, chat_id: str, turn_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(

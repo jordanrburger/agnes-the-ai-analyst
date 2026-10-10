@@ -7510,6 +7510,7 @@ document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChang
  * the pre-conversation hero with a dead id in hand.
  */
 async function openSession(chatId, wsUrlOverride, { restoring = false, reconnecting = false, turnInFlight: turnInFlightHint = null, turnStatus: turnStatusHint = null } = {}) {
+  _stopLines.delete(chatId);
   // Claim this open. Every await below is followed by a check that we are
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.

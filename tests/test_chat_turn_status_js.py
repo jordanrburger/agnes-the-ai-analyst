@@ -658,7 +658,7 @@ console.log(JSON.stringify({
   stillPending: stopTargetsFromStatus(["a", "gone"], [pending("a", "running"), pending("b", "queued")]),
   unknownPage: stopTargetsFromStatus([], [pending("a", "running"), pending("b", "queued"), { turn_id: "c", state: "completed" }]),
   none: stopTargetsFromStatus([], undefined),
-  staleKnown: stopTargetsFromStatus(["a"], [pending("a", "completed"), pending("b", "running")], true),
+  staleKnown: stopTargetsFromStatus(["a"], [{ turn_id: "a", state: "completed", exec_state: "ended" }, pending("b", "running")], true),
   staleKnownIdle: stopTargetsFromStatus(["a"], [pending("b", "running")], false),
   byExecution: stopTargetsFromStatus([], [
     { turn_id: "answered", state: "completed", exec_state: "delivered", evidence: "unknown" },
@@ -815,8 +815,8 @@ const first = line.merge([
 ]);
 const afterPoll = line.merge([{ turn_id: "a", stop: "unconfirmed", state: "completed" }]);
 const afterFrame = line.merge([{ turn_id: "b", stop: "confirmed", state: "stopped" }]);
-const afterLaterProof = line.merge([{ turn_id: "a", stop: "confirmed", outcome: "stopped" }]);
 const restarted = line.merge([stopEntryFromDecision({ turn_id: "a", state: "requested" })]);
+const afterLaterProof = line.merge([{ turn_id: "a", stop: "confirmed", outcome: "stopped" }]);
 console.log(JSON.stringify({
   first, afterPoll, afterFrame, afterLaterProof, restarted,
   decisions: ["stopped", "finished", "unconfirmed", "not_found"].map((state) => stopEntryFromDecision({ turn_id: "x", state })),
@@ -873,3 +873,24 @@ console.log(JSON.stringify({ onlyOld, withNew, afterConfirm, followed, copy: STO
     assert out["onlyOld"] is None
     assert out["withNew"] == copy["requested"]
     assert out["afterConfirm"] == copy["confirmed"] == out["followed"]
+
+
+def test_a_newer_stop_outside_the_followed_scope_replaces_it_and_a_reopen_resets_the_line() -> None:
+    out = _run(
+        """
+const line = createStopLine();
+line.follow(["a"]);
+line.merge([{ turn_id: "a", stop: "confirmed", state: "stopped" }]);
+const settled = line.copy();
+const newer = line.merge([{ turn_id: "b", stop: "requested" }]);
+const newerDone = line.merge([{ turn_id: "b", stop: "confirmed", state: "stopped" }]);
+const reopened = createStopLine();
+const fresh = reopened.merge([]);
+console.log(JSON.stringify({ settled, newer, newerDone, fresh, copy: STOP_COPY }));
+"""
+    )
+    copy = out["copy"]
+    assert out["settled"] == copy["confirmed"]
+    assert out["newer"] == copy["requested"]
+    assert out["newerDone"] == copy["confirmed"]
+    assert out["fresh"] is None

@@ -444,6 +444,17 @@ class FakeTurnsRepo:
                 if c == chat_id
             )
 
+    def has_exhausted_stops(self, chat_id):
+        self.calls.append("has_exhausted_stops")
+        with self.lock:
+            return any(
+                t["stop_requested_at"] is not None
+                and t["stop_confirmed_at"] is None
+                and (t["stop_signal_attempts"] >= MAX_STOP_ATTEMPTS or t.get("stop_expired"))
+                for (c, _), t in self.turns.items()
+                if c == chat_id
+            )
+
     def record_stop_attempt(self, chat_id, turn_id):
         self.calls.append("record_stop_attempt")
         with self.lock:

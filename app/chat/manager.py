@@ -59,7 +59,7 @@ from app.chat.artifact_sources import (
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
-from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
+from app.chat.durable_turns import TEARDOWN_VERIFIED, ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
 from app.chat.message_parts import (
     build_message_parts,
@@ -1140,6 +1140,7 @@ class LiveSession:
     run_for_turn: dict[str, str] = field(default_factory=dict)
     cancel_teardown_pending: bool = False
     stop_teardown_pending: bool = False
+    stop_cleanup_next_at: float = 0.0
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1306,6 +1307,7 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 #: cancelled and nothing should be retried.
 CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
+STOP_CLEANUP_RETRY_SECONDS = 60.0
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
@@ -1558,6 +1560,7 @@ class ChatManager:
         # the entry is dropped by the task's own done-callback, so this never
         # grows past the number of sessions harvesting right now.
         self._harvest_tasks: dict[str, asyncio.Task] = {}
+        self._stop_cleanup_tasks: dict[str, asyncio.Task] = {}
         self._harvest_rerun_turn_ids: dict[str, str | None] = {}
         # Sessions whose turn ended while their previous harvest was still
         # running: one more harvest is due once that one finishes (a set, so
@@ -2354,7 +2357,11 @@ class ChatManager:
     @staticmethod
     async def _within(awaitable: Any, timeout: float) -> bool:
         task = asyncio.ensure_future(awaitable)
-        done, _pending = await asyncio.wait({task}, timeout=timeout)
+        try:
+            done, _pending = await asyncio.wait({task}, timeout=timeout)
+        except BaseException:
+            task.cancel()
+            raise
         if task not in done:
             task.cancel()
             task.add_done_callback(lambda t: t.cancelled() or t.exception())
@@ -2366,13 +2373,11 @@ class ChatManager:
             return False
         return True
 
-    async def _harvest_for_stop(self, chat_id: str, turn_id: str) -> bool:
+    async def _harvest_for_stop(self, chat_id: str, turn_id: str, in_flight: asyncio.Task | None) -> None:
         deadline = agent_run_cancel.teardown_deadline_seconds()
         in_flight_budget = max(0.05, deadline * 0.4)
         final_budget = max(0.05, deadline * 0.1)
         cancel_budget = max(0.05, deadline * 0.05)
-        was_closed = chat_id in self._harvest_closed
-        in_flight = self._close_harvests(chat_id)
         if in_flight is not None:
             await asyncio.wait({in_flight}, timeout=in_flight_budget)
             if not in_flight.done():
@@ -2385,13 +2390,40 @@ class ChatManager:
                 await asyncio.wait({in_flight}, timeout=cancel_budget)
         if not await self._within(self.harvest_session_now(chat_id), final_budget):
             logger.warning("stop teardown: the final harvest of %s (turn %s) did not finish; proceeding", chat_id, turn_id)
-        return not was_closed
+
+    def _schedule_stop_cleanup(self, chat_id: str, live: LiveSession) -> None:
+        if chat_id in self._stop_cleanup_tasks or time.monotonic() < live.stop_cleanup_next_at:
+            return
+        task = asyncio.get_running_loop().create_task(self._bounded_stop_cleanup(chat_id, live))
+        self._stop_cleanup_tasks[chat_id] = task
+        task.add_done_callback(lambda done: self._stop_cleanup_tasks.pop(chat_id, None))
+
+    async def _bounded_stop_cleanup(self, chat_id: str, live: LiveSession) -> None:
+        try:
+            async with self._get_session_lock(chat_id):
+                if self._live.get(chat_id) is not live or live.state != SessionState.DEAD:
+                    return
+                if not live.stop_teardown_pending:
+                    return
+                session = await asyncio.to_thread(self._repo.get_session, chat_id)
+                sandbox_id = getattr(session, "sandbox_id", None)
+                live.stop_cleanup_next_at = time.monotonic() + STOP_CLEANUP_RETRY_SECONDS
+                if sandbox_id and await self._durable.teardown_matching(sandbox_id) != TEARDOWN_VERIFIED:
+                    logger.warning("stop cleanup: sandbox %s of %s is still not verified stopped", sandbox_id, chat_id)
+                    return
+                live.cancel_teardown_pending = False
+                live.stop_teardown_pending = False
+                await self._kill_locked(chat_id, reason="stop_teardown")
+        except Exception:
+            logger.exception("stop cleanup failed for %s", chat_id)
 
     async def _finish_settled_stop_teardown(self, chat_id: str, live: LiveSession) -> None:
         async with self._get_session_lock(chat_id):
             if self._live.get(chat_id) is not live or live.state != SessionState.DEAD:
                 return
             if not live.stop_teardown_pending or not await self._durable.teardown_settled(live):
+                return
+            if await self._durable.stop_exhausted(live):
                 return
             live.cancel_teardown_pending = False
             live.stop_teardown_pending = False
@@ -2402,27 +2434,33 @@ class ChatManager:
         interrupted: BaseException | None = None
         try:
             async with self._get_session_lock(chat_id):
-                closed_here = await self._harvest_for_stop(chat_id, turn_id)
-                live = self._live.get(chat_id)
-                barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
-                async with barrier:
-                    try:
-                        recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
-                    except BaseException as exc:
-                        interrupted = exc
-                        logger.warning("stop escalation for %s was interrupted; reconciling", chat_id, exc_info=True)
-                    if not recovered and live is not None and live.stop_teardown_pending:
-                        recovered = await self._durable.stop_confirmed(chat_id, turn_id)
-                if live is not None and self._live.get(chat_id) is live:
-                    if recovered:
-                        live.cancel_teardown_pending = False
-                        live.stop_teardown_pending = False
-                        await self._kill_locked(chat_id, reason="stop_teardown")
-                    elif live.state != SessionState.DEAD:
-                        live.cancel_teardown_pending = False
-                        live.stop_teardown_pending = False
-                if closed_here:
-                    self._harvest_closed.discard(chat_id)
+                closed_by_us = chat_id not in self._harvest_closed
+                in_flight = self._close_harvests(chat_id)
+                try:
+                    await self._harvest_for_stop(chat_id, turn_id, in_flight)
+                    live = self._live.get(chat_id)
+                    barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+                    async with barrier:
+                        try:
+                            recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
+                        except BaseException as exc:
+                            interrupted = exc
+                            logger.warning(
+                                "stop escalation for %s was interrupted; reconciling", chat_id, exc_info=True
+                            )
+                        if not recovered and live is not None and live.stop_teardown_pending:
+                            recovered = await self._durable.stop_confirmed(chat_id, turn_id)
+                    if live is not None and self._live.get(chat_id) is live:
+                        if recovered:
+                            live.cancel_teardown_pending = False
+                            live.stop_teardown_pending = False
+                            await self._kill_locked(chat_id, reason="stop_teardown")
+                        elif live.state != SessionState.DEAD:
+                            live.cancel_teardown_pending = False
+                            live.stop_teardown_pending = False
+                finally:
+                    if closed_by_us:
+                        self._harvest_closed.discard(chat_id)
             if interrupted is not None and not isinstance(interrupted, Exception):
                 raise interrupted
             return recovered
@@ -10050,7 +10088,10 @@ class ChatManager:
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
                 if live.stop_teardown_pending and await self._durable.teardown_settled(live):
-                    await self._finish_settled_stop_teardown(chat_id, live)
+                    if await self._durable.stop_exhausted(live):
+                        self._schedule_stop_cleanup(chat_id, live)
+                    else:
+                        await self._finish_settled_stop_teardown(chat_id, live)
                 continue
             if live.state == SessionState.DEAD:
                 # 3x-crash respawn marks a session DEAD without popping it
