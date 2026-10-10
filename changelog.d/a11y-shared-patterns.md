@@ -4,7 +4,8 @@
   `#a16207` most people read as brown. Warning icons and status dots use a
   brighter amber (new `--ds-accent-warn-icon`, `#d47206`, 3.2:1 or better on
   white and on the warning tint), and a warning note no longer draws a border
-  around its tint.
+  around its tint. A warning note without a heading now leads with the same
+  warning icon a headed one has.
 
 ### Fixed
 - **Toolbar and row buttons are easy to tap on a phone.** On touch screens,

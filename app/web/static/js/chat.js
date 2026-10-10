@@ -5724,7 +5724,12 @@ function _renderAgentSelectMenu(filter) {
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        choose();
+        const trigger = $("chat-agent-select-btn");
+        if (trigger) trigger.focus();
+      }
     });
     if (a._shared) {
       if (!sharedList) {
@@ -6599,7 +6604,11 @@ async function initAgentSelect() {
         if (!menu.hidden) {
           const key = focusedKey();
           _renderAgentSelectMenu(filter ? filter.value : "");
-          if (key !== null) _focusAgentOption(_agentSelectOptions().find(o => o.dataset.agentKey === key));
+          if (key !== null) {
+            const again = _agentSelectOptions().find(o => o.dataset.agentKey === key);
+            if (again) _focusAgentOption(again);
+            else focusChosen("first");
+          }
         }
         _syncAgentSelect();
       });

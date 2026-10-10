@@ -126,6 +126,7 @@ def test_arrow_keys_walk_the_agent_list_and_enter_picks(page):
     page.keyboard.press("Enter")
     assert _open(page) is False
     assert page.text_content("#chat-agent-select-label") == last
+    assert _focused(page) == "chat-agent-select-btn"
 
 
 def test_escape_closes_and_returns_focus_to_the_trigger(page):

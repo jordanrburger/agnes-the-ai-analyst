@@ -556,7 +556,7 @@ svg[class~='tw:text-warning'] {
 }
 
 .fbar-exclusive-cards__dot--warn {
-  background: var(--ds-accent-warn-line);
+  background: var(--ds-accent-warn-icon);
 }
 
 .fbar-exclusive-cards__dot--danger {
@@ -4317,7 +4317,8 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   .pattern-hit,
   .fbar-grouptoggle,
   .fbar-chip__x,
-  .fbar-chips__clear {
+  .fbar-chips__clear,
+  .fbar-menu__foot button {
     position: relative;
   }
 
@@ -4326,7 +4327,8 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   .pattern-hit::after,
   .fbar-grouptoggle::after,
   .fbar-chip__x::after,
-  .fbar-chips__clear::after {
+  .fbar-chips__clear::after,
+  .fbar-menu__foot button::after {
     content: '';
     position: absolute;
     top: 50%;

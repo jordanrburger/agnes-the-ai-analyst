@@ -6299,6 +6299,10 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
   background: var(--ds-state-hover);
   outline: none;
 }
+.cloud-chat-agent-select-item:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: -2px;
+}
 .cloud-chat-agent-select-tick {
   flex: 0 0 auto;
   width: 14px;
