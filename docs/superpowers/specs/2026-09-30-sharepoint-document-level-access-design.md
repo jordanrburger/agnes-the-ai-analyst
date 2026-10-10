@@ -1,9 +1,11 @@
 # SharePoint document-level access and index freshness — design
 
-Status: draft v5, 2026-10-08. v4 (2026-09-30) was revised after two rounds of adversarial review (OpenAI gpt-6-astra,
-§11). v5 re-checks the code against `main` at `9bcc331e83` after the SharePoint changes of 2026-10-01..07, and folds in
-the decisions of 2026-10-01 (§12). What changed and why: §13. Product decisions are in §0; the decisions still open
-are in §0.1.
+Status: draft v6, 2026-10-11. v4 (2026-09-30) was revised after two rounds of adversarial review (OpenAI gpt-6-astra,
+§11). v5 (2026-10-08) re-checked the code against `main` at `9bcc331e83` and folded in the decisions of 2026-10-01
+(§12). v6 folds in the measurements on the production-shaped test tenant and the code survey of `main` at
+`e9492a3dcf` (validation report: `2026-10-10-sharepoint-document-level-access-validation.md`), and records O1 as
+decided. What changed and why: §13. Product decisions are in §0; the decisions still open are in §0.1. The build
+plan is `docs/superpowers/plans/2026-10-11-sharepoint-document-level-access.md`.
 
 Tracking: GitHub #3787 (SharePoint document-level access: update design to v5 and add an e2e test plan), Linear TEAG-90
 (Role-based access to documents and data). End-to-end test plan: §8.
@@ -35,7 +37,7 @@ Decisions taken by the product owner (2026-09-30):
 | D5 | Content whose permission data is **older than the staleness limit is hidden** (fail closed). **v5: the limit is 24 h by default, configurable by an admin** (H8b, 2026-10-01), not 3 h. Refresh still runs every 3 h; the limit applies only while refresh keeps failing. |
 | D6 | Group membership refreshes **every 3 h**. |
 | D7 | Distributing SharePoint content to laptops (`agnes pull`) is **configurable** per instance. |
-| D8 | The knowledge graph shows only what is derived from documents the caller can read. **v5: conflicts with the TEAG-90 rule "existence visible, content not"; see O1.** |
+| D8 | The knowledge graph shows only what is derived from documents the caller can read. **v6: O1 decided (b): an entity whose sources the caller cannot read does not exist for them, not even its name. TEAG-314's test becomes "the entity is not found".** |
 | D9 | Answers already given in past chats **stay** after a permission change. |
 | D10 | A test SharePoint tenant with real, granular permissions exists. |
 | D11 | Content reachable only through an organization or anyone link stays hidden in Agnes (as in SharePoint search). |
@@ -49,27 +51,45 @@ Decisions taken by the product owner (2026-09-30):
 | D19 | When a user continues an old chat after losing access, the earlier SharePoint-derived turns stay on screen but are not fed to the model again. |
 | D20 | Consent is full-control `Sites.Selected` on the connected sites, if the test tenant proves it sufficient (§9); `Sites.FullControl.All` otherwise. **v5: PR #3319's tenant tests support full-control `Sites.Selected`; PR #3420 proposes a read-only alternative, see O2.** |
 
-### 0.1 Open decisions (current as of 2026-10-08)
+### 0.1 Open decisions (current as of 2026-10-11)
 
 Each needs a named person. Everything else in this spec is either decided (D1–D20, H1–H8) or a technical unknown
 (§9).
 
 | # | Decision | Why it is open | Options | Recommendation | Decided by |
 |---|---|---|---|---|---|
-| O1 | **What a user without access to any of an entity's documents sees of that entity** | The access model agreed with the customer on 2026-09-17 says: *everyone can see that a knowledge-graph entity exists and its metadata; only users with SharePoint access to the underlying document can see its findings and content.* TEAG-314 (Test what users without SharePoint access see), the done-when of TEAG-90, tests exactly that. D8, D13 and the §4 fact-graph row say the opposite: no readable claim means the entity does not exist for the caller, and today's code does the same (`src/repositories/graph_pg.py:1986 _subject_status`, a 404 identical to a missing id; `tests/db_pg/test_graph_read_pg.py:561`). An entity's name is itself text from a document (an alias), so "existence" is not free of content. | (a) **Existence tier:** a caller who can read no source document of an entity still gets the entity's id, its ontology type and its canonical name. No claims, attributes, quotes, edges, neighbours, document names, counts or aliases beyond the canonical name. (b) **Keep D8:** no readable source means no entity; TEAG-314's test is rewritten to "the entity is not found". (c) (a), but the name is shown only if it also appears in a document the caller can read; otherwise only the id and type. | (a). It matches what the customer agreed and what TEAG-314 tests. The name is the only document-derived field, and the 2026-09-17 rule accepts that a name may be visible. Edges stay hidden, because an edge is a finding ("A acquired B"). | product owner, with the customer's sign-off (the brief records Riley's sign-off as pending) |
-| O2 | **Consent: full control or read-only plus the change log** | D20 asks for full-control `Sites.Selected`. PR #3319's tenant tests: with `Sites.Read.All` only, file-level permission changes arrive in delta (`sharedChanged`) and `/permissions` is fully readable, but folder, library and web permission changes end the delta cursor with `410 Gone`. With full control they don't. PR #3420 (Document pipeline redesign, draft) instead reads permission changes from the app-only `site/getchanges` feed, which needs no full control and never answers 410, but names no principal and misses SharePoint group membership. | (a) Full control (D20 as written). (b) Read-only plus `site/getchanges` as the permission feed, re-reading `/permissions` for every changed item. (c) Read-only, and accept a full re-enumeration on every folder-level permission change. | (a) for the first customer, since the customer's IT agreed to grant consent (D3), and (b) as the documented fallback for a tenant that refuses full control. | spec owners (Tomáš Fejfar, Zdeněk Šrotýř), the customer's IT (Dylan) for what they will grant |
+| O1 | **Decided 2026-10-10: (b).** What a user without access to any of an entity's documents sees of that entity | The access model agreed with the customer on 2026-09-17 says: *everyone can see that a knowledge-graph entity exists and its metadata; only users with SharePoint access to the underlying document can see its findings and content.* TEAG-314 (Test what users without SharePoint access see), the done-when of TEAG-90, tests exactly that. D8, D13 and the §4 fact-graph row say the opposite: no readable claim means the entity does not exist for the caller, and today's code does the same (`src/repositories/graph_pg.py:1986 _subject_status`, a 404 identical to a missing id; `tests/db_pg/test_graph_read_pg.py:561`). An entity's name is itself text from a document (an alias), so "existence" is not free of content. | (a) **Existence tier:** a caller who can read no source document of an entity still gets the entity's id, its ontology type and its canonical name. No claims, attributes, quotes, edges, neighbours, document names, counts or aliases beyond the canonical name. (b) **Keep D8:** no readable source means no entity; TEAG-314's test is rewritten to "the entity is not found". (c) (a), but the name is shown only if it also appears in a document the caller can read; otherwise only the id and type. | v5 recommended (a). **The product owner chose (b) on 2026-10-10**: no readable source means no entity. Today's code already behaves so (validation §2.6). TEAG-314's negative test is reworded with the customer to "the entity is not found". | product owner (decided); the customer's sign-off on the reworded TEAG-314 is pending |
+| O2 | **Consent: full control or read-only plus the change log** | D20 asks for full-control `Sites.Selected`. PR #3319's tenant tests: with `Sites.Read.All` only, file-level permission changes arrive in delta (`sharedChanged`) and `/permissions` is fully readable, but folder, library and web permission changes end the delta cursor with `410 Gone`. With full control they don't. PR #3420 (Document pipeline redesign, draft) instead reads permission changes from the app-only `site/getchanges` feed, which needs no full control and never answers 410, but names no principal and misses SharePoint group membership. | (a) Full control (D20 as written). (b) Read-only plus `site/getchanges` as the permission feed, re-reading `/permissions` for every changed item. (c) Read-only, and accept a full re-enumeration on every folder-level permission change. | (a) for the first customer, since the customer's IT agreed to grant consent (D3), and (b) as the documented fallback for a tenant that refuses full control. v6: measured on the 1.16 M-item library, read-only consent turns each folder-level change into a 42-minute re-enumeration of the drive's `acl_cursor` (validation §2.2); with two cursors (§5.3) content freshness is not affected, so (c) is a workable fallback too. Either way the customer must also consent to SharePoint REST (§6), which (b) and (c) do not avoid. | spec owners (Tomáš Fejfar, Zdeněk Šrotýř), the customer's IT (Dylan) for what they will grant |
 | O3 | **Which document owns the SharePoint permission store** | H8 decided to build SharePoint inside the source-native permissions model of PR #3150. That PR was closed on 2026-10-05 without merging; its BigQuery parts were split into #3427–#3430 (merged), and its design is `docs/superpowers/specs/2026-09-30-source-native-permissions-design.md` (merged through #3392). `principal_identities` and `mirrored_acl` exist only in that spec. PR #3420 says it uses "the same storage model" as this spec. Three documents now describe the same store. | (a) This spec owns the SharePoint store and the source-native spec references it. (b) The source-native spec owns the generic store and this spec only adds the SharePoint parts (H8a as decided). (c) #3420 absorbs this spec. | (b), as H8 decided, with #3420 limited to the crawl and change-queue layer. | Petr, Zdeněk Šrotýř, Tomáš Fejfar |
-| O4 | **Who may start a Folder Reindex once the document is the permission unit** | Folder Reindex (#3622, PRs #3643, #3651, #3653) lets a reader of the **collection** reindex a folder, and its answer reveals `files_in_folder`, a size level, and per-run counts in the notification. Under D1 the collection no longer decides access, and D13 forbids counts of unreadable files. A pasted organization link resolves app-only, so a user who can't open the folder in SharePoint can still reindex it. | (a) Anyone who can read at least one document in the folder; every count and name in the answer, the page and the notification covers readable documents only. (b) Only callers whose principals are granted on the folder itself in SharePoint. (c) Admins only. | (a). It keeps the feature useful, reveals nothing beyond D13, and the reindexed files stay hidden until `sp-delta` verifies their bindings (§5.3). | product owner |
+| O4 | **Who may start a Folder Reindex once the document is the permission unit** | Folder Reindex (#3622, PRs #3643, #3651, #3653) lets a reader of the **collection** reindex a folder, and its answer reveals `files_in_folder`, a size level, and per-run counts in the notification. Under D1 the collection no longer decides access, and D13 forbids counts of unreadable files. A pasted organization link resolves app-only, so a user who can't open the folder in SharePoint can still reindex it. | (a) Anyone who can read at least one document in the folder; every count and name in the answer, the page and the notification covers readable documents only. (b) Only callers whose principals are granted on the folder itself in SharePoint. (c) Admins only. | (a). It keeps the feature useful, reveals nothing beyond D13, and the reindexed files stay hidden until `sp-delta` verifies their bindings (§5.3). v6: the feature is merged, and (a) leaves three gaps the build must close. (1) A brand-new folder has no readable document yet, so nobody qualifies: accept a caller who reads at least one document under the folder's nearest indexed ancestor. (2) Reindexed files stay `unverified` until `sp-delta` checks them, so "new" counts would count files nobody can read yet: report them only as "waiting for a permission check", with no names. (3) A second caller can join the first caller's job through the idempotency key: every status answer and notification counts only what that caller can read. | product owner |
 
-## 1. Where the code is today (verified at `19d7b33d4`; re-checked at `9bcc331e83`, 2026-10-08)
+**New open decisions from the v6 validation** (recommendation first; each names the plan slice that waits for it):
 
-Line numbers below are from the first check unless a bullet says otherwise. The 2026-10-08 changes are marked **v5**.
+| # | Decision | Evidence | Recommendation | Waits |
+|---|---|---|---|---|
+| N1 | A person who **redeemed an organization link** is a lasting grantee in SharePoint (listed under the link's `grantedToIdentitiesV2`, opens the file by id). Do they read the file in Agnes? | validation §2.4; 32 of 301 organization links on the mirror list people | No, keep D11 (narrower than SharePoint is allowed, §3.4). Show the number of redeemers per connection so the customer can convert them to real grants. | slice 2 |
+| N2 | **Site collection admins** appear as an `owner` entry on every item. Readers in Agnes? | validation §2.3 | Yes: SharePoint lets them open everything, and the entry is in the ACL. It is SharePoint deciding, not an Agnes role (D2 holds). | slice 2 |
+| N3 | **Unattended agent runs** (schedules, inbound webhook triggers, "run now" clicked by someone who is not the owner, artifact-watch runs) act as the agent owner today. | code map §2.8 | Under D16 they read no SharePoint, except "run now", which acts as the person who clicked. | slice 6b |
+| N4 | **Slack channels bound to an agent** run as the owner today. | code map §2.9 | Run as the person who mentions the agent, narrowed by the agent's scope (as v5 §4 says); per-thread ownership moves to that person. | slice 6b |
+| N5 | The **admin SharePoint wizard** (tree, search, shard and split plans) shows folder and file names. Exception to D2? | code map §2.13 | Folder names yes (the admin configures scopes by folder); file names, paths of files with unique permissions (`excluded_subtrees`) and content no. | slice 6a |
+| N6 | **Corporate memory** proposals can now apply automatically (`approval_policy: auto`). May one that depends on SharePoint content? | code map §2.6 | Never automatically; it waits for a person, and the item still carries the dependency manifest. | slice 6a |
+| N7 | **Continuing an old chat (D19) in a live sandbox** cannot drop earlier tool results from the model's own transcript. | code map §2.10 | Start a fresh sandbox with a filtered restore whenever an earlier turn's SharePoint dependency is no longer readable. | slice 6b |
+
+## 1. Where the code is today (verified at `19d7b33d4`; re-checked at `9bcc331e83`, 2026-10-08, and at `e9492a3dcf`, 2026-10-10)
+
+Line numbers below are from the first check unless a bullet says otherwise. The 2026-10-08 changes are marked **v5**,
+the 2026-10-10 ones **v6**. The full current map of the code this design touches, with line numbers and sizes, is in
+the implementation plan's appendix.
 
 ### Access
 
 - **The access unit is the collection.** A mirrored scope is one collection. A broken-inheritance folder becomes a
   "zone" collection (`connectors/sharepoint/acl_sync.py`).
-- **Admins see everything.** `accessible_collection_ids` returns `None` for an admin (`app/auth/access.py:900-929`).
+- **Admins see everything.** `accessible_collection_ids` returns `None` for an admin (`app/auth/access.py:900-929`;
+  v6: `:1005-1036`). Measured on a local instance: an Agnes Admin with no SharePoint access reads every document,
+  claim and preview (validation §2.6).
+- **v6: no repository or retrieval call knows who the human caller is.** They receive lists of collection ids only.
+  Passing the human caller down to SQL is the first change every surface depends on.
 - **Mirroring is opt-in.** Scope `access_mode` defaults to `manual`. Mirrored grants are unioned with manual ones.
 - **Permission reading is app-only and partial:**
   - `/permissions` is read on scope and zone roots only, plus `/groups/{id}/transitiveMembers`.
@@ -81,10 +101,13 @@ Line numbers below are from the first check unless a bullet says otherwise. The 
   (`connectors/sharepoint/graph_client.py:1011`) asks Graph for `listItem.hasUniqueRoleAssignments`. Graph answers
   `400` for every item, because the property doesn't exist in v1.0 or beta (issue #3633, "SharePoint
   unique-permission probe always answers unknown"; reproduced on the test tenant 2026-10-07 and in PR #3319 §1.4).
-  The sweep treats "unknown" as "excluded" (`acl_sync.py:1428-1453`). ~ Inferred, not run live: switching a scope to
-  `mirrored` therefore excludes and purges every child of its root, never creates a zone, and reports success.
-  Mirroring is opt-in, so instances that never mirrored are unaffected. This design does not use the probe (§3.3).
-  #3633 measured the replacement signals on the test tenant on 2026-10-08; §3.3 uses its result.
+  The sweep treats "unknown" as "excluded" (`acl_sync.py:1428-1453`). **v6: confirmed live** (validation §2.6):
+  switching a scope to `mirrored` excluded and purged every file of its root, including the inheriting ones, created
+  no zone, and reported success. Going back to `manual` does not restore the files: the exclusions stay, the override
+  is refused under `must_not`, and a resync crawl skipped the unchanged files. Mirroring is opt-in, so instances that
+  never mirrored are unaffected. This design does not use the probe (§3.3). #3633 measured the replacement signals
+  on 2026-10-08 (its fix, PR #3822, was closed unmerged on 2026-10-10); §3.3 uses its result. The plan's slice 0
+  refuses the switch to `mirrored` until this design ships.
 - **v5: drive and site scopes are never swept.** `_walk_subtree_sweep` passes a whole-library scope's drive id as an
   item id, and Graph answers `400 invalidRequest` (#3633 findings §6b). The sweep of such a scope always errors, and
   the crawler then applies no exclusions.
@@ -96,7 +119,7 @@ Line numbers below are from the first check unless a bullet says otherwise. The 
 - **v5: the permission snapshot labels inherited entries as direct.** `acl_sync.py:450` tests `inheritedFrom` by
   truthiness, but Graph sends `inheritedFrom: {}` on inherited entries and omits the key on direct ones (PR #3319
   §4.2). It affects only the informational `acl_snapshot`.
-- **ACL sync runs every 4 h**, and the interval is read once at scheduler start.
+- **ACL sync runs every 4 h.** (v6: the scheduler re-reads the interval every 60 s, not once at start.)
 - **Several paths fail open:**
   - The switch is off or the scheduler is down.
   - A failed membership read keeps old members and counts as success.
@@ -114,11 +137,12 @@ Line numbers below are from the first check unless a bullet says otherwise. The 
   (`app/api/collections.py:2193-2199`), so the collection does not reliably tell whether a file came from
   SharePoint. `corpus_file_sources.source_stable_id = "graph:{driveItem.id}"` (`crawler.py:5334`) does, but it is
   not drive-qualified.
-- **v5: Folder Reindex adds a second content writer (open PRs).** PRs #3643 ("Library: reindex one SharePoint folder
-  on demand", slice 1), #3651 ("Folder Reindex from a pasted SharePoint link; agents through their own scope",
-  slice 2) and #3653 ("Notify the person who started a folder reindex when it finishes", slice 3) are open and ready,
-  stacked in that order. They add `POST /api/collections/{id}/folder-reindex`, `agnes collections reindex-folder`,
-  two MCP tools, a Library button and the job kind `sharepoint-folder-reindex` on a new `interactive` lane.
+- **v5: Folder Reindex adds a second content writer** (v6: all three PRs are **merged**). PRs #3643 ("Library:
+  reindex one SharePoint folder on demand", slice 1), #3651 ("Folder Reindex from a pasted SharePoint link; agents
+  through their own scope", slice 2) and #3653 ("Notify the person who started a folder reindex when it finishes",
+  slice 3) add `POST /api/collections/{id}/folder-reindex`, `agnes collections reindex-folder`, one MCP tool
+  (`collection_folder_reindex`), a Library button and the job kind `sharepoint-folder-reindex` on the `interactive`
+  lane.
   - Authorization is per **collection**: the caller must read the folder's collection and every zone collection
     nested under it, checked at request and again at run time.
   - The job crawls the folder with a throwaway crawl state. It takes no drive lease, writes no cursor and no run row,
@@ -127,6 +151,19 @@ Line numbers below are from the first check unless a bullet says otherwise. The 
   - The 202 answer carries `files_in_folder` and a size level; the notification carries new, removed, unchanged and
     failed counts.
   - A pasted organization link resolves app-only through `/shares`, after a host check.
+- **v6: no drive id is stored per file.** `corpus_file_sources.source_stable_id` is `graph:{item id}`; the drive comes
+  from the scope. For site scopes it cannot be recovered from stored data, so their bindings must come from the first
+  walk (§7). The upload API also accepts a caller-supplied `source_stable_ids`, so a `graph:` prefix is not proof of
+  SharePoint origin.
+- **v6: no transaction covers a file's chunks and anything else.** File upsert, chunk delete and chunk add are
+  separate repository calls (`app/api/collections.py:1345`, `src/ingest/runner.py:102`, `:124`).
+- **v6: unattended agent runs act as the agent owner** (schedules, inbound webhook triggers, "run now" even when
+  someone else clicks it; `app/api/agent_schedules.py:461-470, 628-640`, `app/api/agent_triggers.py:781-850`), and so
+  do Slack channels bound to an agent (`services/slack_bot/events.py:656`). See N3, N4.
+- **v6: corporate memory was rebuilt** (M2–M7). Next-action mining is deleted and `knowledge_items` dropped
+  (migration `0263`). Proposals can apply without a person (`src/corporate_memory/policy.py:22-46`), the default
+  audience is everyone, and nothing records which document an item came from. Delivery goes through one funnel,
+  `src/corporate_memory/delivery.py`. See N6.
 
 ### Freshness
 
@@ -244,10 +281,27 @@ These two are independent claims: a member holds both. The guest part of `tenant
 SharePoint setting, read at every reconcile. If that setting cannot be read, guests do not get the claim, which
 fails closed. Neither claim is ever inferred from `userType` alone.
 
+**v6: how each `/permissions` entry maps** (every shape seen on the 467 roots of the production-shaped library,
+validation §2.3). A shape not in this table makes the ACL set `partial`:
+
+| Entry | Principal |
+|---|---|
+| `grantedToV2.user` with `id` (also the synthetic site-collection-admin `owner` entry, N2) | `entra_user` = `user.id` (the Entra object id) |
+| `grantedToV2.group` with `id` | `entra_group` = `group.id` |
+| `grantedToV2.siteGroup` (with `sharePointGroup`) | `sp_site_group` = (site, `siteGroup.id`); members from the SharePoint REST snapshot |
+| `grantedToV2.siteUser` with an Everyone, Everyone-except-external or M365 owners claim | `tenant_all`, `tenant_members`, `m365_group_owners` |
+| `grantedToV2.application` | grants no person; ignored, never `partial` |
+| `link` with scope `organization` or `anonymous`, **including any `grantedToIdentitiesV2`** (people who redeemed it, N1) | grants no person (D11); ignored |
+| `link` with scope `users` | its `grantedToIdentitiesV2[].user.id` as `entra_user` |
+| any role other than `read`, `write`, `owner` | `partial` |
+
 - **Sharing links are not grants.**
   - An organization link or an anyone link is a capability: it works only for whoever holds and redeems the URL.
     SharePoint search does not surface a document to a user just because such a link exists.
   - So these links grant **nobody** in Agnes (D11).
+  - v6: a redeemed organization link is different in SharePoint: the redeemer is added to the link's group and opens
+    the file by id afterwards (validation §2.4). Agnes still grants nothing for it (N1); that is narrower than
+    SharePoint, which §3.4 allows.
   - A specific-people link grants the people it names. Graph reports them as `grantedToIdentitiesV2`, and they become
     `entra_user` principals.
 - **Limited Access grants nothing.** It is a traversal right, not read.
@@ -272,7 +326,8 @@ New Postgres-only tables:
     rows, completes **before** SharePoint reads are enabled (§7). An ambiguous row is classified
     `sharepoint_pending`.
 - **`sp_drives`** — PK `(connection_id, drive_id)`. Columns:
-  - `delta_cursor`, `delta_synced_at`, `delta_status`;
+  - v6: two cursors (§5.3): `content_cursor` (plain delta) and `acl_cursor` (delta with the four `Prefer` values);
+  - `delta_synced_at`, `delta_status` (both about the `acl_cursor`), `content_synced_at`;
   - `requested_gen`, `completed_gen`: notification counters;
   - `lease_epoch`: the fencing token;
   - `binding_version`.
@@ -294,18 +349,19 @@ New Postgres-only tables:
 2. its drive's `delta_status = ok` and `delta_synced_at` is within the staleness limit;
 3. its site policy row is `ok`, fresh, and not restricted (§3.4).
 
-`delta_synced_at` is renewed **only** by a delta walk that:
+`delta_synced_at` is renewed **only** by a walk of the `acl_cursor` that:
 
 - reached the end of the change feed with every page's effects committed;
-- ran with all three sharing preferences.
+- ran with all four `Prefer` values (`hierarchicalsharing`, `deltashowsharingchanges`, `deltashowremovedasdeleted`,
+  `deltatraversepermissiongaps`).
 
-An interrupted walk, a `410 Gone` resync still in progress, or a walk that left any subtree `unverified` does not
-renew it.
+An interrupted walk, a `410 Gone` re-enumeration still in progress, or a walk that left any subtree `unverified`
+does not renew it.
 
 **Fencing:**
 
 - Every `sp-delta` or `sp-acl-refresh` run takes `lease_epoch += 1` on its drive when it acquires the lease.
-- Every write it publishes (bindings, ACL set versions, the cursor, `delta_synced_at`) is conditioned on
+- Every write it publishes (bindings, ACL set versions, both cursors, `delta_synced_at`) is conditioned on
   `lease_epoch = <its epoch>` and on the `binding_version` it read. A worker whose lease expired, or whose view is
   outdated, fails its writes and exits.
 - An ACL refresh that races a move therefore cannot re-verify a subtree the move invalidated.
@@ -337,8 +393,12 @@ Rules that follow:
 - **Every other item binds to its nearest ancestor root** by item-id ancestry (the same walk `change_scope.py` and
   `_item_left_the_collection` already do), not by path.
 - **Accepted risk, no sampling canary.** If Graph ever dropped `shared` on a unique item, the item would bind to its
-  ancestor and could be shown to the ancestor's readers. Not observed (0 of 124 in #3633, 0 of 54 in PR #3319). The
-  user chose to rely on Microsoft keeping this behaviour over spot-checking a sample of rows with `/permissions`.
+  ancestor and could be shown to the ancestor's readers. Not observed (0 of 124 in #3633, 0 of 54 in PR #3319, and
+  v6: 0 of 470 on the 1.16 M-item production-shaped library, validation §2.1). The user chose to rely on Microsoft
+  keeping this behaviour over spot-checking a sample of rows with `/permissions`.
+- **v6, measured at scale:** one full walk of a 1.16 M-item library with all four `Prefer` values takes 42 min
+  (1,162 pages, no throttling); `shared` was on exactly the 467 declared roots plus 3 test roots. Pages repeat
+  ancestors (1.67 M rows for 1.16 M items), so rows are deduplicated by id.
 
 Rejected:
 
@@ -350,23 +410,35 @@ Rejected:
 
 **Invalidation:**
 
-- A delta page reporting `sharedChanged`, a move, or an inheritance change sets the affected subtree's bindings to
-  `unverified` and bumps `binding_version`, in the same transaction as the page's other effects.
-- `sharedChanged` marks only the changed item, never its descendants (PR #3319 §1.1). The affected subtree is
-  therefore derived from the marked item: if it is a folder, every bound descendant.
+- **v6: every row the `acl_cursor` re-sends is re-evaluated; `sharedChanged` is not needed.** `$select` drops the
+  `@microsoft.graph.sharedChanged` annotation (validation §2.2), and the row is re-sent anyway. A re-sent row with
+  `shared` gets its `/permissions` read (a new or changed ACL set); a re-sent row without `shared` that was a root is
+  no longer one, and its subtree re-binds to the nearest ancestor root.
+- Such a change sets the affected subtree's bindings to `unverified` and bumps `binding_version`, in the same
+  transaction as the page's other effects.
+- A re-sent folder marks only itself, never its descendants (PR #3319 §1.1). The affected subtree is therefore
+  derived from the folder: every bound descendant.
 - **A move re-binds even without any sharing marker.** A move under another ACL root changes the item's effective
   permissions, and Graph reports no `sharedChanged` for it (PR #3319 §1.1). Every moved item, and for a folder its
   subtree, is re-bound.
 - The subtree is enumerated by `delta` on that folder, or by `children` paging, and re-bound.
-- A permission change at the library or web level, a site-group change at web level, and a site lock always end the
-  delta cursor with `410 Gone`, even with full control (PR #3319 §1.1 item 2). The `410` path below is therefore a
-  normal path, not an edge case, and must be cheap enough to run several times a week.
-- **Permission-only items bypass content processing.** An item that appears in delta only because its permissions
-  changed is handled by the binding path alone. The tagless-file abort of #3599 applies to content items only; if a
-  permission-only item without `cTag`/`eTag` aborted the walk, `delta_synced_at` would stop renewing and the whole
-  drive would be hidden at the staleness limit.
-- A `410 Gone` marks the whole drive stale: it is hidden once the staleness limit has passed since the last successful walk, and a
-  full re-enumeration runs.
+- A permission change at the library or web level, a site-group membership change at web level, and a site lock
+  always end the `acl_cursor` with `410 Gone`, even with full control (PR #3319 §1.1 item 2; v6: reproduced on the
+  1.16 M-item library by adding 3 users to the Members group). The `content_cursor` is not affected. The `410` path
+  is therefore a normal path, not an edge case: people join site groups often.
+- **Permission rows never go through content processing.** The `acl_cursor` handles bindings only; content comes
+  from the `content_cursor`. (v6: permission-only rows carry `cTag` and `eTag` anyway, so #3599's tagless abort is not
+  triggered by them; validation §2.1.)
+- **A `410 Gone` on the `acl_cursor`** (v6):
+  1. At once: re-read `/permissions` of every known ACL root and the drive root, and refresh the site's group
+     snapshots. Most `410` causes (web or library grants, site-group membership) change only these. On the
+     production-shaped library this is 471 reads, about 2 minutes at the small-tenant rate limit.
+  2. Re-seed the cursor with `token=latest`, so new changes are tracked again within minutes.
+  3. Re-enumerate the drive with the `Prefer` values in the background (42 min on 1.16 M items) to find roots that
+     appeared or disappeared in the gap. `delta_synced_at` is renewed when it finishes.
+  4. Until then, bindings stay as they are; content is hidden only if the re-enumeration has not finished within the
+     staleness limit since the last successful walk. A root created in the gap is applied when the re-enumeration
+     reaches it; that bounded delay is accepted (it is below the 3 h reconcile).
 
 **Ingest:** a file's chunks and its binding are written in one transaction, conditioned on the drive's
 `binding_version`. A mismatch leaves the file `unverified`. A write that hits the per-item database bound
@@ -449,6 +521,31 @@ How snapshots are built:
 
 ### 3.6 The read predicate
 
+**v6: the predicate is expressed as readable ACL sets first, then joined to chunks and files through the bindings.**
+The benchmark (validation §2.5, 2.92 M chunks, mirror-a shape) measured the per-file form below at 6.46 s for a
+broad reader where today's query takes 1.29 s; the ACL-set form takes 2.16 s for that reader and 0.47 s for a narrow
+one. A denormalized `acl_set_id` on chunks took 11.7 s for the narrow reader, so it is rejected. The build keeps a
+plan test with one broad and one narrow reader.
+
+```sql
+readable_sp_sets(user) :=
+  SELECT s.id
+  FROM sp_acl_sets s
+  JOIN sp_drives d ON (d.connection_id, d.drive_id) = (s.connection_id, s.drive_id)
+                  AND d.delta_status = 'ok' AND now() - d.delta_synced_at <= :max_age
+  WHERE s.status = 'ok' AND now() - s.fetched_at <= :max_age
+    AND EXISTS (SELECT 1 FROM sp_acl_set_principals p
+                JOIN effective_principals(:user) e ON (e.kind, e.ref) = (p.principal_kind, p.principal_ref)
+                WHERE p.acl_set_id = s.id AND p.version = s.version)
+
+-- a chunk or file is readable when its binding is verified, points at a readable set, and its site passes §3.4:
+--   ... JOIN sp_file_bindings b ON b.corpus_file_id = c.file_id AND b.binding_state = 'verified'
+--       AND b.acl_set_id IN (SELECT id FROM readable_sp_sets(:user))
+--       AND <site policy conditions below>
+```
+
+The per-file form, kept as the definition the set form must equal:
+
 ```sql
 readable_sp_files(user) :=
   SELECT b.corpus_file_id
@@ -510,11 +607,14 @@ readable_sp_files(user) :=
 | Knowledge search, REST and MCP (`src/ingest/retrieval.py`, `knowledge_search.py`) | The predicate is applied inside **both** the body and the filename candidate queries, and in every count and embedding fetch, before any cap. v5: the audience-tier check that preview and raw apply (`_document_text_visible`) is applied here and to the `knowledge.duckdb` download too (H7). |
 | Collection list, file list, preview, raw file (`collections.py`) | Per-file predicate, which also hides names and paths. Collections follow §3.7. |
 | Chat document links (`app/chat/document_links.py`) | Per-file predicate. |
-| Fact graph (`graph_pg.py`) | Claims are filtered by `corpus_file_id`. Everything shown is **projected from readable claims only**: node labels, attribute values, edge evidence and counts. One readable claim does not unlock a subject's other claims. **Pending O1:** with option (a), an entity with no readable claim still answers with its id, type and canonical name, and nothing else; without O1 decided, the build follows D8. |
+| Fact graph (`graph_pg.py`) | Claims are filtered by `corpus_file_id`. Everything shown is **projected from readable claims only**: node labels, attribute values, edge evidence and counts. One readable claim does not unlock a subject's other claims. **O1 decided (b):** an entity with no readable claim answers `404`, identical to an unknown id (today's behaviour, `tests/db_pg/test_graph_read_pg.py:561`). |
 | Library entity facets and typeahead (`graph_pg.py:3950`, `:3982`; H7) | v5 row. Labels come from aliases with a readable file source only; facet membership and document counts use readable claims only, with audience tiers and `wrong`/`restricted` corrections applied. The typeahead matches readable labels only. Today they use `MIN(natural_key)` over all aliases and skip tiers and corrections. |
-| Folder Reindex (PRs #3643, #3651, #3653; O4) | v5 row. Who may start it follows O4. The answer, the Library page ("Files up to date as of", size warning) and the notification count and name readable documents only (D13). A pasted link to a folder the caller cannot open is refused with the same answer as a folder that doesn't exist. Reindexed files land `unverified` (§3.3) and become visible only after `sp-delta` verifies them. Its Graph calls go through the per-tenant rate limiter (§5.2). |
+| Folder Reindex (PRs #3643, #3651, #3653, merged; O4) | v5 row; v6: close O4's three gaps. Who may start it follows O4. The answer, the Library page ("Files up to date as of", size warning) and the notification count and name readable documents only (D13). A pasted link to a folder the caller cannot open is refused with the same answer as a folder that doesn't exist. Reindexed files land `unverified` (§3.3) and become visible only after `sp-delta` verifies them. Its Graph calls go through the per-tenant rate limiter (§5.2). |
 | Slack and Telegram channel answers (H2) | v5 row. A turn that used SharePoint-bound content is held, and the asker chooses privately: post anyway, post without details, or send only to them. A channel bound to an agent runs as the asker, narrowed by the agent's scope. |
-| Corporate memory, including next-action mining (H3) | v5 row. Each item stores a dependency manifest of `(corpus_file_id, content sha256)`; it is served only to a caller who can read every dependency at read time. |
+| Corporate memory (H3; v6: rebuilt, next-action mining deleted) | Each item revision stores a dependency manifest of `(corpus_file_id, content sha256)`, collected from the signals and proposal evidence behind it. It is served only to a caller who can read every dependency at read time; the check sits in the delivery funnel (`src/corporate_memory/delivery.py`) and in the readers that bypass it (`domain_items.py`, the pull bundle). A proposal with a SharePoint dependency never applies automatically (N6). |
+| Agent output file links (#3582) | v6 row. A link to a file an agent wrote from SharePoint content follows D17 (the agent's user produced it); the link carries no more than the run's caller could read. |
+| Collection-derived SQL tables | v6 row. A spreadsheet ingested from SharePoint must not become a `table_registry` row readable through a collection grant; SharePoint files take the document path only. |
+| Admin SharePoint wizard (tree, search, shard and split plans) | v6 row. Folder names only; no file names, no paths from `excluded_subtrees`, no content (N5). |
 | Aliases | `node_alias_sources` gains `corpus_file_id`. An alias is visible only through a readable file source. When a file is replaced or deleted, its rows are removed in the same transaction as its claims, and an alias left with no source is deleted. A legacy row whose collection-level source cannot be attributed to a file is hidden, even after the file moves. Legacy rows (collection-only) for SharePoint collections are hidden until re-extraction backfills them. |
 | Graph corrections | A "revealed" correction never widens SharePoint-bound claims. |
 | Maintained digests (`src/knowledge_digests.py`) | Each digest version keeps an immutable **dependency manifest** of `(corpus_file_id, content sha256)` for every file included. A version is served only to a caller who can read **every** dependency at use time; otherwise the route returns 404. Regeneration never feeds the previous output forward across a dependency that has been removed. When the source set shrinks, the digest is rebuilt from scratch. D7 applies for laptops (D14). |
@@ -522,7 +622,7 @@ readable_sp_files(user) :=
 | Past chat transcripts | Kept and displayed, per D9. Continuing an old conversation re-feeds earlier turns into the model: turns whose tool results came from SharePoint-bound files are dropped from the model context when the caller can no longer read those files (D19). |
 | Chat agent, shared agents, delegation (`src/agent_scope_intersection.py`) | The SharePoint predicate always uses the **human caller's** principals, never the agent owner's (§3.1). |
 | `agnes pull` packages (`sync.py`, `knowledge_packaging.py`) | With `sharepoint.laptop_distribution=false` (the default): SharePoint-bound content, digests and embeddings are excluded, and every earlier package URL returns 403. With `true`: a per-user package carries a manifest of `(corpus_file_id, content sha256, binding_version, ACL set version)` plus the user's snapshot versions, the audience class and the collection grants. At **download time**, the manifest is re-checked against the predicate, and any mismatch rebuilds the package. The D7 residual is that an existing offline copy stays on disk until the next pull removes it, which the client test suite must prove. |
-| Admin UI and APIs (`admin_sharepoint.py`, coverage, health, ingest runs) | Operational data only: counts, errors, ACL-set and drive status. No names, paths, text, claims or quotes the admin cannot read. |
+| Admin UI and APIs (`admin_sharepoint.py`, coverage, health, ingest runs) | Operational data only: counts, errors, ACL-set and drive status. No names, paths, text, claims or quotes the admin cannot read. v6: this includes `GET /api/graph/ingest-runs` (claim values in `review_items`), `/admin/data-sources` (document ids resolved to names) and the raw connection config. |
 | Logs, audit, telemetry | No document text or names beyond what the acting user can read. |
 | Artifacts | No change. An author may copy content into a published artifact and is accountable for it (D17). |
 
@@ -543,11 +643,13 @@ readable_sp_files(user) :=
 | Item permissions changed | the same subscription created with `Prefer: includesecuritywebhooks`; `delta` with `deltashowsharingchanges`, `deltashowremovedasdeleted` and `deltatraversepermissiongaps`, which marks items `@microsoft.graph.sharedChanged`. PR #3319: security notifications arrive in about 30 s, also with read-only consent; one revoke did not notify | minutes |
 | Folder, library or web permissions changed; site lock | with full control, `sharedChanged` on the folder only (descendants re-bound by §3.3); otherwise, and always at library or web level, `410 Gone` and a full re-enumeration | minutes with full control; one re-enumeration otherwise |
 | Entra membership or account status | 3 h snapshot; Entra membership changes never produce a SharePoint notification (PR #3319 §5.1) | ≤ 3 h |
-| SharePoint group membership, site access policy | 3 h snapshot | ≤ 3 h |
+| SharePoint group membership, site access policy | 3 h snapshot; v6: a membership change of a group with a web-level role also ends every `acl_cursor` of the site with `410` (validation §2.2). No webhook fires for it, so every `acl_cursor` is read at least every 5 minutes (one request when nothing changed), and the `410` triggers the immediate refresh of §3.3 | ≤ 10 min for a group with a web-level role; ≤ 3 h otherwise |
 | Anything missed | 3 h reconcile: delta catch-up per drive and a refresh of every ACL set | ≤ 3 h |
 
 `hierarchicalsharing` only marks which items carry their own sharing, and only on a delta listing (§3.3). It does
 not return the ACLs themselves, so every marked root still needs its `/permissions` read (5 resource units each).
+v6: the `@microsoft.graph.sharedChanged` annotation in the table above is dropped whenever the request uses
+`$select`; the design does not depend on it (§3.3).
 
 ### 5.2 Refresh cadence and the staleness limit
 
@@ -577,6 +679,10 @@ them (H8b):
     shows the projected and actual load.
 - **One rate limiter per tenant** is shared by all jobs, with capacity reserved for ACL and membership work, so a big
   content crawl cannot starve the refreshes that D5 depends on. More workers do not mean more Graph calls per second.
+  v6: the limiter counts **resource units**, because that is what Microsoft limits per app and tenant: `/permissions`
+  costs 5, a delta or list page 1–2. Measured on the small test tenant: about 1,100 units per minute before `429`
+  (documented 1,250). Inside `$batch`, each sub-request can answer `429` with its own `Retry-After` (5–64 s
+  observed): the client retries those sub-requests only, after the longest delay (validation §2.3).
 
 ### 5.3 Job model (no lost notifications)
 
@@ -588,7 +694,7 @@ them (H8b):
   - An `sp-delta` job takes the drive lease (`lease_epoch += 1`) and **loops**:
     1. Read `target = requested_gen`.
     2. Process delta to the end.
-    3. Commit `completed_gen = target` together with the cursor, fenced on its epoch.
+    3. Commit `completed_gen = target` together with both cursors, fenced on its epoch.
     4. Re-read `requested_gen`. While `requested_gen > completed_gen`, repeat. Otherwise release the lease and exit.
 
     A request that arrives mid-run is picked up by the same job. Nothing is enqueued behind a running job.
@@ -607,9 +713,15 @@ them (H8b):
 - **What replaces today's webhook path (v5).** Since #3449 the webhook handler reads delta itself, from a second
   cursor per drive, to decide whether a change touches a scope, holds that cursor while a crawl runs, and spaces
   crawls by `extraction.webhook_min_interval_s` (default 300 s). Under this design:
-  - **One delta cursor per drive** (`sp_drives.delta_cursor`). The handler's own cursor
-    (`config.extraction.webhook_delta_cursors`) and the crawler's per-target delta links both go. Two cursors on one
-    drive read every change twice from Graph.
+  - **v6: two cursors per drive, both owned by `sp-delta` under the same lease and generation counter.** The
+    `content_cursor` is a plain delta and drives downloads, moves and deletes; the `acl_cursor` carries the four
+    `Prefer` values and drives roots and bindings. v5 proposed one cursor, but every site-group membership change ends
+    a `Prefer` cursor with `410` (validation §2.2), and with one cursor content freshness would stop for a full
+    re-enumeration (42 min on 1.16 M items) each time. Reading each change twice costs one extra delta page per
+    change, which is cheap. The re-enumeration after a `410` runs as its own job, never inside `sp-delta`, so it does
+    not hold up content; files that arrive meanwhile stay `unverified` until the re-seeded `acl_cursor` or the walk
+    has seen them. The handler's own cursor (`config.extraction.webhook_delta_cursors`) and the crawler's
+    per-target delta links both go.
   - **The in-scope filter moves into `sp-delta`.** The handler only does `requested_gen += 1` and enqueues, so the
     window between the `202` and the enqueue becomes one database write. `sp-delta` skips out-of-scope items cheaply
     while it walks. Its ancestry walker (`change_scope.py`) is reused there.
@@ -641,7 +753,8 @@ them (H8b):
 |---|---|---|---|
 | Item permission removed (file) | minutes (webhook + `sp-delta`) | 3 h (reconcile) | hidden at the staleness limit (24 h) |
 | Folder, library or web permission changed | minutes with full control; a full re-enumeration (`410`) without it (O2) | 3 h | 24 h |
-| Removed from an Entra group or SharePoint group; account disabled | ≤ 2 h | 3 h | 24 h |
+| Removed from an Entra group; account disabled | ≤ 2 h | 3 h | 24 h |
+| Removed from a SharePoint site group with a web-level role (v6) | ≤ 10 min (5-minute `acl_cursor` poll, `410`, snapshot refresh) | 3 h | 24 h |
 | Site access policy turned on | ≤ 2 h | 3 h | 24 h |
 | Graph unreachable, or consent revoked | — | — | hidden at 24 h |
 | Offline laptop copy (distribution on) | next pull | never, for the file on disk | never |
@@ -655,7 +768,9 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
   - `Sites.FullControl.All`, which Microsoft's delta documentation names for processing permissions. Full-control
     `Sites.Selected` is an alternative, to be proven on the test tenant (§9).
   - `GroupMember.Read.All` and `User.Read.All`, for transitive membership, ownership and `accountEnabled`.
-- **SharePoint REST, app-only**, for site-group membership and the site access policy:
+- **SharePoint REST, app-only**, for site-group membership and the site access policy (v6: **required**, not
+  optional: 455 of 467 roots on the production-shaped library name a site group, and a Graph-only app gets `401` on
+  SharePoint REST; validation §2.3):
   - A separate token audience (`https://<tenant>.sharepoint.com`).
   - Requires **certificate** authentication; the connector already supports certificate credentials.
   - Graph consent alone does not cover it.
@@ -667,6 +782,9 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
 ### Runtime settings
 
 All are keys in `instance.yaml`, edited in `/admin/server-config`, with no new environment variables:
+
+(v6: the implementation plan groups them in one `sharepoint.access` section with one typed reader, and adds the
+`sharepoint.read_model` switch of the switch-over; `laptop_distribution` arrives only with D7's `true` path.)
 
 | Key | Default | Rule |
 |---|---|---|
@@ -694,11 +812,16 @@ database statements, including binding writes.
 2. **Backfill.**
    - Per drive: build `sp_drives`, the ACL sets and `sp_file_bindings` from a full delta with the sharing
      preferences.
-   - Bindings are keyed by `(drive_id, item_id)`, taken from `source_stable_id` and the scope's drive.
+   - Bindings are keyed by `(drive_id, item_id)`, taken from `source_stable_id` and the scope's drive. v6: for site
+     scopes the drive is not stored per file, so their bindings come from the first walk only.
    - A file moved out of its source collection keeps its binding.
    - **Until a file is bound, it is hidden.** Admins are told content will disappear until the backfill completes
      (D18).
-3. **Two-release rollout.** Old code cannot be told to refuse reads, so the cut-over is split into two releases:
+3. **Two-release rollout.** (v6: refined by the implementation plan's §2. Instead of hiding all SharePoint content
+   from the day Release A deploys, an instance setting `sharepoint.read_model` stays `collection`, today's rule, until
+   the document model is ready; switching to `document` is refused until the preconditions below hold, and in
+   `document` mode every surface not yet converted denies SharePoint content, to admins too. The original text
+   follows.) Old code cannot be told to refuse reads, so the cut-over is split into two releases:
    1. **Release A (deny gate).** It ships `corpus_files.sp_origin` and the classification backfill. It denies
       SharePoint-origin content on every read surface, to admins too, while a gate flag `sharepoint.read_gate` is
       `closed`. It is deployed to every replica and worker before anything else changes.
@@ -754,6 +877,8 @@ provisional run uses the current test tenant. Users who sign in to Agnes during 
   - an expired snapshot;
   - consent revoked;
   - a `410 Gone` resync.
+- **v6: validation run of 2026-10-10** on the #3776 tenant: `2026-10-10-sharepoint-document-level-access-validation.md`
+  (root detection, change detection, permission reads, links, the predicate benchmark, and Run A of the test plan).
 - **Scale benchmark** on the #3776 tenant (about 975,000 files in one library, 66,000–98,000 folders, depth up to 16,
   467 scope roots with broken inheritance; v4 assumed ~443k files):
   - R;
@@ -783,6 +908,16 @@ open, not yet merged), v5:
   `inheritedFrom` instead. #3633 measured both on 124 items with three app permissions: exact, including folder delta
   on a non-root folder.
 
+Settled by the v6 validation (2026-10-10, production-shaped library, validation report):
+
+- **`hierarchicalsharing` at scale:** exact on 1.16 M items (470 of 470 roots), 42 min per full walk, no throttling.
+- **Cost of a `410` re-enumeration:** 42 min and 1,162 pages; frequent, because site-group changes cause it.
+- **Permission-only delta rows carry `cTag` and `eTag`.**
+- **The size of R and retrieval latency with the predicate:** the ACL-set form costs about 1.7× today's query for a
+  broad reader and less for a narrow one (§3.6).
+- **Throttling:** about 1,100 resource units per minute on a small tenant; per-sub-request `429` in `$batch`.
+- **Site collection admins** are an `owner` entry on every item; whether they read in Agnes is N2.
+
 Still open:
 
 - **Custom permission levels.** Graph reports them as `read` even when they lack Open Items, and app-only
@@ -792,22 +927,17 @@ Still open:
 - **Site groups with hidden membership.** App-only SharePoint REST gets `403` on a group set to "only members can
   view membership". Such a group is unmappable, so every ACL set naming it is `partial` and hidden. Test with full
   control.
-- **Site collection admins.** They appear as a synthetic `owner` on every item and cannot be listed through REST. Decide
-  whether that entry is honoured as a principal (they can open everything in SharePoint) or dropped.
 - **Restricted site access and restricted content discovery**: readable app-only or not. Needs a SharePoint Advanced
   Management licence on the test tenant. If not readable, a site using either policy stays hidden (D15 fallback).
-- **`hierarchicalsharing` at scale.** Exact on 124 items (#3633) and 27 of 27 roots (PR #3319), both on small
-  libraries; re-check on the production-shaped tenant (#3776), including SharePoint's 50,000 unique-scope limit and
-  the cost of a `410` re-enumeration.
-- **Permission-only delta items carry `cTag`/`eTag` or not** (§3.3, the tagless abort).
-- **Folder delta with `deltashowsharingchanges`** on a non-root folder (today's folder scopes use folder delta).
-  `hierarchicalsharing` on a folder delta is settled (#3633).
-- **The size of R, and the throttling behaviour,** at production scale: about 975,000 files and 66,000–98,000 folders
-  per #3776's measurement, more than the 443,000 v4 assumed.
+- **The production tenant's rate limit** (it depends on its licence count) and the number of roots on its other
+  libraries. The data-room connection (79 roots, 128,780 files) was not walked separately.
+- **SharePoint search as a discovery oracle:** within the night it indexed the fixture only partly, so whether a
+  person who redeemed an organization link finds the file in SharePoint search is not yet measured (N1 does not
+  depend on it).
 
 ## 10. Decisions
 
-Product decisions are recorded in §0 (D1–D20) and §12 (H1–H8). v5 has four open decisions, listed in §0.1 (O1–O4).
+Product decisions are recorded in §0 (D1–D20) and §12 (H1–H8). v6: O1 is decided; O2–O4 and N1–N7 are open, listed in §0.1.
 The remaining unknowns are technical and are listed in §9. They are settled on the test tenant before the build plan
 is final, and if one fails, the dependent decision (D15, D20, O2) comes back to the product owner.
 
@@ -878,6 +1008,28 @@ cover them. Each needs a person to decide. Evidence is in `file:line` form at th
   the scope's grants (§1).
 
 ## 13. Change log
+
+### v6, 2026-10-11
+
+Measured on the production-shaped test tenant of #3776 (SharePoint test tenant: mirror the client's production corpus
+shape) and checked against `main` at `e9492a3dcf`. Evidence: `2026-10-10-sharepoint-document-level-access-validation.md`.
+
+| Change | Where | Why |
+|---|---|---|
+| O1 decided (b): no readable source, no entity | D8, §0.1, §4 | Product owner, 2026-10-10. Today's code already behaves so. |
+| Two cursors per drive (`content_cursor` plain, `acl_cursor` with `Prefer`) under one lease and generation | §3.3, §5.3 | A site-group membership change ends every `Prefer` cursor with `410` (measured); one cursor would stop content freshness for 42 min each time. |
+| `410` on the `acl_cursor`: refresh known ACL sets and site groups at once, re-seed, re-enumerate in the background | §3.3, §5.1, §5.5 | Most `410` causes change only those; a full walk takes 42 min. |
+| No dependence on `sharedChanged`; every re-sent row is re-evaluated from `shared` | §3.3, §5.1 | `$select` drops the annotation (measured). |
+| `hierarchicalsharing` confirmed at scale | §3.3, §9 | 470 of 470 roots on 1.16 M items. |
+| Principal mapping table; `application` and organization/anyone links (with their redeemers) grant nobody explicitly | §3.2 | 288 and 301 of 467 roots carry them; unmapped would hide 62 % of roots. A redeemed organization link is a lasting SharePoint grant (measured), hence N1. |
+| SharePoint REST consent required | §6, O2 | 455 of 467 roots name a site group; Graph-only apps get `401`. |
+| Rate limiter in resource units; per-sub-request `429` retry in `$batch` | §5.2 | 144 of 471 sub-requests throttled without retry; ~1,100 units per minute on a small tenant. |
+| Predicate as readable ACL sets joined through bindings; denormalization rejected | §3.6, §3.3 | Benchmark: 2.16 s vs 6.46 s (broad reader), 0.47 s vs 11.7 s (narrow reader, denormalized). |
+| §1 updated: Folder Reindex merged; mirrored mode confirmed destructive and not reversible; no caller identity in repositories; no drive id per file; unattended runs act as owner; corporate memory rebuilt | §1 | Code survey of `e9492a3dcf` and the local run. |
+| New §4 rows: agent output file links, collection-derived SQL tables, admin wizard, ingest runs and data-source labels | §4 | Code survey. |
+| O4's three gaps; new decisions N1–N7 | §0.1 | Folder Reindex merged as designed for collections; code survey. |
+| §9 split again: items settled by the validation | §9 | Validation. |
+| Switch-over by `sharepoint.read_model` (`collection` until ready, then `document`) instead of hiding everything at Release A | §7 | Hiding SharePoint content for the months the build takes is not acceptable on an instance in daily use; `collection` mode is today's behaviour, so no wider path is added. |
 
 ### v5, 2026-10-08
 

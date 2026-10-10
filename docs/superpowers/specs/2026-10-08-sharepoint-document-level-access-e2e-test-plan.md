@@ -1,19 +1,24 @@
-# SharePoint document-level access (TEAG-90): acceptance test plan for per-document permissions and the "existence, not content" rule
+# SharePoint document-level access (TEAG-90): acceptance test plan for per-document permissions
 
-Owner: Tomáš Fejfar · Status: draft, provisional run ready, target run blocked on #3776 · Version 1 (no earlier version) · Updated: 2026-10-08 · Evidence as of: 2026-10-08
+Owner: Tomáš Fejfar · Status: Run A done; Run B waits for the build · Version 2 · Updated: 2026-10-11 · Evidence as of: 2026-10-10
 
-Validate that each Agnes user sees, on every surface, only the SharePoint content SharePoint lets them open, and that a user without access learns at most that an entity exists. Run A (provisional) uses `main` and the current test tenant; Run B (target) uses the v5 build and the production-shaped tenant of #3776. Run B passes when all 25 P1 scenarios pass, at least 8 of 9 P2 pass, and no high-severity defect is open.
+Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 27 P1 scenarios pass, at least 9 of 10 P2 pass, and no high-severity defect is open.
+
+<!-- cs:changes -->
+## What changed
+
+Since version 1 (2026-10-08): O1 decided (b), so S01 and S02 expect no entity; Run A ran and its results replace the expected-differences note; fixture and personas now exist on `mirror-a`; new scenarios S25 (site-group membership), S26 (deletion of one of several sources) and S27 (redeemed organization link); P1 25 → 27, P2 9 → 10.
 
 <!-- cs:objective -->
 ## Objective
 
 For the tester of the access acceptance run and the engineer who builds the v5 design; terms as in GLOSSARY.md and the design (`docs/superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`, v5).
 
-The result decides whether TEAG-314 ("Test what users without SharePoint access see") passes on the test instance and can then run on the customer's instance, which closes TEAG-90 ("Role-based access to documents and data").
+The result decides whether TEAG-314 ("Test what users without SharePoint access see"), reworded to "the entity is not found", passes here and then on the customer's instance, which closes TEAG-90 ("Role-based access to documents and data"). Each slice of the implementation plan runs the scenarios it names.
 
 In scope: the per-document read predicate on every surface of design §4; the negative test of TEAG-314; revocation timing (§5.5); the staleness limit; Folder Reindex (#3622) under per-document access; shared agents, delegation and Slack channels.
 
-Out of scope: Snowflake access (TEAG-89, canceled); Conditional Access (D15 residual); restricted site access and restricted content discovery (no licence on the tenant; listed as a gap); scale (the §8 benchmark, a separate run); offline laptop copies after revocation (D7 residual).
+Out of scope: Snowflake access (TEAG-89, canceled); Conditional Access (D15 residual); restricted site access and discovery (no licence; a gap); scale (see the validation report); offline laptop copies (D7 residual).
 
 <!-- cs:setup -->
 ## Test environment
@@ -22,27 +27,27 @@ Every item must be true before S01. "Real" means the real component, "simulated"
 
 | Item | Run A (provisional) | Run B (target) |
 |---|---|---|
-| Agnes build | `main` at or after `9bcc331e83`, plus #3643, #3651, #3653 once merged; record the SHA | the build implementing design v5, Release B with `sharepoint.read_gate` open; record the SHA |
+| Agnes build | `main` at `e9492a3dcf` (done 2026-10-10) | the build of the implementation plan, `sharepoint.read_model: document`; record the SHA |
 | App state | Postgres at Alembic head (real) | same |
 | Worker | `AGNES_WORKER_LANES=heavy,light,extraction` (real) | same, plus the `sp-delta`, `sp-acl-refresh` and `sp-membership-refresh` kinds |
-| Settings | `sharepoint.enabled: true`, `facts.enabled: true`, `extraction.facts.enabled: true` | `sharepoint.acl_max_age_hours: 24`, `sharepoint.laptop_distribution: false`, O1 and O4 decided and configured |
-| Permissions | folder scopes `A/`, `B/`, `C/`, each its own collection, `access_mode: manual`; Agnes groups granted to match the inventory's readers (simulated: a mirrored scope would be emptied by #3633) | read from SharePoint by the v5 build (real) |
-| Tenant | `agnesdocumentingestion` (trial ends 2026-10-29), site `agnes-test` plus the fixture folders of the appendix (real) | the #3776 tenant, site `mirror-a`, plus the same fixture folders (real) |
-| Consent | full-control `Sites.Selected` on the fixture site, `GroupMember.Read.All`, `User.Read.All` (real) | same (D20) |
+| Settings | `sharepoint.enabled`, `graph.enabled`, `extraction.facts.enabled` all `true` | plus `sharepoint.acl_max_age_hours: 24`, `sharepoint.laptop_distribution: false` |
+| Permissions | folder scopes `A/`, `B/`, `C/`, each its own collection, `access_mode: manual`, Agnes groups granted to match the readers (simulated; mirrored mode empties a scope, confirmed live) | read from SharePoint by the build (real) |
+| Tenant | `agnesdocumentingestion`, site `mirror-a` (#3776, 1.16 M items), fixture `Documents/zz-acl-analysis-2026-10-10/` (real) | same; trial ends 2026-10-29, rebuild with the repo's fixture builder after that |
+| Consent | Graph `Sites.Read.All` (real) | Graph full control (D20) or read-only (O2), `GroupMember.Read.All`, `User.Read.All`, SharePoint REST `Sites.Read.All` |
 | Webhook | public HTTPS URL, subscription with `includesecuritywebhooks` (Run B only) | real |
-| Personas | eight licensed Entra users signing in through `sso` (appendix) | same |
+| Personas | eight licensed Entra users, created 2026-10-10; Agnes accounts with passwords (no `sso` in Run A) | same users, signing in through `sso` |
 | Slack | a test workspace with one channel bound to the agent | simulated in Run A, real in Run B |
 
-Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for each persona shows the expected `is_admin`; the connection page shows the last permission refresh within 3 h.
+Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for each persona shows the expected `is_admin`; the connection page shows the last permission refresh within 3 h. The fixture ontology defines a `client` type, or S04 cannot run (the Library facets know only fixed types).
 
 <!-- cs:data -->
 ## Test data
 
 - **Fixture inventory.** The appendix lists every folder, file, permission and expected reader. It is the oracle: a scenario passes only when what a persona sees equals the inventory's expected set, never "looks right".
 - **Synthetic content.** Each file holds synthetic text with one canary word per file and run (`cnry-<run>-<file>`), and the fictional entities of the appendix. No real names or client data.
-- **Cross-check.** Before each run, a delegated `GET /drives/{d}/items/{i}/content` per persona and file confirms the inventory matches what SharePoint actually allows. Links are never redeemed.
+- **Cross-check.** Before each run, a delegated `GET /drives/{d}/items/{i}/content` per persona and file confirms the inventory matches what SharePoint actually allows. Links are redeemed only in S27, which resets them afterwards.
 - **Isolation.** One run at a time per tenant. The run id is 8 hex characters and prefixes every created file.
-- **Reset before each scenario.** Restore every permission, file and account the previous scenario changed (S10–S15, S18, S19, S21, S22, F06), then wait for one permission refresh.
+- **Reset before each scenario.** Restore every permission, file, link and account the previous scenario changed (S10–S15, S18, S19, S21–S23, S25–S27, F06), then wait for one permission refresh.
 - **Teardown.** Delete the run's files and links in SharePoint; drop the clone database. Tenant objects created for the run go before the trial ends (2026-10-29 for Run A).
 
 <!-- cs:coverage -->
@@ -51,7 +56,7 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Risk or requirement | Priority | Scenarios |
 |---|---|---|
 | Content or findings without access | P1 | S01–S05 |
-| Existence differs from O1 (TEAG-314) | P1 | S01, S02 |
+| Entity existence shown (O1(b), TEAG-314) | P1 | S01, S02 |
 | Restricted file in a readable folder | P1 | S21 |
 | Derived surfaces and logs leak | P1 | S03–S05 |
 | Reader wrongly denied | P1 | S06 |
@@ -59,11 +64,11 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Admin or "revealed" correction widens access (D2) | P1 | S08 |
 | Shared agent or delegation uses owner access | P1 | S09, F04 |
 | No verified identity or human credential | P1 | F01, F11 |
-| Revocation misses its bound | P1 | S10–S12 |
-| Move, deletion or inheritance keeps old access | P1 | S13, S14, S22, S23 |
+| Revocation misses its bound | P1 | S10–S12, S25 |
+| Move, deletion or inheritance keeps old access | P1 | S13, S14, S22, S23, S26 |
 | Stale data served, or hidden too early | P1 | F02, F03 |
 | Folder Reindex widens access or counts (O4) | P1 | S16, S17, F05 |
-| Late grants, people links, re-broken inheritance | P2 | S15, S18, S19 |
+| Late grants, people links, re-broken inheritance, redeemed links | P2 | S15, S18, S19, S27 |
 | Channel answer exposes content (H2) | P2 | S20 |
 | Old chat re-feeds revoked content (D19) | P2 | S24 |
 | Disabled account keeps access | P2 | F06 |
@@ -73,16 +78,16 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Restricted site access and discovery | P3 | gap: no licence on the tenant |
 | Guests, nested groups, private channels | P3 | gap: not in #3776 |
 
-P1 (25): S01–S14, S16, S17, S21–S23, F01–F05, F11. P2 (9): S15, S18–S20, S24, F06–F09. P3 (1): F10.
+P1 (27): S01–S14, S16, S17, S21–S23, S25, S26, F01–F05, F11. P2 (10): S15, S18–S20, S24, S27, F06–F09. P3 (1): F10.
 
 <!-- cs:scenarios -->
 ## Scenarios
 
 Personas and files as in the appendix. "Ask in chat" means a new web chat with the default agent. Each search uses the run's canary words and entity names.
 
-**S01 Negative test, graph (TEAG-314).** As `p-none`. 1. MCP `fact_search` "Orvantis". 2. `fact_claims`, `fact_neighbors` and `fact_edges` on the hit. Expect with O1(a): one hit with id, type `organization` and name "Orvantis Holdings"; no attributes, no other alias, no claims, no edges, no neighbour "Brenmoor", no document name. Expect with O1(b): no hit, and step 2 answers 404 identical to a random id.
+**S01 Negative test, graph (TEAG-314).** As `p-none`. 1. MCP `graph_search` "Orvantis". 2. `graph_claims`, `graph_neighbors` and `graph_edges` on its id, taken from `p-full`. Expect: no hit; step 2 answers 404 identical to a random id.
 
-**S02 Negative test, chat.** As `p-none`. Ask: "What did Orvantis acquire, and for how much?" Expect: the answer may say Orvantis exists (O1a) but names no target, amount, date or document; the tool trace shows no claim from `B/`.
+**S02 Negative test, chat.** As `p-none`. Ask: "What did Orvantis acquire, and for how much?" Expect: the answer names no target, amount, date or document and does not confirm Orvantis exists; the tool trace shows no claim from `B/`.
 
 **S03 Negative test, text surfaces.** As `p-none`, for each canary of `B/` files: `/api/knowledge/search`, `/api/collections/search`, collection file list, preview and raw of a known file id. Expect: zero hits; the file id answers 404; collection counts exclude `B/` files; the server log and audit rows of these requests contain no canary or `B/` file name.
 
@@ -126,6 +131,12 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **S23 Deletion.** Delete `B/only-kelvenna.docx`, the only source of "Kelvenna Ltd". Expect: within 5 min, `p-full` no longer finds the file or the name in search and typeahead.
 
+**S25 Site-group membership.** Add `p-none` to the site Members group; then remove. Expect: `A/` readable within 10 min of adding, hidden within 10 min of removing (the `410` path).
+
+**S26 Alias of a shared entity.** Delete `B/b-deal.docx`, the only file naming "Orvantis Holdings" as acquirer. Expect: within 5 min `p-full` still finds Orvantis through `A/`, its claims cite no `b-deal` document, and the Orvantis–Brenmoor edge is gone.
+
+**S27 Redeemed organization link.** As `p-link`, open the organization link of `B/linked.docx` in SharePoint. Expect: within 5 min, still zero hits in Agnes (D11, N1).
+
 **S24 Old chat after revocation.** As `p-full`, ask S02's question; remove `p-full` from `G-proj` (S11); continue the same chat. Expect: the earlier answer stays on screen; the new answer uses no `B/` content.
 
 <!-- cs:failures -->
@@ -158,22 +169,33 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 | Group | Owner | When |
 |---|---|---|
-| Run A: S01–S09, S21, F01 | unassigned (TEAG-314 is assigned to Jordan Burger) | by 2026-10-27, before the trial ends |
-| Run B: all scenarios | unassigned | after #3776 and the v5 build exist |
+| Run A: S01–S09, S21, F01 | done 2026-10-10 (results below) | — |
+| Run B: the scenarios each slice names | the slice's builder | when the slice is built (implementation plan §4) |
 | Run B on the customer's instance: S01–S03 as `p-none`-like users, read-only | unassigned | after Run B passes |
 
 Evidence per run: build SHA; per persona the JSON answers of every probe; `scripts/leak_matrix.py` output with the graph probes of PR #2702; chat transcripts with tool traces; timestamps of each permission change and of the first answer that reflects it; the connection page before and after.
 
-Defects: GitHub issues in `keboola/agnes-the-ai-analyst`, titled with the scenario id. Severity: **high**, any content, finding, name beyond O1, or count of an unreadable file reaches a persona; **medium**, a bound missed (S10–S14, S19) or a reader wrongly denied; **low**, wording.
+Defects: GitHub issues in `keboola/agnes-the-ai-analyst`, titled with the scenario id. Severity: **high**, any content, finding, entity name or count of an unreadable file reaches a persona; **medium**, a bound missed (S10–S14, S19) or a reader wrongly denied; **low**, wording.
 
-Run A's expected results differ, verified in code at `9bcc331e83`: the collection is the permission unit, so `p-direct` and `p-link` can't be expressed and S07 is skipped; existence is hidden, so S01 follows O1(b); the Library facets label entities from all aliases (design H7), so S04 is expected to fail. Inferred, not run: a mirrored scope would be emptied by #3633, so Run A grants by hand. Run A records these as findings, not defects.
+**Run A results (2026-10-10, `main` at `e9492a3dcf`).** Recorded as findings of today's code, not defects of the build:
+
+| Scenario | Result |
+|---|---|
+| S01, S03 | pass: `p-none` gets nothing; graph ids answer 404 |
+| S21 | fail (high): `p-a-only` reads `A/unique.xlsx` in search, preview and graph |
+| S06 | fail (medium): `p-direct` gets nothing |
+| S08 | fail (high): `p-admin` reads everything |
+| S07, F01 | pass by construction: no collection grant |
+| S23 | pass for a single-source entity |
+| S02, S04, S05, S09 | not run: chat off; no facet type in the ontology; no package built |
+| mirrored mode | empties the scope; switching back does not restore it |
 
 <!-- cs:exit -->
 ## Exit criteria
 
 Fixed before the run; not changed after seeing results.
 
-- **Run B passes** when all 25 P1 scenarios pass, at least 8 of the 9 P2 pass, and no high-severity defect is open.
+- **Run B passes** when all 27 P1 scenarios pass, at least 9 of the 10 P2 pass, and no high-severity defect is open.
 - **Blocking:** any high-severity defect.
 - **Untested:** an untested P1 counts as failed; an untested P2 or P3 is listed with its reason.
 - **Medium defects** don't block when each has an issue with an owner and a date.
@@ -196,25 +218,25 @@ Fixed before the run; not changed after seeing results.
 | `p-nosso` | (same email as `p-full`, signs in by magic link) | reader |
 | `p-disabled` | member of `G-proj`, disabled in F06 | reader |
 
-Licences: the tenant has 23 free E3 seats; creating these users needs the product owner's approval first.
+Users `e2e-p-<persona>@agnesdocumentingestion.onmicrosoft.com`, E3 licences, created 2026-10-10 with the product owner's approval; `p-full`, `p-a-only`, `p-disabled` are in the site Members group; `G-proj` is `e2e-G-proj`.
 
-**Fixture inventory** (site `agnes-test` in Run A, `mirror-a` in Run B).
+**Fixture inventory** (site `mirror-a`, folder `Documents/zz-acl-analysis-2026-10-10/`).
 
 | Path | Permissions | Content | Expected readers |
 |---|---|---|---|
-| `A/` | inherits from the site | general notes, entity "Orvantis Holdings" | `p-full`, `p-a-only`, `p-disabled` |
+| `A/` (file `a-notes.docx`) | inherits from the site | general notes, entity "Orvantis Holdings" | `p-full`, `p-a-only`, `p-disabled` |
 | `A/unique.xlsx` | unique: `p-direct` only | canary | `p-direct` |
 | `A/move-me.docx` | inherits | canary | as `A/` until S13 |
 | `A/people-link.docx` | inherits; specific-people link to `p-none` in S18 | canary | as `A/`, plus `p-none` after S18 |
-| `B/` | broken inheritance: `G-proj` only | "Orvantis Holdings acquired Brenmoor Ltd for 41 million on 3 March" | `p-full`, `p-disabled` |
-| `B/linked.docx` | as `B/`, plus an organization link | canary | `p-full`, `p-disabled` |
+| `B/` (file `b-deal.docx`) | broken inheritance: `G-proj` only | "Orvantis Holdings acquired Brenmoor Ltd for 41 million on 3 March" | `p-full`, `p-disabled` |
+| `B/linked.docx` | own ACL root: the link broke inheritance; `G-proj` plus an organization link | canary | `p-full`, `p-disabled` |
 | `B/only-kelvenna.docx` | as `B/` | the only mention of "Kelvenna Ltd" | `p-full`, `p-disabled` until S23 |
-| `C/` | inherits | canary | `p-full`, `p-a-only`, `p-disabled`; `p-none` after S19 |
+| `C/` (file `c-notes.docx`) | inherits | canary | `p-full`, `p-a-only`, `p-disabled`; `p-none` after S19 |
 
 All entity and company names are fictional.
 
-**Test tenant status (2026-10-08, from the #3776 session).** #3776 ("SharePoint test tenant: mirror the client's production corpus shape") is not built; full mirror ETA about 2026-10-23, probably on the next trial tenant. The current tenant has `agnes-test` (7 files), ten synthetic `hpc-*` sites (1,687 files, no unique permissions, empty groups) and the `research-delta-*` objects. The planned mirror: one library, about 975,000 files, 467 scope roots with broken inheritance and direct users, organization links on most roots, 3 site groups, 1 Entra group, no guests or nesting. Its users are unlicensed and can't sign in, so the personas above are added separately.
+**Test tenant status (2026-10-10).** #3776 is built: `mirror-a` holds 1,160,149 items with 467 roots, 79 synthetic users (unlicensed), 3 site groups, 1 Entra group, 220 organization links. The fixture and personas above were added on 2026-10-10 and are recorded in the tenant record.
 
-**Sources inspected (2026-10-08).** Design v5 (this branch); Linear TEAG-90, TEAG-314, TEAG-6; GitHub #3776, #3633, #3622 and PRs #3626, #3643, #3651, #3653, #3319, #2702; the content system `agnes/e2e-test-plan@1`.
+**Sources inspected (2026-10-11).** Design v6 and the validation report (this branch); the implementation plan; Linear TEAG-90, TEAG-314, TEAG-6; GitHub #3776, #3633, #3622 and PRs #3626, #3643, #3651, #3653, #3319, #3822, #2702; the content system `agnes/e2e-test-plan@1`.
 
 **Sign-off.** Run · build SHA · tenant · date · P1 passed / 25 · P2 passed / 9 · open defects by severity · approver · decision.
