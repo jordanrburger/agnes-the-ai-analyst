@@ -63,6 +63,15 @@ one before it.
 .venv/bin/python -m scripts.bench_memory all --tier dev
 ```
 
+Measured from a clean shell on 2026-10-10 (fresh worktree, `env -i`, M-series MacBook):
+
+| Run | Wall time | Measured spend |
+|---|---|---|
+| first run on a machine (pays for the A0/A1/A2 baselines) | 14.7 min | $8.85 ($6.44 instance-side, $2.41 harness-side) |
+| every later run (baselines from the cache) | 11.5 min | $7.08 ($6.13 instance-side, $0.95 harness-side) |
+
+`stack.sh up` adds about 5 minutes when the sandbox image and pnpm store are cached.
+
 ## What the report holds
 
 `bench.md` and `bench.json` are written to `.bench-runs/<tier>/`. They contain:
