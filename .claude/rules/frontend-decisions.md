@@ -217,3 +217,9 @@ from `@keboola/design` through the brand file.
 hover colours and ~32 "selected" treatments; a state written once is a state
 that matches.
 **Source:** `app/web/static/css/design-tokens.css`; reviewed against `REVIEW.md` § 4 (paved paths)
+
+### D22: How is a list page's toolbar laid out?
+
+**Answer:** One control per job. Views (tab row, counts where the list already knows them) pick the set of records, one Filter menu narrows it, one Display menu arranges it (layout, ordering, grouping, fields shown), and the actions sit in the page header, not the toolbar. Every page header, list or detail, shows at most one secondary action, then the primary, then ⋯; several things to create become one New menu. A page with several sections is one list grouped by kind (the default; Display can regroup it into one table of shared columns, grouping and ordering in the URL) and gets one shared toolbar (search and Filter cover every section, a filter narrows only the sections that have its field, each section keeps its own count and empty message) and one New button with a menu when it can create several kinds of thing. Stat cards become view tabs with counts. Rules: `Rules` story at `Patterns/ListToolbar`.
+**Why:** Nine list pages each built their own filter bar, so status was shown eight ways, sort lived in four places and the primary action in three; headers grew rows of equal buttons.
+**Source:** keboola/agnes-the-ai-analyst#4016 (Design B), list-toolbar pattern PR

@@ -7,6 +7,7 @@ import {
   FactList,
   IndexPage,
   IndexSection,
+  PrimaryActionButton,
   RowActions,
   SidePanel,
   type Column,
@@ -247,6 +248,37 @@ export const Sections: Story = {
           <PackageSection title="Archived" rows={ARCHIVED} />
         </>
       }
+    />
+  ),
+}
+
+export const HeaderActions: Story = {
+  render: () => (
+    <IndexPage
+      header={{ eyebrow: 'Admin', title: 'Data packages', count: PACKAGES.length }}
+      secondaryAction={{ label: 'Suggest packages by bucket', href: '#' }}
+      primaryAction={{
+        label: 'New',
+        menu: [
+          { label: 'New package', href: '#' },
+          { label: 'New memory domain', href: '#' },
+        ],
+      }}
+      sections={<PackageSection title="In use" rows={ACTIVE} />}
+    />
+  ),
+}
+
+export const NewMenuOnItsOwn: Story = {
+  render: () => (
+    <PrimaryActionButton
+      action={{
+        label: 'New',
+        menu: [
+          { label: 'New artifact', onClick: () => undefined },
+          { label: 'New report', href: '#' },
+        ],
+      }}
     />
   ),
 }
