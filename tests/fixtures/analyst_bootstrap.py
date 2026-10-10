@@ -221,7 +221,7 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
     HttpOnly cookie and 302s to /dashboard. Using `follow_redirects=False`
     means we capture the cookie without chasing the redirect chain.
     """
-    client = httpx.Client(base_url=server_url, follow_redirects=False, timeout=10.0)
+    client = httpx.Client(base_url=server_url, follow_redirects=False, timeout=30.0)
     resp = client.post(
         "/auth/password/login/web",
         data={"email": email, "password": password},
