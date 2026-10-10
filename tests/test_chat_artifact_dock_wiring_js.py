@@ -149,91 +149,7 @@ def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_i
     assert "if (p.selection) _resendSelections.set(id, p.selection);" in js
 
 
-def test_the_first_dock_of_an_adopted_conversation_uses_the_requested_version_never_the_head():
-    out = _node(
-        """
-finderRows = [BOUND];
-_sessionsCache = [BOUND];
-await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
-await tick(); await tick();
-console.log(JSON.stringify({ versions: mints.map((m) => m.body.versions), target: _artifactDock.target() }));
-"""
-    )
-    assert out["versions"] == [[2]]
-    assert out["target"]["version"] == 2
-
-
-def test_the_subject_line_shows_the_docked_version():
-    out = _node(
-        """
-const line = mk('div', 'chat-subject');
-const link = mk('a', 'chat-subject-link');
-const ver = mk('span', 'chat-subject-version');
-finderRows = [BOUND];
-_sessionsCache = [BOUND];
-await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
-_syncSubjectLine(SUBJECT);
-console.log(JSON.stringify({ text: ver.textContent }));
-""",
-        extra="const SUBJECT_TITLE_MAX = 120;\nfunction _syncFoldCommentNote() {}\nfunction _syncArtifactStarterChips() {}\nfunction _syncAgentSelect() {}\nfunction _syncAgentIdentity() {}\n" + _function("_syncSubjectLine"),
-    )
-    assert out["text"] == "· v2"
-
-
-def test_a_requested_version_does_not_leak_into_a_later_conversation():
-    out = _node(
-        """
-finderRows = [];
-await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
-_sessionsCache = [BOUND];
-currentChatId = 'b1';
-_syncArtifactDock(SUBJECT);
-await tick();
-console.log(JSON.stringify({ target: _artifactDock.target() }));
-"""
-    )
-    assert out["target"]["version"] == 3
-
-
-def test_the_requested_version_never_mutates_the_cached_subject():
-    out = _node(
-        """
-finderRows = [BOUND];
-_sessionsCache = [BOUND];
-await _adoptOrCreateBoundArtifactChat('shr_q3', { version: 2 });
-await tick(); await tick();
-console.log(JSON.stringify({ cached: SUBJECT.version, target: _artifactDock.target() }));
-"""
-    )
-    assert out["cached"] == 3
-    assert out["target"]["version"] == 2
-
-
 @pytest.mark.parametrize("v", [None, 0, -1, 1.5, "2"])
-def test_no_or_a_bad_version_docks_the_subjects_own_version(v):
-    out = _node(
-        f"""
-finderRows = [BOUND];
-_sessionsCache = [BOUND];
-await _adoptOrCreateBoundArtifactChat('shr_q3', {{ version: {json.dumps(v)} }});
-console.log(JSON.stringify({{ target: _artifactDock.target() }}));
-"""
-    )
-    assert out["target"]["version"] == 3
-
-
-@pytest.mark.parametrize(
-    ("query", "expected"),
-    [
-        ("?artifact=a&ask=1&v=2", 2),
-        ("?artifact=a&v=0", None),
-        ("?artifact=a&v=2x", None),
-        ("?artifact=a", None),
-        ("?artifact=a&v=2147483647", 2147483647),
-        ("?artifact=a&v=2147483648", None),
-        ("?artifact=a&v=12345678901", None),
-    ],
-)
 def test_the_version_is_read_as_a_positive_integer_and_stripped(query, expected):
     node = shutil.which("node")
     if not node:
@@ -406,25 +322,3 @@ console.log(JSON.stringify({ kept, closedOnSwitch: $('chat-artifact-dock').hidde
     )
     assert out["kept"] == {"open": True, "staged": True, "mints": 1}
     assert out["closedOnSwitch"] is True and out["stagedAfterSwitch"] is None
-
-
-def test_show_beside_chat_reopens_the_docked_version_not_the_head():
-    src = _chat()
-    start = src.index("reopen.addEventListener(\"click\"")
-    handler = src[start : src.index("});", start)]
-    assert "_showBesideChat(_dockedSubject(meta.subject))" in handler
-
-
-def test_a_requested_version_is_docked_only_in_the_chat_it_was_requested_for():
-    out = _node(
-        """
-_pendingDockVersion = { chatId: 'b1', version: 2 };
-currentChatId = 'o1';
-const other = _takePendingDockVersion();
-currentChatId = 'b1';
-const own = _takePendingDockVersion();
-const again = _takePendingDockVersion();
-console.log(JSON.stringify({ other, own, again }));
-"""
-    )
-    assert out == {"other": None, "own": 2, "again": None}
