@@ -1527,6 +1527,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A top-10 list of the most active people, visible to everyone.",
         "control": "toggle",
     },
+    "features.telemetry_session_download": {
+        "label": "Let people download their telemetry sessions",
+        "area": "privacy",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Adds Download to sessions sent over telemetry in the Activity center. "
+        "Only the person who owns a session can download it.",
+        "control": "toggle",
+    },
     "data_source.type": {
         "label": "Main data source",
         "area": "data",
