@@ -214,6 +214,7 @@ __all__ = [
     "metric_owners_repo",
     "certified_queries_repo",
     "metric_approvals_repo",
+    "metric_execution_policies_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
@@ -831,6 +832,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
     },
+    "metric_execution_policies": {
+        PG: ("src.repositories.metric_execution_policies_pg", "MetricExecutionPoliciesPgRepository"),
+    },
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
@@ -1194,6 +1198,10 @@ def metric_owners_repo() -> Any:
 
 def metric_approvals_repo() -> Any:
     return _build("metric_approvals")
+
+
+def metric_execution_policies_repo() -> Any:
+    return _build("metric_execution_policies")
 
 
 def certified_queries_repo() -> Any:

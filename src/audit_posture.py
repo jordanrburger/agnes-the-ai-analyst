@@ -728,6 +728,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/certified-query-owners/{query_id}": "certified_query.owner_remove",
     "POST /api/admin/certified-queries/{query_id}/check": "certified_query.check_request",
     "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
+    "PUT /api/metric-approvals/{metric_id:path}/policy": "metric.policy_update",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
     # -- app.api.my_stack ------------------------------------------------------
@@ -973,6 +974,7 @@ POSTURE: dict[str, str] = {
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
+    "POST /api/artifacts/{artifact_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /api/artifacts/{artifact_id}/code-review/rerun": "artifact.code_review.rerun",
     # Comments — passage and document alike (migration 0156). Each handler
     # writes its own row (thread id, kind, version, size — never the body).
@@ -1065,6 +1067,8 @@ POSTURE: dict[str, str] = {
     # for the SHARED path (it can name the job the middleware cannot); the
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     # Renewing a live-data token re-issues, every ~10 minutes per open page,
     # the same authority the page render already granted (and the render's
@@ -2173,6 +2177,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
+    "GET /_legacy/slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
@@ -2222,6 +2227,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/cover": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
@@ -2276,6 +2282,7 @@ READ_POSTURE: dict[str, str] = {
     # exception: it carries no data, only a state word.
     "GET /_pub/p/{share_id}/data": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
+    "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
     "GET /_pub/p/{share_id}/numbers": "artifact.read",
     # The design-system gallery and its machine endpoints are brand
@@ -2559,6 +2566,7 @@ JOB_POSTURE: dict[str, str] = {
     # `llm_calls` ledger.
     "artifacts-code-review": "artifact.code_review.complete",
     "artifacts-refresh": "job.run",
+    "artifacts-filtered-run": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
     # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no

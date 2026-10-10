@@ -29,7 +29,6 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
-import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
@@ -39,6 +38,7 @@ import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
 import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
+import { Route as SlackBindRouteImport } from './routes/slack/bind'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -179,11 +179,6 @@ const ArtifactsIndexRoute = ArtifactsIndexRouteImport.update({
   path: '/artifacts/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
-  id: '/artifacts/design-systems',
-  path: '/artifacts/design-systems',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   id: '/connections/$source_id',
   path: '/connections/$source_id',
@@ -227,6 +222,11 @@ const MetricCatalogIndexRoute = MetricCatalogIndexRouteImport.update({
 const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
   id: '/metric-catalog/$',
   path: '/metric-catalog/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SlackBindRoute = SlackBindRouteImport.update({
+  id: '/slack/bind',
+  path: '/slack/bind',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -448,7 +448,6 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -456,6 +455,7 @@ export interface FileRoutesByFullPath {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -518,7 +518,6 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -526,6 +525,7 @@ export interface FileRoutesByTo {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -589,7 +589,6 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -597,6 +596,7 @@ export interface FileRoutesById {
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
   '/metric-catalog/$': typeof MetricCatalogSplatRoute
+  '/slack/bind': typeof SlackBindRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -661,7 +661,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -669,6 +668,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -731,7 +731,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -739,6 +738,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -801,7 +801,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -809,6 +808,7 @@ export interface FileRouteTypes {
     | '/me/issues'
     | '/me/memories'
     | '/metric-catalog/$'
+    | '/slack/bind'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -872,7 +872,6 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
-  ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
   MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
@@ -880,6 +879,7 @@ export interface RootRouteChildren {
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
   MetricCatalogSplatRoute: typeof MetricCatalogSplatRoute
+  SlackBindRoute: typeof SlackBindRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -1066,13 +1066,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/artifacts/design-systems': {
-      id: '/artifacts/design-systems'
-      path: '/artifacts/design-systems'
-      fullPath: '/artifacts/design-systems'
-      preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/connections/$source_id': {
       id: '/connections/$source_id'
       path: '/connections/$source_id'
@@ -1134,6 +1127,13 @@ declare module '@tanstack/react-router' {
       path: '/metric-catalog/$'
       fullPath: '/metric-catalog/$'
       preLoaderRoute: typeof MetricCatalogSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/slack/bind': {
+      id: '/slack/bind'
+      path: '/slack/bind'
+      fullPath: '/slack/bind'
+      preLoaderRoute: typeof SlackBindRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1424,7 +1424,6 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   AdminUsersRoute: AdminUsersRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
-  ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
   MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
@@ -1432,6 +1431,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
   MetricCatalogSplatRoute: MetricCatalogSplatRoute,
+  SlackBindRoute: SlackBindRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,

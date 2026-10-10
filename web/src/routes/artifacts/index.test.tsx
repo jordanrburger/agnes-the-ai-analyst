@@ -338,12 +338,16 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getAllByRole('link', { name: /^Design systems/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('view=design-systems'))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Design systems')
-    expect(await screen.findByText('Executive Report')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Style guide/ })).toHaveAttribute(
-      'href',
-      'https://artifacts.example.com/ds/exec-report',
-    )
+    await user.click(await screen.findByRole('link', { name: 'Executive Report' }))
+    await waitFor(() => expect(history.location.search).toContain('sel=exec-report'))
+    const details = await screen.findByRole('complementary', { name: 'Design system' })
+    expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
+    for (const link of within(details).getAllByRole('link', { name: /Open style guide/ }))
+      expect(link).toHaveAttribute('href', 'https://artifacts.example.com/ds/exec-report')
+    await user.click(within(details).getByRole('button', { name: 'Close details' }))
+    await waitFor(() => expect(history.location.search).not.toContain('sel='))
     await user.click(screen.getByRole('button', { name: 'New design system' }))
+    expect(await screen.findByText(/agnes design-system create/)).toBeInTheDocument()
     await user.type(await screen.findByLabelText('Name'), 'Board pack')
     expect(screen.getByLabelText('Short name for links')).toHaveValue('board-pack')
     await user.click(screen.getByRole('button', { name: 'Create' }))
@@ -1102,23 +1106,99 @@ describe('ArtifactsFiltersPage', () => {
               publisher: 'Agnes (built in)',
               provenance: 'built in',
               digest: 'd2',
+              when_to_use: 'A report built on numbers.',
               sections: [{ id: 'lead', title: 'Lead', presence: 'required' }],
             },
           ],
+        }),
+      'GET /api/content-systems/agnes/data-report%402': () =>
+        json({
+          ref: 'agnes/data-report@2',
+          kind: 'starter',
+          content_kind: 'structure',
+          title: 'Data report',
+          purpose: 'Explain what the data supports.',
+          publisher: 'Agnes (built in)',
+          provenance: 'built in',
+          digest: 'd2',
+          payload: { when_not_to_use: 'Proposing a system change.' },
+          brief: '',
+          notice: '',
         }),
     })
     await screen.findByText('Rough notes')
     await user.click(screen.getByRole('link', { name: /Content systems/ }))
     await waitFor(() => expect(history.location.search).toContain('view=content-systems'))
-    const types = await screen.findByRole('region', { name: 'Document types' })
-    expect(within(types).getByText('Data report')).toBeInTheDocument()
-    expect(within(types).getByRole('link', { name: 'Open guide and example' })).toHaveAttribute(
-      'href',
-      '/artifacts/content-systems/data-report',
-    )
-    const styles = screen.getByRole('region', { name: 'Writing styles' })
-    expect(within(styles).getByText('Plain language')).toBeInTheDocument()
+    const report = await screen.findByRole('link', { name: 'Data report' })
+    expect(
+      screen
+        .getByText('Document types')
+        .compareDocumentPosition(screen.getByText('Writing styles')),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
     expect(screen.queryByRole('button', { name: 'Filter' })).not.toBeInTheDocument()
+    await user.click(report)
+    await waitFor(() => expect(history.location.search).toContain('sel=data-report'))
+    const details = await screen.findByRole('complementary', { name: 'Document type' })
+    expect(within(details).getByText('A report built on numbers.')).toBeInTheDocument()
+    expect(await within(details).findByText('Proposing a system change.')).toBeInTheDocument()
+    await user.click(within(details).getByRole('button', { name: 'Use in new artifact' }))
+    const dialog = await screen.findByRole('dialog', { name: 'New artifact' })
+    expect(
+      await within(dialog).findByRole('combobox', { name: 'Document type' }),
+    ).toHaveTextContent('Data report')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('button', { name: 'Add worked examples' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Add content system' }))
+    expect(await screen.findByRole('dialog', { name: 'Add content system' })).toBeInTheDocument()
+  }, 20_000)
+
+  it('the content systems tab lists every content system, past one page', async () => {
+    const rows = Array.from({ length: 250 }, (_, i) => ({
+      ref: `store/system-${i}@1`,
+      kind: 'store',
+      content_kind: 'style',
+      title: `System ${i}`,
+      purpose: 'A style.',
+      publisher: 'ada@example.com',
+      provenance: 'store',
+      digest: `d${i}`,
+      sections: [],
+    }))
+    mount(
+      {
+        'GET /api/content-systems': (req) => {
+          const url = new URL(req.url)
+          const limit = Number(url.searchParams.get('limit'))
+          const offset = Number(url.searchParams.get('offset'))
+          return json({ content_systems: rows.slice(offset, offset + limit) })
+        },
+      },
+      '/artifacts?view=content-systems',
+    )
+    expect(await screen.findByText('System 249')).toBeInTheDocument()
+  })
+
+  it('an admin imports the worked examples from the content systems tab', async () => {
+    const user = userEvent.setup()
+    let imports = 0
+    mount(
+      {
+        'GET /api/content-systems': () => json({ content_systems: [] }),
+        'POST /api/admin/content-systems/import-examples': () => {
+          imports += 1
+          return json({
+            imported: ['runbook', 'showcase'],
+            updated: [],
+            skipped: [],
+            conflicts: [],
+          })
+        },
+      },
+      '/artifacts?view=content-systems',
+      true,
+    )
+    await user.click(await screen.findByRole('button', { name: 'Add worked examples' }))
+    await waitFor(() => expect(imports).toBe(1))
   })
 
   it('offers Save as view when only the display of a built-in tab changed', async () => {

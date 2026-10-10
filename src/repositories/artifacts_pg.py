@@ -2061,18 +2061,18 @@ class ArtifactsPgRepository:
         return GrantDiff(added=added, raised=raised, lowered=lowered, removed=removed)
 
     # -- quota counters ------------------------------------------------
-    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str) -> int:
+    def bump_counter(self, conn: Connection, scope: str, key: str, bucket: str, amount: int = 1) -> int:
         """Increment and read one counter atomically, in the caller's
         transaction — so a quota check and the write it guards commit or roll
         back together."""
         return int(
             conn.execute(
                 sa.text(
-                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, 1) "
-                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + 1 "
+                    "INSERT INTO artifact_counters (scope, key, bucket, value) VALUES (:s, :k, :b, :n) "
+                    "ON CONFLICT (scope, key, bucket) DO UPDATE SET value = artifact_counters.value + :n "
                     "RETURNING value"
                 ),
-                {"s": scope, "k": key, "b": bucket},
+                {"s": scope, "k": key, "b": bucket, "n": amount},
             ).scalar_one()
         )
 

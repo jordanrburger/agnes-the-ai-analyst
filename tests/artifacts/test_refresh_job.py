@@ -56,7 +56,7 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
         def __init__(self):
             self.calls = []
 
-        def refresh_shared(self, pub, *, actor_user_id, by_principal=False):
+        def refresh_shared(self, pub, *, actor_user_id, by_principal=False, only=None, auto=False):
             self.calls.append((pub["id"], actor_user_id, by_principal))
             return {"generation": 2, "refreshed": True}
 

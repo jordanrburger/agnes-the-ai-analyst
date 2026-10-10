@@ -9892,8 +9892,23 @@ def register_foundation_tools(
         }
 
     @tool(read_only=True, title="Query Artifact Data")
-    async def artifact_query(artifact_id: str, name: str) -> dict:
+    async def artifact_query(
+        artifact_id: str, name: str, filters: dict | None = None, time_range: dict | None = None
+    ) -> dict:
         """Read one published query's current result — the numbers you see are the ones the caller sees.
+
+        Pass ``filters`` and/or ``time_range`` to run a verified-metric entry
+        with your own filters instead of reading its published snapshot (the
+        entry's ``reader_filters``, the metric's approval and its owner's live
+        policy must allow them; they narrow the entry's own filters, never
+        widen them). ``filters`` is ``{dimension: value-or-list}`` with typed
+        values (strings, numbers, booleans, or ``{"date": "YYYY-MM-DD"}``; one
+        type per key, no nulls, no duplicates); ``time_range`` is
+        ``{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`` (UTC, ``to`` exclusive)
+        within the entry's own range. The call waits for the run and returns
+        the same shape plus ``run_key``, ``result_id`` and the effective
+        ``filters``; a viewer-mode result stays unverified. Mirrors
+        ``POST /api/artifacts/{id}/data/{name}/runs``.
 
         In ``"viewer"`` data mode, a caller's FIRST read of a query
         computes it fresh under that caller's own access (cooldown-gated
@@ -9928,15 +9943,28 @@ def register_foundation_tools(
         from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
 
         artifact_id = _artifact_ref_as_given(artifact_id)
+        data_url = f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}"
         async with httpx.AsyncClient() as c:
-            r = await c.get(
-                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/data/{_path_segment(name)}",
+            if filters is None and time_range is None:
+                r = await c.get(data_url, headers=headers_fn(), timeout=300)
+                _raise_for_status_with_detail(r)
+                return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
+            r = await c.post(
+                f"{data_url}/runs",
+                json={"filters": filters, "time_range": time_range},
                 headers=headers_fn(),
-                # A first viewer-mode read runs every published query inline.
                 timeout=300,
             )
             _raise_for_status_with_detail(r)
-            return {**r.json(), "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
+            result = r.json()
+            waited = 0.0
+            while result.get("status") == "running" and waited < 300:
+                await asyncio.sleep(2.0)
+                waited += 2.0
+                r = await c.get(f"{base_url}{result['result_url']}", headers=headers_fn(), timeout=300)
+                _raise_for_status_with_detail(r)
+                result = r.json()
+            return {**result, "untrusted": True, "notice": UNTRUSTED_QUERY_NOTICE}
 
     @tool(read_only=False, idempotent=True)
     async def artifact_refresh(artifact_id: str) -> dict:

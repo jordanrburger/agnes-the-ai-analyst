@@ -322,8 +322,8 @@
     </p>
     <p class="cedit__err" id="lib-edit-err" hidden></p>
     <div class="cedit__actions">
-      {{ ds.button("Save changes", variant="primary", size="sm", attrs='type="submit" id="lib-edit-save"') }}
-      {{ ds.button("Cancel", variant="ghost", size="sm", attrs='type="button" data-edit-cancel') }}
+      {{ ds.button("Save changes", variant="primary", size="sm", type="submit", attrs='id="lib-edit-save"') }}
+      {{ ds.button("Cancel", variant="ghost", size="sm", attrs='data-edit-cancel') }}
     </div>
   </form>
 {{ detail.section_close() }}
@@ -358,7 +358,7 @@
       {% if pager_qs.facts_page and pager_qs.facts_page > 1 %}
       <input type="hidden" name="facts_page" value="{{ pager_qs.facts_page }}">
       {% endif %}
-      {{ ds.button("Search", variant="secondary", size="sm", attrs='type="submit"') }}
+      {{ ds.button("Search", variant="secondary", size="sm", type="submit") }}
     </div>
     {% if files_q or files_status %}
     <p class="files-search__note">
@@ -375,7 +375,7 @@
   {% endif %}
   {% if folder_reindex %}
   <div class="folder-reindex" id="folder-reindex" data-collection-id="{{ collection.id }}" data-path="{{ folder_reindex.path }}"{% if folder_reindex.link %} data-link="{{ folder_reindex.link }}"{% endif %}>
-    {{ ds.button("Reindex folder “" ~ folder_reindex.path ~ "”", variant="secondary", size="sm", attrs='type="button" id="folder-reindex-btn"') }}
+    {{ ds.button("Reindex folder “" ~ folder_reindex.path ~ "”", variant="secondary", size="sm", attrs='id="folder-reindex-btn"') }}
     <span class="folder-reindex__status" id="folder-reindex-status" role="status" aria-live="polite">
       {%- if folder_reindex.up_to_date_as_of -%}
       Files up to date as of <time datetime="{{ folder_reindex.up_to_date_as_of.isoformat() }}" data-hydrated="1" data-folder-reindex-as-of>{{ folder_reindex.up_to_date_as_of.strftime("%Y-%m-%d %H:%M UTC") }}</time>
@@ -392,8 +392,8 @@
         This folder has about {{ "{:,}".format(folder_reindex.files_in_folder) }} files. Reindexing it may take several minutes. A subfolder is faster.
         {%- endif -%}
       </p>
-      {{ ds.button("Reindex anyway", variant="primary", size="sm", attrs='type="button" id="folder-reindex-confirm-btn"') }}
-      {{ ds.button("Cancel", variant="ghost", size="sm", attrs='type="button" id="folder-reindex-cancel-btn"') }}
+      {{ ds.button("Reindex anyway", variant="primary", size="sm", attrs='id="folder-reindex-confirm-btn"') }}
+      {{ ds.button("Cancel", variant="ghost", size="sm", attrs='id="folder-reindex-cancel-btn"') }}
     </div>
     {% endif %}
   </div>
@@ -495,7 +495,7 @@
           </a>
         {% endif %}
         {% if is_admin and f.processing_status in ("rejected", "needs_review", "indexed") %}
-          {{ ds.button("Re-ingest", variant="ghost", size="sm", attrs='type="button" data-reingest="' ~ f.id ~ '"') }}
+          {{ ds.button("Re-ingest", variant="ghost", size="sm", attrs='data-reingest="' ~ f.id ~ '"') }}
         {% endif %}
         {% if can_manage and not source_managed_by %}
           {# Removing a file is the other half of the drop zone below, and it
@@ -617,7 +617,7 @@
     <input id="lib-files" type="file" multiple aria-label="Files to upload">
     <div class="drop__actions">
       <span class="drop__sub" id="lib-file-count"></span>
-      {{ ds.button("Upload", variant="primary", attrs='id="lib-upload-btn" type="button"') }}
+      {{ ds.button("Upload", variant="primary", attrs='id="lib-upload-btn"') }}
     </div>
   </label>
   {% if _single %}

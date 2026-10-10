@@ -684,6 +684,28 @@ FIELDS: dict[str, _Field] = {
         "unit": "KiB",
         "help": "The largest answer a reader can send through an artifact form, 1 KiB to 200 KiB.",
     },
+    "artifacts.limits.max_filtered_runs_per_hour": {
+        "label": "Filtered runs per report per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one report may start per hour. Cache hits are not counted. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_runs_per_identity_per_hour": {
+        "label": "Filtered runs per account per hour",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
+    },
+    "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
+        "label": "Filtered result cache per report",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "unit": "bytes",
+        "help": "How much filtered-result data one report may keep cached at a time. 0 means no cap.",
+    },
     "artifacts.reports.recommended_design_system": {
         "label": "Recommended report design system",
         "area": "server",

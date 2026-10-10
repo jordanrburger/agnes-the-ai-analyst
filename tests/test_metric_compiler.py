@@ -118,3 +118,17 @@ def test_definition_hash_ignores_cosmetic_fields_and_tracks_meaning():
     assert definition_hash({**metric, "description": "new text", "display_name": "N"}, contract) == base
     assert definition_hash({**metric, "expression": "SUM(amount) * 2"}, contract) != base
     assert definition_hash(metric, normalize_contract({**BASE, "required_predicates": []})) != base
+
+
+def test_an_empty_filter_intersection_returns_no_row_even_for_a_scalar_metric():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders(amount DOUBLE, status VARCHAR, created_on DATE, country VARCHAR)")
+    con.execute("INSERT INTO orders VALUES (10,'active','2026-10-05','CZ')")
+    scalar = compile_metric_request(
+        {**BASE, "aggregate": "COUNT(*)"}, RANGE, today=TODAY, empty_filter_keys=("country",)
+    )
+    assert con.execute(scalar.sql).fetchall() == []
+    grouped = compile_metric_request(
+        BASE, {**RANGE, "dimensions": ["country"]}, today=TODAY, empty_filter_keys=("country",)
+    )
+    assert con.execute(grouped.sql).fetchall() == []

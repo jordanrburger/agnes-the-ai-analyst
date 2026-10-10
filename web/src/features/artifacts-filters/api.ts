@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import type { components } from '../../api/schema'
 import { ApiError, unwrap } from '../../api/errors'
 import type {
   ArtifactListPage,
@@ -15,12 +16,15 @@ export const NEW_REPORT_PROMPT =
 export const NEW_REPORT_PATH = `/chat?q=${encodeURIComponent(NEW_REPORT_PROMPT)}`
 export const WATCHES_PATH = '/me/artifact-watches'
 
+const CONTENT_SYSTEMS_PAGE = 200
+
 export const KEYS = {
   all: ['artifacts-filters'] as const,
   list: (query: ListQuery) => ['artifacts-filters', 'list', query] as const,
   facets: (query: FacetQuery) => ['artifacts-filters', 'facets', query] as const,
   designSystems: ['artifacts-filters', 'design-systems'] as const,
   contentSystems: ['artifacts-filters', 'content-systems'] as const,
+  contentSystem: (ref: string) => ['artifacts-filters', 'content-system', ref] as const,
   versions: (id: string) => ['artifacts-filters', 'versions', id] as const,
   one: (id: string) => ['artifacts-filters', 'one', id] as const,
   shares: (id: string) => ['artifacts-filters', 'shares', id] as const,
@@ -174,11 +178,34 @@ export function artifactsFiltersApi(api: ApiClient) {
     clearPassword: (id: string) =>
       unwrap(api.DELETE('/api/artifacts/{artifact_id}/password', artifactPath(id))),
     designSystems: () => unwrap(api.GET('/api/design-systems')),
-    contentSystems: () => unwrap(api.GET('/api/content-systems')),
+    contentSystems: async () => {
+      const byRef = new Map<string, components['schemas']['ContentSystemSummary']>()
+      for (let offset = 0; ; offset += CONTENT_SYSTEMS_PAGE) {
+        const page = await unwrap(
+          api.GET('/api/content-systems', {
+            params: { query: { limit: CONTENT_SYSTEMS_PAGE, offset } },
+          }),
+        )
+        const before = byRef.size
+        for (const row of page.content_systems) byRef.set(row.ref, row)
+        if (page.content_systems.length < CONTENT_SYSTEMS_PAGE || byRef.size === before) break
+      }
+      return { content_systems: [...byRef.values()] }
+    },
+    contentSystem: (ref: string) =>
+      unwrap(
+        api.GET('/api/content-systems/{ref}', {
+          params: { path: { ref } },
+          pathSerializer: (pathname) =>
+            pathname.replace('{ref}', ref.split('/').map(encodeURIComponent).join('/')),
+        }),
+      ),
     createDesignSystem: (body: { slug: string; name: string; description?: string | null }) =>
       unwrap(api.POST('/api/design-systems', { body })),
     designSystemExamples: () => unwrap(api.GET('/api/admin/design-systems/examples')),
     importDesignSystemExamples: () => unwrap(api.POST('/api/admin/design-systems/import-examples')),
+    importContentSystemExamples: () =>
+      unwrap(api.POST('/api/admin/content-systems/import-examples')),
   }
 }
 
