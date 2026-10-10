@@ -21,43 +21,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/_legacy/chats": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Chats Page
-         * @description Chats — the caller's conversations, in one manageable list.
-         *
-         *     The rail carries New chat, the pinned shelf and a handful of recent
-         *     conversations; past that a 240px column cannot answer "where is the analysis
-         *     I ran three weeks ago" or "clear out everything I started and abandoned".
-         *     This page is that surface, and it deliberately reuses the Library's
-         *     structure — prominent search in the header, one filter/sort dock, scannable
-         *     rows — so the two inventories read as the same product.
-         *
-         *     Same gate as /chat: chat has to be enabled AND the caller must hold the chat
-         *     grant; both failures bounce home rather than 403, matching the chat page (the
-         *     rail hides the link for them too, so this guards a direct URL hit).
-         *
-         *     Rendering is server-side; search, the Show controls (a lifecycle state —
-         *     Active / Archived / All, resting on Active — plus independent "Pinned only"
-         *     and "Shared only" toggles), the Agent + Source facets, sort, the row actions
-         *     and the bulk bar are all client-side over those rows
-         *     (static/js/chats_page.js).
-         */
-        get: operations["chats_page__legacy_chats_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/activity": {
         parameters: {
             query?: never;
@@ -49863,37 +49826,6 @@ export interface components {
 export type $defs = Record<string, never>;
 export interface operations {
     index__get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    chats_page__legacy_chats_get: {
         parameters: {
             query?: never;
             header?: {

@@ -10812,8 +10812,8 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/chats", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/chats", response_class=HTMLResponse)
-@router.get("/_legacy/chats", response_class=HTMLResponse)
 async def chats_page(
     request: Request,
     user: dict = Depends(get_current_user),
@@ -10838,7 +10838,8 @@ async def chats_page(
     and the bulk bar are all client-side over those rows
     (static/js/chats_page.js).
     """
-    if not request.app.state.chat_config.enabled:
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled:
         return RedirectResponse("/")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
