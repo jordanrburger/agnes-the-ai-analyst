@@ -7827,6 +7827,32 @@ class TestCrawlTargetsShardSeam:
         # A cache hit never writes the seed back into the active state.
         assert state["ctags"] == {}
 
+    @pytest.mark.parametrize("stored_ctag, ingested", [("ctag-1", []), ("ctag-0", ["graph:item1"])])
+    def test_a_ctag_stored_by_any_crawl_row_counts_the_file_unchanged(
+        self, crawl_env, monkeypatch, stored_ctag, ingested
+    ):
+        _install_graph(
+            monkeypatch,
+            lambda request: httpx.Response(
+                200,
+                json={"value": [_file_item("item1", ctag="ctag-1")], "@odata.deltaLink": f"{DRIVE_DELTA}?t=1"},
+            ),
+        )
+        target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
+        ctx = crawler._ScopeContext(
+            connection_id="conn1",
+            source_scope_id="b!drive1",
+            collection_id="col1",
+            anonymize=False,
+            exclusions=crawler._ExclusionIndex(),
+            stored_ctag_matches=lambda stable_id, ctag: (stable_id, ctag) == ("graph:item1", stored_ctag),
+        )
+        ingestor = FakeIngestor()
+
+        self._crawl(ctx, target, self._minimal_state(), ingestor=ingestor)
+
+        assert [row["stable_id"] for row in ingestor.ingested] == ingested
+
 
 class TestFolderShardDeleteGuard:
     """``_process_item``'s ``deleted`` branch, folder-shard case (2026-09-03
