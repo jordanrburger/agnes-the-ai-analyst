@@ -1,10 +1,33 @@
 {
   "path": "/chats",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Chats",
+    "chrome": "app",
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/chats.html",
+        "app/web/templates/_conversation_list_styles.html",
+        "app/web/static/js/chats_page.js",
+        "app/web/static/js/components/chat_row_menu.js"
+      ],
+      "react": [
+        "web/src/routes/chats/index.tsx",
+        "web/src/features/chats/"
+      ]
+    },
+    "shared": [
+      "app/services/chats_list.py"
+    ]
   }
 }

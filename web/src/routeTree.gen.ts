@@ -31,6 +31,7 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
+import { Route as ChatsIndexRouteImport } from './routes/chats/index'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
@@ -188,6 +189,11 @@ const AppsIndexRoute = AppsIndexRouteImport.update({
 const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
   id: '/artifacts/design-systems',
   path: '/artifacts/design-systems',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatsIndexRoute = ChatsIndexRouteImport.update({
+  id: '/chats/',
+  path: '/chats/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
@@ -470,6 +476,7 @@ export interface FileRoutesByFullPath {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
@@ -541,6 +548,7 @@ export interface FileRoutesByTo {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
+  '/chats': typeof ChatsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
   '/metric-catalog': typeof MetricCatalogIndexRoute
   '/wallet': typeof WalletIndexRoute
@@ -613,6 +621,7 @@ export interface FileRoutesById {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
@@ -686,6 +695,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
     | '/wallet/'
@@ -757,6 +767,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps'
+    | '/chats'
     | '/documentation'
     | '/metric-catalog'
     | '/wallet'
@@ -828,6 +839,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
     | '/wallet/'
@@ -900,6 +912,7 @@ export interface RootRouteChildren {
   WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
+  ChatsIndexRoute: typeof ChatsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
@@ -1091,6 +1104,13 @@ declare module '@tanstack/react-router' {
       path: '/artifacts/design-systems'
       fullPath: '/artifacts/design-systems'
       preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chats/': {
+      id: '/chats/'
+      path: '/chats'
+      fullPath: '/chats/'
+      preLoaderRoute: typeof ChatsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/connections/$source_id': {
@@ -1460,6 +1480,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
+  ChatsIndexRoute: ChatsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
   MetricCatalogIndexRoute: MetricCatalogIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
