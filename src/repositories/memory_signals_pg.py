@@ -282,22 +282,28 @@ class MemorySignalsPgRepository:
             rows = [_decode(dict(r._mapping)) for r in conn.execute(stmt)]
         return sorted(rows, key=lambda r: (r["created_at"], r["id"]))
 
-    def mark_direct_consumed(self, signal_id: str, *, proposal_id: str | None) -> None:
+    def mark_direct_consumed(self, signal_id: str, *, claimed_until: datetime, proposal_id: str | None) -> bool:
         table = self._table
         with self._engine.begin() as conn:
-            conn.execute(
+            result = conn.execute(
                 sa.update(table)
-                .where(table.c.id == signal_id)
+                .where(table.c.id == signal_id, table.c.claimed_until == claimed_until)
                 .values(consumed_at=sa.func.now(), consumed_by_proposal_id=proposal_id, claimed_until=None)
             )
+        return result.rowcount > 0
 
-    def release_direct(self, signal_id: str, *, refund: bool = False) -> None:
+    def release_direct(self, signal_id: str, *, claimed_until: datetime, refund: bool = False) -> int | None:
         table = self._table
         values: dict[str, Any] = {"claimed_until": None}
         if refund:
             values["attempts"] = sa.func.greatest(table.c.attempts - 1, 0)
         with self._engine.begin() as conn:
-            conn.execute(sa.update(table).where(table.c.id == signal_id).values(**values))
+            return conn.execute(
+                sa.update(table)
+                .where(table.c.id == signal_id, table.c.claimed_until == claimed_until)
+                .values(**values)
+                .returning(table.c.attempts)
+            ).scalar()
 
     def count_direct_since(self, *, origin: str, user_id: str, since: datetime) -> int:
         table = self._table

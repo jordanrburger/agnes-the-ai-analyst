@@ -120,7 +120,7 @@ def test_an_expired_claim_is_retried_and_gives_up_after_max_attempts(store):
     for _ in range(3):
         claimed = signals.claim_direct(limit=10, lease_seconds=0, max_attempts=3)
         assert len(claimed) == 1
-        signals.release_direct(claimed[0]["id"])
+        signals.release_direct(claimed[0]["id"], claimed_until=claimed[0]["claimed_until"])
     assert signals.claim_direct(limit=10, lease_seconds=0, max_attempts=3) == []
 
 
@@ -224,3 +224,79 @@ def test_a_failed_decision_keeps_its_attempt(store):
     signal = _capture(signals, "n1")
     _run(Scripted(RuntimeError("boom")), direct_only=True)
     assert _attempts(signals, signal["id"]) == 1
+
+
+def test_a_stale_claim_cannot_consume_or_release_a_signal_another_run_reclaimed(store):
+    signals, _ = store
+    signal = _capture(signals, "n1")
+    stale = signals.claim_direct(limit=10, lease_seconds=0, max_attempts=3)[0]
+    fresh = signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3)[0]
+    assert fresh["claimed_until"] != stale["claimed_until"]
+    assert signals.mark_direct_consumed(signal["id"], claimed_until=stale["claimed_until"], proposal_id=None) is False
+    assert signals.release_direct(signal["id"], claimed_until=stale["claimed_until"]) is None
+    assert _consumed_proposal(signals, signal["id"]) is None
+    assert signals.claim_direct(limit=10, lease_seconds=60, max_attempts=3) == []
+    assert signals.mark_direct_consumed(signal["id"], claimed_until=fresh["claimed_until"], proposal_id=None) is True
+
+
+def test_a_signal_that_runs_out_of_attempts_is_reported(store, caplog):
+    import logging
+
+    signals, _ = store
+    signal = _capture(signals, "n1")
+    exhausted = []
+    with caplog.at_level(logging.WARNING, logger="src.corporate_memory.improvement_agent"):
+        for _ in range(3):
+            exhausted.append(_run(Scripted(RuntimeError("boom")), direct_only=True)["direct_exhausted"])
+    assert exhausted == [0, 0, 1]
+    assert f"direct signal {signal['id']} gave up after 3 attempts" in caplog.text
+
+
+def test_an_unconfirmed_capture_does_not_hide_a_later_confirmed_one_in_the_same_thread(store):
+    signals, proposals = store
+    _capture(signals, "n1", user="u1", confirmed=False, thread="s1")
+    first = _run(Scripted(_create()), direct_only=True)
+    proposal_id = first["proposal_ids"][0]
+    assert proposals.get(proposal_id)["support_distinct_users"] == 0
+    confirmed = _capture(signals, "n2", user="u1", confirmed=True, thread="s1")
+    extractor = Scripted()
+    second = _run(extractor, direct_only=True)
+    assert extractor.calls == 0 and second["attached"] == 1
+    assert _consumed_proposal(signals, confirmed["id"]) == proposal_id
+    proposal = proposals.get(proposal_id)
+    assert sorted(e["confirmed_by_user"] for e in proposal["evidence"]) == [False, True]
+    assert proposal["support_distinct_users"] == 1
+
+
+def test_an_unconfirmed_capture_does_not_hide_a_session_analysis_signal_in_the_same_thread(store):
+    from datetime import UTC, datetime
+
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    signals, proposals = store
+    _capture(signals, "n1", user="u1", confirmed=False, thread="s1")
+    proposal_id = _run(Scripted(_create()), direct_only=True)["proposal_ids"][0]
+    signals.replace_for_conversation(
+        source="chat",
+        thread_id="s1",
+        conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[
+            {
+                "signal_ordinal": 0,
+                "user_id": "u1",
+                "signal_kind": "user_taught",
+                "subject": "fiscal year",
+                "statement": "Our fiscal year starts in July.",
+                "evidence_quote": "fiscal year starts in July",
+                "evidence_turn_ids": [2],
+                "audience_hint": "org-wide",
+                "entities": [],
+                "pii_findings": [],
+                "model": "m",
+            }
+        ],
+    )
+    stats = _run(Scripted())
+    assert stats["attached"] == 1
+    assert proposals.get(proposal_id)["support_distinct_users"] == 1

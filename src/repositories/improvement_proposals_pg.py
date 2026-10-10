@@ -54,6 +54,8 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
         str(evidence.get("legacy_item_id") or ""),
         normalise_statement(evidence.get("statement")),
     ]
+    if evidence.get("confirmed_by_user") is False:
+        parts.append("unconfirmed")
     return hashlib.sha256("\x1f".join(parts).encode("utf-8")).hexdigest()[:32]
 
 
@@ -153,7 +155,7 @@ class ImprovementProposalsPgRepository:
             self._refresh_support(c, proposal_id)
             return added
 
-    def handled_statements(self, *, source: str, thread_id: str) -> set[str]:
+    def handled_statements(self, *, source: str, thread_id: str, include_unconfirmed: bool = True) -> set[str]:
         evidence, proposals = self._evidence, self._proposals
         stmt = (
             sa.select(evidence.c.statement)
@@ -164,6 +166,8 @@ class ImprovementProposalsPgRepository:
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
             )
         )
+        if not include_unconfirmed:
+            stmt = stmt.where(evidence.c.confirmed_by_user.is_not(False))
         with self._engine.connect() as conn:
             return {normalise_statement(row[0]) for row in conn.execute(stmt)}
 

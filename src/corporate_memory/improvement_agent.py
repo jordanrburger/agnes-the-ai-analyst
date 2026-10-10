@@ -82,6 +82,7 @@ class _Run:
             "failed_conversations": 0,
             "stopped_early": False,
             "direct_signals": 0,
+            "direct_exhausted": 0,
         }
         self.touched: list[str] = []
         self._last_touched: str | None = None
@@ -172,7 +173,7 @@ class _Run:
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         source, thread_id = conversation["source"], conversation["thread_id"]
         try:
-            handled = self.proposals.handled_statements(source=source, thread_id=thread_id)
+            handled = self.proposals.handled_statements(source=source, thread_id=thread_id, include_unconfirmed=False)
             for signal in signals:
                 self.handle({**signal, "conversation_end": conversation["conversation_end"]}, handled)
         except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
@@ -214,7 +215,11 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     return
                 try:
-                    handled = self.proposals.handled_statements(source=signal["source"], thread_id=signal["thread_id"])
+                    handled = self.proposals.handled_statements(
+                        source=signal["source"],
+                        thread_id=signal["thread_id"],
+                        include_unconfirmed=signal.get("confirmed_by_user") is False,
+                    )
                     proposal_id = self.handle(signal, handled)
                 except _Stop:
                     self.stats["stopped_early"] = True
@@ -227,14 +232,18 @@ class _Run:
                     logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
                     failed.append(signal)
                     continue
-                signals_repo.mark_direct_consumed(signal["id"], proposal_id=proposal_id)
+                signals_repo.mark_direct_consumed(
+                    signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal_id
+                )
                 self.stats["direct_signals"] += 1
                 budget -= 1
 
-    @staticmethod
-    def _release(signals_repo, signals: list[dict], *, refund: bool) -> None:
+    def _release(self, signals_repo, signals: list[dict], *, refund: bool) -> None:
         for signal in signals:
-            signals_repo.release_direct(signal["id"], refund=refund)
+            attempts = signals_repo.release_direct(signal["id"], claimed_until=signal["claimed_until"], refund=refund)
+            if not refund and attempts is not None and attempts >= DIRECT_MAX_ATTEMPTS:
+                logger.warning("memory-improvement: direct signal %s gave up after %s attempts", signal["id"], attempts)
+                self.stats["direct_exhausted"] += 1
 
     def drain(self, signals_repo, max_signals: int) -> None:
         budget = max_signals
