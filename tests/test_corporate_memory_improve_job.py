@@ -88,26 +88,24 @@ def _ready(monkeypatch, mod, seen):
     monkeypatch.setattr(mod, "run_improvement", fake_run)
 
 
-def test_a_direct_job_runs_only_direct_signals_on_a_shorter_budget(monkeypatch):
-    import time
+@pytest.mark.parametrize(
+    ("payload", "direct_only", "budget"),
+    [
+        pytest.param({"only": "direct"}, True, "DIRECT_TICK_BUDGET_SECONDS", id="direct"),
+        pytest.param({}, False, "IMPROVE_TICK_BUDGET_SECONDS", id="scheduled"),
+    ],
+)
+def test_the_job_runs_its_signals_on_its_own_budget(monkeypatch, payload, direct_only, budget):
+    from types import SimpleNamespace
 
     import app.worker.kinds_corporate_memory as mod
 
     seen = {}
     _ready(monkeypatch, mod, seen)
-    out = mod.run_corporate_memory_improve({"only": "direct"})
-    assert seen["direct_only"] is True
-    assert seen["deadline"] - time.monotonic() <= mod.DIRECT_TICK_BUDGET_SECONDS
+    monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: 1000.0))
+    out = mod.run_corporate_memory_improve(payload)
+    assert seen == {"direct_only": direct_only, "deadline": 1000.0 + getattr(mod, budget)}
     assert out["status"] == "ok"
-
-
-def test_the_scheduled_job_runs_everything(monkeypatch):
-    import app.worker.kinds_corporate_memory as mod
-
-    seen = {}
-    _ready(monkeypatch, mod, seen)
-    mod.run_corporate_memory_improve({})
-    assert seen["direct_only"] is False
 
 
 def test_the_job_hands_its_proposals_to_the_memory_check_hook(monkeypatch):
