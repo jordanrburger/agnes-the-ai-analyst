@@ -3733,8 +3733,8 @@ def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
     return candidates[0]
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/semantic-layer", response_class=HTMLResponse)
-@router.get("/_legacy/semantic-layer", response_class=HTMLResponse)
 async def semantic_layer_list(
     request: Request,
     tab: str = Query("models"),
