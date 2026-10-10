@@ -1497,51 +1497,10 @@ class TestMcpConnectConfigSmoke:
 
 
 class TestMemorySmoke:
-    def test_memory_list(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/memory", headers=_admin_headers(seeded_app_both))
+    def test_memory_bundle_is_empty_while_corporate_memory_is_off(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/memory/bundle", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
-        body = r.json()
-        items = body if isinstance(body, list) else body.get("items", [])
-        assert isinstance(items, list)
-
-    def test_memory_create(self, seeded_app_both):
-        r = seeded_app_both["client"].post(
-            "/api/memory",
-            json={"title": "Smoke test fact", "content": "Revenue doubled QoQ in Q1.", "category": "business"},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert r.status_code == 201
-        assert "id" in r.json()
-
-    def test_memory_stats(self, seeded_app_both):
-        r = seeded_app_both["client"].get("/api/memory/stats", headers=_admin_headers(seeded_app_both))
-        assert r.status_code == 200
-
-    def test_memory_provenance(self, seeded_app_both):
-        rc = seeded_app_both["client"].post(
-            "/api/memory",
-            json={"title": "Prov test", "content": "Revenue doubled QoQ in Q1.", "category": "business"},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert rc.status_code == 201
-        item_id = rc.json()["id"]
-        r = seeded_app_both["client"].get(f"/api/memory/{item_id}/provenance", headers=_admin_headers(seeded_app_both))
-        assert r.status_code == 200
-
-    def test_memory_vote(self, seeded_app_both):
-        rc = seeded_app_both["client"].post(
-            "/api/memory",
-            json={"title": "Vote test", "content": "Revenue doubled QoQ in Q1.", "category": "business"},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert rc.status_code == 201
-        item_id = rc.json()["id"]
-        r = seeded_app_both["client"].post(
-            f"/api/memory/{item_id}/vote",
-            json={"vote": 1},
-            headers=_admin_headers(seeded_app_both),
-        )
-        assert r.status_code == 200
+        assert r.json()["approved"] == [] and r.json()["mandatory"] == []
 
 
 # ---------------------------------------------------------------------------
