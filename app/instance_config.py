@@ -224,7 +224,7 @@ def load_instance_config(*, strict: bool = False) -> dict:
     Resolution:
     1. Static base: ``CONFIG_DIR/instance.yaml`` via ``config.loader``
        (the source of truth for sections the editor doesn't expose —
-       ``datasets``, ``corporate_memory``, etc.).
+       ``datasets``, etc.).
     2. Overlay patch: ``DATA_DIR/state/instance.yaml`` (written by
        ``/api/admin/configure`` and ``/api/admin/server-config``;
        contains only the sections those endpoints accept).
@@ -2487,10 +2487,6 @@ def get_auth_config() -> dict:
     return get_value("auth", default={})
 
 
-def get_corporate_memory_config() -> dict:
-    return get_value("corporate_memory", default={})
-
-
 # Defaults backfilled when the feature is enabled via the AGNES_DATA_APPS_ENABLED
 # env override but instance.yaml carries no ``data_apps:`` block — mirror
 # config/instance.yaml.example so downstream spec-builders (which read
@@ -3905,10 +3901,6 @@ def get_memory_config() -> dict | None:
         ),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
     }
-
-
-def legacy_corporate_memory_enabled() -> bool:
-    return get_memory_config() is None
 
 
 #: (default, lo, hi) per clustering knob. Mirrors SESSION_ANALYSIS_BOUNDS

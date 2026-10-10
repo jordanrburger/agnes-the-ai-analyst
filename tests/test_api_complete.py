@@ -1,4 +1,4 @@
-"""Tests for all new API endpoints — catalog, telegram, admin, governance, web UI."""
+"""Tests for all new API endpoints — catalog, telegram, admin, web UI."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,7 +11,6 @@ def client(tmp_path, monkeypatch, shared_app):
 
     from src.db import get_system_db
     from src.repositories.users import UserRepository
-    from src.repositories.knowledge import KnowledgeRepository
     from app.auth.jwt import create_access_token
 
     from tests.helpers.auth import grant_admin
@@ -20,18 +19,7 @@ def client(tmp_path, monkeypatch, shared_app):
     ur = UserRepository(conn)
     ur.create(id="admin1", email="admin@test.com", name="Admin")
     ur.create(id="analyst1", email="analyst@test.com", name="Analyst")
-    ur.create(id="km1", email="km@test.com", name="KM Admin")
-    # Memory governance endpoints (/api/memory/admin/...) are gated by
-    # require_admin. Putting km1 in the Admin group keeps the existing
-    # TestGovernance fixture pattern working — the tests only exercise
-    # the admin path of the governance flow.
     grant_admin(conn, "admin1")
-    grant_admin(conn, "km1")
-
-    # Seed knowledge for governance tests
-    kr = KnowledgeRepository(conn)
-    kr.create(id="k1", title="MRR", content="Monthly revenue", category="metrics", status="pending")
-    kr.create(id="k2", title="Churn", content="Customer churn", category="metrics", status="approved")
     conn.close()
 
     app = shared_app
@@ -40,7 +28,6 @@ def client(tmp_path, monkeypatch, shared_app):
         "client": c,
         "admin": create_access_token("admin1", "admin@test.com"),
         "analyst": create_access_token("analyst1", "analyst@test.com"),
-        "km": create_access_token("km1", "km@test.com"),
     }
 
 
@@ -129,67 +116,6 @@ class TestAdminTables:
     def test_analyst_blocked(self, client):
         resp = client["client"].get("/api/admin/registry", headers=_h(client["analyst"]))
         assert resp.status_code == 403
-
-
-# ---- Corporate Memory Governance ----
-
-
-class TestGovernance:
-    def test_approve(self, client):
-        resp = client["client"].post("/api/memory/admin/approve?item_id=k1", headers=_h(client["km"]))
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "approved"
-
-    def test_reject(self, client):
-        resp = client["client"].post(
-            "/api/memory/admin/reject?item_id=k1", json={"reason": "not relevant"}, headers=_h(client["km"])
-        )
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "rejected"
-
-    def test_mandate(self, client):
-        resp = client["client"].post(
-            "/api/memory/admin/mandate?item_id=k1",
-            json={"reason": "critical", "audience": "all"},
-            headers=_h(client["km"]),
-        )
-        assert resp.status_code == 200
-        assert resp.json()["status"] == "mandatory"
-
-    def test_batch_action(self, client):
-        resp = client["client"].post(
-            "/api/memory/admin/batch", json={"item_ids": ["k1", "k2"], "action": "approve"}, headers=_h(client["km"])
-        )
-        assert resp.status_code == 200
-        assert len(resp.json()["success"]) == 2
-
-    def test_pending_queue_search_match(self, client):
-        # k1 is pending with title "MRR"; search must find it.
-        resp = client["client"].get("/api/memory/admin/pending", params={"search": "MRR"}, headers=_h(client["km"]))
-        assert resp.status_code == 200
-        assert [it["id"] for it in resp.json()["items"]] == ["k1"]
-
-    def test_pending_queue_search_stays_pending_scoped(self, client):
-        # k2 matches "Churn" but is approved — pending search must not
-        # surface it.
-        resp = client["client"].get("/api/memory/admin/pending", params={"search": "Churn"}, headers=_h(client["km"]))
-        assert resp.status_code == 200
-        assert resp.json()["items"] == []
-
-    def test_audit_log(self, client):
-        # Do an action first
-        client["client"].post("/api/memory/admin/approve?item_id=k1", headers=_h(client["km"]))
-        resp = client["client"].get("/api/memory/admin/audit", headers=_h(client["km"]))
-        assert resp.status_code == 200
-
-    def test_analyst_blocked_from_governance(self, client):
-        resp = client["client"].post("/api/memory/admin/approve?item_id=k1", headers=_h(client["analyst"]))
-        assert resp.status_code == 403
-
-    def test_stats(self, client):
-        resp = client["client"].get("/api/memory/stats", headers=_h(client["analyst"]))
-        assert resp.status_code == 200
-        assert resp.json()["total"] == 2
 
 
 # ---- Sync Settings (new naming) ----

@@ -68,7 +68,6 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_policy_revisions_repo,
     audit_repo,
-    knowledge_repo,
     profile_repo,
     store_entities_repo,
     store_submissions_repo,
@@ -2539,7 +2538,6 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "server",
     "auth",
     "ai",
-    "corporate_memory",
     "materialize",
     "marketplace",
     "connectors",
@@ -2829,7 +2827,6 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "telegram": "restart",  # services/telegram_bot/bot.py reads instance.yaml ONCE at module import, in a separate process — restarting the API alone does not refresh it
     "data_source": "restart",  # cross-process: THIS process reads it live (resolved per call; reset_cache() explicitly clears connectors.bigquery.access.get_bq_access's cache), but reset_cache() drops only the in-process overlay — under a role-split deployment (api/gateway/worker as separate processes, a documented mode) the scheduler and workers keep extracting against the pre-save coordinates until they are bounced, so a connection-settings save must not be reported as fully live; same reasoning as telegram above. NARROWED scope since D2.2/D2.3: this classification covers writes to THIS yaml overlay only — the Add-data wizard's Snowflake/Databricks panes (and every Keboola/BigQuery connection edit) now write the `source_connections` ROW instead (PUT/POST /api/admin/source-connections*), which every process reads live straight off the DB with no cache to bounce, so those saves carry no restart notice at all. A hand-edited `data_source.snowflake.*`/`data_source.databricks.*` yaml block is IGNORED (not merely stale) once a row of that type exists — connections_seed.py's own deprecation-warning pattern, not this restart flag — but still reachable (and still genuinely restart-classified) on an un-migrated instance with no row yet, or for a source this section still owns end-to-end (keboola's stack_url predates the registry too, though its own CRUD long since moved to source_connections as well).
     "support": "live",  # `intake_url` and `cutover_at` are read per send by the API and the worker (app/support_config.py::_setting -> get_value, no cache), and the scheduler re-derives its `support-sync` retry row and cadence (`support.retry_interval`) every minute (services/scheduler/__main__.py::reconcile_tick, #2855), so a save applies within a minute with no restart. An AGNES_SUPPORT_* environment override still needs a restart, but it locks the field read-only in the editor.
-    "corporate_memory": "live",
 }
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
@@ -2859,7 +2856,6 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
-    "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),
 }
@@ -4012,8 +4008,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "analysis on. Postgres-only. Takes effect on the next extraction, no restart. "
                 "Turning it on runs session analysis over existing history once more (facet "
                 "prompt version 2), which is how signals are captured from past conversations; "
-                "turning it off again triggers no new analysis. While on, the legacy "
-                "corporate_memory section is hidden from this page."
+                "turning it off again triggers no new analysis. While off, no corporate memory "
+                "is delivered."
             ),
         },
         "approval_policy": {
@@ -5620,101 +5616,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             ),
         },
     },
-    # corporate_memory governance — optional. When the section is missing
-    # from instance.yaml the system runs in legacy democratic-wiki mode
-    # (no admin review). Schema mirrors config/instance.yaml.example
-    # lines 224-317; renderer handles arbitrary depth + arrays + maps.
-    "corporate_memory": {
-        "distribution_mode": {
-            "kind": "select",
-            "options": ["mandatory_only", "admin_curated", "hybrid"],
-            "default": "hybrid",
-            "hint": (
-                "How OPTIONAL (approved, non-required) items reach a user's "
-                "bundle/sync. Required (mandatory) items always reach their "
-                "target audience in every mode — this only ever narrows the "
-                "optional channel. mandatory_only / admin_curated = no "
-                "optional channel at all (admin_curated's voting is a "
-                "feedback signal for admins, not a distribution trigger); "
-                "hybrid = default — an approved item also reaches a caller "
-                "who has personally upvoted it. Enforced at "
-                "GET /api/memory/bundle, the per-domain markdown `agnes pull` "
-                "writes, and the sync-manifest md5 — all three call the same "
-                "predicate (select_distributable_items in app/api/memory.py)."
-            ),
-        },
-        "approval_mode": {
-            "kind": "select",
-            "options": ["review_queue", "auto_publish", "threshold"],
-            "default": "review_queue",
-            "hint": (
-                "How AI-extracted items enter the system. review_queue = admin "
-                "approval required (default); auto_publish = live immediately; "
-                "threshold = high-confidence auto, low-confidence to queue."
-            ),
-        },
-        "auto_publish_min_confidence": {
-            "kind": "float",
-            "default": 0.80,
-            "hint": (
-                "Only used when approval_mode='threshold'. Items with a "
-                "confidence score >= this auto-publish; below it, they go "
-                "to the review queue. An item an admin adds by hand is "
-                "scored 0.50, so the default (0.80) behaves like "
-                "review_queue."
-            ),
-        },
-        "review_period_months": {
-            "kind": "int",
-            "default": 6,
-            "hint": (
-                "How often approved/mandatory items are flagged for "
-                "re-review (months). Not yet wired — no scheduled "
-                "job reads this value or moves items to an expired state "
-                "yet; real item expiry is a standalone future feature."
-            ),
-        },
-        "notify_on_new_items": {
-            "kind": "bool",
-            "default": True,
-            "hint": "Send every admin a Notifications item for each new Corporate Memory item that waits for review.",
-        },
-        "extraction": {
-            "kind": "object",
-            "fields": {
-                "model": {
-                    "kind": "string",
-                    "default": "claude-haiku-4-5-20251001",
-                    "hint": (
-                        "Overrides extraction.model for the NER pass. Unset "
-                        "falls back to extraction.model, then the built-in "
-                        "default; only the model changes, credentials/provider "
-                        "stay shared."
-                    ),
-                },
-            },
-        },
-        "domain_owners": {
-            "kind": "map",
-            "key_kind": "string",
-            "value_kind": "array",
-            "value_item_kind": "string",
-            "hint": ("Per-domain admin emails. Key = domain name; value = email list."),
-        },
-        "domains": {
-            "kind": "array",
-            "item_kind": "string",
-            "default": [
-                "finance",
-                "engineering",
-                "product",
-                "data",
-                "operations",
-                "infrastructure",
-            ],
-            "hint": ("Knowledge domains analysts can target. Each must match a key in domain_owners."),
-        },
-    },
     # materialize — file-lock TTL for the concurrent-materialize safety net.
     # A single field; more knobs may follow as the feature matures.
     "materialize": {
@@ -6858,14 +6759,6 @@ def _chat_flag_runtime_view(flag) -> tuple:
     return effective, ("config" if has_key else "default")
 
 
-def _visible_server_config_sections() -> list[str]:
-    from app.instance_config import legacy_corporate_memory_enabled
-
-    if legacy_corporate_memory_enabled():
-        return list(_EDITABLE_SECTIONS)
-    return [section for section in _EDITABLE_SECTIONS if section != "corporate_memory"]
-
-
 @router.get("/server-config")
 async def get_server_config(
     user: dict = Depends(require_admin),
@@ -6883,7 +6776,7 @@ async def get_server_config(
     # Surface every editable section so the UI renders them even when the
     # file omits them — operator can populate from scratch without manual
     # JSON edits.
-    visible_sections = _visible_server_config_sections()
+    visible_sections = list(_EDITABLE_SECTIONS)
     sections = {section: _project_partial_section(section, redacted.get(section, {})) for section in visible_sections}
     # Always surface the optional BQ knobs so the operator sees them in the
     # UI's JSON editor instead of having to know they exist (Phase J).
@@ -15838,77 +15731,6 @@ def run_knowledge_digests(
         raise HTTPException(status_code=500, detail=audit_params["unhandled_error"])
 
     return {"ok": not summary.get("errors"), "details": summary}
-
-
-@router.post("/run-knowledge-migration")
-def run_knowledge_migration(
-    user: dict = Depends(require_admin),
-):
-    """Retroactively import knowledge items from knowledge.json into the DB.
-
-    One-time migration for instances where collect_all() ran before v0.71.60
-    (which added the DB sync step). Idempotent — items already in the DB are
-    skipped. Remove this endpoint after all instances have been migrated.
-    """
-    data_dir = Path(os.environ.get("DATA_DIR", "./data"))
-    knowledge_file = data_dir / "corporate-memory" / "knowledge.json"
-
-    try:
-        knowledge_data = json.loads(knowledge_file.read_text())
-    except FileNotFoundError:
-        knowledge_data = []
-    except (json.JSONDecodeError, OSError) as e:
-        raise HTTPException(status_code=500, detail=f"Failed to read knowledge.json: {e}")
-
-    if isinstance(knowledge_data, dict) and "items" in knowledge_data:
-        knowledge_data = list(knowledge_data["items"].values())
-    elif not isinstance(knowledge_data, list):
-        raise HTTPException(status_code=500, detail="knowledge.json has unexpected format")
-
-    count = 0
-    repo = knowledge_repo()
-    for item in knowledge_data:
-        if not isinstance(item, dict):
-            continue
-        item_id = item.get("id", "")
-        if not item_id:
-            continue
-        if repo.get_by_id(item_id):
-            continue
-        # Validate domain slug before INSERT to avoid a partial commit: create()
-        # does the INSERT first, then resolves the slug; if the slug is unknown
-        # it raises ValueError after the row is already committed, leaving an
-        # orphaned item that can never be re-migrated. Resolve upfront instead.
-        domain_slug = item.get("domain")
-        if domain_slug and not repo._resolve_domain_slug(domain_slug):
-            domain_slug = None
-        repo.create(
-            id=item_id,
-            title=item.get("title", ""),
-            content=item.get("content", ""),
-            category=item.get("category", ""),
-            source_user=item.get("source_user"),
-            tags=item.get("tags"),
-            status=item.get("status", "pending"),
-            confidence=item.get("confidence"),
-            domain=domain_slug,
-            entities=item.get("entities"),
-            source_type=item.get("source_type", "claude_local_md"),
-            source_ref=item.get("source_ref"),
-            sensitivity=item.get("sensitivity", "internal"),
-            is_personal=item.get("is_personal", False),
-        )
-        count += 1
-
-    audit_repo().log(
-        user_id=user.get("id"),
-        client_kind=client_kind_from_user(user),
-        action="run_knowledge_migration",
-        resource="job:knowledge-migration",
-        params={"knowledge_imported": count},
-    )
-
-    return {"ok": True, "knowledge_imported": count}
 
 
 # ---------------------------------------------------------------------------

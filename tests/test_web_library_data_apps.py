@@ -110,15 +110,14 @@ def test_memory_rows_survive_a_count_failure(seeded_app, monkeypatch):
 
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     dom = band._make_domain("lib-cnt-fail", "Lib CountFail")
-    band._make_item("lib_cntfail_1", "Note", dom)
     band._grant_domain("Everyone", dom, users=["analyst1"])
 
-    from src.repositories.memory_domains import MemoryDomainsRepository
+    import src.corporate_memory.domain_items as domain_items
 
-    def _boom(self):
+    def _boom(*_a, **_kw):
         raise RuntimeError("simulated count failure")
 
-    monkeypatch.setattr(MemoryDomainsRepository, "count_items_by_domain", _boom)
+    monkeypatch.setattr(domain_items, "counts_by_domain", _boom)
     c = seeded_app["client"]
     resp = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
     assert resp.status_code == 200

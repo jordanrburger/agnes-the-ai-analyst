@@ -3,7 +3,8 @@
 Thin fan-out over the EXISTING search surfaces; none is modified here:
 
 1. Collections chunks — ``src.ingest.retrieval.search`` (hybrid lexical+vector)
-2. Knowledge base — ``knowledge_repo().search`` (FTS/BM25 or ILIKE fallback)
+2. Corporate memory — the caller's memory-item hits, pre-resolved by the
+   caller (``knowledge_hits``); none when omitted
 3. Table catalog cards — lexical term overlap over ``table_registry`` rows;
    a table hit returns a *pivot hint* (query it with SQL), never rows.
 4. Metrics — lexical term overlap over the semantic-layer ``metric_repo`` rows
@@ -11,12 +12,9 @@ Thin fan-out over the EXISTING search surfaces; none is modified here:
 5. Glossary — ``glossary_repo().search`` (FTS/BM25 or ILIKE fallback).
 
 RBAC is the caller's responsibility: pass only granted ``corpus_ids`` /
-``user_groups`` / ``granted_domains`` / pre-filtered ``tables`` / pre-filtered
-``metrics``. An empty
-grant set for a source contributes nothing (fail-closed), never "search all".
-``user_groups`` / ``granted_domains`` follow the knowledge repo's convention:
-``None`` means *no filter* (privileged viewer), ``[]`` means *no grants* —
-the knowledge source is skipped only when BOTH are empty lists.
+pre-filtered ``tables`` / pre-filtered ``metrics`` / audience-filtered
+``knowledge_hits``. An empty grant set for a source contributes nothing
+(fail-closed), never "search all".
 
 Merging: scores are min-max normalized WITHIN each source (the engines'
 score scales are incomparable), then interleaved by normalized score with a
@@ -40,12 +38,6 @@ def _chunk_search(corpus_ids: List[str], query: str, k: int = 10) -> List[Dict[s
     from src.ingest.retrieval import search
 
     return search(corpus_ids, query, k=k)
-
-
-def _knowledge_search(query: str, **kw: Any) -> List[Dict[str, Any]]:
-    from src.repositories import knowledge_repo
-
-    return knowledge_repo().search(query, **kw)
 
 
 GLOSSARY_PAGE_SIZE = 200
@@ -259,8 +251,6 @@ def unified_search(
     query: str,
     *,
     corpus_ids: List[str],
-    user_groups: Optional[List[str]],
-    granted_domains: Optional[List[str]],
     tables: List[Dict[str, Any]],
     metrics: Optional[List[Dict[str, Any]]] = None,
     plugins: Optional[List[Dict[str, Any]]] = None,
@@ -327,34 +317,7 @@ def unified_search(
     # (Devin Review on #1267.)
     buckets.append(resolved_chunk_hits)
 
-    knowledge_bucket: List[Dict[str, Any]] = []
-    # None = privileged viewer (no filter); [] = zero grants → fail-closed.
-    knowledge_enabled = user_groups is None or granted_domains is None or bool(user_groups or granted_domains)
-    if knowledge_hits is not None:
-        knowledge_bucket = [dict(h) for h in knowledge_hits]
-    elif knowledge_enabled:
-        for rank, item in enumerate(
-            _knowledge_search(
-                query,
-                exclude_personal=True,
-                user_groups=user_groups,
-                granted_domains=granted_domains,
-                limit=k,
-            )
-        ):
-            content = item.get("content") or ""
-            knowledge_bucket.append(
-                {
-                    "type": "knowledge",
-                    "id": item.get("id"),
-                    "title": item.get("title"),
-                    "snippet": content[:280],
-                    "domain": item.get("domain"),
-                    # BM25 rank order only (the repo returns no score in the
-                    # ILIKE fallback) — decay by position, top hit = 1.0.
-                    "score": 1.0 / (1 + rank),
-                }
-            )
+    knowledge_bucket = [dict(h) for h in knowledge_hits or []]
     buckets.append(knowledge_bucket)
     buckets.append(_table_scores(query, tables)[:k] if tables else [])
 

@@ -604,15 +604,18 @@ def test_my_effective_access_names_what_the_caller_can_see(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize("backend", BACKENDS)
-def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_it(
-    tmp_path, monkeypatch, pg_engine, backend
-):
-    from src.repositories import agents_repo, knowledge_repo, memory_domains_repo, resource_grants_repo
+def test_reach_names_a_memory_domain_only_when_the_caller_is_granted_it(tmp_path, monkeypatch, pg_engine, backend):
+    from src.repositories import (
+        agents_repo,
+        memory_domains_repo,
+        resource_grants_repo,
+        user_group_members_repo,
+        user_groups_repo,
+    )
 
     client, _ = _client(backend, tmp_path, monkeypatch, pg_engine)
     w = _world()
     domains = memory_domains_repo()
-    knowledge = knowledge_repo()
 
     def domain(slug, name):
         return domains.create(name=name, slug=slug, description=None, icon=None, color=None, created_by="dana")
@@ -622,14 +625,7 @@ def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_
         domain("closed", "Board notes"),
         domain("grant", "Granted"),
     )
-    for item_id, d in (("k_open", open_d), ("k_closed", closed_d), ("k_grant", granted_d)):
-        knowledge.create(id=item_id, title=item_id, content="c", category="note", domain=None, status="approved")
-        domains.add_item(d, item_id, added_by="dana")
-    knowledge.update("k_closed", audience="group:Execs")
-    knowledge.update("k_grant", audience="group:Execs")
     resource_grants_repo().create(w["sales"], "memory_domain", granted_d, assigned_by="admin1")
-    from src.repositories import user_group_members_repo, user_groups_repo
-
     execs = user_groups_repo().create(name="Execs", created_by="admin1")
     user_group_members_repo().add_member("dana", execs["id"], source="admin", added_by="admin1")
     for d in (open_d, closed_d):
@@ -642,6 +638,7 @@ def test_reach_names_a_memory_domain_only_when_the_caller_can_read_something_in_
 
     body = client.get("/api/v1/agents/ag1/reach", headers=_auth(w["tok"]["tomas"])).json()
     area = next(a for a in body["areas"] if a["area"] == "memory")
-    assert sorted(i["name"] for i in area["items"]) == ["Granted", "Open notes"]
-    assert area["hidden_count"] == 1
+    assert [i["name"] for i in area["items"]] == ["Granted"]
+    assert area["hidden_count"] == 2
     assert "Board notes" not in json.dumps(body)
+    assert "Open notes" not in json.dumps(body)

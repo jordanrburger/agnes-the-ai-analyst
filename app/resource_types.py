@@ -502,24 +502,12 @@ def _memory_domain_curation_blocks() -> list[Block]:
 
 
 def _memory_item_blocks() -> list[Block]:
-    """Project ``knowledge_items`` into the (block → items) shape for the
-    rare per-item grant override.
+    """Project the active ``memory_items`` into the (block → items) shape for
+    a per-group grant on a single memory item. Empty while corporate memory
+    is off or on the DuckDB backend."""
+    from src.corporate_memory.domain_items import active_items
 
-    Default Required tier for a memory item is driven by
-    ``knowledge_items.is_required`` (the global flag). This resource type
-    exists for the per-group override: a group can be granted MEMORY_ITEM
-    on a specific item with ``requirement='required'`` (force-include) or
-    ``'available'`` (force-exclude — counter-acts the global flag for that
-    group). Surfaced as a flat list of approved or pending non-personal
-    items so admins can pick.
-    """
-    from src.repositories import knowledge_repo
-
-    rows = knowledge_repo().list_items(
-        statuses=["approved", "pending"],
-        exclude_personal=True,
-        limit=1000,
-    )
+    rows = active_items()
     if not rows:
         return []
     rows = sorted(rows, key=lambda r: r.get("title") or r["id"])

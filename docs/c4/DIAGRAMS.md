@@ -656,7 +656,6 @@ flowchart LR
   e_spaArtifacts -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaArtifacts -->|"Sharing [HTTPS]"| e_apiStackApi
   e_spaPersonal -->|"Agent memories and schedules [HTTPS]"| e_apiAgentsApi
-  e_spaPersonal -->|"Memory mining [HTTPS]"| e_apiKnowledgeApi
   e_spaPersonal -->|"Issue reports [HTTPS]"| e_apiIssues
   e_spaPersonal -->|"Notification inbox [HTTPS]"| e_apiOnboarding
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
@@ -972,7 +971,7 @@ flowchart LR
   e_apiDuckdbSessions -->|"attach_unity_catalog [in-process]"| e_wkDatabricks
   e_apiDuckdbSessions -->|"Per-connection attach token [in-process]"| e_wkKeboola
   e_apiSqlGate -->|"Catalog snapshot of local relations [in-process]"| e_apiDuckdbSessions
-  e_apiKnowledgeSearch -->|"Candidate chunks, knowledge items, metrics and glossary [in-process]"| e_apiRepositories
+  e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
   e_wkOrchestrator -->|"Takes the DuckLake writer singleton [in-process]"| e_apiDuckdbSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
@@ -1222,7 +1221,6 @@ Components of `api` in the group Knowledge and memory.
 flowchart LR
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_spaAdminStore["Admin pages for the store and marketplaces<br/>[Component in Web SPA: React]"]
-  e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
   e_apiRepositories["App-state repositories<br/>[Component in role: api: Python, SQLAlchemy, DuckDB]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
@@ -1232,11 +1230,9 @@ flowchart LR
   e_wkOrchestrator["SyncOrchestrator<br/>[Component in role: worker: Python, DuckDB]"]
   e_wkCrawler["SharePoint crawler<br/>[Component in role: worker: Python, Microsoft Graph]"]
   e_wkConvert["Document conversion<br/>[Component in role: worker: Python]"]
-  e_wkAnonymize["Anonymization<br/>[Component in role: worker: Python]"]
   e_wkFacts["Fact extraction<br/>[Component in role: worker: Python, LLM]"]
   e_wkLlmClient["LLM extraction client<br/>[Component in role: worker: Python]"]
   e_wkMemoryCapture["Corporate memory capture<br/>[Component in role: worker: Python, LLM]"]
-  e_wkSessionAnalysis["Session facet analysis<br/>[Component in role: worker: Python, LLM]"]
   e_coordination["Coordination backend<br/>[Container in Agnes: Redis #124; in-process]"]
   e_appState[("App state<br/>[Container in Agnes: PostgreSQL #124; DuckDB]")]
   e_extracts[("Extracts tree<br/>[Container in Agnes: Filesystem]")]
@@ -1262,10 +1258,8 @@ flowchart LR
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
-  e_apiKnowledgeApi -->|"Collector, governance and contradiction detection [in-process]"| e_wkMemoryCapture
-  e_apiKnowledgeApi -->|"Auto-tagging and the detector dry run [in-process]"| e_wkLlmClient
-  e_apiKnowledgeApi -->|"Detects dialable contact details in notes [in-process]"| e_wkAnonymize
-  e_apiKnowledgeApi -->|"knowledge_items, memory domains, digests and suggestions [SQL]"| e_appState
+  e_apiKnowledgeApi -->|"Proposal review and item retirement [in-process]"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"memory_items, proposals, memory domains, digests and suggestions [SQL]"| e_appState
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction and facts jobs [job queue]"| e_wkRuntime
@@ -1284,7 +1278,7 @@ flowchart LR
   e_apiCollectionsIngest -->|"Content-addressed corpus files [File]"| e_stateDisk
   e_apiCollectionsIngest -->|"Per-collection ingest lease [Redis]"| e_coordination
   e_apiCollectionsIngest -->|"corpus_files, corpus_chunks and the derived table's registry row [SQL]"| e_appState
-  e_apiKnowledgeSearch -->|"Candidate chunks, knowledge items, metrics and glossary [in-process]"| e_apiRepositories
+  e_apiKnowledgeSearch -->|"Candidate chunks, memory items, metrics and glossary [in-process]"| e_apiRepositories
   e_apiKnowledgeSearch -->|"BM25 indexes on the DuckDB backend [DuckDB]"| e_appState
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwWorkspace -->|"Corporate memory as .claude/rules/km_*.md [in-process]"| e_apiKnowledgeApi
@@ -1293,7 +1287,6 @@ flowchart LR
   e_wkCrawler -->|"Ingests the converted document [in-process]"| e_apiCollectionsIngest
   e_wkCrawler -->|"Upserts and purges corpus file rows and sweeps fact orphans [in-process]"| e_apiCollectionsApi
   e_wkFacts -->|"Ships facts through the facts ingest core [in-process]"| e_apiCollectionsApi
-  e_wkSessionAnalysis -->|"Next-action suggestion normalization [in-process]"| e_apiKnowledgeApi
   e_cliPull -->|"Memory bundle, knowledge digests and knowledge packages [HTTPS]"| e_apiKnowledgeApi
   e_cliQuery -->|"/api/knowledge/search [HTTPS]"| e_apiKnowledgeApi
   e_cliQuery -->|"Reuses the server's retrieval scoring [in-process]"| e_apiKnowledgeSearch
@@ -1305,12 +1298,11 @@ flowchart LR
   e_cliAdminContent -->|"Memory, memory domains and digests [HTTPS]"| e_apiKnowledgeApi
   e_cliAdminContent -->|"Fact graph [HTTPS]"| e_apiCollectionsApi
   e_spaAdminStore -->|"Studio domains, authoring suggestions and digests [HTTPS]"| e_apiKnowledgeApi
-  e_spaPersonal -->|"Memory mining [HTTPS]"| e_apiKnowledgeApi
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_spaPersonal,e_apiRepositories,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiArtifactsService,e_gwChatApi,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_apiRepositories,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiArtifactsService,e_gwChatApi,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint external
   class e_coordination infra
@@ -1860,7 +1852,6 @@ flowchart LR
   e_apiInstanceAdmin -->|"Gates registry and data-project changes on BigQuery enforcement modes…"| e_apiSourceAccess
   e_apiInstanceAdmin -->|"Store moderation re-runs, blocked-bundle purge and stuck-review reaping…"| e_apiStore
   e_apiInstanceAdmin -->|"Runs the session collector on the scheduler's call [in-process]"| e_wkSessionCollector
-  e_apiInstanceAdmin -->|"Refreshes the corporate-memory catalog on the scheduler's call [in-process]"| e_wkMemoryCapture
   e_apiInstanceAdmin -->|"Rebuilds the master views in the request after a remote Keboola row is…"| e_wkOrchestrator
   e_apiVaultSecrets -->|"Fernet-encrypted system_secrets [in-process]"| e_apiConfig
   e_apiVaultSecrets -->|"Vault rows and audit [SQL]"| e_appState
@@ -1888,7 +1879,7 @@ flowchart LR
   e_apiSessionPipeline -->|"Facet decisions shared with the chat driver [in-process]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Parses session transcripts [File]"| e_stateDisk
   e_apiSessionPipeline -->|"Processor state, knowledge, usage and usage_turns [SQL]"| e_appState
-  e_apiSessionPipeline -->|"Captures memory signals; scores confidence and detects contradictions…"| e_wkMemoryCapture
+  e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
   e_apiSessionPipeline -->|"Exports stale web-chat sessions to JSONL transcripts [in-process]"| e_gwChatManager
   e_apiLlmObservability -->|"Anonymizes exported content [in-process]"| e_wkAnonymize
   e_apiLlmObservability -->|"Trace export [HTTPS]"| e_otlpCollector
@@ -2160,7 +2151,7 @@ flowchart LR
   e_gwChatApi -->|"Reads which replica owns a session [in-process]"| e_gwRouting
   e_gwChatApi -->|"Upload type checks, office and deck previews, thumbnails [in-process]"| e_gwFileIntake
   e_gwChatApi -->|"Validates artifact bindings and grounds reader selections [in-process]"| e_gwArtifactChat
-  e_gwChatApi -->|"Sources verdict, document links, follow-ups and suggested starters [in-process]"| e_gwGrounding
+  e_gwChatApi -->|"Sources verdict, document links and suggested starters [in-process]"| e_gwGrounding
   e_gwChatApi -->|"Lists, previews and downloads session files from the engine sandbox [in-process]"| e_gwProvider
   e_gwChatApi -->|"Saves a session file or chat upload to the Library [in-process]"| e_apiCollectionsIngest
   e_gwAgentSessions -->|"create_session, turns, cancel and handle_delegation [in-process]"| e_gwChatManager
@@ -2307,7 +2298,7 @@ flowchart LR
   e_apiAgentsApi -->|"Queues agent runs for schedules and triggers [job queue]"| e_gwAgentRuns
   e_apiBroker -->|"Reads the turn record; keyless upstream credentials [in-process]"| e_gwTurnHandoff
   e_gwChatApi -->|"Validates artifact bindings and grounds reader selections [in-process]"| e_gwArtifactChat
-  e_gwChatApi -->|"Sources verdict, document links, follow-ups and suggested starters [in-process]"| e_gwGrounding
+  e_gwChatApi -->|"Sources verdict, document links and suggested starters [in-process]"| e_gwGrounding
   e_gwAgentSessions -->|"Opens and closes agent runs, dispatches durable agent jobs, runs one-shot…"| e_gwAgentRuns
   e_gwChatManager -->|"Harvests the files a turn produced [in-process]"| e_gwArtifacts
   e_gwChatManager -->|"Builds the sources block from the turn's tool calls [in-process]"| e_gwGrounding
@@ -2469,7 +2460,7 @@ flowchart LR
   e_wkRuntime -->|"corpus-extraction, folder reindex, ACL sync [in-process]"| e_wkCrawler
   e_wkRuntime -->|"sharepoint-facts-extraction [in-process]"| e_wkFacts
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync
-  e_wkRuntime -->|"corporate-memory [in-process]"| e_wkMemoryCapture
+  e_wkRuntime -->|"corporate-memory-improve [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review and usage jobs…"| e_wkArtifactsJobs
@@ -2480,7 +2471,7 @@ flowchart LR
   e_wkRuntime -->|"Per-job leases such as artifacts-refresh [Redis]"| e_coordination
   e_wkRuntime -->|"agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]"| e_wkProductJobs
   e_wkRuntime -->|"Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs…"| e_wkDeliveries
-  e_wkRuntime -->|"session-facets, session-topics, conversation-export, client-session projection…"| e_wkSessionAnalysis
+  e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
   e_wkRuntime -->|"analytics-rebuild materializes the BigQuery extract [in-process]"| e_apiInstanceAdmin
   e_wkRuntime -->|"collections-purge runs the derived-table purge [in-process]"| e_apiCollectionsApi
   e_wkRuntime -->|"collections-purge re-ingests the file [in-process]"| e_apiCollectionsIngest
@@ -2672,7 +2663,6 @@ flowchart LR
   e_apiAudit["Audit log<br/>[Component in role: api: Python]"]
   e_apiGrants["Grant resolution<br/>[Component in role: api: Python]"]
   e_apiPolicies["Table access policies<br/>[Component in role: api: Python, DuckDB]"]
-  e_apiKnowledgeApi["Corporate memory and knowledge API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsApi["Collections and fact graph API<br/>[Component in role: api: FastAPI]"]
   e_apiCollectionsIngest["Collections ingestion<br/>[Component in role: api: Python]"]
   e_apiBuilders["Builder assistants<br/>[Component in role: api: FastAPI]"]
@@ -2704,8 +2694,6 @@ flowchart LR
     end
   end
   e_apiPolicies -->|"agnes_hmac keyed by the instance anonymization key [in-process]"| e_wkAnonymize
-  e_apiKnowledgeApi -->|"Auto-tagging and the detector dry run [in-process]"| e_wkLlmClient
-  e_apiKnowledgeApi -->|"Detects dialable contact details in notes [in-process]"| e_wkAnonymize
   e_apiCollectionsApi -->|"Ontology drafting [in-process]"| e_wkLlmClient
   e_apiCollectionsApi -->|"Graph client, subscriptions, shard preview and the source ACL ingest gate…"| e_wkCrawler
   e_apiCollectionsIngest -->|"Text extraction [in-process]"| e_wkConvert
@@ -2752,7 +2740,7 @@ flowchart LR
   e_wkLlmClient -->|"Structured output with progressive fallback [HTTPS]"| e_openaiCompat
   e_wkLlmClient -->|"Base-URL host allowlist [in-process]"| e_apiEgressSafety
   e_wkLlmClient -->|"One trace per call [in-process]"| e_apiLlmObservability
-  e_wkMemoryCapture -->|"Catalog refresh, signal extraction, tagging and contradiction detection…"| e_wkLlmClient
+  e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
   e_wkMemoryCapture -->|"Redacts contact details before storing [in-process]"| e_wkAnonymize
   e_wkSessionAnalysis -->|"Facet extraction [in-process]"| e_wkLlmClient
   e_wkKnowledgePackaging -->|"Digest regeneration [in-process]"| e_wkLlmClient
@@ -2761,7 +2749,7 @@ flowchart LR
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiBuilders,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
+  class e_apiEgressSafety,e_apiAudit,e_apiGrants,e_apiPolicies,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiBuilders,e_apiArtifactsService,e_apiStore,e_apiUsage,e_apiSessionPipeline,e_apiLlmObservability,e_apiWalletPayments,e_gwFileIntake,e_wkRuntime,e_wkProductJobs,e_wkCrawler,e_wkConvert,e_wkAnonymize,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_wkSessionAnalysis,e_wkKnowledgePackaging,e_wkArtifactsJobs,e_cliAdminData component
   class e_appState,e_stateDisk datastore
   class e_sharepoint,e_entra,e_anthropic,e_vertex,e_openaiCompat external
 ```
@@ -2811,7 +2799,7 @@ flowchart LR
     end
   end
   e_apiManifest -->|"Lists packaged Collection files in the manifest [in-process]"| e_wkKnowledgePackaging
-  e_apiKnowledgeApi -->|"Collector, governance and contradiction detection [in-process]"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"Proposal review and item retirement [in-process]"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Stores explicit-capture memory signals from remember and a suggested note…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Queues a direct-only corporate-memory-improve run [job queue]"| e_wkMemoryCapture
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs
@@ -2820,29 +2808,26 @@ flowchart LR
   e_apiMarketplaceApi -->|"Sync now in the request process [in-process]"| e_wkMarketplaceSync
   e_apiInstanceAdmin -->|"Regenerates knowledge digests on the scheduler's call [in-process]"| e_wkKnowledgePackaging
   e_apiInstanceAdmin -->|"Runs the session collector on the scheduler's call [in-process]"| e_wkSessionCollector
-  e_apiInstanceAdmin -->|"Refreshes the corporate-memory catalog on the scheduler's call [in-process]"| e_wkMemoryCapture
   e_apiUsage -->|"Queues session-facets and session-topics-fit [job queue]"| e_wkSessionAnalysis
   e_apiSessionTelemetry -->|"Queues client-session-projection [job queue]"| e_wkSessionAnalysis
   e_apiSessionPipeline -->|"Facet decisions shared with the chat driver [in-process]"| e_wkSessionAnalysis
-  e_apiSessionPipeline -->|"Captures memory signals; scores confidence and detects contradictions…"| e_wkMemoryCapture
+  e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync
-  e_wkRuntime -->|"corporate-memory [in-process]"| e_wkMemoryCapture
+  e_wkRuntime -->|"corporate-memory-improve [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review and usage jobs…"| e_wkArtifactsJobs
-  e_wkRuntime -->|"session-facets, session-topics, conversation-export, client-session projection…"| e_wkSessionAnalysis
-  e_wkMemoryCapture -->|"Catalog refresh, signal extraction, tagging and contradiction detection…"| e_wkLlmClient
+  e_wkRuntime -->|"session-facets, session-topics, conversation-export and client-session…"| e_wkSessionAnalysis
+  e_wkMemoryCapture -->|"Signal extraction and improvement proposals [in-process]"| e_wkLlmClient
   e_wkMemoryCapture -->|"Conversation records and knowledge-signal references [in-process]"| e_wkSessionAnalysis
   e_wkMemoryCapture -->|"Redacts contact details before storing [in-process]"| e_wkAnonymize
-  e_wkMemoryCapture -->|"Uploaded CLAUDE.local.md files and refresh hashes [File]"| e_stateDisk
-  e_wkMemoryCapture -->|"knowledge_items, memory_signals with their claim leases, improvement proposals…"| e_appState
+  e_wkMemoryCapture -->|"memory_signals with their claim leases, improvement proposals, memory_items…"| e_appState
   e_wkMemoryCapture -->|"Applies an approved semantic finding as a semantic annotation [in-process]"| e_apiSemanticEngine
   e_wkSessionAnalysis -->|"Facet extraction [in-process]"| e_wkLlmClient
   e_wkSessionAnalysis -->|"Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]"| e_webhookReceivers
   e_wkSessionAnalysis -->|"Chat sessions and messages, facets, topics and export watermarks [SQL]"| e_appState
   e_wkSessionAnalysis -->|"Conversation export records, client-session projection and usage events…"| e_apiSessionTelemetry
-  e_wkSessionAnalysis -->|"session-facets captures memory signals; next-action mining scores confidence…"| e_wkMemoryCapture
-  e_wkSessionAnalysis -->|"Next-action suggestion normalization [in-process]"| e_apiKnowledgeApi
+  e_wkSessionAnalysis -->|"session-facets captures memory signals [in-process]"| e_wkMemoryCapture
   e_wkSessionCollector -->|"Copies home-directory transcripts into /data/user_sessions [File]"| e_stateDisk
   e_wkKnowledgePackaging -->|"Digest regeneration [in-process]"| e_wkLlmClient
   e_wkKnowledgePackaging -->|"Packaged knowledge files under DATA_DIR/knowledge [File]"| e_stateDisk

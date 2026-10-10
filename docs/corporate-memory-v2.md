@@ -3,12 +3,17 @@
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b, M3, M5a and M5b ship. Nothing is imported from the legacy
-corporate-memory store (knowledge items, duplicate candidates, the
-`/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
-new store starts empty and fills only through reviewed proposals. Turning
-`corporate_memory_v2.enabled` on stops the legacy jobs, and the legacy store
-is deleted in the clean-up right after M2.
+page covers what M2a, M2b, M3, M5a and M5b ship. It is the only corporate memory: the
+legacy store (`knowledge_items` with its votes, Required flag, dismissals,
+contradictions, relations, verification evidence, item↔domain junction and
+follow-ups, the `/api/memory` CRUD and admin surface, `agnes admin memory
+tree/edit/approve/...`, and the `corporate_memory:` settings section) was
+deleted in M7 part B (#3838). Nothing was imported from it: the store starts
+empty and fills only through reviewed proposals. While
+`corporate_memory_v2.enabled` is off, or on the DuckDB backend, no corporate
+memory is delivered at all. Its design record is archived in
+[`archive/corporate-memory-governance.md`](archive/corporate-memory-governance.md)
+and [`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
 
 ## What M2a ships
 
@@ -53,8 +58,10 @@ corporate_memory_v2:
   min_distinct_users: 2        # under auto only, 1-50
 ```
 
-- **`enabled`** (default `false`) — gates memory signal capture and
-  auto-apply.
+- **`enabled`** (default `false`) — gates memory signal capture,
+  auto-apply and delivery: while it is off, `GET /api/memory/bundle` is
+  empty, `agnes pull` writes empty domain bundles, the chat sandbox gets no
+  `km_*.md` items, and memory domain pages and counts show no items.
   `get_memory_config()` returns `None` while off, and those callers treat
   `None` as "the feature does not exist here." It does not gate the review
   and item routes: they are always mounted on Postgres (`501` on the DuckDB
@@ -336,7 +343,7 @@ count. Nothing is ever written back to Kai.
 **One signal per note and connection.** The signal has `origin =
 'external_kb'`, `source = 'keboola_kai_memory'`, `source_ref = <connection id>`,
 `external_id = <note uuid>` and `thread_id = <connection_id>/<note uuid>`
-(migration `0263_memory_external_signals`). The key is per connection: if a
+(migration `0264_memory_external_signals`). The key is per connection: if a
 different connection becomes the one that syncs a project, its notes form a new
 evidence trail and never overwrite the old one. The sweep imports a project
 through one source only (`skipped_duplicate_project`), so one connection reads a
@@ -446,8 +453,10 @@ agent builds memory proposals from.
 
 With `corporate_memory_v2.enabled` on and the Postgres app-state backend, every
 delivery surface reads `memory_items` through one selection
-(`src/corporate_memory/delivery.py`); with it off, or on the DuckDB backend,
-they read the legacy store exactly as before.
+(`src/corporate_memory/delivery.py`). There is no legacy fallback: with it
+off, or on the DuckDB backend, nothing is delivered — the bundle is empty,
+the per-domain bundles carry no items and `knowledge_search` returns no
+memory hits.
 
 **Who receives an item.** Every active item whose audience includes the
 caller: its audience is `all` or a group the caller belongs to, and it sits in
@@ -456,7 +465,7 @@ domain but still need group membership for a group audience. An item with no
 domain reaches every unrestricted caller in its audience. A scoped agent or a
 co-session receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
-no "required" flag and no `distribution_mode` on this path: approved means
+no "required" flag, no dismissal and no `distribution_mode`: approved means
 delivered.
 
 **Where it arrives.**
@@ -481,6 +490,18 @@ agent session, natively or in the engine workspace; co-sessions are not
 recorded) and retrieved (when it calls `knowledge_search` from the
 sandbox). Analyst sessions on a laptop are not attributed yet.
 
-**Not in M3.** Dismissing an item (no dismissal store exists yet for memory
-items), the user-facing `/memory` view, Library and overview counts, and the
-analyst corpus's attribution arrive with M6.
+**Domain views and counts.** `/memory/d/<slug>`, `GET
+/api/memory/domains/{slug}` and `GET /api/library/memory_domain/{id}` list the
+active items in the domain that reach the caller (an admin sees every active
+item), each as `{id, title, content, status, revision, audience}`; `GET
+/api/memory/overview` counts the same per domain. The Library's and the
+agent builder's domain counts are every active item in the domain. All of
+them read `src/corporate_memory/domain_items.py`, which is empty while the
+switch is off. There are no votes, tags, categories, confidence,
+contributors or follow-ups on an item, and the memory-sourced suggested-action
+chips under chat answers were removed with the legacy store; the chat model's
+own `next_actions` suggestions stay.
+
+**Not yet.** Dismissing an item (no dismissal store exists for memory items),
+a web page for reviewing proposals (review is the CLI and REST surface
+above), and the analyst corpus's attribution.

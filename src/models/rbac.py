@@ -241,7 +241,7 @@ class ResourceGrant(Base):
     )
     resource_id_memory_item: Mapped[str | None] = mapped_column(
         String,
-        ForeignKey("knowledge_items.id", ondelete="CASCADE"),
+        ForeignKey("memory_items.id", ondelete="CASCADE"),
         nullable=True,
     )
     resource_id_recipe: Mapped[str | None] = mapped_column(

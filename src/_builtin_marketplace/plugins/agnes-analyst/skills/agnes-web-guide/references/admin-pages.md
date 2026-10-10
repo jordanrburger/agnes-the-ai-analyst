@@ -85,7 +85,13 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — corporate-memory domains and their content; a knowledge item's **Follow-ups** field (`prompt @ table:id, metric:id`) holds the prompts the chat offers as a memory chip under answers that cite those sources.
+- `/admin/corporate-memory` — the memory-domains admin: create, edit, share,
+  delete and restore the domains that group corporate memory items. It does
+  not show or review the items themselves: proposals are reviewed with
+  `agnes admin memory proposals list|show|approve|reject` and items retired
+  with `agnes admin memory items list|show|retire` (or the matching
+  `/api/memory/proposals*` and `/api/memory/items*` routes); there is no web
+  review page yet.
 
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send

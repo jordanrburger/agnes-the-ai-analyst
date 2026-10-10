@@ -12,7 +12,6 @@ import uuid
 import pytest
 
 from src.db import get_system_db
-from src.repositories.knowledge import KnowledgeRepository
 
 
 def _auth(token):
@@ -79,17 +78,6 @@ def _create_domain(slug: str) -> str:
     return did
 
 
-def _create_knowledge_item(is_required: bool = False) -> str:
-    conn = get_system_db()
-    item_id = "ki_" + uuid.uuid4().hex[:8]
-    KnowledgeRepository(conn).create(
-        id=item_id, title="T", content="x", category="engineering",
-        status="approved", is_required=is_required,
-    )
-    conn.close()
-    return item_id
-
-
 # -------- stack.subscribe / stack.unsubscribe -----------------------------
 
 
@@ -123,32 +111,6 @@ def test_stack_unsubscribe_telemetry(seeded_app):
     before = len(_events("stack.unsubscribe"))
     c.delete(f"/api/stack/subscription/data_package/{pkg_id}", headers=h)
     after = _events("stack.unsubscribe")
-    assert len(after) == before + 1
-
-
-# -------- memory.dismiss / memory.undismiss -------------------------------
-
-
-def test_memory_dismiss_telemetry(seeded_app):
-    item_id = _create_knowledge_item()
-    before = len(_events("memory.dismiss"))
-    seeded_app["client"].post(
-        f"/api/memory/{item_id}/dismiss",
-        headers=_auth(seeded_app["analyst_token"]),
-    )
-    after = _events("memory.dismiss")
-    assert len(after) == before + 1
-    assert after[-1]["props"]["item_id"] == item_id
-
-
-def test_memory_undismiss_telemetry(seeded_app):
-    item_id = _create_knowledge_item()
-    c = seeded_app["client"]
-    h = _auth(seeded_app["analyst_token"])
-    c.post(f"/api/memory/{item_id}/dismiss", headers=h)
-    before = len(_events("memory.undismiss"))
-    c.delete(f"/api/memory/{item_id}/dismiss", headers=h)
-    after = _events("memory.undismiss")
     assert len(after) == before + 1
 
 
