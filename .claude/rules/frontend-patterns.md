@@ -109,7 +109,7 @@ A list splits its controls by job, one control per job, in this order:
 3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
 4. **Act**: the primary action goes in the page header (`primaryAction`), never the toolbar.
 
-Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D17 in `frontend-decisions.md`.
+Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D20 in `frontend-decisions.md`.
 
 ## A missing element is a pattern change
 
