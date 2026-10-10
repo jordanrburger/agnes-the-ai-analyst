@@ -2205,6 +2205,33 @@ tr.is-expired,
   padding: 8px 16px;
 }
 
+.index-section.index-section--grouped + .index-section.index-section--grouped {
+  margin-top: 0;
+}
+
+.index-section--grouped .data-table-wrap,
+.index-section--grouped .data-table {
+  margin: 0;
+}
+
+.index-section--grouped .data-table {
+  border-radius: 0;
+  border-top-width: 0;
+  border-bottom-width: 0;
+}
+
+.index-section--grouped:not(.index-section--grouped + .index-section--grouped) .data-table {
+  border-top-width: 1px;
+  border-top-left-radius: 12px;
+  border-top-right-radius: 12px;
+}
+
+.index-section--grouped:not(:has(+ .index-section--grouped)) .data-table {
+  border-bottom-width: 1px;
+  border-bottom-left-radius: 12px;
+  border-bottom-right-radius: 12px;
+}
+
 .fbar-grouptoggle {
   display: flex;
   align-items: center;

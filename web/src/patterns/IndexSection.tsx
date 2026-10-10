@@ -116,7 +116,11 @@ export function IndexSection<T>({
       }
     : undefined
   return (
-    <section className={className ? `index-section ${className}` : 'index-section'}>
+    <section
+      className={['index-section', shared && 'index-section--grouped', className]
+        .filter(Boolean)
+        .join(' ')}
+    >
       {shared ? null : (
         <div className="apg-sechead">
           <h2 className="apg-sechead__title">{title}</h2>
