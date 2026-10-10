@@ -28,7 +28,6 @@ import {
   MetricDetail,
   MetricsEmpty,
   ModelsEmpty,
-  NewModelAction,
   NothingFound,
   TAB_LABELS,
   TERM_COLUMNS,
@@ -236,8 +235,12 @@ function SemanticLayerRoute() {
         subtitle:
           'The words and numbers your organization has agreed on — what counts as revenue, what an active account is. Your agents answer with them.',
         back,
-        actions: data?.can_author_model && data.models.length > 0 ? <NewModelAction /> : undefined,
       }}
+      primaryAction={
+        data?.can_author_model && data.models.length > 0
+          ? { label: 'New model', href: '/semantic-layer/new' }
+          : undefined
+      }
       tabs={
         <FilterTabs
           label="Definitions"

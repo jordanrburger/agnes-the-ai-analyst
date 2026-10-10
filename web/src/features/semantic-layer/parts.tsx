@@ -30,14 +30,6 @@ export function LayerSortControl({
   )
 }
 
-export function NewModelAction() {
-  return (
-    <Button asChild variant="outline" size="small">
-      <a href="/semantic-layer/new">New model</a>
-    </Button>
-  )
-}
-
 const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 function modelCounts(m: LayerModel): string {
