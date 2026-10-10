@@ -103,12 +103,18 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
+def _artifacts_available() -> bool:
+    from src.repositories import use_pg
+
+    return _artifacts_enabled() and use_pg()
+
+
 GUARDS: dict[str, Callable[[], bool]] = {
     "knowledge_digests": get_knowledge_digests_ui_enabled,
     "studio": get_studio_enabled,
     "issue_reports": _issue_reporting_available,
     "agent_profiles": get_agent_profiles_enabled,
-    "artifacts": _artifacts_enabled,
+    "artifacts": _artifacts_available,
     "store_moderation": get_store_moderation_enabled,
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,

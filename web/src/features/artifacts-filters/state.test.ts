@@ -9,6 +9,7 @@ import {
   isSentToMe,
   listQuery,
   nextSearch,
+  ownerIdsToNames,
   placeOf,
   searchHref,
   selectionOf,
@@ -154,6 +155,13 @@ describe('filters', () => {
     const comma = withSelection({}, { owner: ['Raman, Priya', 'You'] })
     expect(comma.owner).toBe('Raman\\, Priya,You')
     expect(selectionOf(comma)).toEqual({ owner: ['Raman, Priya', 'You'] })
+  })
+
+  it('turns an owner id from an old bookmark into the owner filter people see', () => {
+    const rows = [{ owner_user_id: 'u-7', owner_name: 'Priya Raman' }] as ArtifactRowData[]
+    const name = (row: ArtifactRowData) => row.owner_name ?? ''
+    expect(ownerIdsToNames('u-7', rows, name)).toBe('Priya Raman')
+    expect(ownerIdsToNames('Priya Raman', rows, name)).toBeUndefined()
   })
 
   it('clearing every filter keeps the place and the sort', () => {

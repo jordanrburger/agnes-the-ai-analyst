@@ -135,6 +135,22 @@ function joinValues(values: readonly string[]): string | undefined {
     : undefined
 }
 
+export function ownerIdsToNames(
+  owner: string | undefined,
+  rows: readonly ArtifactRowData[],
+  nameOf: (row: ArtifactRowData) => string,
+): string | undefined {
+  const values = splitValues(owner)
+  let changed = false
+  const named = values.map((value) => {
+    const row = rows.find((r) => r.owner_user_id === value)
+    if (!row) return value
+    changed = true
+    return nameOf(row)
+  })
+  return changed ? joinValues([...new Set(named)]) : undefined
+}
+
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (isLibraryView(raw.view)) {
     const q = text(raw.q)

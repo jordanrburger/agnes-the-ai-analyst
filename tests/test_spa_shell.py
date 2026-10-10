@@ -127,10 +127,21 @@ def test_switch_guard_runs_before_the_access_check(tmp_path: Path, monkeypatch: 
     assert r.status_code == 302 and r.headers["location"] == "/"
 
 
-def test_artifacts_is_a_guarded_app_page_served_by_the_bundle(shared_app) -> None:
+@pytest.mark.parametrize("pg", [True, False])
+def test_artifacts_page_opens_only_where_artifacts_can_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pg: bool
+) -> None:
+    import src.repositories
+
+    monkeypatch.setattr(spa, "_artifacts_enabled", lambda: True)
+    monkeypatch.setattr(src.repositories, "use_pg", lambda: pg)
+    monkeypatch.setattr(spa, "_artifact_settings", dict)
     route = next(r for r in load_spa_routes() if r.path == "/artifacts")
-    assert (route.spa, route.chrome, route.admin, route.legacy, route.guard) == (True, "app", False, False, "artifacts")
-    assert _first_full_match(shared_app, "/artifacts").name.startswith("spa:")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/artifacts", follow_redirects=False)
+    if pg:
+        assert r.status_code == 200 and r.text.startswith("APP|Artifacts|")
+    else:
+        assert r.status_code == 302 and r.headers["location"] == "/"
 
 
 @pytest.mark.parametrize("old", ["/artifacts-preview", "/artifacts-filters"])

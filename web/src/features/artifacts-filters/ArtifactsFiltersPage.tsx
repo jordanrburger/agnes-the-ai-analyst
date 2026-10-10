@@ -27,6 +27,7 @@ import { ArtifactDrawer } from './ArtifactDrawer'
 import {
   ArtifactCard,
   columns,
+  ownerName,
   type DetailsFocus,
   type FocusRequest,
   type RowContext,
@@ -80,6 +81,7 @@ import {
   isSentToMe,
   listQuery,
   isLibraryView,
+  ownerIdsToNames,
   placeOf,
   placeSearch,
   searchHref,
@@ -344,6 +346,12 @@ export function ArtifactsFiltersPage({
     )
   }, [list.data])
   const listTotal = list.data?.pages[0]?.total
+  const ownerNamed = ownerIdsToNames(search.owner, loaded, (row) => ownerName(row, me))
+  const renameOwner = useRef(patch)
+  renameOwner.current = patch
+  useEffect(() => {
+    if (ownerNamed) renameOwner.current({ owner: ownerNamed }, { replace: true })
+  }, [ownerNamed])
   const baseRows = sharedPlace ? loaded.filter(isSentToMe) : loaded
   const truncated = list.hasNextPage
   const facets = rowFacets(me, place, {
