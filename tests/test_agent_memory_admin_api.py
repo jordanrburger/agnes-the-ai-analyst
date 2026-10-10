@@ -635,3 +635,40 @@ def test_patch_suggest_is_refused_for_a_chat_session_credential(env):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param({"action": "archive"}, id="archive"),
+        pytest.param({"action": "restore"}, id="restore"),
+        pytest.param({"action": "approve"}, id="approve"),
+        pytest.param({"action": "edit", "content": "new"}, id="edit"),
+        pytest.param({"action": "revert"}, id="revert"),
+        pytest.param({"action": "suggest"}, id="suggest"),
+    ],
+)
+def test_a_suggested_note_refuses_every_management_action(owner_client, env, body):
+    from src.repositories import agent_memories_repo
+
+    memory_id = _create_memory(env["agent_id"], content="handed over", status="suggested")
+    before = agent_memories_repo().get(memory_id)
+
+    resp = _patch(owner_client, env, memory_id, body)
+
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["code"] == "memory_suggested"
+    assert agent_memories_repo().get(memory_id) == before
+
+
+def test_a_suggested_note_can_still_be_deleted(owner_client, env):
+    from src.repositories import agent_memories_repo
+
+    memory_id = _create_memory(env["agent_id"], status="suggested")
+    kept = _create_memory(env["agent_id"], status="active")
+
+    resp = owner_client.delete(f"/api/v1/agents/{env['agent_id']}/memories/{memory_id}")
+
+    assert resp.status_code == 204
+    assert agent_memories_repo().get(memory_id) is None
+    assert agent_memories_repo().get(kept)["status"] == "active"
