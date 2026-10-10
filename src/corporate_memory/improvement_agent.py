@@ -232,9 +232,11 @@ class _Run:
                     logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
                     failed.append(signal)
                     continue
-                signals_repo.mark_direct_consumed(
+                if not signals_repo.mark_direct_consumed(
                     signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal_id
-                )
+                ):
+                    logger.warning("memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"])
+                    continue
                 self.stats["direct_signals"] += 1
                 budget -= 1
 

@@ -239,6 +239,19 @@ def test_a_stale_claim_cannot_consume_or_release_a_signal_another_run_reclaimed(
     assert signals.mark_direct_consumed(signal["id"], claimed_until=fresh["claimed_until"], proposal_id=None) is True
 
 
+def test_a_lost_claim_is_not_counted_as_consumed(store, monkeypatch, caplog):
+    import logging
+
+    signals, _ = store
+    signal = _capture(signals, "n1")
+    monkeypatch.setattr(type(signals), "mark_direct_consumed", lambda self, *args, **kwargs: False)
+    with caplog.at_level(logging.WARNING, logger="src.corporate_memory.improvement_agent"):
+        stats = _run(Scripted(_create()), direct_only=True)
+    assert stats["direct_signals"] == 0
+    assert _consumed_proposal(signals, signal["id"]) is None
+    assert f"direct signal {signal['id']} was claimed by another run" in caplog.text
+
+
 def test_a_signal_that_runs_out_of_attempts_is_reported(store, caplog):
     import logging
 
