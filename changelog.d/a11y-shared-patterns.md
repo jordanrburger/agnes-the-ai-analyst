@@ -18,7 +18,9 @@
   button are now the design system's 32 × 32 icon button.
 - **Screen readers no longer announce "Filter 0".** With nothing applied the
   Filter button is just "Filter"; with filters applied it reads "Filter, 2
-  applied". List group headings read "Ready, 4" without a stray space.
+  applied", on React pages and on the classic list pages (Library, Chats,
+  Access, Agents admin, Definitions) alike. List group headings read "Ready, 4"
+  without a stray space.
 - **The agent picker in /chat works from the keyboard.** Arrow Down on the
   agent name opens the list and moves into it; Arrow Up and Down, Home and End
   move between agents, typing a letter jumps to the next agent with that name,
