@@ -15,6 +15,7 @@ def _trusted_upstream(proposal: dict[str, Any], payload: dict[str, Any], config:
         and not proposal.get("directive_findings")
         and len(payload.get("domain_ids") or []) == 1
         and not payload.get("conflict_item_ids")
+        and payload.get("audience_hint") in (None, ORG_WIDE_HINT)
     )
 
 

@@ -76,6 +76,16 @@ def test_the_trust_path_covers_create_and_update(action):
     assert policy_decision(_upstream(action=action), TRUSTING) == "auto"
 
 
+def test_the_trust_path_accepts_the_org_wide_audience_hint():
+    payload = {
+        "domain_ids": ["md_finance"],
+        "conflict_item_ids": [],
+        "approved_upstream": True,
+        "audience_hint": "org-wide",
+    }
+    assert policy_decision(_upstream(payload=payload), TRUSTING) == "auto"
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
@@ -87,6 +97,14 @@ def test_the_trust_path_covers_create_and_update(action):
         {"payload": {"domain_ids": [], "conflict_item_ids": [], "approved_upstream": True}},
         {"payload": {"domain_ids": ["md_finance"], "conflict_item_ids": ["mem_2"], "approved_upstream": True}},
         {"payload": {"domain_ids": ["md_finance"], "conflict_item_ids": []}},
+        {
+            "payload": {
+                "domain_ids": ["md_finance"],
+                "conflict_item_ids": [],
+                "approved_upstream": True,
+                "audience_hint": "finance team",
+            }
+        },
         {"target_kind": "annotation"},
     ],
 )

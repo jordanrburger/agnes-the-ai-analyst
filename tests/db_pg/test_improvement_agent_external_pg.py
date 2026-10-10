@@ -135,6 +135,35 @@ def test_a_session_signal_keeps_the_model_domain_and_is_not_marked_approved(stor
     assert "approved_upstream" not in proposal["payload"]
 
 
+def test_a_kai_note_attached_to_an_open_proposal_leaves_its_payload_unchanged(store):
+    signals, proposals, _, tags = store
+    tags.create(resource_type="memory_domain", resource_id="md_finance", source_id="conn1")
+    signals.record_direct(
+        origin="explicit_capture",
+        source="chat",
+        thread_id="conn1",
+        user_id="u1",
+        subject="fiscal year",
+        statement="Our fiscal year starts in July.",
+        pii_findings=[],
+        confirmed_by_user=True,
+        turn_id="t1",
+        capture_id="n1",
+    )
+    stats = _run(Scripted(_decision(domain_ids=["md_sales"])))
+    proposal_id = stats["proposal_ids"][0]
+    snapshot = proposals.get(proposal_id)["payload"]
+    _note(signals)
+    _run(Scripted())
+    proposal = proposals.get(proposal_id)
+    assert proposal["payload"] == snapshot
+    assert "approved_upstream" not in proposal["payload"]
+    assert proposal["payload"]["domain_ids"] == ["md_sales"]
+    assert len(proposal["evidence"]) == 2
+    kai = [e for e in proposal["evidence"] if e["thread_id"] == "conn1/n1"]
+    assert len(kai) == 1 and kai[0]["approved_upstream"] is True
+
+
 def test_a_kai_note_that_contradicts_an_item_becomes_a_resolve_conflict_proposal(store):
     signals, proposals, items, tags = store
     tags.create(resource_type="memory_domain", resource_id="md_finance", source_id="conn1")
