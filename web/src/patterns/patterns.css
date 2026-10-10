@@ -862,81 +862,12 @@ tr.is-expired,
   flex: 0 0 auto;
   position: relative;
 }
-.fbar-filter__btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  height: 38px;
-  padding: 0 12px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ds-text-primary);
-  background: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  border-radius: 9px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.fbar-filter__btn:hover {
-  border-color: var(--ds-text-muted);
-}
-.fbar-filter__btn svg {
-  width: 15px;
-  height: 15px;
-  color: var(--ds-text-secondary);
-}
-.fbar-filter__btn.is-active {
-  border-color: var(--ds-primary);
+.tb-btn.is-active {
   color: var(--ds-primary);
 }
-.fbar-filter__btn.is-active svg {
-  color: var(--ds-primary);
-}
-.fbar-filter__btn:disabled {
-  color: var(--ds-text-muted);
-  cursor: default;
-}
-.fbar-filter__btn:disabled svg {
-  color: var(--ds-text-muted);
-}
-.fbar-filter__btn:disabled:hover {
-  border-color: var(--ds-border);
-}
-.fbar-filter__add {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px 0 8px;
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--ds-text-secondary);
-  background: none;
-  border: 1px dashed var(--ds-border);
-  border-radius: var(--ds-radius-pill);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.fbar-filter__add--icon {
-  width: 28px;
+.tb-btn--icon {
+  width: 32px;
   padding: 0;
-  justify-content: center;
-}
-.fbar-filter__add:hover,
-.fbar-filter__add[aria-expanded='true'] {
-  color: var(--ds-primary);
-  border-color: var(--ds-primary);
-  border-style: solid;
-}
-.fbar-filter__add:focus-visible {
-  outline: var(--ds-focus-outline);
-  outline-offset: var(--ds-focus-outline-offset);
-}
-.fbar-filter__add svg {
-  width: 14px;
-  height: 14px;
 }
 .fbar-filter__n {
   min-width: 18px;
@@ -1292,26 +1223,6 @@ tr.is-expired,
     padding: 0;
     border-bottom: none;
   }
-}
-
-.fbar-filter__btn--icon {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  justify-content: center;
-  background: transparent;
-  border-color: transparent;
-  border-radius: 6px;
-}
-
-.fbar-filter__btn--icon:hover {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
-}
-
-.fbar-filter__btn--icon.is-active {
-  border-color: transparent;
-  background: color-mix(in srgb, var(--ds-primary) 12%, transparent);
 }
 
 /* A table whose rows stack on a phone (`tableExtraClassName="data-table--stack"`):

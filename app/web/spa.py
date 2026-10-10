@@ -894,7 +894,23 @@ def build_bootstrap(
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
+    if route.guard in ARTIFACT_GUARDS:
+        bootstrap["artifacts"] = _artifact_settings()
     return bootstrap
+
+
+ARTIFACT_GUARDS = frozenset({"artifacts", "artifacts_list_preview", "artifacts_filters_preview"})
+
+
+def _artifact_settings() -> dict[str, Any]:
+    from app.instance_config import artifacts_config
+
+    cfg = artifacts_config() or {}
+    return {
+        "public_links": cfg.get("external_access") != "deny",
+        "default_visibility": "public" if cfg.get("default_visibility") == "public" else "instance",
+        "host": cfg.get("host") or None,
+    }
 
 
 def bootstrap_json(data: dict[str, Any]) -> Markup:

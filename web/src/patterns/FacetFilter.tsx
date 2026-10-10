@@ -8,6 +8,8 @@ import {
   type ReactNode,
 } from 'react'
 import { ToggleGroup } from '@keboola/design'
+import { ListFilter, Plus } from '@keboola/design/icons'
+import { ToolbarButton } from './ToolbarButton'
 import {
   applyFacets,
   appliedCount,
@@ -436,80 +438,43 @@ export function FacetFilter<T>({
   return (
     <div className="fbar-filter" ref={root}>
       {trigger === 'add' ? (
-        <button
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={n > 0 ? 'fbar-filter__add fbar-filter__add--icon' : 'fbar-filter__add'}
+          className={n > 0 ? 'tb-btn--icon' : undefined}
+          icon={<Plus aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
           aria-label={n > 0 ? 'Add filter' : undefined}
           title={n > 0 ? 'Add filter' : undefined}
+          active={n > 0}
           onClick={toggleMenu}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
           {n > 0 ? null : 'Add filter'}
-        </button>
+        </ToolbarButton>
       ) : trigger === 'icon' ? (
-        <button
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={
-            n > 0
-              ? 'fbar-filter__btn fbar-filter__btn--icon is-active'
-              : 'fbar-filter__btn fbar-filter__btn--icon'
-          }
+          className="tb-btn--icon"
+          icon={<ListFilter aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
           aria-label={n > 0 ? `Filter, ${n} applied` : 'Filter'}
           title="Filter"
+          active={n > 0}
           onClick={toggleMenu}
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 5h16M7 12h10M10 19h4" />
-          </svg>
-        </button>
+        />
       ) : (
-        <button
+        <ToolbarButton
           ref={button}
-          type="button"
-          className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
+          icon={<ListFilter aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
+          active={n > 0}
+          count={n}
           onClick={toggleMenu}
         >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M4 5h16M7 12h10M10 19h4" />
-          </svg>
-          Filter{' '}
-          <span className="fbar-filter__n" hidden={n === 0}>
-            {n}
-          </span>
-        </button>
+          Filter
+        </ToolbarButton>
       )}
       {open && (
         <div
