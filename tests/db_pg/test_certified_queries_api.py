@@ -214,6 +214,10 @@ def test_list_hides_queries_on_tables_the_caller_cannot_read(cq_env):
     ).json()
     assert second["has_more"] is False
     assert {first["data"][0]["slug"], second["data"][0]["slug"]} == {"subs-amounts", "open-values"}
+    by_text = client.get("/api/certified-queries", params={"q": "OPEN-val"}, headers=_h(admin_token)).json()
+    assert [q["slug"] for q in by_text["data"]] == ["open-values"]
+    no_metric = client.get("/api/certified-queries", params={"metric_id": "revenue/mrr"}, headers=_h(admin_token))
+    assert no_metric.json()["data"] == []
     assert client.get(f"/api/certified-queries/{hidden.json()['id']}", headers=_h(analyst_token)).status_code == 404
     assert client.get("/api/certified-queries/open-values", headers=_h(analyst_token)).status_code == 200
 

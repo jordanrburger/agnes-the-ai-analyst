@@ -322,6 +322,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "catalog",
         "certified_queries_list",
         "certified_query_get",
+        "certification_request_suggest",
         "chat_skills",
         "chat_suggestions",
         "collection_file_read",

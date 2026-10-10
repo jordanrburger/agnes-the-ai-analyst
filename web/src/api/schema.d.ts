@@ -2518,6 +2518,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/certification-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Certification Requests
+         * @description The certification request queue (admin only): open first, then by votes, then by age.
+         */
+        get: operations["list_certification_requests_api_admin_certification_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/certification-requests/{request_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Certification Request
+         * @description Close one certification request with a structured resolution (admin only).
+         *
+         *     `approved_metric` and `certified_query` name what now answers the request,
+         *     `duplicate` names the open request it is merged into (its votes and
+         *     occurrences are carried over), `declined` needs no reference.
+         */
+        post: operations["resolve_certification_request_api_admin_certification_requests__request_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/certified-queries/{query_id}/check": {
         parameters: {
             query?: never;
@@ -14396,6 +14440,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certification-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * File Certification Request
+         * @description Ask for a metric or certified query to be certified (any signed-in caller, person or agent).
+         *
+         *     An open request for the same metric, certified query or description is not
+         *     duplicated: the call adds the caller's vote (and the occurrence) to it and
+         *     answers 200 with `outcome: voted`. Filing approves nothing; an admin resolves it.
+         */
+        post: operations["file_certification_request_api_certification_requests_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certification-requests/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Certification Request Suggestions
+         * @description Metrics, certified queries and open requests that match a search, before filing a new request.
+         *
+         *     Only metrics and certified queries the caller can read are searched.
+         *     Offer these to the person first: filing the same ask again only adds a vote.
+         */
+        get: operations["certification_request_suggestions_api_certification_requests_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/certification-requests/{request_id}/vote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Vote Certification Request
+         * @description Add the caller's vote to an open certification request (idempotent).
+         */
+        post: operations["vote_certification_request_api_certification_requests__request_id__vote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/certified-queries": {
         parameters: {
             query?: never;
@@ -14408,6 +14519,8 @@ export interface paths {
          * @description List certified queries the caller can read, with their certification state.
          *
          *     A query is listed only when the caller can read every table its SQL reads.
+         *     `q` keeps queries whose title, slug, question or metric id contains it (case-insensitive)
+         *     and `metric_id` keeps those linked to that metric; both apply after the visibility rule.
          *     Metadata only: the SQL and the reference result are on the detail route.
          *     Pages follow `next_cursor` while `has_more` is true.
          */
@@ -20441,6 +20554,36 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/metric-approvals/{metric_id}/reference": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Metric Reference
+         * @description Couple the metric to a certified query's result (owner or admin).
+         *
+         *     The metric's current approved contract is run with `reference_request` as the
+         *     certification's reference owner and its `value` is compared with the certified
+         *     expected result (exactly one row with a `value` column) under the certification's
+         *     tolerance. A mismatch answers 422 `reference_mismatch` with a diff, a failed run
+         *     422 `reference_execution_failed`. Later approvals of the metric repeat the check.
+         */
+        put: operations["set_metric_reference_api_metric_approvals__metric_id__reference_put"];
+        post?: never;
+        /**
+         * Clear Metric Reference
+         * @description Remove the metric's coupling to a certified query (owner or admin). Existing approvals are kept.
+         */
+        delete: operations["clear_metric_reference_api_metric_approvals__metric_id__reference_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -30666,6 +30809,10 @@ export interface components {
             reader_time_range?: boolean | null;
             /** Reason */
             reason?: string | null;
+            /** Reference */
+            reference?: {
+                [key: string]: unknown;
+            } | null;
             /** Refresh On Open */
             refresh_on_open?: boolean | null;
             /** Scope */
@@ -33315,6 +33462,155 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** CertificationRequest */
+        CertificationRequest: {
+            /** Certified Query Id */
+            certified_query_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Example Expected Value */
+            example_expected_value?: string | null;
+            /** Id */
+            id: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Occurrence Count */
+            occurrence_count: number;
+            /** Proposed Metric Description */
+            proposed_metric_description?: string | null;
+            /** Question */
+            question: string;
+            /** Resolution Kind */
+            resolution_kind?: string | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolution Ref */
+            resolution_ref?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Status */
+            status: string;
+            /** Votes */
+            votes: number;
+        };
+        /** CertificationRequestAdmin */
+        CertificationRequestAdmin: {
+            /** Certified Query Id */
+            certified_query_id?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Example Expected Value */
+            example_expected_value?: string | null;
+            /** Id */
+            id: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Occurrence Count */
+            occurrence_count: number;
+            /** Occurrences */
+            occurrences: components["schemas"]["CertificationRequestOccurrence"][];
+            /** Proposed Metric Description */
+            proposed_metric_description?: string | null;
+            /** Question */
+            question: string;
+            /** Requester Email */
+            requester_email?: string | null;
+            /** Requester User Id */
+            requester_user_id?: string | null;
+            /** Resolution Kind */
+            resolution_kind?: string | null;
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolution Ref */
+            resolution_ref?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Status */
+            status: string;
+            /** Votes */
+            votes: number;
+        };
+        /** CertificationRequestFileBody */
+        CertificationRequestFileBody: {
+            /** Certified Query Id */
+            certified_query_id?: string | null;
+            /** Example Expected Value */
+            example_expected_value?: string | null;
+            /** Metric Id */
+            metric_id?: string | null;
+            occurrence?: components["schemas"]["OccurrenceBody"] | null;
+            /** Proposed Metric Description */
+            proposed_metric_description?: string | null;
+            /** Question */
+            question: string;
+        };
+        /** CertificationRequestFiled */
+        CertificationRequestFiled: {
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "created" | "voted";
+            request: components["schemas"]["CertificationRequest"];
+            /** Vote Added */
+            vote_added: boolean;
+        };
+        /** CertificationRequestList */
+        CertificationRequestList: {
+            /** Count */
+            count: number;
+            /** Items */
+            items: components["schemas"]["CertificationRequestAdmin"][];
+        };
+        /** CertificationRequestOccurrence */
+        CertificationRequestOccurrence: {
+            /** Artifact Id */
+            artifact_id: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by?: string | null;
+            /** Id */
+            id: string;
+            /** Query Name */
+            query_name?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** CertificationRequestResolveBody */
+        CertificationRequestResolveBody: {
+            /**
+             * Resolution Kind
+             * @enum {string}
+             */
+            resolution_kind: "approved_metric" | "certified_query" | "duplicate" | "declined";
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolution Ref */
+            resolution_ref?: string | null;
+        };
+        /** CertificationRequestSuggestions */
+        CertificationRequestSuggestions: {
+            /** Certified Queries */
+            certified_queries: components["schemas"]["SuggestedCertifiedQuery"][];
+            /** Metrics */
+            metrics: components["schemas"]["SuggestedMetric"][];
+            /** Requests */
+            requests: components["schemas"]["SuggestedRequest"][];
+        };
         /** CertifiedQueryCapabilities */
         CertifiedQueryCapabilities: {
             /** Can Manage */
@@ -33421,7 +33717,12 @@ export interface components {
             definition_hash: string;
             /** Id */
             id: string;
-            /** Metric Id */
+            /** Linked Metric Ids */
+            linked_metric_ids?: string[];
+            /**
+             * Metric Id
+             * @description Informational label only. It couples nothing; a metric is coupled to a query on the metric (PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.
+             */
             metric_id?: string | null;
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Parameters */
@@ -33496,7 +33797,10 @@ export interface components {
             definition_hash: string;
             /** Id */
             id: string;
-            /** Metric Id */
+            /**
+             * Metric Id
+             * @description Informational label only. It couples nothing; a metric is coupled to a query on the metric (PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.
+             */
             metric_id?: string | null;
             owner?: components["schemas"]["OwnerRef"] | null;
             /** Parameters */
@@ -41358,6 +41662,17 @@ export interface components {
             /** Scopes */
             scopes?: string | null;
         };
+        /** OccurrenceBody */
+        OccurrenceBody: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Query Name */
+            query_name?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
         /** OkResponse */
         OkResponse: {
             /**
@@ -43130,6 +43445,15 @@ export interface components {
              * @enum {string}
              */
             status: "current" | "delayed" | "halted";
+        };
+        /** ReferenceBody */
+        ReferenceBody: {
+            /** Certified Query Id */
+            certified_query_id: string;
+            /** Reference Request */
+            reference_request: {
+                [key: string]: unknown;
+            };
         };
         /**
          * RefreshGroupsResponse
@@ -46343,6 +46667,45 @@ export interface components {
             name: string;
             /** Rationale */
             rationale?: string | null;
+        };
+        /** SuggestedCertifiedQuery */
+        SuggestedCertifiedQuery: {
+            /** Id */
+            id: string;
+            /** Question */
+            question: string;
+            /** Slug */
+            slug: string;
+            /** State */
+            state: string;
+            /** Title */
+            title: string;
+        };
+        /** SuggestedMetric */
+        SuggestedMetric: {
+            /** Approval State */
+            approval_state?: string | null;
+            /** Description Text */
+            description_text?: string | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+        };
+        /** SuggestedRequest */
+        SuggestedRequest: {
+            /** Certified Query Id */
+            certified_query_id?: string | null;
+            /** Id */
+            id: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Question */
+            question: string;
+            /** Votes */
+            votes: number;
         };
         /** SuggestionCreatedResponse */
         SuggestionCreatedResponse: {
@@ -53010,6 +53373,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_certification_requests_api_admin_certification_requests_get: {
+        parameters: {
+            query?: {
+                status?: "open" | "resolved" | "all";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequestList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_certification_request_api_admin_certification_requests__request_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificationRequestResolveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequestAdmin"];
                 };
             };
             /** @description Not authenticated */
@@ -76782,11 +77243,156 @@ export interface operations {
             };
         };
     };
+    file_certification_request_api_certification_requests_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CertificationRequestFileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequestFiled"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    certification_request_suggestions_api_certification_requests_suggestions_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequestSuggestions"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    vote_certification_request_api_certification_requests__request_id__vote_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequest"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_certified_queries_api_certified_queries_get: {
         parameters: {
             query?: {
                 owner?: "all" | "mine";
                 state?: "all" | "certified" | "stale" | "uncertified";
+                q?: string | null;
+                metric_id?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };
@@ -88134,6 +88740,102 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ApprovalPreview"];
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_metric_reference_api_metric_approvals__metric_id__reference_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReferenceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalBlock"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_metric_reference_api_metric_approvals__metric_id__reference_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                metric_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -211,6 +211,8 @@ __all__ = [
     "semantic_feedback_repo",
     "metric_owners_repo",
     "certified_queries_repo",
+    "certification_requests_repo",
+    "metric_reference_links_repo",
     "metric_approvals_repo",
     "metric_execution_policies_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
@@ -814,8 +816,14 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "certified_queries": {
         PG: ("src.repositories.certified_queries_pg", "CertifiedQueriesPgRepository"),
     },
+    "certification_requests": {
+        PG: ("src.repositories.certification_requests_pg", "CertificationRequestsPgRepository"),
+    },
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
+    },
+    "metric_reference_links": {
+        PG: ("src.repositories.metric_reference_links_pg", "MetricReferenceLinksPgRepository"),
     },
     "metric_execution_policies": {
         PG: ("src.repositories.metric_execution_policies_pg", "MetricExecutionPoliciesPgRepository"),
@@ -1191,6 +1199,14 @@ def metric_execution_policies_repo() -> Any:
 
 def certified_queries_repo() -> Any:
     return _build("certified_queries")
+
+
+def certification_requests_repo() -> Any:
+    return _build("certification_requests")
+
+
+def metric_reference_links_repo() -> Any:
+    return _build("metric_reference_links")
 
 
 def glossary_repo() -> Any:
