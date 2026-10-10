@@ -382,15 +382,23 @@ def _judge_row(extractor: Any, row: dict) -> dict:
     return row | {"j": verdict, "f1": f1}
 
 
-def judge_key(judge_model: str) -> str:
-    material = judge_model + "\n" + Path(scoring.__file__).read_text()
+def judge_key(judge_model: str, epoch: str = "") -> str:
+    material = "\n".join((judge_model, epoch, Path(scoring.__file__).read_text()))
     return hashlib.sha256(material.encode()).hexdigest()[:12]
+
+
+def _judge_epoch(settings: Settings, arm: str) -> str:
+    path = settings.run_dir / arm / "judge_epoch"
+    if settings.rejudge:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(uuid.uuid4().hex)
+    return path.read_text().strip() if path.exists() else ""
 
 
 def judge(settings: Settings, arm: str) -> None:
     from src.observability.llm_context import llm_context
 
-    current_judge = judge_key(settings.judge_model)
+    current_judge = judge_key(settings.judge_model, _judge_epoch(settings, arm))
 
     rows = sorted(read_jsonl(settings.run_dir / arm / "answers.jsonl"), key=lambda r: r.get("error") is None)
     answers = list({r["question_id"]: r for r in rows}.values())
@@ -399,12 +407,11 @@ def judge(settings: Settings, arm: str) -> None:
     pending = [
         row
         for row in answers
-        if settings.rejudge
-        or row["question_id"] not in verdicts
+        if row["question_id"] not in verdicts
         or verdicts[row["question_id"]]["j"]["label"] == "ERROR"
         or verdicts[row["question_id"]]["response"] != row["response"]
         or verdicts[row["question_id"]].get("notebook_id") != row.get("notebook_id")
-        or verdicts[row["question_id"]].get("judge_key", current_judge) != current_judge
+        or verdicts[row["question_id"]].get("judge_key") != current_judge
     ]
     extractor = _extractor(settings.judge_model)
 

@@ -96,8 +96,9 @@ def store_baselines(run_dir: Path, key: str, arms: tuple[str, ...], question_ids
             if _complete(target, question_ids):
                 continue
             staging = Path(tempfile.mkdtemp(prefix=f".{arm}-", dir=target.parent))
-            for name in ("answers.jsonl", "judged.jsonl"):
-                shutil.copy2(run_dir / arm / name, staging / name)
+            for name in ("answers.jsonl", "judged.jsonl", "judge_epoch"):
+                if (run_dir / arm / name).exists():
+                    shutil.copy2(run_dir / arm / name, staging / name)
             if target.exists():
                 shutil.rmtree(target)
             os.replace(staging, target)

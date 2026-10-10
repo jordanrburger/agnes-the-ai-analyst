@@ -40,7 +40,10 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rejudge",
         action="store_true",
-        help="judge every answer again; a changed --judge-model or judge prompt is re-judged without it",
+        help=(
+            "judge every answer again; a changed --judge-model or judge prompt is re-judged without it, and a "
+            "resumed run finishes an interrupted rejudge"
+        ),
     )
     return parser
 
