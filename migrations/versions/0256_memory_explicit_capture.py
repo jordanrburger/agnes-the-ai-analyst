@@ -54,6 +54,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.execute("UPDATE agent_memories SET status = 'archived' WHERE status = 'suggested'")
     op.drop_column("improvement_proposal_evidence", "confirmed_by_user")
     op.drop_index("idx_memory_signals_direct_unconsumed", table_name="memory_signals")
     op.drop_index("uq_memory_signals_capture", table_name="memory_signals")
