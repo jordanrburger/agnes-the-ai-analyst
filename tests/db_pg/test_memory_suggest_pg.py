@@ -68,6 +68,22 @@ def test_suggesting_is_unavailable_with_corporate_memory_off(notes, monkeypatch)
     assert _note(engine)["status"] == "pending"
 
 
+@pytest.mark.parametrize("column", ["origin = 'observed', reason = 'seen in a query'", "replaces_id = 'n0'"])
+def test_an_observed_or_replacing_note_cannot_be_suggested(notes, column):
+    from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
+
+    engine, queued = notes
+    with engine.begin() as conn:
+        conn.execute(sa.text(f"UPDATE agent_memories SET {column} WHERE id = 'n1'"))
+    with pytest.raises(SuggestRefused) as exc:
+        suggest_memory_note(note=_note(engine), user_id="u1", content=None, cfg=ChatConfig())
+    assert (exc.value.status_code, exc.value.code) == (400, "invalid_organization_note")
+    assert _note(engine)["status"] == "pending"
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM memory_signals")).scalar() == 0
+    assert queued == []
+
+
 def test_saving_for_me_writes_no_signal(notes):
     from src.repositories import agent_memories_repo
 

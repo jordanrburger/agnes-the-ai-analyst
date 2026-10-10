@@ -1639,6 +1639,7 @@ _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
     "organization_scope_unavailable": "Suggesting a fact for everyone is not turned on on this instance",
     "memory_rate_limited": "Too many suggestions in the last hour; try again later",
+    "invalid_organization_note": "Only a fact you stated yourself, not one that replaces another note, can be suggested for everyone",
 }
 
 

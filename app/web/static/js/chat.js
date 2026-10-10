@@ -4018,7 +4018,7 @@ function _userNoteOutcome(note) {
 }
 
 function _userNoteMaySuggest(note) {
-  return note.canSuggest === true && !note.replaces;
+  return note.canSuggest === true && !note.replaces && note.origin !== "observed";
 }
 
 function _userNoteChoiceButtons(el, note) {
@@ -4157,7 +4157,7 @@ function _failUserNote(el, note, message, focus = true) {
   if (focus) _focusUserNote(el);
 }
 
-async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
+async function _userNoteWrite(el, note, body, failure, goneOnMissing, failureByStatus = {}) {
   const held = _userNoteHoldsFocus(el);
   note.busy = true;
   _renderUserNote(el, note);
@@ -4172,7 +4172,7 @@ async function _userNoteWrite(el, note, body, failure, goneOnMissing) {
     } else if (goneOnMissing && err && (err.status === 404 || err.status === 409)) {
       _setUserNoteState(el, note, "gone", focus);
     } else {
-      _failUserNote(el, note, failure, focus);
+      _failUserNote(el, note, (err && failureByStatus[err.status]) || failure, focus);
     }
     return null;
   }
@@ -4218,7 +4218,11 @@ async function _userNoteSuggest(el, note) {
     }
     body.content = note.draft;
   }
-  const done = await _userNoteWrite(el, note, body, "Couldn't suggest this note. Try again.", true);
+  const unavailable = "Suggesting for everyone isn't available here.";
+  const done = await _userNoteWrite(el, note, body, "Couldn't suggest this note. Try again.", true, {
+    400: unavailable,
+    501: unavailable,
+  });
   if (!done) return;
   if (!done.reply || done.reply.status !== "suggested") {
     _setUserNoteState(el, note, "gone", done.focus);

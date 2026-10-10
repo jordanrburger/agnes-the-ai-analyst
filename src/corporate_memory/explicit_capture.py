@@ -69,6 +69,8 @@ def suggest_memory_note(*, note: dict, user_id: str, content: str | None, cfg) -
 
     if not organization_capture_available():
         raise SuggestRefused(501, "organization_scope_unavailable")
+    if note.get("origin") == "observed" or (note.get("replaces_id") or "").strip():
+        raise SuggestRefused(400, "invalid_organization_note")
     if note.get("status") != "pending":
         raise SuggestRefused(409, "memory_not_pending")
     signals = memory_signals_repo()

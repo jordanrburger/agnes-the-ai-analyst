@@ -1648,3 +1648,44 @@ out.line = snap(lines()[0]);
     )
     assert out["line"]["state"] == "suggested"
     assert out["line"]["outcome"] == "Suggested for everyone. A reviewer decides whether everyone gets it."
+
+
+def test_an_observed_note_never_offers_suggest():
+    out = _run(
+        """
+newArticle();
+deliver("c1", { content: "Works in EMEA", origin: "observed", reason: "Mentioned it twice" }, ok({ scope: "organization", can_suggest: true }));
+_renderTurnUserNotes();
+out.line = snap(lines()[0]);
+"""
+    )
+    assert "Suggest for everyone" not in out["line"]["buttons"]
+    assert out["line"]["buttons"] == ["Save", "Edit", "Dismiss"]
+
+
+@pytest.mark.parametrize("status", [400, 501])
+def test_a_suggest_refused_as_unavailable_says_so(status):
+    out = _run(
+        f"""
+respond = () => {{ throw fail({status}); }};
+newArticle(); deliver("c1", NOTE, ok({{ can_suggest: true }})); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Suggest for everyone"); await flush();
+out.line = snap(el);
+"""
+    )
+    assert out["line"]["state"] == "proposal"
+    assert out["line"]["error"] == "Suggesting for everyone isn't available here."
+
+
+def test_a_save_refused_with_501_keeps_the_save_message():
+    out = _run(
+        """
+respond = () => { throw fail(501); };
+newArticle(); deliver("c1", NOTE, ok()); _renderTurnUserNotes();
+const el = lines()[0];
+press(el, "Save"); await flush();
+out.line = snap(el);
+"""
+    )
+    assert out["line"]["error"] == "Couldn't save this note. Try again."
