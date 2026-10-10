@@ -263,7 +263,7 @@ export function ContentSystemDetails({
       <div className="tw:flex tw:flex-col tw:gap-3">
         <div className="tw:flex tw:items-center tw:justify-between tw:gap-1">
           <span className="tw:text-xs tw:font-medium" style={{ color: T.textMuted }}>
-            {style ? 'Writing style' : 'Document type'}
+            {inSheet ? null : style ? 'Writing style' : 'Document type'}
           </span>
           <span className="tw:flex tw:items-center tw:gap-1">
             <Tooltip tooltip={guideLabel} triggerAsChild>

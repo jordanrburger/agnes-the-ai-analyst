@@ -92,7 +92,9 @@ user sees there, and when to send them.
   title opens *What can artifacts do?*, six situations with a prompt to copy;
   *My watches* opens `/me/artifact-watches`. Its *Design systems* tab
   (`/artifacts?view=design-systems`) lists the versioned token/component
-  bundles every signed-in user can browse, with *New design system* (a prompt
+  bundles every signed-in user can browse; selecting one opens its details
+  beside the list (a prompt for the agent, *Use in new artifact*, the style
+  guide). It has *New design system* (a prompt
   for building one with an agent, or an empty one) and, for admins, the
   starter systems to add. Its *Content systems* tab
   (`/artifacts?view=content-systems`) lists the ways to compose and write a

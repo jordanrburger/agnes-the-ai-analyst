@@ -154,7 +154,7 @@ export function ownerIdsToNames(
 export function validateSearch(raw: Record<string, unknown>): FiltersSearch {
   if (isLibraryView(raw.view)) {
     const q = text(raw.q)
-    const sel = raw.view === 'content-systems' ? text(raw.sel) : undefined
+    const sel = text(raw.sel)
     return { view: raw.view, ...(q ? { q } : {}), ...(sel ? { sel } : {}) }
   }
   const out: FiltersSearch = {}

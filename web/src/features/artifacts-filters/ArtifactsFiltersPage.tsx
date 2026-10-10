@@ -33,7 +33,9 @@ import {
   type RowContext,
 } from './columns'
 import {
+  DesignSystemDetails,
   DesignSystemsList,
+  designSystemKey,
   NewDesignSystemPanel,
   matchesDesignSystem,
   type DesignSystemRow,
@@ -88,7 +90,6 @@ import {
   isFiltered,
   isSentToMe,
   listQuery,
-  isLibraryView,
   ownerIdsToNames,
   placeOf,
   placeSearch,
@@ -210,10 +211,7 @@ export function ArtifactsFiltersPage({
   const rootRef = useRef<HTMLDivElement | null>(null)
   const width = useWidth(rootRef)
   const compactTable = width !== null && width < COMPACT_TABLE_MAX
-  const docked =
-    (width === null || width >= DOCK_MIN) &&
-    Boolean(search.sel) &&
-    (!isLibraryView(search.view) || search.view === 'content-systems')
+  const docked = (width === null || width >= DOCK_MIN) && Boolean(search.sel)
   const searchRef = useRef<HTMLInputElement | null>(null)
   const place = placeOf(search)
   const selectedTags = tagsOf(search)
@@ -341,16 +339,21 @@ export function ArtifactsFiltersPage({
   const selectedContentSystem = isContentSystems
     ? allContentSystems.find((row) => contentSystemKey(row) === search.sel)
     : undefined
-  const revealedSelection = useRef(false)
-  useEffect(() => {
-    if (revealedSelection.current || !selectedContentSystem) return
-    revealedSelection.current = true
-    document
-      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(search.sel ?? '')}"]`)
-      ?.scrollIntoView({ block: 'center' })
-  }, [selectedContentSystem, search.sel])
   const allDesignSystems: DesignSystemRow[] = designSystems.data?.data ?? []
   const designSystemRows = allDesignSystems.filter((row) => matchesDesignSystem(row, search.q))
+  const selectedDesignSystem = isDesignSystems
+    ? allDesignSystems.find((row) => designSystemKey(row) === search.sel)
+    : undefined
+  const selectedLibraryRow = selectedContentSystem ?? selectedDesignSystem
+  const linkedSelection = useRef(search.sel)
+  useEffect(() => {
+    if (!linkedSelection.current || !selectedLibraryRow) return
+    if (search.sel !== linkedSelection.current) return
+    linkedSelection.current = undefined
+    document
+      .querySelector<HTMLElement>(`[data-row-title="${CSS.escape(search.sel ?? '')}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [selectedLibraryRow, search.sel])
   const examples = useQuery({
     queryKey: KEYS.designSystemExamples,
     queryFn: api.designSystemExamples,
@@ -499,16 +502,22 @@ export function ArtifactsFiltersPage({
   })
   const [newArtifactOpen, setNewArtifactOpen] = useState(false)
   const [newArtifactPreset, setNewArtifactPreset] = useState<
-    { contentSystem?: string; writingStyle?: string } | undefined
+    { contentSystem?: string; writingStyle?: string; designSystem?: string } | undefined
   >(undefined)
-  const useContentSystem = (row: ContentSystemRow) => {
-    setNewArtifactPreset(
-      row.content_kind === 'style' ? { writingStyle: row.ref } : { contentSystem: row.ref },
-    )
+  const openNewArtifactWith = (preset: {
+    contentSystem?: string
+    writingStyle?: string
+    designSystem?: string
+  }) => {
+    setNewArtifactPreset(preset)
     newArtifactOpener.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null
     setNewArtifactOpen(true)
   }
+  const useContentSystem = (row: ContentSystemRow) =>
+    openNewArtifactWith(
+      row.content_kind === 'style' ? { writingStyle: row.ref } : { contentSystem: row.ref },
+    )
 
   useEffect(() => {
     if (newArtifactRequest > 0) setNewArtifactOpen(true)
@@ -1193,14 +1202,44 @@ export function ArtifactsFiltersPage({
     ) : null
 
   const contentSystemOpen = isContentSystems && Boolean(search.sel)
-  const drawerOpen = (Boolean(search.sel) && !isLibrary) || contentSystemOpen
-  const drawerLabel = !contentSystemOpen
-    ? 'Artifact details'
-    : selectedContentSystem?.content_kind === 'style'
-      ? 'Writing style'
-      : 'Document type'
+  const designSystemOpen = isDesignSystems && Boolean(search.sel)
+  const drawerOpen = Boolean(search.sel)
+  const drawerLabel = designSystemOpen
+    ? 'Design system'
+    : !contentSystemOpen
+      ? 'Artifact details'
+      : selectedContentSystem?.content_kind === 'style'
+        ? 'Writing style'
+        : 'Document type'
   const renderDrawer = (inSheet: boolean) =>
-    contentSystemOpen ? (
+    designSystemOpen ? (
+      selectedDesignSystem ? (
+        <DesignSystemDetails
+          key={selectedDesignSystem.id}
+          row={selectedDesignSystem}
+          inSheet={inSheet}
+          onClose={() => patch({ sel: undefined })}
+          onUse={(row) => openNewArtifactWith({ designSystem: `${row.id}@${row.head_version}` })}
+        />
+      ) : designSystems.isPending ? (
+        <StateView state="loading" message="Loading details…" />
+      ) : (
+        <StateView
+          state="not_found"
+          message="This design system is not in the list you can see."
+          action={
+            <Button
+              type="button"
+              variant="outline"
+              size="small"
+              onClick={() => patch({ sel: undefined })}
+            >
+              Close
+            </Button>
+          }
+        />
+      )
+    ) : contentSystemOpen ? (
       selectedContentSystem ? (
         <ContentSystemDetails
           key={selectedContentSystem.ref}
@@ -1518,9 +1557,10 @@ export function ArtifactsFiltersPage({
                   state={
                     designSystems.isError ? 'failed' : designSystems.isPending ? 'loading' : 'ready'
                   }
-                  narrow={narrow}
                   searching={Boolean(search.q)}
                   canAddStarters={offerStarters}
+                  selectedKey={search.sel}
+                  onSelect={(row) => patch({ sel: designSystemKey(row) })}
                   onNew={openNewDesignSystem}
                   onClearSearch={() => onSearch(placeSearch('design-systems'))}
                 />

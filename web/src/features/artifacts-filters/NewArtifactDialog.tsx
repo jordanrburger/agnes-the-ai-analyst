@@ -48,7 +48,7 @@ export interface NewArtifactDialogProps {
   publicLinks?: boolean
   defaultVisibility?: Visibility
   onCreated?: (artifact: CreatedArtifact) => void
-  preset?: { contentSystem?: string; writingStyle?: string }
+  preset?: { contentSystem?: string; writingStyle?: string; designSystem?: string }
 }
 
 export function openCreatedArtifact(artifact: CreatedArtifact) {

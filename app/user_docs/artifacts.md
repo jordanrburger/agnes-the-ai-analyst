@@ -42,7 +42,9 @@ There are three ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts?view=design-systems). A new version keeps the design
+[Design systems](/artifacts?view=design-systems). Select one to see its
+details beside the list, a prompt to give your agent, **Use in new artifact**
+and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
 

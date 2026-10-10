@@ -338,11 +338,16 @@ describe('ArtifactsFiltersPage', () => {
     await user.click(screen.getAllByRole('link', { name: /^Design systems/ })[0] as HTMLElement)
     await waitFor(() => expect(history.location.search).toContain('view=design-systems'))
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Design systems')
-    expect(await screen.findByText('Executive Report')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Style guide/ })).toHaveAttribute(
+    await user.click(await screen.findByRole('link', { name: 'Executive Report' }))
+    await waitFor(() => expect(history.location.search).toContain('sel=exec-report'))
+    const details = await screen.findByRole('complementary', { name: 'Design system' })
+    expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
+    expect(within(details).getByRole('link', { name: /Open style guide/ })).toHaveAttribute(
       'href',
       'https://artifacts.example.com/ds/exec-report',
     )
+    await user.click(within(details).getByRole('button', { name: 'Close details' }))
+    await waitFor(() => expect(history.location.search).not.toContain('sel='))
     await user.click(screen.getByRole('button', { name: 'New design system' }))
     expect(await screen.findByText(/agnes design-system create/)).toBeInTheDocument()
     await user.type(await screen.findByLabelText('Name'), 'Board pack')
