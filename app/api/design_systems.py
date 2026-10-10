@@ -22,7 +22,9 @@ object-store I/O runs in the thread pool (review #9).
 
 from __future__ import annotations
 
+import functools
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +104,38 @@ def _limits() -> DesignLimits:
     return DesignLimits.from_config(artifacts_limits()["design_systems"])
 
 
+log = logging.getLogger(__name__)
+
+
+@functools.lru_cache(maxsize=512)
+def _bundle_swatches(bundle_key: str) -> dict[str, Any]:
+    from src.artifacts.designkit import role_values
+    from src.artifacts.store import artifacts_object_store
+    from src.artifacts.tokens import validate_document
+
+    raw = artifacts_object_store().get_bytes(bundle_key)
+    if raw is None:
+        raise LookupError(bundle_key)
+    bundle = json.loads(raw.decode("utf-8"))
+    modes = bundle.get("modes") or {}
+    base, _dark, _warnings = validate_document(
+        bundle.get("tokens") or {}, modes.get("dark"), limits=_limits().token_limits()
+    )
+    return role_values(bundle, base)
+
+
+def head_swatches(meta: dict, repo: Any = None) -> dict[str, Any] | None:
+    head = meta.get("head_version")
+    if head is None:
+        return None
+    try:
+        version = (repo or _repo()).get_version(meta["id"], int(head))
+        return dict(_bundle_swatches(version["bundle_key"])) if version else None
+    except Exception:
+        log.debug("design-system swatches unavailable for %s", meta.get("id"), exc_info=True)
+        return None
+
+
 def _bundle_error(exc: BundleError) -> HTTPException:
     code = (
         "component_executable"
@@ -167,7 +201,7 @@ def _enqueue_deletions(repo: Any, keys: list[str]) -> None:
         artifacts_repo().enqueue_blob_deletions(conn, None, keys)
 
 
-def _enrich_with_owner_and_guide_url(rows: list[dict]) -> list[dict]:
+def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
     from app.instance_config import artifacts_config
     from src.repositories import users_repo
 
@@ -178,6 +212,9 @@ def _enrich_with_owner_and_guide_url(rows: list[dict]) -> list[dict]:
         row["guide_url"] = (
             f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )
+        swatches = head_swatches(row, repo)
+        if swatches:
+            row["swatches"] = swatches
     return rows
 
 
@@ -189,7 +226,7 @@ def list_design_systems(
 
     owner_id = human_id(user) if owner == "me" else None
     return {
-        "data": _enrich_with_owner_and_guide_url(repo.list(owner_user_id=owner_id)),
+        "data": _enrich_rows(repo.list(owner_user_id=owner_id), repo),
         "reader_host_configured": bool(artifacts_config().get("host")),
     }
 

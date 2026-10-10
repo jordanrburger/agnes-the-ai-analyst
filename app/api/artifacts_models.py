@@ -924,6 +924,11 @@ class DesignSystemOut(_Out):
     head_version: int | None = None
     created_at: Stamp | None = None
     updated_at: Stamp | None = None
+    swatches: dict[str, str | list[str]] | None = Field(
+        default=None,
+        description="The head version's role values (colours, font stacks, radius, chart palette); "
+        "absent when there is no version or its bundle cannot be read.",
+    )
 
 
 class DesignSystemsListResponse(_Out):

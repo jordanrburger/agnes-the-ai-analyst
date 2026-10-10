@@ -1,0 +1,2 @@
+### Added
+- **Design system cards show what the system looks like.** Each published design system's card on the Artifacts page's Design systems tab shows its colours and an "Aa" sample in its heading font; its details add a larger sample with body text and a button, and name the heading and body fonts. `GET /api/design-systems` returns each row's `swatches` (the head version's colours, font stacks, radius and chart palette), cached per version; the reader host's public gallery uses the same computation.

@@ -36479,6 +36479,13 @@ export interface components {
             owner_user_id?: string | null;
             /** Slug */
             slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
             /** Updated At */
             updated_at?: string | null;
             /** Versions */
@@ -36527,6 +36534,13 @@ export interface components {
             owner_user_id?: string | null;
             /** Slug */
             slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
             /** Updated At */
             updated_at?: string | null;
         };

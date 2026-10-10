@@ -3595,13 +3595,6 @@ def _token_sets(bundle: dict):
     return base, dark
 
 
-def _ds_swatches(bundle: dict) -> dict:
-    from src.artifacts.designkit import role_values
-
-    base, _dark = _token_sets(bundle)
-    return role_values(bundle, base)
-
-
 @router.get("/ds", dependencies=[Depends(_require_host_scope)])
 def design_systems(format: str = "html") -> Response:
     """The public design-system gallery (spec §12): a page, or its JSON twin.
@@ -3610,6 +3603,7 @@ def design_systems(format: str = "html") -> Response:
     presentation, and the gallery is what makes "publish in the corporate
     design" a thing an agent can discover rather than be told.
     """
+    from app.api.design_systems import head_swatches
     from src.repositories import design_systems_repo
 
     rows = []
@@ -3623,13 +3617,9 @@ def design_systems(format: str = "html") -> Response:
             "updated_at": str(meta.get("updated_at") or ""),
             "forked_from": meta.get("forked_from"),
         }
-        if meta.get("head_version") is not None:
-            try:
-                row["swatches"] = _ds_swatches(_design_bundle(meta["id"], None)[2])
-            except Exception:
-                # A gallery must render even when one bundle is unreadable;
-                # the entry simply shows no colour strip.
-                log.debug("design-system swatches unavailable for %s", meta["id"], exc_info=True)
+        swatches = head_swatches(meta)
+        if swatches:
+            row["swatches"] = swatches
         rows.append(row)
 
     if format == "json":

@@ -210,3 +210,17 @@ def test_an_upgrade_that_would_pass_the_version_cap_is_a_conflict(
     monkeypatch.setattr(ds_api, "_limits", lambda: dataclasses.replace(real_limits, max_versions=1))
     body = c.post("/api/admin/design-systems/import-examples", headers=admin).json()
     assert "tech-docs" in body["conflicts"] and body["upgraded"] == []
+
+
+def test_the_list_previews_each_published_system_and_not_an_empty_one(state_backend, seeded_app_both, fake_store):
+    _skip_unless_pg(state_backend)
+    c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
+    c.post("/api/admin/design-systems/import-examples", headers=admin)
+    c.post("/api/design-systems", headers=admin, json={"slug": "blank-pack", "name": "Blank pack"})
+
+    listed = {d["slug"]: d for d in c.get("/api/design-systems", headers=admin).json()["data"]}
+    memo = listed["oldschool-memo"]["swatches"]
+    assert memo["background"].startswith("#") and memo["accent"].startswith("#")
+    assert "Georgia" in memo["font_heading"]
+    assert isinstance(memo["chart_palette"], list)
+    assert "swatches" not in listed["blank-pack"]
