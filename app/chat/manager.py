@@ -9418,7 +9418,8 @@ class ChatManager:
         # security fix). Runs before the early-return so a not-live session
         # still gets its stale tickets cleared. (Devin review on #849.)
         try:
-            self._revoke_native_tickets(chat_id)
+            if not local_only:
+                self._revoke_native_tickets(chat_id)
         except Exception:
             logger.warning("broker ticket revocation failed for %s on kill (non-fatal)", chat_id)
         # Wave 3C Q4 (spec §7): SessionEnd hard cap on any `data-app-preview:*`
@@ -9427,7 +9428,7 @@ class ChatManager:
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
         try:
-            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
+            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens and not local_only else None
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo

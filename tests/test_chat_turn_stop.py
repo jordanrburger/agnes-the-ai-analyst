@@ -1308,3 +1308,35 @@ def test_a_stop_cancelled_mid_harvest_releases_its_barrier_and_a_retry_still_wor
         return cancelled, leaked, refused, after_refusal, recovered
 
     assert asyncio.run(run()) == (True, False, False, False, True)
+
+
+class _TicketStore:
+    def __init__(self) -> None:
+        self.revoked: list[str] = []
+
+    def revoke_session(self, chat_id: str) -> None:
+        self.revoked.append(chat_id)
+
+
+def test_a_local_only_drop_leaves_the_session_wide_broker_tickets_alone(tmp_path, durable, monkeypatch):
+    from app.chat import manager as manager_module
+
+    store = _TicketStore()
+    monkeypatch.setattr(manager_module, "ticket_repo", lambda: store)
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        after_stop = list(store.revoked)
+        second, _ws2, _live2 = await _open(mgr)
+        await mgr.kill(second.id, reason="user_closed")
+        return recovered, after_stop, list(store.revoked), second.id
+
+    recovered, after_stop, after_kill, killed_chat = asyncio.run(run())
+    assert recovered is True and after_stop == []
+    assert after_kill == [killed_chat]
