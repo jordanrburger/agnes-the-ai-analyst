@@ -21,31 +21,33 @@ def listening_socket_inodes(port: int) -> set[str]:
     return inodes
 
 
-def listener_pids(port: int) -> set[str]:
-    sockets = listening_socket_inodes(port)
-    pids = set()
+def socket_owners(sockets: set[str]) -> dict[str, set[str]]:
+    owners: dict[str, set[str]] = {socket: set() for socket in sockets}
     for fd in Path("/proc").glob("[0-9]*/fd/*"):
         try:
-            if os.readlink(fd) in sockets:
-                pids.add(fd.parts[2])
+            target = os.readlink(fd)
         except OSError:
             continue
-    return pids
+        if target in owners:
+            owners[target].add(fd.parts[2])
+    return owners
+
+
+def started_with(pid: str, flag: bytes) -> bool:
+    try:
+        return flag in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
 
 
 def require_isolated_profile(port: str, profile: str) -> None:
-    pids = listener_pids(int(port))
+    owners = socket_owners(listening_socket_inodes(int(port)))
     expected = f"--user-data-dir={profile}".encode()
-    for pid in pids:
-        try:
-            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
-        except OSError:
-            args = []
-        if expected not in args:
-            pids = set()
-            break
-    if not pids:
-        sys.exit(f"CDP port {port} is not held by the isolated Chrome profile {profile}; start it with browser.sh")
+    isolated = bool(owners) and all(
+        pids and all(started_with(pid, expected) for pid in pids) for pids in owners.values()
+    )
+    if not isolated:
+        sys.exit(f"CDP port {port} is not held only by the isolated Chrome profile {profile}; start it with browser.sh")
 
 
 async def main(code: str) -> None:
@@ -53,7 +55,7 @@ async def main(code: str) -> None:
     profile = os.environ.get("M365_PROFILE", str(Path.home() / ".chrome-profiles/m365-test-tenant"))
     require_isolated_profile(port, profile)
     async with async_playwright() as p:
-        browser = await p.chromium.connect_over_cdp(f"http://localhost:{port}")
+        browser = await p.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
         context = browser.contexts[0]
         pages = [pg for pg in context.pages if not pg.url.startswith(("chrome", "devtools"))]
         page = pages[-1] if pages else await context.new_page()

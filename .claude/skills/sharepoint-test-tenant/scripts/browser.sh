@@ -3,9 +3,13 @@ set -euo pipefail
 PROFILE="${M365_PROFILE:-$HOME/.chrome-profiles/m365-test-tenant}"
 PORT="${M365_CDP_PORT:-9333}"
 mkdir -p "$PROFILE"
-if curl -fs "localhost:$PORT/json/version" >/dev/null; then
-  pids=$(ss -ltnpH "sport = :$PORT" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u)
-  [[ -n "$pids" ]] || { echo "Port $PORT is held by a process this user cannot inspect; set M365_CDP_PORT" >&2; exit 1; }
+if curl -fs "127.0.0.1:$PORT/json/version" >/dev/null; then
+  listeners=$(ss -ltnpH "sport = :$PORT")
+  if grep -qv 'pid=' <<<"$listeners"; then
+    echo "Port $PORT has a listener this user cannot inspect; set M365_CDP_PORT" >&2
+    exit 1
+  fi
+  pids=$(grep -o 'pid=[0-9]*' <<<"$listeners" | cut -d= -f2 | sort -u)
   for pid in $pids; do
     if ! tr '\0' '\n' <"/proc/$pid/cmdline" | grep -qxF -- "--user-data-dir=$PROFILE"; then
       echo "Port $PORT is held by pid $pid, not the Chrome with profile $PROFILE; close it or set M365_CDP_PORT" >&2
@@ -19,7 +23,7 @@ nohup google-chrome --user-data-dir="$PROFILE" --remote-debugging-port="$PORT" -
   --no-default-browser-check --new-window "${1:-about:blank}" >/dev/null 2>&1 &
 disown
 for _ in $(seq 1 30); do
-  if curl -fs "localhost:$PORT/json/version" >/dev/null; then
+  if curl -fs "127.0.0.1:$PORT/json/version" >/dev/null; then
     echo "Chrome up on $PORT, profile $PROFILE"
     exit 0
   fi
