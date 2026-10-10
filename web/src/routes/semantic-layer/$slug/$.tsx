@@ -44,7 +44,7 @@ function SemanticObjectDetailRoute() {
       header={(detail) => objectHeader(detail, bootstrap.user.is_admin, search.model_id)}
       sections={mainSections(search.model_id)}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load this object." />}
       notFound={<StateView state="not_found" message="This object no longer exists." />}
     />

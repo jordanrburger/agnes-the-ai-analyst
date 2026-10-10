@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { expect, within } from 'storybook/test'
-import { SideNav, SideNavPage, type SideNavItem } from './SideNavPage'
+import { SideNav, SideNavPage, SideNavSkeleton, type SideNavItem } from './SideNavPage'
 
 const ITEMS: SideNavItem[] = [
   {
@@ -103,3 +103,11 @@ export const HowItWorks: Story = {
 export const LongPage: Story = { args: { long: true } }
 
 export const OnOverview: Story = { args: { current: 'overview' } }
+
+export const Loading: Story = {
+  render: () => (
+    <SideNavPage nav={<SideNavSkeleton />}>
+      <p>The column keeps its place while the page behind it loads.</p>
+    </SideNavPage>
+  ),
+}

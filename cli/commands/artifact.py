@@ -272,6 +272,15 @@ def create(
         help="Writing style to follow: agnes/<slug>@<n> or <store item id>@<version> "
         "(see `agnes content-system list --kind style`)",
     ),
+    no_design_system: bool = typer.Option(
+        False, "--no-design-system", help="Start without a design system, even when a starter recommends one"
+    ),
+    starter: str | None = typer.Option(
+        None,
+        "--starter",
+        help="Start from an Artifact starter (report): fills the recommended design system, content system and a "
+        "skeleton when no --html/--markdown is given. See `agnes artifact starter report`",
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -286,7 +295,17 @@ def create(
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Publish a new document. Prints the reader url on success."""
-    body = _content_body(html, markdown, markdown_source)
+    if design_system is not None and no_design_system:
+        typer.echo("Error: use either --design-system or --no-design-system, not both", err=True)
+        raise typer.Exit(2)
+    if starter is not None and html is None and markdown is None:
+        body: dict[str, Any] = {}
+    else:
+        body = _content_body(html, markdown, markdown_source)
+    if starter is not None:
+        body["starter"] = starter
+    if no_design_system:
+        body["design_system"] = None
     if cover is not None:
         body["cover"] = _cover_data_url(cover)
     if title is not None:
@@ -315,6 +334,26 @@ def create(
     if resp.status_code != 201:
         _fail(resp)
     _print_publish_result(resp.json(), as_json=as_json)
+
+
+@artifact_app.command("starter")
+def show_starter(
+    kind: str = typer.Argument("report", help="Starter kind (report)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show what `agnes artifact create --starter <kind>` would start from for you."""
+    resp = api_get(f"/api/artifact-starters/{kind}")
+    if resp.status_code != 200:
+        _fail(resp)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"kind={row['kind']}")
+    typer.echo(f"design_system={row.get('design_system') or '(none)'}")
+    typer.echo(f"content_system={row.get('content_system') or '(none)'}")
+    for note in row.get("notes") or []:
+        typer.echo(f"note: {note}")
 
 
 def _submit_version(

@@ -719,6 +719,14 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/metric-owners/{metric_id:path}": "metric.owner_remove",
     "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
     "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
+    "POST /api/certified-queries": "certified_query.create",
+    "PATCH /api/certified-queries/{query_id}": "certified_query.update",
+    "DELETE /api/certified-queries/{query_id}": "certified_query.delete",
+    "PUT /api/certified-queries/{query_id}/certification": "certified_query.certify",
+    "POST /api/certified-queries/{query_id}/certification/revoke": "certified_query.revoke",
+    "PUT /api/admin/certified-query-owners/{query_id}": "certified_query.owner_assign",
+    "DELETE /api/admin/certified-query-owners/{query_id}": "certified_query.owner_remove",
+    "POST /api/admin/certified-queries/{query_id}/check": "certified_query.check_request",
     "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
@@ -1799,6 +1807,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
+    "GET /api/certified-queries": "exempt:ui_support",
+    "GET /api/certified-queries/{query_id}": "exempt:ui_support",
     # -- app.api.my_stack --
     "GET /api/my-stack": "exempt:self",
     # -- app.api.news --
@@ -2222,6 +2232,7 @@ READ_POSTURE: dict[str, str] = {
     # by every signed-in user (spec section 12) with nothing sensitive in a
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
+    "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
@@ -2609,6 +2620,7 @@ JOB_POSTURE: dict[str, str] = {
     # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
     # (and Editors), URL webhooks and the chosen agent; no row of its own.
     "artifacts-expiry-reminders": "job.run",
+    "certified-queries-check": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
@@ -2649,6 +2661,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
+    "certified_queries_list": "exempt:ui_support",
+    "certified_query_get": "exempt:ui_support",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",
@@ -2909,6 +2923,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_share": "artifact.share.update",
     "design_system_list": "exempt:ui_support",
     "design_system_get": "exempt:ui_support",
+    "artifact_starter_get": "exempt:ui_support",
     "content_system_list": "exempt:ui_support",
     "content_system_get": "exempt:ui_support",
     "content_system_check": "exempt:ui_support",

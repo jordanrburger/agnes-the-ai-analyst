@@ -6,6 +6,7 @@ import { adminAgentsApi } from '../admin-agents/api'
 import { useGroupMembers } from './api'
 import { MEMBER_PEEK, SMALL_GROUP, memberView, type Member } from './reviewModel'
 import type { ShareRequest } from './requests'
+import { StateView } from '../../patterns/StateView'
 
 function MemberRow({ member, owner }: { member: Member; owner: boolean }) {
   const off = member.active === false
@@ -29,7 +30,7 @@ export function Members({ item }: { item: ShareRequest }) {
   const query = useGroupMembers(client, item.request.group_id, true)
   const [search, setSearch] = useState('')
   const [all, setAll] = useState(false)
-  if (query.isPending) return <div className="rv-mem__note">Loading people…</div>
+  if (query.isPending) return <StateView state="loading" message="Loading people…" />
   if (query.isError)
     return (
       <div className="rv-mem__note">

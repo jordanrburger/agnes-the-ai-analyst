@@ -527,7 +527,12 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   const llm = sub.llm_findings as LlmFindingsShape | null | undefined
   if (!llm) {
     if (sub.status === 'pending_inline' || sub.status === 'pending_llm') {
-      return <StateView state="loading" message="Review still in progress…" />
+      return (
+        <StateView
+          state="empty"
+          message="The review is still running. Its verdict appears here when it lands."
+        />
+      )
     }
     return <StateView state="empty" message="No LLM verdict (review skipped or not yet run)." />
   }

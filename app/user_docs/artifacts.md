@@ -29,7 +29,7 @@ All your artifacts, and the ones shared with you, are listed at
 
 ## Creating one
 
-There are three ways in:
+There are four ways in:
 
 - **From a chat.** Ask {{ brand }} to write the result as an HTML or
   Markdown file ("put this analysis in a one-page HTML report"). An `.html`
@@ -39,6 +39,11 @@ There are three ways in:
   has the same **Publish** action.
 - **Directly.** At [Artifacts](/artifacts), choose **New artifact** and
   upload an HTML or Markdown file, or paste Markdown.
+
+- **A new report.** At [Artifacts](/artifacts), choose **New report**. {{ brand }}
+  opens a chat and builds a decision report from your organization's starter:
+  the recommended design system and document type, and a skeleton whose numbers
+  say "not configured" until {{ brand }} connects them to your data.
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
@@ -409,6 +414,13 @@ version. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
 is and when it expires. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog.
+
+A query can also name a certified query by its slug, with fixed parameters.
+It needs a current certification to publish, and its number is marked
+*verified* only while that certification stands, its daily check passes and
+the artifact's data runs under the account the query was certified as. If the
+artifact runs as a different account, such as a service account, the number is
+shown as unverified.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a

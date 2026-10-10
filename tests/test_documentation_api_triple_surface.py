@@ -43,6 +43,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/certified-queries": ("certified-query list", "certified_queries_list"),
+    "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -415,6 +417,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
     "/api/artifacts/facets": ("artifact facets", "artifact_facets"),
+    "/api/artifact-starters/{kind}": ("artifact starter", "artifact_starter_get"),
     "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
     "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.
@@ -1196,6 +1199,23 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/certified-queries/{query_id}/certification": (
+        "certifying a query is an owner/admin decision that runs it as its owner, reached by "
+        "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
+        "certify, so there is no MCP tool"
+    ),
+    "/api/certified-queries/{query_id}/certification/revoke": (
+        "revoking a certification is an owner/admin decision, reached by `agnes certified-query revoke`; "
+        "it is never agent-callable, so there is no MCP tool"
+    ),
+    "/api/admin/certified-query-owners/{query_id}": (
+        "admin assignment of a certified query's owner, reached by `agnes certified-query owner`; governance "
+        "writes are never agent-callable, so there is no MCP tool"
+    ),
+    "/api/admin/certified-queries/{query_id}/check": (
+        "an admin queues an immediate check of a certified query, reached by `agnes certified-query check`; "
+        "it spends the owner's query budget and is never agent-callable, so there is no MCP tool"
+    ),
     "/api/admin/store/submissions": (
         "listing exposes the moderation queue, including blocked content and reviewer findings; "
         "admins read it with `agnes admin store submissions list`, no MCP tool"
