@@ -2427,8 +2427,8 @@ field.
 **Where they come from.**
 
 - **Built in.** Starters ship in the image. Document types: `design-proposal`,
-  `data-report`, `decision-report`, `findings-report`, `strategy-brief`,
-  `living-register`, `runbook`, `company-strategy`, `product-feature` and `e2e-test-plan`;
+  `data-report`, `findings-report`, `strategy-brief`, `living-register`, `runbook`,
+  `company-strategy`, `product-feature`, `e2e-test-plan` and `decision-report`;
   writing styles: `plain-language`, `plain-language-cs`,
   `simple-technical-english`, `simple-technical-english-strict`,
   `concise-executive` and `explainer`. Referenced as `agnes/<slug>@<n>` (the first five
