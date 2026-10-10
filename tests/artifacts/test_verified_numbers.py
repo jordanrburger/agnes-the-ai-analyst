@@ -104,6 +104,7 @@ def sync_states(monkeypatch, tmp_path):
 @pytest.fixture
 def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     from src.repositories.metric_approvals_pg import MetricApprovalsPgRepository
+    from src.repositories.metric_execution_policies_pg import MetricExecutionPoliciesPgRepository
     from src.repositories.metrics_pg import MetricPgRepository
     from src.semantic.metric_contract import (
         definition_hash,
@@ -111,8 +112,6 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
         normalize_contract,
         prefill_contract,
     )
-
-    from src.repositories.metric_execution_policies_pg import MetricExecutionPoliciesPgRepository
 
     metric_repo = MetricPgRepository(pg_engine)
     approvals = MetricApprovalsPgRepository(pg_engine)
