@@ -140,8 +140,8 @@ named.
 | N5 admin wizard | folder names only | 6a |
 | N6 memory auto-apply | never for SharePoint-dependent proposals | 6a |
 | N7 old chat in a live sandbox | fresh sandbox with filtered restore | 6b |
-| N9 an entry that cannot be expanded (hidden-membership group, unknown role or shape) | grants nobody, the rest of the ACL set still counts | 2 |
 | N8 (new) corporate memory items created before slice 6a carry no dependency manifest | hidden in `document` mode until an admin reviews each one and records it as free of SharePoint content (audited, no bulk release) | 6a |
+| N9 an entry that cannot be expanded (hidden-membership group, unknown role or shape) | grants nobody, the rest of the ACL set still counts | 2 |
 
 ## 4. Slices
 
@@ -149,7 +149,7 @@ named.
 |---|---|---|---|---|---|
 | 0 | Stop mirrored mode from deleting content | refusal of `access_mode: mirrored` | — | switch refused on the local instance | S |
 | 1 | Read foundation | human caller, `sp_origin`, `ReadScope` on every read method, `manifest_readable`, process registry, `read_model` switch (stays `collection`) | — | in `document` mode nobody, admins included, sees SharePoint content; `collection` mode unchanged | L |
-| 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 470 ACL sets `ok` on mirror-a; persona snapshots equal SharePoint and Entra | L |
+| 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 471 ACL sets `ok` on mirror-a (467 roots, 3 fixture roots, the drive root); persona snapshots equal SharePoint and Entra | L |
 | 3 | Predicate on search and collections; the switch | `readable_sp_sets`, converted text surfaces, switch validator | 2 | S03, S06, S07, S08 (text), S21, F01; latency within budget | L |
 | 4 | Fact graph and aliases | per-file graph visibility, alias provenance by file, readable facets | 3 | S01, S04, S08 step 2, S23 | L |
 | 5 | Freshness | `sp-delta` with two cursors, webhook generation, recovery, reconcile, `410` path, staleness | 2 | S10–S15, S19, S22, F02, F03, F07–F09 with timings | L |
@@ -158,7 +158,7 @@ named.
 | 7 | Folder Reindex | O4 with its gaps | 3, 5 | S16, S17, F05, F10 | M |
 | 8 | Retirement | zones, mirrored mode, sweep, old keys, `read_model` | all, plus the customer on `document` for 2 weeks | upgrade test on a clone | M |
 
-Slices 0, 1 and 2 can be built in parallel. 4, 5, 6a, 6b and 7 can be built in parallel after 3 (7 also after 5).
+Slices 0 and 1 can be built in parallel; 2 follows 1 (it writes `sp_origin`). 4, 6a and 6b follow 3; 5 follows 2 and can run in parallel with 3; 7 follows 3 and 5.
 
 ## 5. Shared end-to-end environment
 
