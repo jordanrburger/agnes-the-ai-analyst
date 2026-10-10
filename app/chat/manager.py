@@ -4668,6 +4668,9 @@ class ChatManager:
                 self._repo.clear_sandbox_ref(live.chat_id)
                 await self._respawn_fresh(live)
                 return
+            except BaseException:
+                self._restore_pause_marker(session)
+                raise
             await self._install_runner(live, handle)
             live.state = SessionState.ACTIVE
             live.active_since = _t.monotonic()
@@ -4689,6 +4692,16 @@ class ChatManager:
             # out (TCRD-290). Retry now: nothing else would, since a finished
             # turn is not replayed.
             self._retry_auto_title_if_untitled(live)
+
+    def _restore_pause_marker(self, session: ChatSession) -> None:
+        if not session.sandbox_id:
+            return
+        try:
+            self._repo.mark_paused_if_current(
+                session.id, session.sandbox_id, session.sandbox_paused_at or datetime.now(UTC)
+            )
+        except Exception:
+            logger.warning("restoring the paused marker of %s failed", session.id, exc_info=True)
 
     async def _destroy_old_sandbox(self, session: ChatSession) -> None:
         """Best-effort teardown of a session's paused sandbox before its
@@ -4750,6 +4763,7 @@ class ChatManager:
             return await self._spawn_live(session)
         import time as _t
 
+        self._repo.set_sandbox_paused_at(session.id, None)
         try:
             handle = await self._provider.resume(
                 sandbox_id=session.sandbox_id,
@@ -4764,6 +4778,9 @@ class ChatManager:
             await self._destroy_old_sandbox(session)
             self._repo.clear_sandbox_ref(session.id)
             return None
+        except BaseException:
+            self._restore_pause_marker(session)
+            raise
         # Mirror _spawn_live's workspace selection: co-sessions get the
         # ephemeral grant-intersection dir (SR-6), never a personal one —
         # the crash-respawn path re-uploads the workspace from session_dir.
@@ -10233,29 +10250,33 @@ class ChatManager:
                     # clear_sandbox_ref (DB hiccup) previously aborted the
                     # sweep. Each session makes as much progress as it can.
                     try:
+                        claimed_live = self._live.get(session.id)
                         if not self._repo.clear_sandbox_ref_if_paused(session.id, session.sandbox_id, paused_cutoff):
                             continue
                         try:
                             await self._provider.destroy(sandbox_id=session.sandbox_id)
                         except Exception:
                             logger.debug("destroy sandbox %s failed (already gone?)", session.sandbox_id)
-                        # Drop any in-memory entry
-                        self._live.pop(session.id, None)
-                        self._drop_run_dispatch(session.id)
-                        # This sweep destroys the sandbox directly rather than
-                        # going through kill() (the usual _release_routing_lease
-                        # call site), so without an explicit release here the
-                        # routing lease would only self-heal at its own TTL
-                        # (_ROUTING_LEASE_TTL_SEC, ~180s) instead of freeing
-                        # immediately. Best-effort: a release failure must not
-                        # break the rest of the sweep.
-                        try:
-                            await self._release_routing_lease(session.id)
-                        except Exception:
-                            logger.debug(
-                                "routing lease release failed for %s during paused-sandbox sweep",
-                                session.id,
+                        async with self._get_session_lock(session.id):
+                            current = self._live.get(session.id)
+                            handle = getattr(current, "handle", None)
+                            still_ours = current is claimed_live and (
+                                current is None
+                                or (
+                                    current.state == SessionState.PAUSED
+                                    and getattr(handle, "sandbox_id", session.sandbox_id) == session.sandbox_id
+                                )
                             )
+                            if still_ours:
+                                self._live.pop(session.id, None)
+                                self._drop_run_dispatch(session.id)
+                                try:
+                                    await self._release_routing_lease(session.id)
+                                except Exception:
+                                    logger.debug(
+                                        "routing lease release failed for %s during paused-sandbox sweep",
+                                        session.id,
+                                    )
                     except Exception:
                         logger.exception("reaper: paused-TTL teardown failed for %s; continuing", session.id)
             finally:

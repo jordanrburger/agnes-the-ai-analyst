@@ -1448,3 +1448,110 @@ def test_a_normally_paused_expired_session_is_still_reaped(tmp_path, durable):
 
     destroyed, ref = asyncio.run(run())
     assert destroyed == ["sbx-old"] and ref is None
+
+
+def test_a_resume_cancelled_mid_reconnect_restores_the_paused_marker_and_the_sweep_reclaims_it(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr._pause_live(live)
+        paused_at = mgr._repo.get_session(session.id).sandbox_paused_at
+        entered = asyncio.Event()
+
+        async def blocked_resume(**kwargs):
+            entered.set()
+            await asyncio.Event().wait()
+
+        provider.resume = blocked_resume
+        resuming = asyncio.ensure_future(mgr.attach(session.id, FakeWS()))
+        await entered.wait()
+        cleared_during = mgr._repo.get_session(session.id).sandbox_paused_at is None
+        resuming.cancel()
+        try:
+            await resuming
+        except (asyncio.CancelledError, Exception):
+            pass
+        restored = mgr._repo.get_session(session.id)
+        _expire_pause(mgr, session.id)
+        await mgr._reap_once()
+        after = mgr._repo.get_session(session.id)
+        snapshot = (paused_at is not None, cleared_during, restored.sandbox_id, restored.sandbox_paused_at is not None, after.sandbox_id)
+        await _stop(mgr, provider)
+        return snapshot
+
+    paused, cleared, ref, restored, reclaimed_ref = asyncio.run(run())
+    assert paused and cleared and restored
+    assert ref is not None and reclaimed_ref is None
+
+
+def test_the_sweep_leaves_a_replacement_session_spawned_during_its_destroy_untouched(tmp_path, durable):
+    from app.chat import routing
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    durable(mgr._repo)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        old_sandbox = mgr._repo.get_session(session.id).sandbox_id
+        mgr._live.clear()
+        _expire_pause(mgr, session.id)
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        original_destroy = provider.destroy
+
+        async def blocking_destroy(*, sandbox_id):
+            if sandbox_id == old_sandbox:
+                entered.set()
+                await release.wait()
+            await original_destroy(sandbox_id=sandbox_id)
+
+        provider.destroy = blocking_destroy
+        sweep = asyncio.ensure_future(mgr._reap_once())
+        await entered.wait()
+        await mgr.attach(session.id, FakeWS())
+        replacement = mgr._live.get(session.id)
+        release.set()
+        await sweep
+        snapshot = (
+            replacement is not None and mgr._live.get(session.id) is replacement,
+            routing.owner_of(session.id) is not None,
+            mgr._repo.get_session(session.id).sandbox_id not in (None, old_sandbox),
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (True, True, True)
+
+
+def test_a_restart_resume_clears_the_marker_before_reconnecting_and_restores_it_when_cancelled(tmp_path, durable):
+    provider = VerifyingProvider()
+    repo = ChatRepository(migrated_system_db())
+    first = _manager(tmp_path / "a", provider, repo)
+    second = _manager(tmp_path / "b", provider, repo)
+    durable(repo)
+
+    async def run():
+        session, _ws, live = await _open(first)
+        await first._pause_live(live)
+        first._live.clear()
+        seen = {}
+
+        async def cancelled_resume(**kwargs):
+            seen["during"] = repo.get_session(session.id).sandbox_paused_at
+            raise asyncio.CancelledError()
+
+        provider.resume = cancelled_resume
+        try:
+            await second._resume_from_row(repo.get_session(session.id))
+        except (asyncio.CancelledError, Exception):
+            pass
+        row = repo.get_session(session.id)
+        return seen.get("during", "unset"), row.sandbox_id, row.sandbox_paused_at is not None
+
+    during, sandbox_id, restored = asyncio.run(run())
+    assert during is None
+    assert sandbox_id is not None and restored is True
