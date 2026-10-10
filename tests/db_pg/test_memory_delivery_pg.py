@@ -186,3 +186,25 @@ def test_an_admin_gets_every_domain_but_only_their_groups(world):
     audience = audience_for({"id": "fin1", "email": "fin1@example.com"})
     assert audience.domain_ids is None
     assert _ids(select_items(audience)) == [open_item]
+
+
+def test_domain_views_list_and_count_only_what_the_caller_receives(world, monkeypatch):
+    import src.corporate_memory.delivery as delivery
+    from app.api.stack_views import domain_detail_payload
+    from src.corporate_memory.delivery import audience_for
+    from src.corporate_memory.domain_items import counts_by_domain
+
+    open_item = world("Payroll closes on day three.", domains=["md_finance"])
+    world("Sales targets are set quarterly.", domains=["md_finance"], audience="group:Sales")
+    fin1 = {"id": "fin1", "email": "fin1@example.com"}
+    assert counts_by_domain() == {}
+    assert domain_detail_payload("md_finance", fin1)["items"] == []
+
+    monkeypatch.setattr(
+        delivery,
+        "get_memory_config",
+        lambda: {"enabled": True, "approval_policy": "review", "min_distinct_users": 2},
+    )
+    assert [i["id"] for i in domain_detail_payload("md_finance", fin1)["items"]] == [open_item]
+    assert counts_by_domain(audience_for(fin1)) == {"md_finance": 1}
+    assert counts_by_domain() == {"md_finance": 2}

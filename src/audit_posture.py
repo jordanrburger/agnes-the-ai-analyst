@@ -92,7 +92,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/run-jira-consistency-check": "run_jira_consistency_check",
     "POST /api/admin/run-jira-sla-poll": "run_jira_sla_poll",
     "POST /api/admin/run-knowledge-digests": "run_knowledge_digests",
-    "POST /api/admin/run-knowledge-migration": "run_knowledge_migration",
     "POST /api/admin/run-knowledge-packaging": "run_knowledge_packaging",
     "POST /api/admin/run-reap-stuck-reviews": "run_reap_stuck_reviews",
     "POST /api/admin/run-retention-prune": "run_retention_prune",
@@ -679,36 +678,15 @@ POSTURE: dict[str, str] = {
     "POST /api/me/onboarded": "user_onboarded",
     "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
-    "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
-    "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
-    "POST /api/memory": "corporate_memory.create",
-    "POST /api/memory/admin/approve": "corporate_memory.dynamic",
-    "POST /api/memory/admin/batch": "corporate_memory.dynamic",
-    "POST /api/memory/admin/bulk-reject": "corporate_memory.dynamic",
-    "POST /api/memory/admin/bulk-update": "corporate_memory.dynamic",
-    "POST /api/memory/admin/contradictions": "corporate_memory.contradiction_create",
-    "POST /api/memory/admin/contradictions/{contradiction_id}/resolve": "corporate_memory.dynamic",
-    "POST /api/memory/admin/duplicate-candidates/resolve": "corporate_memory.dynamic",
-    "POST /api/memory/admin/edit": "corporate_memory.dynamic",
-    "POST /api/memory/admin/mandate": "memory_item.set_required",
-    "POST /api/memory/admin/reject": "corporate_memory.dynamic",
-    "POST /api/memory/admin/revoke": "corporate_memory.dynamic",
-    "POST /api/memory/items/{item_id}/mark-mandatory": "memory_item.set_required",
-    "POST /api/memory/items/{item_id}/mark-unmandatory": "memory_item.set_required",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
-    "POST /api/memory/{item_id}/dismiss": "corporate_memory.dismiss",
-    "POST /api/memory/{item_id}/personal": "corporate_memory.toggle_personal",
-    "POST /api/memory/{item_id}/vote": "corporate_memory.vote",
     # -- app.api.memory_domain_suggestions -------------------------------------
     "POST /api/admin/memory-domain-suggestions/{sid}/approve": "memory_domain_suggestion.approve",
     "POST /api/admin/memory-domain-suggestions/{sid}/reject": "memory_domain_suggestion.reject",
     "POST /api/memory-domain-suggestions": "memory_domain_suggestion.create",
     # -- app.api.memory_domains ------------------------------------------------
     "DELETE /api/admin/memory-domains/{domain_id}": "memory_domain.delete",
-    "DELETE /api/admin/memory-domains/{domain_id}/items/{item_id}": "memory_domain.remove_item",
     "POST /api/admin/memory-domains": "memory_domain.create",
-    "POST /api/admin/memory-domains/{domain_id}/items": "memory_domain.add_item",
     "POST /api/admin/memory-domains/{domain_id}/restore": "memory_domain.restore",
     "PUT /api/admin/memory-domains/{domain_id}": "memory_domain.update",
     # -- app.api.metadata ------------------------------------------------------
@@ -1569,7 +1547,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.
-    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     "GET /api/chat/suggestions": "exempt:ui_support",
     # -- app.api.chat_copresence --
@@ -1776,24 +1753,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
     # -- app.api.memory --
-    "GET /api/memory": "exempt:ui_support",
-    "GET /api/memory/admin/audit": "memory.admin_audit_read",
-    "GET /api/memory/admin/contradictions": "exempt:ui_support",
     # Run-history rows: outcomes, counters, a policy fingerprint (a hash,
     # never the policy prose) — no document content, no secrets. Same
     # exemption class as the SharePoint extraction run-history drawer's
     # `GET …/extraction/runs` (issue #1971 Part 3).
     "GET /api/memory/admin/detection-runs": "exempt:ui_support",
-    "GET /api/memory/admin/duplicate-candidates": "exempt:ui_support",
-    "GET /api/memory/admin/pending": "exempt:ui_support",
-    "GET /api/memory/admin/{item_id}": "exempt:ui_support",
     "GET /api/memory/bundle": "memory.bundle_download",
     "GET /api/memory/domains": "exempt:ui_support",
-    "GET /api/memory/my-contributions": "exempt:self",
-    "GET /api/memory/my-votes": "exempt:self",
-    "GET /api/memory/stats": "exempt:ui_support",
-    "GET /api/memory/tree": "exempt:ui_support",
-    "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
     "GET /api/memory/signals": "memory.signals_browse",
     "GET /api/memory/proposals": "memory.proposals_browse",
     "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",

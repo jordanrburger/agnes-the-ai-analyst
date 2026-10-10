@@ -365,11 +365,6 @@ dev = [
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    # jsonschema is a core dependency now (see [project].dependencies —
-    # app/chat/structured_output.py needs it in production), so no separate
-    # dev-extra entry here. It also covers the corporate-memory
-    # extraction-tool golden fixtures under tests/test_corporate_memory_v1.py
-    # (extraction.json, correction.json, confidence_calibration.json).
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).

@@ -3567,34 +3567,6 @@ function _releaseComposer(ta, sentText) {
   }
 }
 
-/** Ask memory for a follow-up under the turn `article` carries and, if one
- *  comes back, redraw the chips with it appended as a third, badged chip
- *  (spec 2026-09-16 §2.5). Silent on every failure: a suggestion that could
- *  not be fetched was never promised. Skipped when the conversation has moved
- *  on by the time the answer arrives. */
-async function _loadMemoryFollowUp(article, modelActions) {
-  const turnId = article && article.dataset && article.dataset.turnId;
-  if (!turnId || !currentChatId) return;
-  let data = null;
-  try {
-    data = await api(
-      `/api/chat/sessions/${encodeURIComponent(currentChatId)}/next-actions/memory?turn_id=${encodeURIComponent(turnId)}`,
-    );
-  } catch (_) {
-    return;
-  }
-  const fu = data && Array.isArray(data.follow_ups) ? data.follow_ups[0] : null;
-  if (!fu || !fu.text || article !== lastAssistantArticle) return;
-  const bubble = article.querySelector(".msg-bubble");
-  if (!bubble) return;
-  const badgeText = fu.domains && fu.domains.length ? `${fu.domains.join(", ")} memory` : "memory";
-  // The row holds `_NEXT_ACTIONS_MAX` chips and memory is the third: when the
-  // model wrote three, the last model chip yields its slot rather than the
-  // row growing to four.
-  const kept = (modelActions || []).slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1));
-  renderNextActions(bubble, [...kept, { text: fu.text, source: "memory", item_id: fu.item_id, badge: badgeText }]);
-}
-
 function renderNextActions(bubble, actions, pending = false) {
   _clearNextActions();
   if (!bubble || !actions || actions.length === 0) return;
@@ -3609,10 +3581,6 @@ function renderNextActions(bubble, actions, pending = false) {
   heading.textContent = "Suggested actions";
   row.appendChild(heading);
   for (const entry of actions) {
-    // A model chip arrives as a plain string; a follow-up served from
-    // corporate memory (spec 2026-09-16 §2.5) as `{text, source: "memory",
-    // item_id, badge}`. The provenance rides on the button's dataset so the
-    // send path can say which chip — and whose — the reader took.
     const action = typeof entry === "string" ? entry : String(entry.text || "");
     if (!action) continue;
     const source = typeof entry === "string" ? "model" : entry.source || "model";
@@ -3649,8 +3617,6 @@ function renderNextActions(bubble, actions, pending = false) {
     label.textContent = action;
     text.appendChild(label);
     if (badge) {
-      // Provenance for a memory chip — the item's domain names, or plain
-      // "memory" — as text only, under the title (the wrapper is a column).
       const b = document.createElement("span");
       b.className = "rdb-action-badge";
       b.textContent = badge;
@@ -7207,9 +7173,6 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (lastTurnMsg && lastTurnMsg.role === "assistant" && lastAssistantArticle) {
       const modelActions = extractNextActions(lastTurnMsg.content || "").actions;
       renderNextActions(lastAssistantArticle.querySelector(".msg-bubble"), modelActions);
-      // A newly approved follow-up shows under yesterday's answer on reload —
-      // the chips are about what to do NOW (spec 2026-09-16 §2.4).
-      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     }
   }
   // Only _historyPos needs re-syncing here — the else branch above grew
@@ -10465,7 +10428,6 @@ function _resetStreamingState() {
   renderNextActions(body.closest(".msg-bubble"), modelActions);
   attachMessageActions(article, stripNextActionsFence(text));
   _markLatestAssistant(article);
-  _loadMemoryFollowUp(article, modelActions);
   maybeMakeCollapsible(article);
 }
 
@@ -10572,9 +10534,6 @@ function finalizeAssistantMessage(frame) {
     if (frame && frame.turn_id) article.dataset.turnId = frame.turn_id;
     attachMessageActions(article, stripNextActionsFence(content));
     _markLatestAssistant(article);
-    // After the tail is marked, so the memory chip lands only if this is
-    // still the conversation's last answer when the fetch returns.
-    _loadMemoryFollowUp(article, modelActions);
     // Every other finish path caps an over-long answer; this one must too, or
     // a turn that ends on a tool card leaves its final segment uncapped.
     maybeMakeCollapsible(article);
@@ -10605,7 +10564,6 @@ function finalizeAssistantMessage(frame) {
     // but nobody copying "the answer" wants it cut at the last tool card.
     attachMessageActions(currentAssistantArticle, stripNextActionsFence(content));
     _markLatestAssistant(currentAssistantArticle);
-    _loadMemoryFollowUp(currentAssistantArticle, modelActions);
     maybeMakeCollapsible(currentAssistantArticle);
     currentAssistantArticle = null;
     currentAssistantBody = null;
@@ -10631,7 +10589,6 @@ function finalizeAssistantMessage(frame) {
       const modelActions = extractNextActions(content).actions;
       renderNextActions(bubble, modelActions);
       renderFactsScopeLine(bubble);
-      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     } else {
       // No bubble to attach the line to (renderMessage found nothing) — the
       // tally must still not bleed into the next turn.

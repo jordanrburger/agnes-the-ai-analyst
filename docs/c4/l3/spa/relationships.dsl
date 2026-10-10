@@ -36,7 +36,6 @@ spaArtifacts -> spaPatterns "Page patterns" "in-process"
 spaArtifacts -> apiStackApi "Sharing" "HTTPS"
 
 spaPersonal -> apiAgentsApi "Agent memories and schedules" "HTTPS"
-spaPersonal -> apiKnowledgeApi "Memory mining" "HTTPS"
 spaPersonal -> apiIssues "Issue reports" "HTTPS"
 spaPersonal -> apiOnboarding "Notification inbox" "HTTPS"
 spaPersonal -> spaPatterns "Page patterns" "in-process"

@@ -272,7 +272,6 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Allowed login email domains | — | `auth.allowed_domain` | `[]` | `get_allowed_domains()` |
 | Full auth block | — | `auth` | `{}` | `get_auth_config()` |
 | SSRF allowlist — hostnames exempt from the private/reserved-network guard on **all** admin URLs routed through the shared validator (marketplace + initial-workspace clone URLs, Keboola `stack_url`, server-config URL fields), not just clone URLs; use for an internal git host on a private network (e.g. on-prem GitHub Enterprise). List or comma-string. Empty = guard fail-closed. | `AGNES_SSRF_ALLOWED_HOSTS` | `security.ssrf_allowed_hosts` | `""` (fail-closed) | `get_ssrf_allowed_hosts()` |
-| Corporate Memory block | — | `corporate_memory` | `{}` | `get_corporate_memory_config()` |
 | Hosted data apps block (`enabled`, `runtime_image`, `subdomain_base`, `default_idle_timeout_s`, `default_sleep_mode`, `default_mem_limit`, `default_cpus`, `max_apps_per_user`, `container_pids_limit`, `container_read_only`) — see [`DEPLOYMENT.md`](DEPLOYMENT.md#data-apps) | — | `data_apps` | `{}` (feature off) | `get_data_apps_config()` |
 
 ### Connection ownership (`source_connections` vs `instance.yaml`)
@@ -453,7 +452,7 @@ bounds one assign tick's embedding work. See
 [`session-analysis.md`](session-analysis.md#clustering-leaf-topics) for the
 full reference.
 
-### Corporate memory (rebuilt)
+### Corporate memory
 
 | Knob | `instance.yaml` path | Default | Resolver |
 |------|----------------------|---------|----------|
@@ -467,7 +466,16 @@ wrong or silent, and what knowledge is missing, as memory signals, listed at
 `GET /api/memory/signals`. Adds one LLM call per lesson found, not per
 conversation. Needs `session_analysis` on as well. Postgres-only. Live —
 read on every call via the `corporate_memory_v2` switch, so a save needs no
-restart.
+restart. While it is off (the default), or on the DuckDB backend, no
+corporate memory is delivered to anyone: the memory bundle and `agnes pull`'s
+domain bundles are empty. See [`corporate-memory-v2.md`](corporate-memory-v2.md).
+
+The legacy `corporate_memory:` section (`distribution_mode`, `approval_mode`,
+`auto_publish_min_confidence`, `review_period_months`, `notify_on_new_items`,
+`extraction.model`, `domain_owners`, `domains` and the rest) was removed with
+the legacy store in M7 part B (#3838). It is gone from `/admin/server-config`
+and `config/instance.yaml.example`, and nothing reads it; the NER model for
+anonymization is the top-level `extraction.model`.
 
 Turning it on moves session analysis to the signals prompt version (currently
 3), which asks for `knowledge_signals`, so both corpora (chat and analyst)
@@ -700,7 +708,7 @@ values. Never commit `.env`.
 | `SMTP_PASSWORD` | SMTP password |
 | `SMTP_FROM` | Sender address for outgoing auth mail (default `noreply@example.com`). Legacy `EMAIL_FROM_ADDRESS` is honored as a fallback |
 | `TELEGRAM_BOT_TOKEN` | For Telegram notifications |
-| `ANTHROPIC_API_KEY` | For Corporate Memory AI extraction AND `agnes admin ask` (LLM text-to-SQL on telemetry). Without this, both features show a clear 503 error and skip silently. Not needed when the instance runs LLM calls through Vertex (`ai.provider: vertex` / `chat.llm.provider: vertex`). |
+| `ANTHROPIC_API_KEY` | For `agnes admin ask` (LLM text-to-SQL on telemetry). Without this, it shows a clear 503 error. Not needed when the instance runs LLM calls through Vertex (`ai.provider: vertex` / `chat.llm.provider: vertex`). |
 | `LLM_API_KEY` | API key for LLM proxy (LiteLLM, OpenRouter, etc.) |
 | `GOOGLE_APPLICATION_CREDENTIALS` | Path to a GCP service-account JSON — one way to provide Application Default Credentials for the Vertex LLM provider (the others: gcloud user ADC, or a GCE/GKE attached service account) |
 | `ANTHROPIC_VERTEX_PROJECT_ID` | GCP project hosting Claude on Vertex AI — env fallback for `ai.vertex.project_id` (server-side utility calls). Chat uses `chat.llm.vertex.project_id` in `instance.yaml` |

@@ -1042,19 +1042,6 @@
         "title": "AddGrantRequest",
         "type": "object"
       },
-      "AddItemRequest": {
-        "properties": {
-          "item_id": {
-            "title": "Item Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "item_id"
-        ],
-        "title": "AddItemRequest",
-        "type": "object"
-      },
       "AddManualSiteBody": {
         "description": "The URL an admin pasted into \"Add a site by URL\" (step 2) \u2014 the SAME\ninput :func:`browse_tree`'s ``?site_url=`` already resolves, just carried\nin a POST body instead of a query param so this call can also persist the\nresult (see :func:`add_manual_site`).",
         "properties": {
@@ -1120,34 +1107,6 @@
           "group_id"
         ],
         "title": "AddUserToGroupRequest",
-        "type": "object"
-      },
-      "AdminActionRequest": {
-        "properties": {
-          "audience": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Audience"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "title": "AdminActionRequest",
         "type": "object"
       },
       "AdminAgentPendingShare": {
@@ -11819,49 +11778,6 @@
         "title": "BannerResponse",
         "type": "object"
       },
-      "BatchActionRequest": {
-        "properties": {
-          "action": {
-            "title": "Action",
-            "type": "string"
-          },
-          "audience": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Audience"
-          },
-          "item_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Item Ids",
-            "type": "array"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "item_ids",
-          "action"
-        ],
-        "title": "BatchActionRequest",
-        "type": "object"
-      },
       "BigQueryTestConnectionResponse": {
         "properties": {
           "billing_project": {
@@ -12809,34 +12725,6 @@
         "title": "BuilderTurnRequest",
         "type": "object"
       },
-      "BulkRejectRequest": {
-        "description": "Reject every ``pending`` id in ``item_ids``. Issue #1957.\n\nDeliberately narrower than ``BulkUpdateRequest``: no ``updates`` dict and\nno action choice \u2014 this is a bulk REJECT only, never a generic bulk\nstatus setter. See ``admin_bulk_reject`` for why there is no bulk-approve\ncounterpart.",
-        "properties": {
-          "item_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Item Ids",
-            "type": "array"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "required": [
-          "item_ids"
-        ],
-        "title": "BulkRejectRequest",
-        "type": "object"
-      },
       "BulkScopeBody": {
         "description": "One shot: turn a list of admin-typed folder paths into confirmed\nscopes, without the wizard's own click-through-the-tree flow (see\n:func:`bulk_add_scopes`). ``drive_id`` is optional \u2014 omit it to reuse\nthe drive of an existing scope on this SAME connection; a brand-new\nconnection with no scopes yet (the split-a-big-site workflow's typical\nstarting point, see :func:`clone_connection`) must supply it.\n\nA large site is routinely split across MANY bulk-add calls (one per\nconnection, spec's split-a-big-site workflow) \u2014 by default each call\nstill mints its OWN collection per path, forking the site across as\nmany collections as there are confirmed scopes. ``collection_id`` (an\nexisting, live collection) or ``collection`` (mint one new, named\ncollection) overrides that default: every scope THIS call creates\nroutes to the one shared target instead. Mutually exclusive\n(``400 both_collection_id_and_collection``); an unknown/soft-deleted\n``collection_id`` is ``404 collection_not_found``. Paths already\npresent on the connection are still reported ``skipped`` and keep\nwhatever collection they already own \u2014 the shared target only ever\napplies to scopes THIS call newly creates.",
         "properties": {
@@ -12957,29 +12845,6 @@
           "access_mode"
         ],
         "title": "BulkScopeModeBody",
-        "type": "object"
-      },
-      "BulkUpdateRequest": {
-        "description": "Apply ``updates`` to every id in ``item_ids``. Issue #62.",
-        "properties": {
-          "item_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Item Ids",
-            "type": "array"
-          },
-          "updates": {
-            "additionalProperties": true,
-            "title": "Updates",
-            "type": "object"
-          }
-        },
-        "required": [
-          "item_ids",
-          "updates"
-        ],
-        "title": "BulkUpdateRequest",
         "type": "object"
       },
       "BundleSubmit": {
@@ -16982,51 +16847,6 @@
         "title": "CreateConnectionBody",
         "type": "object"
       },
-      "CreateContradictionRequest": {
-        "properties": {
-          "explanation": {
-            "title": "Explanation",
-            "type": "string"
-          },
-          "item_a_id": {
-            "title": "Item A Id",
-            "type": "string"
-          },
-          "item_b_id": {
-            "title": "Item B Id",
-            "type": "string"
-          },
-          "severity": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Severity"
-          },
-          "suggested_resolution": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suggested Resolution"
-          }
-        },
-        "required": [
-          "item_a_id",
-          "item_b_id",
-          "explanation"
-        ],
-        "title": "CreateContradictionRequest",
-        "type": "object"
-      },
       "CreateDataAppRequest": {
         "description": "Body of ``POST /api/data-apps``. Two shapes, selected by ``repo_mode``:\n\n- hosted (``internal``/``external``) \u2014 Agnes hosts the app: a git repo it\n  serves, or one it clones. ``external_url`` does not apply.\n- ``linked`` \u2014 the app runs somewhere else and Agnes only catalogues and\n  governs it (#2345). ``external_url`` is REQUIRED and every hosted-runtime\n  field is refused: there is no repo, no container, no idle timeout.",
         "properties": {
@@ -17533,79 +17353,6 @@
         "title": "CreateKnowledgeDigestRequest",
         "type": "object"
       },
-      "CreateKnowledgeRequest": {
-        "properties": {
-          "category": {
-            "title": "Category",
-            "type": "string"
-          },
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "domain": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Domain"
-          },
-          "entities": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Entities"
-          },
-          "source_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Type"
-          },
-          "tags": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tags"
-          },
-          "title": {
-            "title": "Title",
-            "type": "string"
-          }
-        },
-        "required": [
-          "title",
-          "content",
-          "category"
-        ],
-        "title": "CreateKnowledgeRequest",
-        "type": "object"
-      },
       "CreateMCPSourceRequest": {
         "properties": {
           "args": {
@@ -17840,28 +17587,6 @@
               }
             ],
             "title": "Color"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "content_title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content Title"
           },
           "cover_image_url": {
             "anyOf": [
@@ -22367,24 +22092,6 @@
         "title": "DiscoveryView",
         "type": "object"
       },
-      "DismissResponse": {
-        "properties": {
-          "dismissed": {
-            "title": "Dismissed",
-            "type": "boolean"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "dismissed"
-        ],
-        "title": "DismissResponse",
-        "type": "object"
-      },
       "DisplayNameRequest": {
         "properties": {
           "name": {
@@ -22687,34 +22394,6 @@
           "domain"
         ],
         "title": "E2bKeyStatus",
-        "type": "object"
-      },
-      "EditRequest": {
-        "properties": {
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "title": "EditRequest",
         "type": "object"
       },
       "EffectiveAccessItem": {
@@ -25153,27 +24832,6 @@
         "title": "FolderReindexStatus",
         "type": "object"
       },
-      "FollowUpIn": {
-        "description": "One follow-up: the prompt and the typed catalog refs it applies to\n(``table:<id>``, ``metric:<id>``, ``glossary:<term>``, ``document:<name>``).",
-        "properties": {
-          "applies_to": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Applies To",
-            "type": "array"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "FollowUpIn",
-        "type": "object"
-      },
       "ForkRequest": {
         "properties": {
           "description": {
@@ -27227,10 +26885,6 @@
             "title": "Name",
             "type": "string"
           },
-          "required_count": {
-            "title": "Required Count",
-            "type": "integer"
-          },
           "sharing": {
             "items": {
               "$ref": "#/components/schemas/InventoryShare"
@@ -27244,7 +26898,6 @@
           "name",
           "description",
           "items_count",
-          "required_count",
           "drilldown_url",
           "sharing"
         ],
@@ -33037,10 +32690,6 @@
             ],
             "title": "Name"
           },
-          "required_count": {
-            "title": "Required Count",
-            "type": "integer"
-          },
           "requirement": {
             "enum": [
               "available",
@@ -33060,7 +32709,6 @@
           "requirement",
           "in_stack",
           "in_stack_is_local",
-          "required_count",
           "items"
         ],
         "title": "MemoryDomainDetailResponse",
@@ -33068,7 +32716,7 @@
       },
       "MemoryDomainItemSummary": {
         "properties": {
-          "category": {
+          "audience": {
             "anyOf": [
               {
                 "type": "string"
@@ -33077,18 +32725,7 @@
                 "type": "null"
               }
             ],
-            "title": "Category"
-          },
-          "confidence": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Confidence"
+            "title": "Audience"
           },
           "content": {
             "anyOf": [
@@ -33101,50 +32738,20 @@
             ],
             "title": "Content"
           },
-          "contributors": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/MemoryItemContributor"
-            },
-            "title": "Contributors",
-            "type": "array"
-          },
-          "dismissed_by_me": {
-            "default": false,
-            "title": "Dismissed By Me",
-            "type": "boolean"
-          },
-          "downvotes": {
-            "default": 0,
-            "title": "Downvotes",
-            "type": "integer"
-          },
-          "follow_ups": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/MemoryItemFollowUp"
-            },
-            "title": "Follow Ups",
-            "type": "array"
-          },
           "id": {
             "title": "Id",
             "type": "string"
           },
-          "is_required": {
-            "title": "Is Required",
-            "type": "boolean"
-          },
-          "source_type": {
+          "revision": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Source Type"
+            "title": "Revision"
           },
           "status": {
             "anyOf": [
@@ -33157,14 +32764,6 @@
             ],
             "title": "Status"
           },
-          "tags": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Tags",
-            "type": "array"
-          },
           "title": {
             "anyOf": [
               {
@@ -33175,16 +32774,10 @@
               }
             ],
             "title": "Title"
-          },
-          "upvotes": {
-            "default": 0,
-            "title": "Upvotes",
-            "type": "integer"
           }
         },
         "required": [
-          "id",
-          "is_required"
+          "id"
         ],
         "title": "MemoryDomainItemSummary",
         "type": "object"
@@ -33300,24 +32893,6 @@
         "title": "MemoryEvidenceOut",
         "type": "object"
       },
-      "MemoryItemContributor": {
-        "properties": {
-          "initials": {
-            "title": "Initials",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "initials"
-        ],
-        "title": "MemoryItemContributor",
-        "type": "object"
-      },
       "MemoryItemDetailOut": {
         "properties": {
           "audience": {
@@ -33417,38 +32992,6 @@
           "revisions"
         ],
         "title": "MemoryItemDetailOut",
-        "type": "object"
-      },
-      "MemoryItemFollowUp": {
-        "properties": {
-          "applies_to": {
-            "default": [],
-            "items": {
-              "type": "string"
-            },
-            "title": "Applies To",
-            "type": "array"
-          },
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "text"
-        ],
-        "title": "MemoryItemFollowUp",
         "type": "object"
       },
       "MemoryItemListResponse": {
@@ -33654,10 +33197,6 @@
             ],
             "title": "Name"
           },
-          "required_count": {
-            "title": "Required Count",
-            "type": "integer"
-          },
           "requirement": {
             "enum": [
               "available",
@@ -33688,8 +33227,7 @@
           "requirement",
           "in_stack",
           "in_stack_is_local",
-          "items_count",
-          "required_count"
+          "items_count"
         ],
         "title": "MemoryOverviewEntry",
         "type": "object"
@@ -33703,10 +33241,6 @@
             "title": "Entries",
             "type": "array"
           },
-          "pending_review_count": {
-            "title": "Pending Review Count",
-            "type": "integer"
-          },
           "stack_entries": {
             "items": {
               "$ref": "#/components/schemas/MemoryOverviewEntry"
@@ -33717,8 +33251,7 @@
         },
         "required": [
           "entries",
-          "stack_entries",
-          "pending_review_count"
+          "stack_entries"
         ],
         "title": "MemoryOverviewResponse",
         "type": "object"
@@ -34604,67 +34137,6 @@
           "counts"
         ],
         "title": "MemorySignalsResponse",
-        "type": "object"
-      },
-      "MemoryStatsResponse": {
-        "properties": {
-          "by_audience": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "By Audience",
-            "type": "object"
-          },
-          "by_domain": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "By Domain",
-            "type": "object"
-          },
-          "by_source_type": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "By Source Type",
-            "type": "object"
-          },
-          "by_status": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "By Status",
-            "type": "object"
-          },
-          "by_tag": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "By Tag",
-            "type": "object"
-          },
-          "categories": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Categories",
-            "type": "array"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "total",
-          "by_status",
-          "categories",
-          "by_domain",
-          "by_source_type",
-          "by_tag",
-          "by_audience"
-        ],
-        "title": "MemoryStatsResponse",
         "type": "object"
       },
       "MerchantControlResult": {
@@ -36183,10 +35655,7 @@
             "title": "Item Id"
           },
           "source": {
-            "enum": [
-              "model",
-              "memory"
-            ],
+            "const": "model",
             "title": "Source",
             "type": "string"
           },
@@ -38330,110 +37799,6 @@
         "title": "PatchDataAppRequest",
         "type": "object"
       },
-      "PatchItemRequest": {
-        "description": "Partial update for a knowledge item via PATCH /api/memory/admin/{id}.\n\nReplaces the narrow ``EditRequest`` (title + content only). Any field\nleft as ``None`` is unchanged. Domain is validated against\n``VALID_DOMAINS`` when supplied.\n\n``domain_ids`` is the M:N junction write path (knowledge_item_domains)\nused by the admin item-edit modal's chip-input \u2014 pass a list of\nmemory_domains.id strings and the endpoint replaces the item's full\ndomain membership atomically. Empty list ``[]`` clears all\nmemberships. Supplying both ``domain`` and ``domain_ids`` is allowed\n(the legacy single ``domain`` write happens first, the junction\nreplace overrides it).",
-        "properties": {
-          "audience": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Audience"
-          },
-          "category": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Category"
-          },
-          "content": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Content"
-          },
-          "domain": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Domain"
-          },
-          "domain_ids": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Domain Ids"
-          },
-          "follow_ups": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/FollowUpIn"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Follow Ups"
-          },
-          "tags": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tags"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          }
-        },
-        "title": "PatchItemRequest",
-        "type": "object"
-      },
       "PendingRestart": {
         "properties": {
           "area": {
@@ -38562,19 +37927,6 @@
           "deleted"
         ],
         "title": "PersonRef",
-        "type": "object"
-      },
-      "PersonalFlagRequest": {
-        "properties": {
-          "is_personal": {
-            "title": "Is Personal",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "is_personal"
-        ],
-        "title": "PersonalFlagRequest",
         "type": "object"
       },
       "PhoneCall": {
@@ -42268,33 +41620,6 @@
           }
         },
         "title": "ResolveBody",
-        "type": "object"
-      },
-      "ResolveContradictionRequest": {
-        "properties": {
-          "resolution": {
-            "title": "Resolution",
-            "type": "string"
-          }
-        },
-        "required": [
-          "resolution"
-        ],
-        "title": "ResolveContradictionRequest",
-        "type": "object"
-      },
-      "ResolveDuplicateRequest": {
-        "description": "Resolve a duplicate-candidate relation row.\n\n``resolution`` is one of ``duplicate`` / ``different`` / ``dismissed``\n(decision 2 in issue #62 \u2014 no auto-merge action; merging is a separate\nlarger feature).",
-        "properties": {
-          "resolution": {
-            "title": "Resolution",
-            "type": "string"
-          }
-        },
-        "required": [
-          "resolution"
-        ],
-        "title": "ResolveDuplicateRequest",
         "type": "object"
       },
       "ResolveRequest": {
@@ -56646,37 +55971,6 @@
         "title": "VoiceUsage",
         "type": "object"
       },
-      "VoteCountsResponse": {
-        "properties": {
-          "downvotes": {
-            "title": "Downvotes",
-            "type": "integer"
-          },
-          "upvotes": {
-            "title": "Upvotes",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "upvotes",
-          "downvotes"
-        ],
-        "title": "VoteCountsResponse",
-        "type": "object"
-      },
-      "VoteRequest": {
-        "properties": {
-          "vote": {
-            "title": "Vote",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "vote"
-        ],
-        "title": "VoteRequest",
-        "type": "object"
-      },
       "WalletCatalogRefresh": {
         "properties": {
           "deduped": {
@@ -60058,7 +59352,7 @@
     },
     "/admin/corporate-memory": {
       "get": {
-        "description": "Curated Memory review queue \u2014 admin-only.\n\nThe governance surface paired with the user-facing ``/corporate-memory``\npage: pending items awaiting review, contradictions, duplicate\ncandidates, and the audit trail. Reached from the Admin nav dropdown.",
+        "description": "Memory domains admin \u2014 admin-only: create, edit, share and delete the\ndomains corporate memory items are grouped in.",
         "operationId": "corporate_memory_admin_admin_corporate_memory_get",
         "parameters": [
           {
@@ -73506,7 +72800,7 @@
         ]
       },
       "get": {
-        "description": "Detail view including the list of items tagged with this domain.",
+        "description": "Detail view including the active memory items in this domain.",
         "operationId": "get_memory_domain_api_admin_memory_domains__domain_id__get",
         "parameters": [
           {
@@ -73632,144 +72926,6 @@
           }
         },
         "summary": "Update Memory Domain",
-        "tags": [
-          "memory-domains"
-        ]
-      }
-    },
-    "/api/admin/memory-domains/{domain_id}/items": {
-      "post": {
-        "operationId": "add_item_to_domain_api_admin_memory_domains__domain_id__items_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "domain_id",
-            "required": true,
-            "schema": {
-              "title": "Domain Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AddItemRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Add Item To Domain",
-        "tags": [
-          "memory-domains"
-        ]
-      }
-    },
-    "/api/admin/memory-domains/{domain_id}/items/{item_id}": {
-      "delete": {
-        "operationId": "remove_item_from_domain_api_admin_memory_domains__domain_id__items__item_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "domain_id",
-            "required": true,
-            "schema": {
-              "title": "Domain Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Remove Item From Domain",
         "tags": [
           "memory-domains"
         ]
@@ -78741,60 +77897,6 @@
           }
         },
         "summary": "Run Knowledge Digests",
-        "tags": [
-          "admin"
-        ]
-      }
-    },
-    "/api/admin/run-knowledge-migration": {
-      "post": {
-        "description": "Retroactively import knowledge items from knowledge.json into the DB.\n\nOne-time migration for instances where collect_all() ran before v0.71.60\n(which added the DB sync step). Idempotent \u2014 items already in the DB are\nskipped. Remove this endpoint after all instances have been migrated.",
-        "operationId": "run_knowledge_migration_api_admin_run_knowledge_migration_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Run Knowledge Migration",
         "tags": [
           "admin"
         ]
@@ -102406,7 +101508,7 @@
     },
     "/api/chat/sessions/{chat_id}/next-actions/accept": {
       "post": {
-        "description": "A reader sent a suggested follow-up (spec 2026-09-16 \u00a71.2).\n\nGated like feedback: owner or live participant, 404 for a stranger, and the\nturn must be one of THIS session's. The text is verified against what the\nturn actually offered \u2014 the assistant message's own ``next_actions`` lines,\nor the memory follow-up served under it \u2014 and refused otherwise, so a\nclient cannot feed an arbitrary sentence into the mining job. Records one\n``chat.next_action.accept`` usage event; never audited (telemetry), never\nthe reader's own words (only ``edited``).",
+        "description": "A reader sent a suggested follow-up (spec 2026-09-16 \u00a71.2).\n\nGated like feedback: owner or live participant, 404 for a stranger, and the\nturn must be one of THIS session's. The text is verified against what the\nturn actually offered \u2014 the assistant message's own ``next_actions`` lines\n\u2014 and refused otherwise, so a client cannot record an arbitrary sentence.\nRecords one ``chat.next_action.accept`` usage event; never audited\n(telemetry), never the reader's own words (only ``edited``).",
         "operationId": "accept_next_action_api_chat_sessions__chat_id__next_actions_accept_post",
         "parameters": [
           {
@@ -102472,80 +101574,6 @@
           }
         },
         "summary": "Accept Next Action",
-        "tags": [
-          "chat"
-        ]
-      }
-    },
-    "/api/chat/sessions/{chat_id}/next-actions/memory": {
-      "get": {
-        "description": "At most one follow-up corporate memory offers under this turn (spec\n2026-09-16 \u00a72.4): keyed on the answer's ``sources`` refs, filtered by the\nbundle's visibility predicate, the agent's memory scope, the caller's\nquery reach, and deduplicated against the model's own chips. Empty when\nnothing qualifies \u2014 never an error the reader can see.\n\nNo DuckDB connection is taken: the reach gate's ``get_accessible_tables``\nneeds none on Postgres (the only backend past the repo dependency above).",
-        "operationId": "memory_next_actions_api_chat_sessions__chat_id__next_actions_memory_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "chat_id",
-            "required": true,
-            "schema": {
-              "title": "Chat Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "turn_id",
-            "required": true,
-            "schema": {
-              "maxLength": 64,
-              "minLength": 1,
-              "title": "Turn Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Memory Next Actions",
         "tags": [
           "chat"
         ]
@@ -115896,277 +114924,6 @@
         ]
       }
     },
-    "/api/memory": {
-      "get": {
-        "description": "List knowledge items with filtering, pagination, search.\n\n``upvoted_by_me=true`` narrows to items the caller upvoted (powers the\n\"My Upvotes\" filter on /corporate-memory \u2014 replaces the old dead\n\"My Rules\" category sentinel).",
-        "operationId": "list_knowledge_api_memory_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "status_filter",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status Filter"
-            }
-          },
-          {
-            "in": "query",
-            "name": "category",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Category"
-            }
-          },
-          {
-            "in": "query",
-            "name": "domain",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Domain"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source_type",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Type"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Search"
-            }
-          },
-          {
-            "in": "query",
-            "name": "exclude_personal",
-            "required": false,
-            "schema": {
-              "default": true,
-              "title": "Exclude Personal",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "upvoted_by_me",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Upvoted By Me",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "hide_dismissed",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Hide Dismissed",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "is_required",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Is Required"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "per_page",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Per Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "sort",
-            "required": false,
-            "schema": {
-              "default": "updated_at",
-              "title": "Sort",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "List Knowledge",
-        "tags": [
-          "memory"
-        ]
-      },
-      "post": {
-        "operationId": "create_knowledge_api_memory_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateKnowledgeRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Create Knowledge",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
     "/api/memory-domain-suggestions": {
       "post": {
         "operationId": "suggest_domain_api_memory_domain_suggestions_post",
@@ -116286,566 +115043,6 @@
         ]
       }
     },
-    "/api/memory/admin/approve": {
-      "post": {
-        "description": "Approve an item \u2014 status \u2192 approved.\n\nThe response echoes ``delivery_warnings`` because approval is the moment\nthe item enters the rules channel, and a caller that approves through the\nAPI (or the CLI on top of it) never sees the review page's banner. The\ncount also lands on the audit row, so \"who approved a note carrying agent\ndirectives\" is answerable after the fact.",
-        "operationId": "admin_approve_api_memory_admin_approve_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Approve",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/audit": {
-      "get": {
-        "description": "Get governance audit log.\n\nFilters ``corporate_memory.<action>`` rows AND legacy ``km_<action>``\nrows. The dual prefix is here because rows already in the audit log keep\nthe legacy ``km_*`` action name (no migration of historical audit rows \u2014\nthey are write-once); new rows use the ``corporate_memory.*`` namespace.\nSee issue #62 decision E.",
-        "operationId": "admin_audit_api_memory_admin_audit_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "per_page",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Per Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "action",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Action"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Audit",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/batch": {
-      "post": {
-        "description": "Batch governance action on multiple items.\n\nv49: ``mandate`` flips the new ``is_required`` boolean to TRUE (was\n``status='mandatory'`` overload). Other actions still drive ``status``.\n\n``approve`` and ``mandate`` are the two actions that put an item into the\n``.claude/rules/`` delivery channel, so those responses carry\n``delivery_warnings`` per item \u2014 this endpoint backs ``agnes admin memory\napprove``, where a batch of ids is exactly the path on which nobody reads\nthe content first. ``reject`` and ``revoke`` take items *out* of the\nchannel and report nothing.",
-        "operationId": "admin_batch_api_memory_admin_batch_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BatchActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Batch",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/bulk-reject": {
-      "post": {
-        "description": "Reject every ``pending`` id in ``item_ids`` \u2014 the bulk counterpart to\n``POST /admin/reject`` (issue #1957: the review queue otherwise forces an\nadmin to reject harvested candidates one at a time).\n\n``bulk-update`` above excludes ``status`` from its allowlist because a\nbulk status flip would bypass the dedicated governance endpoints and\ntheir per-item audit rows (PR #126 review) \u2014 that objection was about\nAUDIT, not about bulkness. This endpoint resolves it by looping the exact\nsingle-item governance path instead of a generic field setter: the same\nstatus transition (``repo.update_status(item_id, \"rejected\")``) and the\nsame ``corporate_memory.reject`` audit action per item that a one-by-one\nclick would write (``batch: True`` in the params distinguishes it from a\nsingle click, the same convention ``/admin/batch``'s reject action uses).\n\nOnly ``pending`` items are rejected. Anything else \u2014 already approved or\nrevoked, or an unknown id \u2014 is reported per-id and never raises, so one\nstale id in a large selection can't abort the rest. 200 even on partial\nfailure, mirroring ``admin_bulk_update``.\n\nDeliberately NO bulk-approve sibling. Approving in bulk injects items\ninto every analyst's ``.claude/rules/`` without a human reading each one\nfirst (issue #1957's own warning), so that capability stays single-item\n(``POST /admin/approve``) or on the audited-but-broader ``/admin/batch``\nsurface \u2014 this narrower, safety-focused endpoint adds no path to it.",
-        "operationId": "admin_bulk_reject_api_memory_admin_bulk_reject_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BulkRejectRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Bulk Reject",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/bulk-update": {
-      "post": {
-        "description": "Apply ``updates`` to every id in ``item_ids``. Per-id audit rows.\n\nReturns a per-id status map plus rolled-up convenience lists (200 even on\npartial failure \u2014 the body distinguishes successes from misses).",
-        "operationId": "admin_bulk_update_api_memory_admin_bulk_update_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/BulkUpdateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Bulk Update",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/contradictions": {
-      "get": {
-        "description": "List knowledge contradictions for admin review.\n\nBy default (`exclude_personal=True`), personal items are replaced with\n{id, hidden: true} so the contradiction record is still visible for\ngovernance but personal content is not exposed. Pass exclude_personal=false\nto opt in to full content (KM_ADMIN only \u2014 see ADR Decision 1).",
-        "operationId": "admin_contradictions_api_memory_admin_contradictions_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "resolved",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Resolved"
-            }
-          },
-          {
-            "in": "query",
-            "name": "exclude_personal",
-            "required": false,
-            "schema": {
-              "default": true,
-              "title": "Exclude Personal",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Contradictions",
-        "tags": [
-          "memory"
-        ]
-      },
-      "post": {
-        "description": "Admin endpoint for manually recording a contradiction between two knowledge items.",
-        "operationId": "admin_create_contradiction_api_memory_admin_contradictions_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateContradictionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Create Contradiction",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/contradictions/{contradiction_id}/resolve": {
-      "post": {
-        "description": "Resolve a knowledge contradiction.",
-        "operationId": "admin_resolve_contradiction_api_memory_admin_contradictions__contradiction_id__resolve_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "contradiction_id",
-            "required": true,
-            "schema": {
-              "title": "Contradiction Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveContradictionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Resolve Contradiction",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
     "/api/memory/admin/detection-runs": {
       "get": {
         "description": "Recent corporate-memory detection runs (issue #1971 Part 3), newest\nfirst.\n\nPG-only: ``memory_detection_runs_repo()`` raises\n``RequiresPostgresBackend`` on a DuckDB-backed instance, translated to a\ntyped ``501`` by the app-wide handler in ``app/main.py``.",
@@ -116920,710 +115117,9 @@
         ]
       }
     },
-    "/api/memory/admin/duplicate-candidates": {
-      "get": {
-        "description": "List duplicate-candidate relations for admin review.\n\nPass ``resolved=true`` or ``resolved=false`` to filter; omit both to fetch\nevery state (the original UI default). The web UI keeps surfacing the\nactionable backlog by passing ``resolved=false`` explicitly.\n\nWith ``exclude_personal=true`` (default) personal items in the pair are\nreplaced with ``{id, hidden: true}`` \u2014 the relation row is still visible\nso admins can resolve it, but content stays inside the personal-item\nprivacy boundary (ADR Decision 1 precedent).",
-        "operationId": "admin_duplicate_candidates_api_memory_admin_duplicate_candidates_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "resolved",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Resolved"
-            }
-          },
-          {
-            "in": "query",
-            "name": "exclude_personal",
-            "required": false,
-            "schema": {
-              "default": true,
-              "title": "Exclude Personal",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 100,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Duplicate Candidates",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/duplicate-candidates/resolve": {
-      "post": {
-        "description": "Resolve a duplicate-candidate relation.\n\nAdmin chooses: ``duplicate`` (acknowledge), ``different`` (false\npositive), or ``dismissed`` (don't surface again, but no judgment).\nIdempotent re-resolve is rejected with 400 \u2014 the audit trail wants one\ndecision per pair.",
-        "operationId": "admin_resolve_duplicate_candidate_api_memory_admin_duplicate_candidates_resolve_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "item_a_id",
-            "required": true,
-            "schema": {
-              "title": "Item A Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "item_b_id",
-            "required": true,
-            "schema": {
-              "title": "Item B Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveDuplicateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Resolve Duplicate Candidate",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/edit": {
-      "post": {
-        "operationId": "admin_edit_api_memory_admin_edit_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/EditRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Edit",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/mandate": {
-      "post": {
-        "description": "v49: Required tier rides on ``knowledge_items.is_required`` boolean \u2014\n``status`` is reserved for lifecycle (pending/approved/rejected/revoked/\nexpired). This endpoint keeps the path stable for back-compat; response\nshape now surfaces ``is_required: True`` instead of ``status: 'mandatory'``.",
-        "operationId": "admin_mandate_api_memory_admin_mandate_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Mandate",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/pending": {
-      "get": {
-        "description": "Get pending items queue for admin review.\n\n``search`` narrows by title/content substring (same ``repo.search``\nbacking the main list endpoint, pinned to ``status='pending'``) so an\nadmin can find specific items inside a large review queue without\npaging through it.\n\nEach row carries ``delivery_warnings`` \u2014 the spans that will read as\ninstructions once the item is approved and ``agnes pull`` writes it into\nevery analyst's ``.claude/rules/``. ``delivery_notice`` states what that\nchannel is, once per response rather than per row.",
-        "operationId": "admin_pending_api_memory_admin_pending_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "category",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Category"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Search"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "per_page",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Per Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Pending",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/reject": {
-      "post": {
-        "operationId": "admin_reject_api_memory_admin_reject_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Reject",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/revoke": {
-      "post": {
-        "operationId": "admin_revoke_api_memory_admin_revoke_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminActionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Revoke",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/admin/{item_id}": {
-      "get": {
-        "description": "Single-item GET \u2014 powers the ``#item-<id>`` deep link from\n`/memory/d/<slug>`'s Edit affordance. The admin page uses this to\nfetch the row directly (bypassing pagination of the All-Items list)\nso the edit modal opens reliably regardless of which page the item\nhappens to fall on. Returns the same dict shape as the list rows.\n\nRoute placement note: declared AFTER all named ``/admin/<word>`` GET\nroutes (pending, audit, contradictions, duplicate-candidates) so the\ncatch-all ``{item_id}`` doesn't shadow them \u2014 FastAPI matches in\ndeclaration order.\n\nCarries ``delivery_warnings`` for the same reason the pending queue does:\nthis is the row the edit modal reads, and an admin editing a note before\napproving it should see which of its lines will read as an instruction.",
-        "operationId": "admin_get_item_api_memory_admin__item_id__get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Get Item",
-        "tags": [
-          "memory"
-        ]
-      },
-      "patch": {
-        "description": "Partial update \u2014 accepts category/domain/tags/audience/title/content.\n\nReplaces the narrow ``POST /api/memory/admin/edit`` (kept one release as\na thin alias). Audit row tagged ``corporate_memory.update_item`` records\nwhich fields changed (not the full diff \u2014 keep audit rows compact).",
-        "operationId": "admin_patch_item_api_memory_admin__item_id__patch",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PatchItemRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Admin Patch Item",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
     "/api/memory/bundle": {
       "get": {
-        "description": "Token-budgeted bundle of knowledge items for AI agent injection.\n\nMandatory items are always included regardless of the token budget.\nApproved items are first narrowed to whichever ones\n``corporate_memory.distribution_mode`` grants this caller\n(``select_distributable_items``, #1573 \u2014 the same predicate the\nper-domain markdown and manifest md5 use), then confidence\u00d7recency-ranked\nand included until the budget is exhausted. Audience-filtered by the\ncaller's group memberships (admins see everything RBAC-wise; distribution\nmode narrows on top of that for everyone, admins included).\n\nThe selection itself lives in :func:`build_agent_bundle` \u2014 a chat sandbox\nmaterializes the same bundle server-side without coming through this route\n(#2293).\n\nv49: when ``?domain=<slug>`` is supplied the response shape switches\nto ``text/markdown`` containing a deterministic per-domain bundle \u2014\nthat's what ``agnes pull`` writes to ``~/.claude/memory/<slug>/bundle.md``.\nRBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the domain\n(admins bypass per ``can_access``). The markdown body sorts items\nalphabetically by title and includes both required and approved\nitems (required first, with a marker) so the bundle md5 in the\nmanifest matches what the CLI re-renders.",
+        "description": "Token-budgeted bundle of memory items for AI agent injection.\n\nEvery active memory item in the caller's audience and granted domains, the\nranked core set within the token budget (``approved``; ``mandatory`` is\nalways empty and kept for older clients). Empty while\n``corporate_memory_v2`` is off.\n\nWith ``?domain=<slug>`` the response is ``text/markdown``: the\ndeterministic per-domain bundle ``agnes pull`` writes to\n``~/.claude/memory/<slug>/bundle.md``, whose md5 the sync manifest\ncarries. RBAC: the caller must have a ``MEMORY_DOMAIN`` grant on the\ndomain (admins bypass per ``can_access``).",
         "operationId": "get_bundle_api_memory_bundle_get",
         "parameters": [
           {
@@ -117693,7 +115189,7 @@
     },
     "/api/memory/domains": {
       "get": {
-        "description": "List all memory domains for chip-input typeahead + dropdown population.\n\nv49: replaces the hardcoded ``VALID_DOMAINS`` constant. Returns every\nrow in ``memory_domains`` (admin-administered + the six canonical seed\nrows) so the frontend can render the picker without a separate /admin\nendpoint. Authenticated users only \u2014 domain catalog is non-sensitive\nmetadata that powers the item-edit UI.",
+        "description": "List all memory domains for pickers and dropdowns.\n\nReturns every row in ``memory_domains``. Authenticated users only \u2014 the\ndomain catalog is non-sensitive metadata.",
         "operationId": "list_memory_domains_api_memory_domains_get",
         "parameters": [
           {
@@ -117747,7 +115243,7 @@
     },
     "/api/memory/domains/{slug}": {
       "get": {
-        "description": "Public-ish detail view of a memory domain with its items.\n\nTWO gates, both required. `_require_access` below decides whether this\ncaller may see the DOMAIN at all; `domain_detail_payload` then filters\nthe items inside it with the same per-item rule `/api/memory`'s browse\napplies (`app.api.memory._can_view_item`), so a personal item stays with\nits contributor even inside a domain the caller can reach. Both callers\nof that payload \u2014 this route and `GET /api/library/memory_domain/{id}`\n\u2014 pass their caller, which is why the argument is positional (Devin\nReview on #2529, round 9: the payload used to take no `user` and filter\nnothing, and the Library route turned that into a second way to read\nrestricted knowledge).",
+        "description": "Detail view of a memory domain with the active memory items the caller\nreceives. `_require_access` decides whether the caller may see the domain;\n`domain_detail_payload` then filters its items by audience.",
         "operationId": "view_memory_domain_api_memory_domains__slug__get",
         "parameters": [
           {
@@ -117997,132 +115493,6 @@
         ]
       }
     },
-    "/api/memory/items/{item_id}/mark-mandatory": {
-      "post": {
-        "description": "Promote an item to required (``is_required = TRUE``).\n\nv49: explicit path-segment variant of the legacy ``/admin/mandate`` query-\nparam endpoint, matching the spec's Section 6 mapping table. Same audit\npattern but no audience / reason fields \u2014 those stay on /admin/mandate.",
-        "operationId": "mark_mandatory_api_memory_items__item_id__mark_mandatory_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mark Mandatory",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/items/{item_id}/mark-unmandatory": {
-      "post": {
-        "description": "Demote an item from required (``is_required = FALSE``).\n\nv49 \u2014 inverse of mark-mandatory. The item stays in the catalog with its\nexisting ``status`` (typically ``approved``); only the required-tier flag\nflips. Audit row writes ``memory_item.set_required`` with\n``{new_value: false}``.",
-        "operationId": "mark_unmandatory_api_memory_items__item_id__mark_unmandatory_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Mark Unmandatory",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
     "/api/memory/items/{item_id}/retire": {
       "post": {
         "description": "Retire a memory item so it is no longer delivered. Its history is kept.\n\nA curator retires only an item whose domains are all domains they curate.",
@@ -118198,117 +115568,9 @@
         ]
       }
     },
-    "/api/memory/my-contributions": {
-      "get": {
-        "description": "Get knowledge items contributed by the current user.",
-        "operationId": "get_my_contributions_api_memory_my_contributions_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get My Contributions",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/my-votes": {
-      "get": {
-        "description": "Get current user's votes on all items.",
-        "operationId": "get_my_votes_api_memory_my_votes_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get My Votes",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
     "/api/memory/overview": {
       "get": {
-        "description": "Browse/Yours memory-domain overview behind the `/corporate-memory`\nSPA page (issue #3132): the same domain lists and admin pending-review\ncount the Jinja page computes, as JSON.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
+        "description": "Browse/Yours memory-domain overview: the caller's browsable and stacked\nmemory domains with the number of active items each holds for them.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
         "operationId": "memory_overview_api_memory_overview_get",
         "parameters": [
           {
@@ -118683,577 +115945,6 @@
           }
         },
         "summary": "List Memory Signals",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/stats": {
-      "get": {
-        "description": "Get corporate memory statistics.\n\nAggregations exclude personal items for non-privileged callers \u2014 otherwise\n`total` and the `by_*` counts would change in observable ways when a\ncolleague flags or unflags a personal item, leaking existence info per\nADR Decision 1.\n\nUses SQL aggregation rather than ``repo.list_items()`` to keep the\nendpoint cheap on large knowledge bases (the loader path materializes\nevery row + parses JSON tags/contributors per row, which blocks the\nevent loop on N>1k items). Audience filter mirrors what list_items\napplies: ``audience IS NULL OR audience = 'all'`` plus, for non-admins,\nmembership in any of the caller's group-prefixed audiences.",
-        "operationId": "get_stats_api_memory_stats_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MemoryStatsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Stats",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/tree": {
-      "get": {
-        "description": "Server-side grouping for the Browse / Group-by tree (issue #62).\n\nReturns ``{groups: [{key, label, count, items: [...]}]}`` already\nRBAC-filtered + chip-filtered. The same ``_effective_groups`` and\n``_can_view_item`` helpers used by ``GET /api/memory`` apply, so a\nnon-admin caller never sees personal items belonging to others, and\naudience-restricted items only surface for members of the audience\ngroup.\n\nOn the ``tag`` axis a single item appears once per tag it holds \u2014 that\nis the intended \"overlapping bucket\" affordance. Every other axis puts\neach item in its single canonical bucket.",
-        "operationId": "get_tree_api_memory_tree_get",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "axis",
-            "required": false,
-            "schema": {
-              "default": "domain",
-              "title": "Axis",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "status_filter",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status Filter"
-            }
-          },
-          {
-            "in": "query",
-            "name": "source_type",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Source Type"
-            }
-          },
-          {
-            "in": "query",
-            "name": "audience",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Audience"
-            }
-          },
-          {
-            "in": "query",
-            "name": "q",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Q"
-            }
-          },
-          {
-            "in": "query",
-            "name": "has_duplicate",
-            "required": false,
-            "schema": {
-              "default": false,
-              "title": "Has Duplicate",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "exclude_personal",
-            "required": false,
-            "schema": {
-              "default": true,
-              "title": "Exclude Personal",
-              "type": "boolean"
-            }
-          },
-          {
-            "in": "query",
-            "name": "is_required",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Is Required"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "title": "Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "per_page",
-            "required": false,
-            "schema": {
-              "default": 50,
-              "title": "Per Page",
-              "type": "integer"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Tree",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/{item_id}/dismiss": {
-      "delete": {
-        "description": "Idempotent un-dismiss \u2014 a second DELETE still returns 204.\n\nReturns 404 if the item itself doesn't exist (consistent with the rest\nof the per-item endpoints); the dismissal row's existence is not\nconsulted because absence is the success state.",
-        "operationId": "undismiss_item_api_memory__item_id__dismiss_delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Undismiss Item",
-        "tags": [
-          "memory"
-        ]
-      },
-      "post": {
-        "description": "Per-user opt-out \u2014 remove an item from the caller's AI bundle.\n\nIdempotent: re-dismissing an already-dismissed item is a no-op success.\nMandatory items can never be dismissed \u2014 the governance hard rule \u2014\nso a POST against one returns 400 with a clear detail message.",
-        "operationId": "dismiss_item_api_memory__item_id__dismiss_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DismissResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Dismiss Item",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/{item_id}/personal": {
-      "post": {
-        "description": "Toggle personal/excluded flag on a knowledge item (only by the contributor).",
-        "operationId": "toggle_personal_flag_api_memory__item_id__personal_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PersonalFlagRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Toggle Personal Flag",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/{item_id}/provenance": {
-      "get": {
-        "description": "Get source provenance for a knowledge item.",
-        "operationId": "get_provenance_api_memory__item_id__provenance_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Get Provenance",
-        "tags": [
-          "memory"
-        ]
-      }
-    },
-    "/api/memory/{item_id}/vote": {
-      "post": {
-        "operationId": "vote_knowledge_api_memory__item_id__vote_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "item_id",
-            "required": true,
-            "schema": {
-              "title": "Item Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VoteRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoteCountsResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "401": {
-            "description": "Not authenticated"
-          },
-          "403": {
-            "description": "Insufficient permissions"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Vote Knowledge",
         "tags": [
           "memory"
         ]
@@ -141591,7 +138282,7 @@
     },
     "/corporate-memory": {
       "get": {
-        "description": "Curated Memory web view \u2014 any authenticated user.\n\nv49 (Task 8.4): the top-level page is a Browse of memory domains\nusing the shared `_stack_card.html` macro; the per-item richness\n(votes, contributors, tags, edit, dismiss) moves to /memory/d/<slug>\n(Task 8.5). The admin review queue lives separately at\n/admin/corporate-memory behind require_admin.\n\nGating matches the underlying ``/api/memory/*`` endpoints, which\nalready run on ``get_current_user`` \u2014 CLI / agent flows that POST a\nknowledge item or read ``/api/memory`` work for any authenticated\nuser, so the web view does too. Admin-only affordances on this page\n(the pending-review banner) stay gated server-side: ``is_admin_view``\nzeroes ``pending_review_count`` for non-admins.",
+        "description": "Retired per-domain Memory browse. 302 to `/memory` when named browse\ndestinations are on, else to the Library's Memory band when it holds a row\nfor the caller; otherwise the Memory listing renders here with its own\nempty state.",
         "operationId": "corporate_memory_corporate_memory_get",
         "parameters": [
           {
@@ -143874,7 +140565,7 @@
     },
     "/memory/d/{slug}": {
       "get": {
-        "description": "Per-domain drill-down \u2014 header + per-item richness (Task 8.5).\n\nPreserves the full per-item affordance set from the legacy /corporate-\nmemory page: votes, contributors, tags, category/source/required\nbadges, dismiss/undismiss, mark-personal toggle, admin edit link.",
+        "description": "Per-domain drill-down: header, stack membership and the active memory\nitems in the domain that the caller receives.",
         "operationId": "memory_domain_detail_memory_d__slug__get",
         "parameters": [
           {

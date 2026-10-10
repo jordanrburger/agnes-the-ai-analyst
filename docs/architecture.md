@@ -58,7 +58,7 @@ system.duckdb       analytics.duckdb
 ```
 
 **Deployment:** Docker Compose. The `app` service runs Uvicorn. The `scheduler` sidecar triggers
-sync jobs and the LLM pipeline (corporate-memory, verification-detector, session-collector) via
+sync jobs and the LLM pipeline (session-collector, session analysis, the corporate-memory improvement agent) via
 the app's REST API on offset cadences. Optional `full` profile adds telegram-bot.
 
 ```bash
@@ -535,10 +535,10 @@ Current schema version: **124** (auto-migrated from any earlier version on start
 | `chat_sessions` | Cloud-chat sessions (v68): per-user transcript sessions (surface, slack ids, title, message_count); dual-backend (DuckDB + Postgres via `src/models/chat.py`) |
 | `chat_messages` | Cloud-chat messages (v68): role, content, tool_calls, token/model accounting, FK → `chat_sessions` |
 | `user_workdirs` | Cloud-chat per-user workspace markers (v68): last init, marketplace/template SHA, agnes version at init |
-| `knowledge_items` | Corporate memory knowledge entries (`confidence`, `entities`, `source_type`, `source_ref`, `valid_from`/`valid_until`, `supersedes`, `sensitivity`, `is_personal`, `is_required` — v49 dropped the scalar `domain` column; relations live in `knowledge_item_domains`) |
-| `knowledge_votes` | Up/down votes on knowledge items |
-| `knowledge_contradictions` | Pairs of items the LLM judge flagged as contradictory; carries `severity` and `suggested_resolution` (JSON-encoded structured action — see ADR Decision 4) |
-| `verification_evidence` | One row per detected verification — persists `user_quote`, `detection_type`, and `source_ref` so future Bayesian re-calibration has raw signal (ADR Decision 3) |
+| `knowledge_items` | Unused since M7 part B (#3838): the legacy corporate memory store, still created by the frozen DuckDB ladder but read by nothing; the Postgres backend dropped it. Was: knowledge entries (`confidence`, `entities`, `source_type`, `source_ref`, `valid_from`/`valid_until`, `supersedes`, `sensitivity`, `is_personal`, `is_required` — v49 dropped the scalar `domain` column; relations live in `knowledge_item_domains`) |
+| `knowledge_votes` | Unused since M7 part B (#3838), like `knowledge_items`. Was: up/down votes on knowledge items |
+| `knowledge_contradictions` | Unused since M7 part B (#3838), like `knowledge_items`. Was: pairs of items the LLM judge flagged as contradictory; carries `severity` and `suggested_resolution` (JSON-encoded structured action — see ADR Decision 4) |
+| `verification_evidence` | Unused since M7 part B (#3838), like `knowledge_items`. Was: one row per detected verification — persists `user_quote`, `detection_type`, and `source_ref` so future Bayesian re-calibration has raw signal (ADR Decision 3) |
 | `session_extraction_state` | Tracks which `/data/user_sessions/*.jsonl` files have been processed by the verification detector |
 | `audit_log` | API action log: user, action, resource, duration |
 | `telegram_links` | Telegram chat_id linked to user_id |
@@ -547,7 +547,7 @@ Current schema version: **124** (auto-migrated from any earlier version on start
 | `data_packages` | Admin-curated bundles of tables (id, slug, name, icon, color). Distributed as a single "stack" unit; tables M:N via `data_package_tables`. |
 | `data_package_tables` | M:N junction between `data_packages` and `table_registry`. |
 | `memory_domains` | First-class memory domain rows (id, slug, name, icon, color). Replaces the scalar `knowledge_items.domain` column dropped in v49. |
-| `knowledge_item_domains` | M:N junction between `knowledge_items` and `memory_domains`. One item can live in multiple domains. |
+| `knowledge_item_domains` | Unused since M7 part B (#3838), like `knowledge_items`. Was: the M:N junction between `knowledge_items` and `memory_domains`. |
 | `user_stack_subscriptions` | Per-user LOCAL DOWNLOAD opt-in for available-tier Data Packages + Memory Domains (`(user_id, resource_type, resource_id)`) — auto-membership means both tiers are already in the stack/authorized without a row here; a row only additionally flags "keep a local copy" (`agnes pull` fetches it). Marketplace plugins keep their legacy `user_plugin_optouts` table. |
 
 Connections: `get_system_db()` returns a cursor on a **single shared connection** per
@@ -615,7 +615,7 @@ All routes are FastAPI `APIRouter` instances registered in `app/main.py`.
 | `users` | `/api/users` | User CRUD (admin), self-service profile |
 | `scripts` | `/api/scripts` | Deploy, list, run, delete Python notification scripts |
 | `settings` | `/api/settings` | Instance and user settings |
-| `memory` | `/api/memory` | Corporate memory CRUD and voting |
+| `memory` | `/api/memory` | Corporate memory: the domain catalog, the delivery bundle and the detection-run ledger (`app/api/memory.py`); signals, proposals and items are separate routers under the same prefix |
 | `upload` | `/api/upload` | File upload (CSV, parquet) |
 | `telegram` | `/api/telegram` | Telegram account link/unlink |
 | `jira_webhooks` | `/webhooks` | `POST /jira` — Jira webhook receiver (HMAC-SHA256 verified), `GET /jira/health` |
@@ -682,7 +682,7 @@ Docker Compose service.
 
 | Service | Profile | Schedule / Mode | Description |
 |---------|---------|-----------------|-------------|
-| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
+| `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`, as is the hourly `corporate-memory-improve` when corporate memory is on; `GET /api/health` every 5 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
@@ -718,13 +718,12 @@ condition, and why N single-worker replicas beat `UVICORN_WORKERS > 1` on
 a gateway — lives in [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Multi-process →
 Multi-replica chat HA*.
 
-**Suggested actions ↔ corporate memory.** The `next_actions` chips the web
-chat draws under an answer are measured — sending one records a
-`chat.next_action.accept` usage event, read back at `GET
-/api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
-knowledge item's *follow-ups* (typed catalog refs, `app/chat/
-next_actions_memory.py`) become a third, badged chip under an answer whose
-`sources` block cites one of them. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+**Suggested actions.** The `next_actions` chips the web chat draws under an
+answer are the model's own suggestions. They are measured: sending one
+records a `chat.next_action.accept` usage event, read back at `GET
+/api/admin/telemetry/next-actions`. The memory-sourced chips (a legacy
+knowledge item's follow-ups) were removed with the legacy store in M7 part B
+(#3838).
 
 ### Per-user session status stream
 
@@ -760,15 +759,15 @@ not watching: what state each of them is in.
   socket's own event loop, because the redis backend's listener runs on
   its own thread.
 
-### Corporate-memory privacy boundary
+### Corporate-memory access
 
-`is_personal` on `knowledge_items` is enforced as an authorization rule at every read site, not a UI hint:
-
-- `GET /api/memory` and `GET /api/memory?search=…` silently coerce `exclude_personal=True` for any caller whose role is below `km_admin`.
-- `GET /api/memory/{id}/provenance` and `POST /api/memory/{id}/vote` use the shared `_can_view_item(user, item)` helper (`not is_personal OR contributor OR km_admin/admin`) and return **404** (not 403) on denial to avoid existence-leak.
-- Contributors reach their own personal items via `/api/memory/my-contributions`.
-
-See [ADR Decision 1](ADR-corporate-memory-v1.md) for the full reasoning.
+The legacy `knowledge_items` store and its personal-item privacy boundary
+were removed in M7 part B (#3838); the decision record is archived at
+[`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
+Who receives a memory item now is decided in one place,
+`src/corporate_memory/delivery.py`: an active item reaches a caller whose
+groups match its audience and who is granted one of its memory domains. See
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*.
 
 ---
 
@@ -1195,7 +1194,7 @@ env-var convention, including failing loudly on an unknown token.
 **Kinds registry** (`app/worker/kinds.py::register_all_kinds()`,
 `app/worker/registry.py`): `data-refresh` and
 `jira-refresh` (heavy lane), `marketplaces-sync`, `session-collector`,
-and `corporate-memory` (light lane), among others. Each handler is a thin adapter over
+and `corporate-memory-improve` (light lane), among others. Each handler is a thin adapter over
 the function already backing the equivalent HTTP endpoint — no logic is
 duplicated between the queued and HTTP-triggered call sites.
 
@@ -1537,7 +1536,7 @@ Jinja pages use the design-system page shell (see **Web UI** above):
    render-check the route (status 200; the hero renders exactly once; the canonical
    `.container` is present; no `.container:has(` and no `class="page-shell"` in the output).
 
-Reference adopters: `profile.html` (on `base_page`) and `corporate_memory.html` (on
+Reference adopters: `profile.html` (on `base_page`) and `memory_domain_detail.html` (on
 `base_ds`). Note: the legacy `.X-page { max-width }` inner-width wrappers some migrated
 pages still carry are intentional *content* widths inside the 1280px `.container`, not a
 pattern to copy for new pages.
