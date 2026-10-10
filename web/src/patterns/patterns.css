@@ -4257,3 +4257,8 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.index-toolbar__search input[type='search']::-webkit-search-cancel-button,
+.fbar__search-input input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}
