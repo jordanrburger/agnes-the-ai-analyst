@@ -3222,6 +3222,13 @@ _EXEMPT: dict[str, str] = {
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
     ),
+    "/api/semantic-layer/overview": (
+        "read model for the /semantic-layer web page — the models, metrics "
+        "and glossary terms the caller can already list via `semantic-model "
+        "search` / MCP `semantic_model_search`, `agnes catalog --metrics` and "
+        "the glossary API; no new agent-reachable data, so no separate "
+        "CLI/MCP surface"
+    ),
     "/api/semantic-models/{slug}/overview": (
         "read model for the /semantic-layer/{slug} web page — the per-tab "
         "object lists of a document the caller can already pull whole via "
@@ -3358,6 +3365,12 @@ _EXEMPT: dict[str, str] = {
         "— sync_history / llm_usage / agent_scope_snapshots) — admin/scheduler "
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/chat/overview": (
+        "read model for the /chats web page — the caller's own conversations "
+        "the rail and `agnes chat sessions` already read through /api/chat/sessions, "
+        "with the page's filter tallies; no new agent-reachable data, so no "
+        "separate CLI/MCP surface"
     ),
     "/api/chat/journey": (
         "chat-driven onboarding backend foundation — internal state read/write "

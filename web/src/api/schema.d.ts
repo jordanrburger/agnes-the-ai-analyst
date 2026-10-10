@@ -14551,6 +14551,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Chats Overview
+         * @description The caller's conversations as the `/chats` page lists them.
+         *
+         *     Own conversations (archived included) plus co-drive conversations shared with the
+         *     caller, each with its agent, surface and lifecycle state, and the tallies the
+         *     page's filters offer.
+         */
+        get: operations["get_chats_overview_api_chat_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions": {
         parameters: {
             query?: never;
@@ -21006,6 +21030,29 @@ export interface paths {
          *     the admin queue.
          */
         post: operations["submit_semantic_feedback_api_semantic_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/semantic-layer/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Semantic Layer Overview
+         * @description The semantic layer's browse view as JSON — the read model of the `/semantic-layer` page.
+         *
+         *     Lists the semantic models, metrics and glossary terms the caller can read, with the
+         *     facets their filters offer. ``source_ref`` narrows the models to one semantic source.
+         */
+        get: operations["get_semantic_layer_overview_api_semantic_layer_overview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -29008,33 +29055,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Semantic Layer List
-         * @description Level 1 — the semantic layer's front door, in three tabs.
-         *
-         *     **Models** (default) — every semantic model the caller can read, with its
-         *     object counts, SQL dialect(s) and validation status. A ``status='invalid'``
-         *     row still lists (an invalid import must be visible, not silent) and renders
-         *     its stored ``validation_errors`` instead of object counts, since an invalid
-         *     document's ``document_json`` may be stale or absent.
-         *
-         *     **All metrics** / **All glossary** — the flat ``metric_definitions`` and
-         *     ``glossary_terms`` projections, folded in from ``/catalog/semantics``
-         *     (#1707 N5, which is now a 308 onto this page). They are the SAME two
-         *     tables that page read, filtered by the SAME row predicate, and they hold
-         *     rows no model card can show.
-         *
-         *     ``q`` is the deep link's filter term, carried in the query string because
-         *     the fragment the old links used (``#metrics``) never reaches the server.
-         *     It is applied client-side over the rendered rows, exactly as it was on the
-         *     flat page — the scale is tens-to-low-hundreds and there is no search
-         *     endpoint to add.
-         *
-         *     ONE ``_can_read_model`` sweep serves all three tabs (the #1850 memo): the
-         *     model cards, the per-metric "Open in the model" links and the browse gate
-         *     are three answers off one list. The check resolves a model's Data Packages
-         *     per row, so a second sweep doubles the page's cost for an answer it has.
-         */
+        /** Semantic Layer List */
         get: operations["semantic_layer_list_semantic_layer_get"];
         put?: never;
         post?: never;
@@ -33518,6 +33539,43 @@ export interface components {
             /** Observed At */
             observed_at: string | null;
         };
+        /** ChatCounts */
+        ChatCounts: {
+            /**
+             * Active
+             * @default 0
+             */
+            active: number;
+            /**
+             * All
+             * @default 0
+             */
+            all: number;
+            /**
+             * Archived
+             * @default 0
+             */
+            archived: number;
+            /**
+             * Pinned
+             * @default 0
+             */
+            pinned: number;
+            /**
+             * Shared
+             * @default 0
+             */
+            shared: number;
+        };
+        /** ChatFacetOption */
+        ChatFacetOption: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** N */
+            n: number;
+        };
         /**
          * ChatLlmRuntime
          * @description The last classified LLM-credential failure chat hit at runtime.
@@ -33582,6 +33640,46 @@ export interface components {
              */
             unmetered_caps: string[];
         };
+        /** ChatRow */
+        ChatRow: {
+            /** Agent Initials */
+            agent_initials: string;
+            /** Agent Key */
+            agent_key: string;
+            /**
+             * Agent Kind
+             * @enum {string}
+             */
+            agent_kind: "default" | "named" | "gone" | "none";
+            /** Agent Label */
+            agent_label: string;
+            /** Archived */
+            archived: boolean;
+            /** Href */
+            href: string;
+            /** Id */
+            id: string;
+            /** Owned */
+            owned: boolean;
+            /** Pinned */
+            pinned: boolean;
+            /** Search */
+            search: string;
+            /** Shared */
+            shared: boolean;
+            /** Status */
+            status: string;
+            /** Surface */
+            surface: string;
+            /** Surface Label */
+            surface_label: string;
+            /** Title */
+            title: string;
+            /** Unattended */
+            unattended: boolean;
+            /** Updated Iso */
+            updated_iso: string;
+        };
         /** ChatSecretState */
         ChatSecretState: {
             /** Required */
@@ -33644,6 +33742,16 @@ export interface components {
             upload_id?: string | null;
             /** Workspace Path */
             workspace_path: string;
+        };
+        /** ChatsList */
+        ChatsList: {
+            /** Agent Options */
+            agent_options: components["schemas"]["ChatFacetOption"][];
+            counts: components["schemas"]["ChatCounts"];
+            /** Rows */
+            rows: components["schemas"]["ChatRow"][];
+            /** Surface Options */
+            surface_options: components["schemas"]["ChatFacetOption"][];
         };
         /** CheckFinding */
         CheckFinding: {
@@ -43985,6 +44093,201 @@ export interface components {
             definition: string;
             /** See Also */
             see_also: string[];
+        };
+        /** SemanticLayerFacet */
+        SemanticLayerFacet: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Options */
+            options: components["schemas"]["SemanticLayerFacetOption"][];
+        };
+        /** SemanticLayerFacetOption */
+        SemanticLayerFacetOption: {
+            /** Count */
+            count: number;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string;
+        };
+        /** SemanticLayerGlossaryTerm */
+        SemanticLayerGlossaryTerm: {
+            /** Defined In Label */
+            defined_in_label: string;
+            /** Definition */
+            definition: string;
+            /** Definition Text */
+            definition_text: string;
+            /** Facet Model */
+            facet_model: string;
+            /** Facet Source */
+            facet_source: string;
+            /** Id */
+            id: string;
+            /** See Also */
+            see_also: components["schemas"]["SemanticLayerSeeAlso"][];
+            /** Source */
+            source: string;
+            /** Term */
+            term: string;
+        };
+        /** SemanticLayerList */
+        SemanticLayerList: {
+            /** Can Author Model */
+            can_author_model: boolean;
+            /** Facets */
+            facets: components["schemas"]["SemanticLayerFacet"][];
+            /** Glossary */
+            glossary: components["schemas"]["SemanticLayerGlossaryTerm"][];
+            /** Glossary Count Label */
+            glossary_count_label: string;
+            /** Metric Governance */
+            metric_governance: boolean;
+            /** Metrics */
+            metrics: components["schemas"]["SemanticLayerMetric"][];
+            /** Models */
+            models: components["schemas"]["SemanticLayerModel"][];
+            source_filter?: components["schemas"]["SemanticLayerSourceFilter"] | null;
+            /** Tabs */
+            tabs: components["schemas"]["SemanticLayerTab"][];
+        };
+        /** SemanticLayerMetric */
+        SemanticLayerMetric: {
+            /** Catalog Href */
+            catalog_href?: string | null;
+            /** Defined In Label */
+            defined_in_label: string;
+            /** Description */
+            description?: string | null;
+            /** Description Is Html */
+            description_is_html: boolean;
+            /** Description Markdown */
+            description_markdown?: string | null;
+            /** Description Text */
+            description_text: string;
+            /** Dimensions */
+            dimensions: string[];
+            /** Display Name */
+            display_name?: string | null;
+            /** Expression */
+            expression?: string | null;
+            /** Facet Domain */
+            facet_domain: string;
+            /** Facet Model */
+            facet_model: string;
+            /** Facet Source */
+            facet_source: string;
+            /** Filters */
+            filters: string[];
+            /** Grain */
+            grain?: string | null;
+            /** Id */
+            id: string;
+            /** Model Href */
+            model_href?: string | null;
+            /** Name */
+            name: string;
+            /** Notes */
+            notes: string[];
+            /** Source */
+            source: string;
+            /** Sql */
+            sql: string;
+            /** Sql Variants */
+            sql_variants: {
+                [key: string]: string;
+            };
+            /** Synonyms */
+            synonyms: string[];
+            /** Table Name */
+            table_name?: string | null;
+            /** Tables */
+            tables: string[];
+            /** Time Column */
+            time_column?: string | null;
+            /** Type */
+            type?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Validation */
+            validation?: string | null;
+        };
+        /** SemanticLayerModel */
+        SemanticLayerModel: {
+            counts: components["schemas"]["SemanticLayerModelCounts"];
+            /** Description */
+            description?: string | null;
+            /** Dialects */
+            dialects: string[];
+            /** Id */
+            id?: string | null;
+            /** Is Imported */
+            is_imported: boolean;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Source */
+            source?: string | null;
+            /** Source Label */
+            source_label?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Validation Errors */
+            validation_errors: string[];
+        };
+        /** SemanticLayerModelCounts */
+        SemanticLayerModelCounts: {
+            /**
+             * Constraints
+             * @default 0
+             */
+            constraints: number;
+            /**
+             * Datasets
+             * @default 0
+             */
+            datasets: number;
+            /**
+             * Glossary
+             * @default 0
+             */
+            glossary: number;
+            /**
+             * Metrics
+             * @default 0
+             */
+            metrics: number;
+            /**
+             * Relationships
+             * @default 0
+             */
+            relationships: number;
+        };
+        /** SemanticLayerSeeAlso */
+        SemanticLayerSeeAlso: {
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+        };
+        /** SemanticLayerSourceFilter */
+        SemanticLayerSourceFilter: {
+            /** Name */
+            name: string;
+            /** Ref */
+            ref: string;
+        };
+        /** SemanticLayerTab */
+        SemanticLayerTab: {
+            /** Count */
+            count: number;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
         };
         /** SemanticMetricDetail */
         SemanticMetricDetail: {
@@ -76965,6 +77268,51 @@ export interface operations {
             };
         };
     };
+    get_chats_overview_api_chat_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatsList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_sessions_api_chat_sessions_get: {
         parameters: {
             query?: {
@@ -89026,6 +89374,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_semantic_layer_overview_api_semantic_layer_overview_get: {
+        parameters: {
+            query?: {
+                source_ref?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticLayerList"];
                 };
             };
             /** @description Not authenticated */

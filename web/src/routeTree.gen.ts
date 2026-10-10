@@ -29,6 +29,7 @@ import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
 import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
+import { Route as ChatsIndexRouteImport } from './routes/chats/index'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
 import { Route as DocumentationSlugRouteImport } from './routes/documentation/$slug'
@@ -38,6 +39,7 @@ import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
 import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
 import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
+import { Route as SemanticLayerIndexRouteImport } from './routes/semantic-layer/index'
 import { Route as SlackBindRouteImport } from './routes/slack/bind'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
@@ -179,6 +181,11 @@ const ArtifactsIndexRoute = ArtifactsIndexRouteImport.update({
   path: '/artifacts/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChatsIndexRoute = ChatsIndexRouteImport.update({
+  id: '/chats/',
+  path: '/chats/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ConnectionsSource_idRoute = ConnectionsSource_idRouteImport.update({
   id: '/connections/$source_id',
   path: '/connections/$source_id',
@@ -222,6 +229,11 @@ const MetricCatalogIndexRoute = MetricCatalogIndexRouteImport.update({
 const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
   id: '/metric-catalog/$',
   path: '/metric-catalog/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SemanticLayerIndexRoute = SemanticLayerIndexRouteImport.update({
+  id: '/semantic-layer/',
+  path: '/semantic-layer/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SlackBindRoute = SlackBindRouteImport.update({
@@ -463,8 +475,10 @@ export interface FileRoutesByFullPath {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/artifacts/': typeof ArtifactsIndexRoute
+  '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
+  '/semantic-layer/': typeof SemanticLayerIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -533,8 +547,10 @@ export interface FileRoutesByTo {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
   '/artifacts': typeof ArtifactsIndexRoute
+  '/chats': typeof ChatsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
   '/metric-catalog': typeof MetricCatalogIndexRoute
+  '/semantic-layer': typeof SemanticLayerIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -604,8 +620,10 @@ export interface FileRoutesById {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/artifacts/': typeof ArtifactsIndexRoute
+  '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
+  '/semantic-layer/': typeof SemanticLayerIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -676,8 +694,10 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/artifacts/'
+    | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
+    | '/semantic-layer/'
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -746,8 +766,10 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps'
     | '/artifacts'
+    | '/chats'
     | '/documentation'
     | '/metric-catalog'
+    | '/semantic-layer'
     | '/wallet'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -816,8 +838,10 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/artifacts/'
+    | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
+    | '/semantic-layer/'
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -887,8 +911,10 @@ export interface RootRouteChildren {
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
   ArtifactsIndexRoute: typeof ArtifactsIndexRoute
+  ChatsIndexRoute: typeof ChatsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
+  SemanticLayerIndexRoute: typeof SemanticLayerIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminAgentsRequestsRoute: typeof AdminAgentsRequestsRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -1066,6 +1092,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ArtifactsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/chats/': {
+      id: '/chats/'
+      path: '/chats'
+      fullPath: '/chats/'
+      preLoaderRoute: typeof ChatsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/connections/$source_id': {
       id: '/connections/$source_id'
       path: '/connections/$source_id'
@@ -1127,6 +1160,13 @@ declare module '@tanstack/react-router' {
       path: '/metric-catalog/$'
       fullPath: '/metric-catalog/$'
       preLoaderRoute: typeof MetricCatalogSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/semantic-layer/': {
+      id: '/semantic-layer/'
+      path: '/semantic-layer'
+      fullPath: '/semantic-layer/'
+      preLoaderRoute: typeof SemanticLayerIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/slack/bind': {
@@ -1439,8 +1479,10 @@ const rootRouteChildren: RootRouteChildren = {
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
   ArtifactsIndexRoute: ArtifactsIndexRoute,
+  ChatsIndexRoute: ChatsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
   MetricCatalogIndexRoute: MetricCatalogIndexRoute,
+  SemanticLayerIndexRoute: SemanticLayerIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminAgentsRequestsRoute: AdminAgentsRequestsRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,

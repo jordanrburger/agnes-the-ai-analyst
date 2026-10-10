@@ -5321,6 +5321,19 @@ agent to trust the file against before falling back to a live
 delivery channels; an agent's live read path is `get_semantic_context`/
 `get_semantic_schema` above.
 
+### `/api/semantic-layer/overview` — the Definitions page payload
+
+- /api/semantic-layer/overview
+
+`GET /api/semantic-layer/overview` returns what the `/semantic-layer`
+(Definitions) page shows: the models, the flattened metric and glossary
+lists, the facet options and the tab labels, filtered by the caller's
+access. `?source_ref=<id>` narrows the models to one source and echoes the
+resolved source as `source_filter`. Any signed-in user; the same rows the
+page renders. No CLI or MCP analogue — the agent's read path is
+`get_semantic_context` / `get_semantic_schema`, the CLI's is `agnes catalog
+--metrics`.
+
 ### `/api/admin/semantic-findings`, `/api/admin/semantic-annotations` and `/api/semantic-models/{slug}/annotations` — Semantic annotations
 
 A semantic annotation is an admin's reviewed caveat or correction to one
@@ -5605,6 +5618,11 @@ to populate it from yet — do not key a cache or a refresh trigger on this
 field ever being non-empty.
 
 - /api/chat/citation
+- /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
+  conversations (archived included) and the co-drive conversations shared
+  with them, each with its agent, surface and lifecycle state, plus the
+  tallies (`counts`, `agent_options`, `surface_options`) the page's filters
+  offer.
 - /api/chat/journey
 - /api/chat/sessions — `GET`. `profile` + `subject` find a builder's own
   conversation instead of the history; with `profile=artifact-companion`
