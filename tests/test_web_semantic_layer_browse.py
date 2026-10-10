@@ -23,6 +23,11 @@ from src.db import get_system_db
 _SLUG = "retail"
 
 
+@pytest.fixture(autouse=True)
+def _metric_governance_on(monkeypatch):
+    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 

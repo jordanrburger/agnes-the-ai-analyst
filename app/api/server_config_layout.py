@@ -1276,6 +1276,15 @@ FIELDS: dict[str, _Field] = {
         "help": "A page with news about Agnes for everyone.",
         "control": "toggle",
     },
+    "features.metric_governance_enabled": {
+        "label": "Metric governance",
+        "area": "knowledge",
+        "group": "Optional pages",
+        "tier": "advanced",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in "
+        "Artifacts. Off by default.",
+        "control": "toggle",
+    },
     "features.knowledge_digests_enabled": {
         "label": "Show knowledge digests page",
         "area": "knowledge",

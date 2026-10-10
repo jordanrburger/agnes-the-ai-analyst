@@ -84,6 +84,11 @@ class Owners:
         return None
 
 
+@pytest.fixture(autouse=True)
+def _metric_governance_on(monkeypatch):
+    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+
+
 @pytest.fixture
 def catalog(repos, monkeypatch):
     rows = Catalog()

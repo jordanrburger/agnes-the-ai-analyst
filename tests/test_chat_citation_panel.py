@@ -60,6 +60,11 @@ def _spa_bootstrap(page: str) -> dict:
     return json.loads(html.unescape(match.group(1)))
 
 
+@pytest.fixture(autouse=True)
+def _metric_governance_on(monkeypatch):
+    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+
+
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
 

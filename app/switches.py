@@ -974,6 +974,26 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="metric_governance",
+        config_keys=("features", "metric_governance_enabled"),
+        env_var="AGNES_METRIC_GOVERNANCE_ENABLED",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metric governance: metric approvals and owners, the Metrics catalog "
+            "(/metric-catalog), and verified numbers from metrics in Artifacts "
+            "(plus the certified queries and requests that will join them). Off by "
+            "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
+            "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
+            "responses carry no approval block, publishing a metric entry in an "
+            "Artifact's queries.json is refused and existing ones are served as "
+            "unverified, and the All metrics tab of /semantic-layer works as before."
+        ),
+    ),
+    Switch(
         name="agent_profiles",
         config_keys=("agent_profiles", "enabled"),
         env_var="AGNES_AGENT_PROFILES_ENABLED",

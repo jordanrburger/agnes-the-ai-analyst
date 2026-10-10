@@ -56,6 +56,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
@@ -93,7 +94,7 @@ from app.web import vocabulary
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
-from src.metric_urls import metric_path
+from src.metric_urls import metric_link, metric_path
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -3686,7 +3687,6 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
     Best-effort for the same reason as the forward map: a repository failure
     must cost the link, not the page.
     """
-    from urllib.parse import quote
 
     try:
         from app.api.metrics import _first_inaccessible_table
@@ -3702,7 +3702,7 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
         visible = [r for r in rows if _first_inaccessible_table(r, allowed) is None]
         if not visible:
             return None
-        return metric_path(str(visible[0]["id"]))
+        return metric_link(str(visible[0]["id"]), str(visible[0].get("name") or metric_name))
     except Exception as e:  # noqa: BLE001 - the link is best-effort
         logger.warning("/semantic-layer: registry back-link resolution failed: %s", e)
         return None
@@ -3735,8 +3735,9 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
     Still behind ``get_current_user``: the destination is authenticated, and
     an anonymous 308 into it would only move the login bounce one hop later.
     """
+    default_params = [("legacy", "1")] if get_metric_governance_enabled() else [("tab", "all_metrics")]
     params: list[tuple[str, str]] = (
-        [("tab", request.query_params["tab"])] if request.query_params.get("tab") else [("legacy", "1")]
+        [("tab", request.query_params["tab"])] if request.query_params.get("tab") else default_params
     )
     params += [(k, v) for k, v in request.query_params.multi_items() if k != "tab"]
     return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=308)
@@ -3935,7 +3936,7 @@ async def semantic_layer_list(
     are three answers off one list. The check resolves a model's Data Packages
     per row, so a second sweep doubles the page's cost for an answer it has.
     """
-    if tab == "all_metrics":
+    if tab == "all_metrics" and get_metric_governance_enabled():
         carried: list[tuple[str, str]] = []
         for key, value in request.query_params.multi_items():
             if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
@@ -4247,7 +4248,7 @@ async def semantic_layer_list(
                 "description_rich": _definition_is_rich(render_safe(m.get("description"), html_source=stores_html(m))),
                 "sql_variants": _variants(m.get("sql_variants")),
                 "model_href": document_hrefs.get(m.get("id")),
-                "catalog_href": metric_path(str(m.get("id") or "")),
+                "catalog_href": metric_path(str(m.get("id") or "")) if get_metric_governance_enabled() else None,
             }
             for m in visible_metrics
         ]
@@ -5807,6 +5808,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
+        "can_metric_governance": get_metric_governance_enabled(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.

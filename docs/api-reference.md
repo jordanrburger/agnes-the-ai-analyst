@@ -7317,6 +7317,11 @@ retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 - /api/metric-approvals/{metric_id}/preview
 - /api/metric-approvals/{metric_id}/revoke
 
+Everything on this family that concerns approvals sits behind the `metric_governance` switch
+(`features.metric_governance_enabled`, off by default): while it is off,
+`/api/metric-approvals/*` and `/api/admin/metric-owners/*` answer `404 feature_disabled`, and
+`GET /api/metrics` and `GET /api/metrics/{metric_id}` carry no `approval` or `capabilities`.
+
 `GET /api/metrics` keeps its default envelope (`{metrics, count}` with full rows).
 Two opt-ins turn it into the catalog the Metrics page reads: `view=summary` drops SQL
 and contract from each row, adds `domain` (empty for a metric projected from a semantic

@@ -853,7 +853,9 @@
             {% if m.model_href %}
             <p class="sl-detail__model-link"><a href="{{ m.model_href }}">Open in the model &rarr;</a></p>
             {% endif %}
+            {% if m.catalog_href %}
             <p class="sl-detail__model-link"><a href="{{ m.catalog_href }}">Review approval</a></p>
+            {% endif %}
             {% if m.filters %}<p><strong>Filters</strong></p><ul>{% for f in m.filters %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
             {% if m.notes %}<p><strong>Notes:</strong></p><ul>{% for n in m.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
             {% if m.validation %}<p><strong>Validation:</strong> <code>{{ m.validation }}</code></p>{% endif %}
@@ -971,6 +973,7 @@
     //    the redirect names. So an old `#glossary` bookmark arrives here on
     //    the metrics tab. Corrected once, client-side, with `replace()` so
     //    the wrong tab never enters history. Nothing else reads the hash.
+    {% if can_metric_governance %}
     const legacyQuery = new URLSearchParams(window.location.search);
     if (legacyQuery.get('legacy') === '1' && !legacyQuery.has('tab')) {
         const carried = new URLSearchParams();
@@ -986,6 +989,7 @@
         window.location.replace(carried.toString() ? base + '?' + carried : base);
         return;
     }
+    {% endif %}
     if (window.location.hash === '#glossary' && !/[?&]tab=/.test(window.location.search)) {
         window.location.replace('/semantic-layer?tab=all_glossary');
         return;
@@ -1197,6 +1201,7 @@
     // to the bare URL rather than going through this function at all.
     const INITIAL_SOURCE_REF = new URLSearchParams(window.location.search).get('source_ref') || '';
 
+    {% if can_metric_governance %}
     function metricCatalogUrl() {
         const p = new URLSearchParams();
         const q = ((document.getElementById('sl-search') || {}).value || '').trim();
@@ -1222,6 +1227,8 @@
             window.location.assign(metricCatalogUrl());
         }, true);
     }
+
+    {% endif %}
 
     function syncUrl() {
         const active = document.querySelector('#sl-tabs .fbar-seg__btn.is-active');

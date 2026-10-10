@@ -2702,6 +2702,19 @@ def get_mcp_connector_ui_enabled() -> bool:
     return feature_enabled("mcp", "connector_ui_enabled", env_var="AGNES_MCP_CONNECTOR_UI_ENABLED", default=True)
 
 
+def get_metric_governance_enabled() -> bool:
+    """Whether metric governance is exposed: metric approvals and owners, the
+    ``/metric-catalog`` pages, and verified numbers from metrics in Artifacts.
+
+    Off by default. Read on every call.
+
+    Resolution: env var > ``features.metric_governance_enabled`` YAML > False.
+    """
+    return feature_enabled(
+        "features", "metric_governance_enabled", env_var="AGNES_METRIC_GOVERNANCE_ENABLED", default=False
+    )
+
+
 def get_mcp_source_url_runtime_enforce() -> bool:
     return feature_enabled(
         "mcp",

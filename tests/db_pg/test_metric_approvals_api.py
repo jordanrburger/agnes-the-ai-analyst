@@ -11,6 +11,11 @@ def _h(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
+@pytest.fixture(autouse=True)
+def _metric_governance_on(monkeypatch):
+    monkeypatch.setenv("AGNES_METRIC_GOVERNANCE_ENABLED", "1")
+
+
 @pytest.fixture
 def approvals_env(tmp_path, monkeypatch, pg_engine):
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)

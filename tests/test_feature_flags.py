@@ -192,6 +192,7 @@ class TestServerConfigFeatureFlagsInventory:
             "mcp_session_pool",
             "mcp_source_url_strict",
             "mcp_connector_ui",
+            "metric_governance",
             "mcp_source_url_runtime_enforce",
             "agent_profiles",
             "agent_inbound_triggers",
