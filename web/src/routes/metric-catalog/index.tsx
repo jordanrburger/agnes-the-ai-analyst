@@ -6,13 +6,24 @@ import { metricsApi } from '../../features/metrics/api'
 import { CatalogFilters } from '../../features/metrics/CatalogFilters'
 import { metricColumns } from '../../features/metrics/columns'
 import type { CatalogSearch, MetricRow } from '../../features/metrics/types'
+import { chatSessionId } from '../../features/semantic-model-overview/links'
 import { metricPath } from '../../features/metrics/url'
 
 const OWNERS = ['mine', 'unassigned'] as const
 const APPROVALS = ['attention', 'approved', 'lapsed', 'none'] as const
 
+const chatHref = (session: string) => `/chat?session=${encodeURIComponent(session)}`
+
 function text(raw: unknown): string | undefined {
   return typeof raw === 'string' && raw !== '' ? raw : undefined
+}
+
+function textList(raw: unknown): string[] | undefined {
+  const values = (Array.isArray(raw) ? raw : [raw])
+    .filter((value) => typeof value === 'string' || typeof value === 'number')
+    .map(String)
+    .filter((value) => value !== '')
+  return values.length > 0 ? values : undefined
 }
 
 function validateSearch(raw: Record<string, unknown>): CatalogSearch {
@@ -20,8 +31,16 @@ function validateSearch(raw: Record<string, unknown>): CatalogSearch {
   const approval = APPROVALS.find((value) => value === raw.approval)
   return {
     ...(text(raw.q) && { q: text(raw.q) }),
-    ...(text(raw.domain) && { domain: text(raw.domain) }),
-    ...(text(raw.source) && { source: text(raw.source) }),
+    ...(textList(raw.domain) && { domain: textList(raw.domain) }),
+    ...(textList(raw.source) && { source: textList(raw.source) }),
+    ...(textList(raw.model) && { model: textList(raw.model) }),
+    ...(raw.no_model === true ||
+    raw.no_model === 'true' ||
+    raw.no_model === 1 ||
+    raw.no_model === '1'
+      ? { no_model: true }
+      : {}),
+    ...(chatSessionId(raw.from_chat) && { from_chat: chatSessionId(raw.from_chat) }),
     ...(owner && { owner }),
     ...(approval && { approval }),
   }
@@ -54,9 +73,10 @@ function MetricCatalogRoute() {
     return () => window.clearTimeout(timer)
   }, [term, search.q, navigate])
 
+  const listSearch = { ...search, from_chat: undefined }
   const list = useQuery({
-    queryKey: ['metrics', 'list', search],
-    queryFn: () => client.list(search),
+    queryKey: ['metrics', 'list', listSearch],
+    queryFn: () => client.list(listSearch),
   })
 
   const change = (patch: CatalogSearch) => {
@@ -64,6 +84,7 @@ function MetricCatalogRoute() {
   }
 
   const governance = list.data?.governance !== false
+  const detailSearch = search.from_chat ? { from_chat: search.from_chat } : undefined
 
   return (
     <IndexPage
@@ -71,6 +92,9 @@ function MetricCatalogRoute() {
         eyebrow: 'Semantic layer',
         title: 'Metrics',
         subtitle: 'Every metric you can read, who owns it and whether its calculation is approved.',
+        ...(search.from_chat && {
+          back: { href: chatHref(search.from_chat), label: 'Conversation' },
+        }),
       }}
       search={{
         label: 'Search metrics',
@@ -88,6 +112,7 @@ function MetricCatalogRoute() {
         <CatalogFilters
           search={search}
           facets={list.data?.facets}
+          rows={list.data?.metrics ?? []}
           governance={governance}
           onChange={change}
         />
@@ -99,21 +124,24 @@ function MetricCatalogRoute() {
         error: list.error,
       }}
       body={{
-        columns: metricColumns(governance, (row: MetricRow) => {
-          void navigate({ to: metricPath(row.id) })
-        }),
+        columns: metricColumns(
+          governance,
+          (row: MetricRow) => {
+            void navigate({ to: metricPath(row.id), search: detailSearch })
+          },
+          search.from_chat,
+        ),
         rowKey: (row: MetricRow) => row.id,
         onRowActivate: (row: MetricRow) => {
-          void navigate({ to: metricPath(row.id) })
+          void navigate({ to: metricPath(row.id), search: detailSearch })
         },
         messages: {
           loading: 'Loading…',
-          empty:
-            Object.keys(search).length > 0 ? (
-              <p>No metrics match these filters.</p>
-            ) : (
-              <p>No metrics are registered yet.</p>
-            ),
+          empty: Object.keys(search).some((key) => key !== 'from_chat') ? (
+            <p>No metrics match these filters.</p>
+          ) : (
+            <p>No metrics are registered yet.</p>
+          ),
           failed: list.error ? 'Failed to load: ' + list.error.message : undefined,
         },
       }}

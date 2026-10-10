@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../../api/errors'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { ArtifactRowData } from './types'
 import {
   groupGrants,
   groupsUpdate,

@@ -45,6 +45,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(um, "_agent", lambda agent_id: state.agent if agent_id == "a1" else None)
     monkeypatch.setattr(um, "_may_chat", lambda user_id: state.may_chat)
     monkeypatch.setattr(um, "_write", write)
+    monkeypatch.setattr(um, "organization_capture_available", lambda: False)
     monkeypatch.setattr(um, "_audit_refusal", lambda code, claims: state.audited.append((code, claims)))
     return state
 
@@ -56,6 +57,8 @@ def test_remember_writes_into_the_calling_sessions_notebook(chat):
         "id": "m-new",
         "status": "pending",
         "replaces": None,
+        "scope": "personal",
+        "can_suggest": False,
         "agent_id": "a1",
         "message": um._OUTCOME_MESSAGES["pending"],
     }
@@ -87,20 +90,73 @@ def test_remember_returns_the_flags_the_write_reports(chat, monkeypatch):
     assert out["ok"] is True and out["flags"] == flags
 
 
-def test_remember_for_the_organization_is_refused_and_writes_nothing(chat, monkeypatch):
+def _real_write(monkeypatch, *, capture_on=True, stored=None, audited=None):
     import app.api.agent_memory as am
 
-    audited = []
-    stored = []
+    stored = stored if stored is not None else []
+    audited = audited if audited is not None else []
+
+    class Notes:
+        def get(self, _id):
+            return None
+
+        def count_recent(self, *_a):
+            return 0
+
+        def count_pending(self, *_a):
+            return 0
+
+        def create(self, **kw):
+            stored.append(("note", kw))
+
     monkeypatch.setattr(um, "_write", lambda **kw: am.write_memory(cfg=am.ChatConfig(), **kw))
     monkeypatch.setattr(am, "_audit", lambda **kw: audited.append(kw))
-    monkeypatch.setattr(am, "agent_memories_repo", lambda: stored.append("repo"))
+    monkeypatch.setattr(am, "agent_memories_repo", lambda: Notes())
+    monkeypatch.setattr(am, "read_turn", lambda session_id: None)
+    monkeypatch.setattr(am, "organization_capture_available", lambda: capture_on)
+    monkeypatch.setattr(am, "memory_signals_repo", lambda: stored.append(("signals", None)))
+    monkeypatch.setattr(um, "organization_capture_available", lambda: capture_on)
+    return stored, audited
 
+
+def test_an_organization_call_with_a_line_writes_a_pending_note_and_no_signal(chat, monkeypatch):
+    stored, _ = _real_write(monkeypatch)
+    chat.agent["memory_write_mode"] = "auto"
+    out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization")
+    assert out["ok"] is True and out["status"] == "pending" and out["scope"] == "organization"
+    assert out["can_suggest"] is True
+    assert "queued for review" in out["message"]
+    assert [kind for kind, _ in stored] == ["note"]
+    assert stored[0][1]["status"] == "pending"
+
+
+def test_a_personal_call_reports_whether_the_line_may_offer_suggest(chat, monkeypatch):
+    _real_write(monkeypatch, capture_on=False)
+    out = um.remember_from_chat("Bearer t", content="Report volumes in hectolitres.")
+    assert out["scope"] == "personal" and out["can_suggest"] is False
+
+
+def test_remember_for_the_organization_is_refused_while_corporate_memory_is_off(chat, monkeypatch):
+    stored, audited = _real_write(monkeypatch, capture_on=False)
     out = um.remember_from_chat("Bearer t", content="Litres.", scope="organization")
-
     assert out == {"ok": False, "code": "organization_scope_unavailable"}
     assert stored == []
     assert [row["result"] for row in audited] == ["denied:organization_scope_unavailable"]
+
+
+@pytest.mark.parametrize("extra", [{"origin": "observed", "reason": "asked twice"}, {"replaces": "m1"}])
+def test_an_organization_note_must_be_stated_and_new(chat, monkeypatch, extra):
+    stored, _ = _real_write(monkeypatch)
+    out = um.remember_from_chat("Bearer t", content="Our fiscal year starts in July.", scope="organization", **extra)
+    assert out == {"ok": False, "code": "invalid_organization_note"}
+    assert stored == []
+
+
+def test_the_organization_tool_call_never_takes_provenance_from_arguments():
+    import inspect
+
+    params = set(inspect.signature(um.remember_from_chat).parameters)
+    assert not params & {"session_id", "user_id", "thread_id", "turn_id", "capture_id"}
 
 
 @pytest.mark.parametrize(

@@ -78,6 +78,9 @@ class FakeLive:
     def next_allowed_at(self, artifact: dict, viewer: dict | None = None):
         return self.next_at
 
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
+
     def manifest(self, artifact: dict):
         from types import SimpleNamespace
 
@@ -617,6 +620,14 @@ def test_the_helper_is_served_from_the_static_allowlist(data_client):
     response = data_client.get("/_static/agnes-artifact.js")
     assert response.status_code == 200
     assert "Agnes.data" in response.text or "data:" in response.text
+
+
+def test_the_component_kit_is_served_with_the_static_headers(data_client):
+    response = data_client.get("/_static/agnes-components.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cache-control"] == "no-cache"
 
 
 def test_context_documents_the_live_data_surface(data_client):

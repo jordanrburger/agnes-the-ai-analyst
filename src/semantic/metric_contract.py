@@ -216,8 +216,6 @@ def _cast_params_within_bounds(kind: Any, values: list[int]) -> bool:
         precision = values[0]
         scale = values[1] if len(values) == 2 else 0
         return len(values) <= 2 and 1 <= precision <= 38 and 0 <= scale <= precision
-    if kind in (exp.DataType.Type.VARCHAR, exp.DataType.Type.TEXT):
-        return len(values) == 1 and 1 <= values[0] <= 65535
     return False
 
 

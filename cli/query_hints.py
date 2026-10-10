@@ -38,6 +38,7 @@ __all__ = [
     "scan_truncated_error",
     "sharepoint_connection_not_found_hint",
     "unregistered_table_hint",
+    "volatile_count_lines",
 ]
 
 _TABLE_MISS_RE = re.compile(r"Table with name ([A-Za-z_][A-Za-z0-9_]*) does not exist")
@@ -341,3 +342,10 @@ _PURCHASED_ACCESS_HINTS = {
 
 def purchased_access_hint(code: str) -> str | None:
     return _PURCHASED_ACCESS_HINTS.get(code)
+
+
+def volatile_count_lines(counts: list[dict]) -> list[str]:
+    return [
+        f"Hard-coded count: '{count.get('excerpt', '')}'. Point to a metric or a query instead."
+        for count in counts
+    ]

@@ -2725,6 +2725,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     "corporate_memory_v2": "live",
+    "semantic_layer": "live",
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "live",  # every reader resolves it per call (get_session_analysis_config() / get_session_analysis_clustering_config() over get_value: the admin pages, the worker kinds, the analyst processor, and the scheduler, which re-derives its job rows every minute, services/scheduler/__main__.py::reconcile_tick, #2855), so a save that flips `enabled` or changes `interval_minutes` registers or re-times its rows within a minute with no restart. An AGNES_SESSION_ANALYSIS_* or SCHEDULER_SESSION_* environment override still needs a restart, but locks the field read-only in the editor
@@ -3849,6 +3850,13 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             },
         },
     },
+    "semantic_layer": {
+        "annotations_enabled": {
+            "kind": "bool",
+            "default": _flag_default("semantic_layer", "annotations_enabled", False),
+            "hint": "Merge approved semantic annotations into every reader of a source-owned semantic model.",
+        },
+    },
     "corporate_memory_v2": {
         "enabled": {
             "kind": "bool",
@@ -4479,6 +4487,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "features": {
+        "telemetry_session_download": {
+            "kind": "bool",
+            "default": _flag_default("features", "telemetry_session_download", False),
+            "hint": (
+                "Offer Download in the Activity center for a session received over telemetry, "
+                "which has no uploaded file. The session is rebuilt as JSONL from its stored "
+                "events and served only to the person who owns it. OFF lists telemetry sessions "
+                "without a Download link. Needs a Postgres-backed instance."
+            ),
+        },
         "agent_job_durable_runs": {
             "kind": "bool",
             "default": _flag_default("features", "agent_job_durable_runs", False),
@@ -4551,6 +4569,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "OFF by default since the admin cleanup — the Library's skill "
                 "builder is the supported path. A stale external button lands on the "
                 "home page rather than a publish form."
+            ),
+        },
+        "metric_governance_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "metric_governance_enabled", False),
+            "hint": (
+                "Metric governance: metric approvals and owners, the Metrics catalog "
+                "(/metric-catalog), and verified numbers from metrics in Artifacts. "
+                "OFF by default. Off: the catalog pages and the approval and owner "
+                "APIs answer 404, metric responses carry no approval block, and "
+                "metric entries in an Artifact are not published or verified."
             ),
         },
         "chat_stream_block_sealing": {
@@ -4636,17 +4665,6 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "rest of the CLI loads, as it always does on macOS and Linux. OFF "
                 "by default until verified on Windows: the fast path skips the "
                 "console UTF-8 setup the full CLI performs."
-            ),
-        },
-        "artifacts_list_preview": {
-            "kind": "bool",
-            "default": _flag_default("features", "artifacts_list_preview", False),
-            "hint": (
-                "Offers every user two new artifacts lists to compare, /artifacts-preview "
-                "(a sidebar) and /artifacts-filters (search and filters): a banner on "
-                "/artifacts invites them and each page collects visits and a thumbs vote "
-                "with an optional, admin-visible comment. OFF hides the banner, both pages "
-                "and the feedback API. Requires artifacts and the Postgres app-state backend."
             ),
         },
         "issue_reports_enabled": {

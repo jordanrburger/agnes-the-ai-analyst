@@ -11,7 +11,6 @@ from src.repositories.metric_reference_links_pg import (
     ReferenceNotCurrent,
     lock_current_certification,
     lock_link,
-    lock_metric,
 )
 
 _COLUMNS = (
@@ -19,6 +18,14 @@ _COLUMNS = (
     "admin_override, max_age_s, revoked_at, revoked_by, revoke_reason, reference_certification_id, "
     "reference_request_hash"
 )
+
+
+def lock_metrics(conn: Any, metric_ids: Any) -> None:
+    for metric_id in sorted({str(m) for m in metric_ids if m}):
+        conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext('metric-approval:' || CAST(:m AS TEXT)))"),
+            {"m": metric_id},
+        )
 
 
 class MetricApprovalsPgRepository:
@@ -40,7 +47,7 @@ class MetricApprovalsPgRepository:
     ) -> dict[str, Any]:
         approval_id = uuid4().hex
         with self._engine.begin() as conn:
-            lock_metric(conn, metric_id)
+            lock_metrics(conn, [metric_id])
             link = lock_link(conn, metric_id)
             if reference is None:
                 if link is not None:
@@ -94,6 +101,28 @@ class MetricApprovalsPgRepository:
             )
         return dict(row) if row else None
 
+    def get_in(self, conn: Any, approval_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text(f"SELECT {_COLUMNS} FROM metric_approvals WHERE id = :id"),
+                {"id": approval_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
+    def metric_in(self, conn: Any, metric_id: str) -> dict[str, Any] | None:
+        row = (
+            conn.execute(
+                sa.text("SELECT * FROM metric_definitions WHERE id = :id"),
+                {"id": metric_id},
+            )
+            .mappings()
+            .first()
+        )
+        return dict(row) if row else None
+
     def list_active(self, metric_id: str) -> list[dict[str, Any]]:
         with self._engine.connect() as conn:
             rows = (
@@ -131,7 +160,7 @@ class MetricApprovalsPgRepository:
 
     def revoke_active(self, metric_id: str, revoked_by: str, reason: str) -> list[str]:
         with self._engine.begin() as conn:
-            lock_metric(conn, metric_id)
+            lock_metrics(conn, [metric_id])
             rows = conn.execute(
                 sa.text(
                     """

@@ -1177,6 +1177,9 @@ def query(
     refreshed_at = body.get("refreshed_at")
     if refreshed_at:
         typer.echo(f"as of {refreshed_at}", err=True)
+    label = _verification_label(body.get("verification"))
+    if label:
+        typer.echo(f"verification: {label}", err=True)
     if error and not rows:
         raise typer.Exit(1)
 
@@ -1924,7 +1927,21 @@ def data(
         snap = (body.get("snapshots") or {}).get(q.get("name")) or {}
         refreshed_at = snap.get("refreshed_at") or "never"
         rows = snap.get("row_count")
-        typer.echo(f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}")
+        typer.echo(
+            f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}{_verification_suffix(snap.get('verification'))}"
+        )
+
+
+def _verification_label(verification: dict | None) -> str:
+    if not verification or not verification.get("status"):
+        return ""
+    reason = verification.get("reason")
+    return f"{verification['status']} ({reason})" if reason else str(verification["status"])
+
+
+def _verification_suffix(verification: dict | None) -> str:
+    label = _verification_label(verification)
+    return f" verification={label}" if label else ""
 
 
 def _print_code_review(row: dict) -> None:

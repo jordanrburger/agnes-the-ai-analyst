@@ -838,6 +838,7 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     # same as memory_write_mode='off': don't advertise a tool the sandbox
     # cannot use (the router guard still enforces regardless of this text).
     from app.instance_config import get_agent_profiles_enabled
+    from src.corporate_memory.explicit_capture import organization_capture_available
 
     memory_write_mode = agent_row.get("memory_write_mode") or "propose"
     if advertise_memory_write and memory_write_mode != "off" and get_agent_profiles_enabled():
@@ -861,6 +862,12 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
             '  -d \'{"content": "..."}\'\n'
             "```\n"
         )
+        if organization_capture_available():
+            lines.append(
+                "For a company-wide fact the user stated (a business rule, a definition), "
+                'add `"scope": "organization"`: it is queued for a reviewer, never saved directly, '
+                "so tell the user it is queued for review.\n"
+            )
     return "".join(lines)
 
 

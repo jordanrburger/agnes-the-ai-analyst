@@ -4592,7 +4592,8 @@ export interface paths {
          * @description Connectivity probe. Returns ``{ok, tool_count, error, checked,
          *     blocked_reason, last_check}``; HTTP 200 even on connect failure so the UI
          *     can render the diagnostic. A test blocked before dialing (``url_policy``,
-         *     ``disabled``, ``missing_credential``) records no observation.
+         *     ``disabled``, ``missing_credential``, ``credential_unreadable``) records no
+         *     observation.
          */
         post: operations["test_mcp_source_api_admin_mcp_sources__source_id__test_post"];
         delete?: never;
@@ -6694,6 +6695,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/semantic-annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Semantic Annotations
+         * @description Semantic annotations, newest first, with the source text each was drafted against.
+         */
+        get: operations["list_semantic_annotations_api_admin_semantic_annotations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/semantic-annotations/{annotation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Semantic Annotation
+         * @description One semantic annotation, with the source text it was drafted against.
+         */
+        get: operations["get_semantic_annotation_api_admin_semantic_annotations__annotation_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/semantic-auto-draft-sweep": {
         parameters: {
             query?: never;
@@ -6855,6 +6896,29 @@ export interface paths {
          *     note, so the queue never loses who actually fixed the thing.
          */
         post: operations["resolve_semantic_feedback_api_admin_semantic_feedback__feedback_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/semantic-findings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Semantic Finding
+         * @description Submit a finding about one attribute of a source-owned semantic model.
+         *
+         *     It opens a proposal in the memory review queue (`target_kind=semantic_model`); approving it there writes a
+         *     semantic annotation that every reader of the model receives.
+         */
+        post: operations["submit_semantic_finding_api_admin_semantic_findings_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -20856,7 +20920,9 @@ export interface paths {
         };
         /**
          * List Memory Proposals
-         * @description Memory proposals waiting for or past review. Admins see all; a domain curator sees proposals in their domains.
+         * @description Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.
+         *
+         *     `target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -20891,6 +20957,9 @@ export interface paths {
          *     A curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they
          *     also curate every domain the approval touches: the domains after any edit, and the current domains of the
          *     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
+         *
+         *     A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin only: approving it writes a
+         *     semantic annotation, returned as `annotation`, and `new_text` is the one field an approval may edit.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
         trace?: never;
@@ -20904,7 +20973,7 @@ export interface paths {
         };
         /**
          * List Memory Signals
-         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.
+         * @description Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.
          */
         get: operations["list_memory_signals_api_memory_signals_get"];
         put?: never;
@@ -21186,8 +21255,8 @@ export interface paths {
          *     Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
          *     facet counts over the readable set; ``include=approval`` adds each row's
          *     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
-         *     ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
-         *     the rows. Governance filters are ignored on the DuckDB backend, where rows
+         *     ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+         *     the rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows
          *     carry ``approval.state`` ``unavailable``.
          */
         get: operations["list_metrics_api_metrics_get"];
@@ -21974,20 +22043,45 @@ export interface paths {
         };
         /**
          * Export Semantic Model
-         * @description Export the stored document byte-for-byte — never re-serialized, so
-         *     comments and key order survive.
+         * @description Export the model's document: the stored bytes, byte-for-byte, unless
+         *     approved semantic annotations apply, in which case the effective document
+         *     re-serialised as YAML. ``layer=source`` returns the stored bytes to an
+         *     admin even when annotations apply.
          *
          *     Provenance rides response HEADERS, never the body (issue #2153): ``ETag``
-         *     is the row's own ``content_hash`` (sha256 of the document), quoted per
-         *     RFC 7232, and ``X-Semantic-Model-Updated-At`` is ``updated_at`` in
-         *     ISO-8601 — the only two fields the row actually carries that identify
-         *     *which* revision this is. A caller that must pin provenance (a skill,
+         *     is the served document's ``content_hash`` (the row's own sha256, or the
+         *     effective hash when annotations apply), quoted per RFC 7232, and
+         *     ``X-Semantic-Model-Updated-At`` is ``updated_at`` in ISO-8601 — the
+         *     only two fields the row actually carries that identify *which* revision
+         *     this is. A caller that must pin provenance (a skill,
          *     an agent) reads these instead of re-hashing the body itself; the MCP
          *     tool `semantic_model_get` folds both into its response. No
          *     If-None-Match / conditional GET — the ETag is informational only, not
          *     a caching contract.
          */
         get: operations["export_semantic_model_api_semantic_models__slug__yaml_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/semantic-models/{slug}/annotations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Model Annotations
+         * @description The approved caveats and corrections every reader of this semantic model currently receives.
+         *
+         *     Readable by the same callers as the model's YAML export. Empty while semantic annotations are switched off.
+         */
+        get: operations["list_model_annotations_api_semantic_models__slug__annotations_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -25394,7 +25488,17 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Remember */
+        /**
+         * Remember
+         * @description Write a note into the calling session's memory notebook.
+         *
+         *     Returns `{"id", "status"}`. With the default personal scope `status` is
+         *     `pending` or `active`, following the notebook's write mode. With
+         *     `scope: organization` the fact is recorded as an unconfirmed signal for a
+         *     reviewer and `status` is `queued_for_review`; it answers `501
+         *     organization_scope_unavailable` while corporate memory or session analysis
+         *     is off, or the instance runs on the DuckDB backend.
+         */
         post: operations["remember_api_v1_sessions__session_id__memories_post"];
         delete?: never;
         options?: never;
@@ -27152,27 +27256,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/artifacts": {
+    "/artifacts-filters": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * Artifacts List Page
-         * @description `/artifacts` — the caller's artifacts list: views (Mine / Shared with
-         *     me / All I can see, plus All on instance for admins), server-side search,
-         *     status / live-data / personal-tag filters, sorting and paging, with open
-         *     counts, age and the caller's private tags on every row.
-         *
-         *     Every filter is a query-string parameter read here by hand (not as typed
-         *     FastAPI parameters): a stale bookmark with an unknown value must fall back
-         *     to the default and still render, never answer a 422 page. The page asks
-         *     the repository for ONE decorated page of rows (`list_view`), so there is
-         *     no per-row query for comments, opens or tags.
-         */
-        get: operations["artifacts_list_page_artifacts_get"];
+        /** Artifacts Index Alias */
+        get: operations["artifacts_index_alias_artifacts_filters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts-preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Artifacts Index Alias */
+        get: operations["artifacts_index_alias_artifacts_preview_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29645,13 +29754,16 @@ export interface paths {
         };
         /**
          * Profile Session Download
-         * @description Download a single jsonl session file owned by the caller.
+         * @description Download one of the caller's own sessions as JSONL.
          *
-         *     Path safety: filename is single-component (no separators, no `..`,
-         *     must end in `.jsonl`); the served path is built under
-         *     `${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into
-         *     that directory. Any deviation yields 404 — never 403, so we don't
-         *     leak the existence of files belonging to other users.
+         *     An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
+         *     A session received over telemetry has no file; with the
+         *     `telemetry_session_download` switch on it is rebuilt from its stored events,
+         *     but only when the caller owns it. The filename is a single path
+         *     component ending in `.jsonl`; only a name without a leading `.` or a `..`
+         *     is looked up on disk. Anything else, including another person's
+         *     session, answers 404, never 403, so the existence of other people's
+         *     sessions does not leak.
          */
         get: operations["profile_session_download_profile_sessions__filename__get"];
         put?: never;
@@ -31862,6 +31974,9 @@ export interface components {
             stale_seconds?: number | null;
             /** Truncated */
             truncated?: boolean | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
          * ArtifactDetail
@@ -32531,6 +32646,9 @@ export interface components {
              * @description Reader link; null when no reader host is configured.
              */
             url?: string | null;
+            verification?: components["schemas"]["ArtifactVerification"] | null;
+            /** @description Compiled SQL and the tables read; only for a caller who may read every one of those tables. */
+            verification_detail?: components["schemas"]["ArtifactVerificationDetail"] | null;
         };
         /**
          * ArtifactRead
@@ -32685,6 +32803,55 @@ export interface components {
             bytes: number;
             /** Versions */
             versions: number;
+        };
+        /** ArtifactVerification */
+        ArtifactVerification: {
+            /** Approved By Email */
+            approved_by_email?: string | null;
+            /** Checked At */
+            checked_at: string;
+            /** Data As Of */
+            data_as_of?: string | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Kind */
+            kind: string;
+            /** Metric Id */
+            metric_id?: string | null;
+            /** Metric Name */
+            metric_name?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            /**
+             * Status
+             * @description verified, unverified or lapsed.
+             */
+            status: string;
+        };
+        /** ArtifactVerificationDetail */
+        ArtifactVerificationDetail: {
+            /** Approval Id */
+            approval_id?: string | null;
+            /** Compiled Sql */
+            compiled_sql?: string | null;
+            /** Compiler Version */
+            compiler_version?: number | null;
+            /** Definition Hash */
+            definition_hash?: string | null;
+            /** Dependencies */
+            dependencies?: {
+                [key: string]: unknown;
+            }[];
+            /** Params Echo */
+            params_echo?: {
+                [key: string]: unknown;
+            } | null;
+            /** Resolved */
+            resolved?: {
+                [key: string]: unknown;
+            } | null;
         };
         /**
          * ArtifactVersion
@@ -35459,6 +35626,11 @@ export interface components {
             env?: {
                 [key: string]: string;
             } | null;
+            /**
+             * Member Access Group Ids
+             * @description Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.
+             */
+            member_access_group_ids?: string[] | null;
             /** Name */
             name: string;
             /** Scope */
@@ -40932,6 +41104,7 @@ export interface components {
         };
         /** MemoryDecisionOut */
         MemoryDecisionOut: {
+            annotation?: components["schemas"]["SemanticAnnotationAdminOut"] | null;
             item: components["schemas"]["MemoryItemOut"] | null;
             proposal: components["schemas"]["MemoryProposalOut"];
         };
@@ -41014,6 +41187,8 @@ export interface components {
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Evidence Kind */
@@ -41183,6 +41358,8 @@ export interface components {
             domain_ids?: string[] | null;
             /** Entities */
             entities?: string[] | null;
+            /** New Text */
+            new_text?: string | null;
             /** Note */
             note?: string | null;
             /** Statement */
@@ -41225,6 +41402,7 @@ export interface components {
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            semantic?: components["schemas"]["SemanticEditOut"] | null;
             /** Statement */
             statement: string;
             /** Status */
@@ -41268,6 +41446,7 @@ export interface components {
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            semantic?: components["schemas"]["SemanticEditOut"] | null;
             /** Statement */
             statement: string;
             /** Status */
@@ -41343,6 +41522,10 @@ export interface components {
         MemorySignalOut: {
             /** Audience Hint */
             audience_hint: string | null;
+            /** Confirmed By User */
+            confirmed_by_user?: boolean | null;
+            /** Consumed By Proposal Id */
+            consumed_by_proposal_id?: string | null;
             /** Conversation End */
             conversation_end: string | null;
             /** Created At */
@@ -41357,6 +41540,8 @@ export interface components {
             id: string;
             /** Model */
             model: string | null;
+            /** Origin */
+            origin: string;
             /** Pii Findings */
             pii_findings: string[];
             /** Prompt Version */
@@ -41373,6 +41558,8 @@ export interface components {
             subject: string;
             /** Thread Id */
             thread_id: string;
+            /** Turn Id */
+            turn_id?: string | null;
             /** User Id */
             user_id: string | null;
         };
@@ -44724,6 +44911,62 @@ export interface components {
              */
             warnings: string[];
         };
+        /** SemanticAnnotationAdminListOut */
+        SemanticAnnotationAdminListOut: {
+            /** Annotations */
+            annotations: components["schemas"]["SemanticAnnotationAdminOut"][];
+        };
+        /** SemanticAnnotationAdminOut */
+        SemanticAnnotationAdminOut: {
+            /** Address */
+            address: string;
+            /** Base Text */
+            base_text: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Created By */
+            created_by: string | null;
+            /** Id */
+            id: string;
+            /** Model Id */
+            model_id: string;
+            /** Op */
+            op: string;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Status Changed At
+             * Format: date-time
+             */
+            status_changed_at: string;
+            /** Status Reason */
+            status_reason: string | null;
+            /** Supersedes Id */
+            supersedes_id: string | null;
+            /** Text */
+            text: string;
+        };
+        /** SemanticAnnotationListOut */
+        SemanticAnnotationListOut: {
+            /** Annotations */
+            annotations: components["schemas"]["SemanticAnnotationOut"][];
+        };
+        /** SemanticAnnotationOut */
+        SemanticAnnotationOut: {
+            /** Address */
+            address: string;
+            /** Op */
+            op: string;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Text */
+            text: string;
+        };
         /** SemanticConstraintDetail */
         SemanticConstraintDetail: {
             /** Constraint Type */
@@ -44742,6 +44985,27 @@ export interface components {
             /** Source */
             source?: string | null;
         };
+        /** SemanticEditOut */
+        SemanticEditOut: {
+            /** Address */
+            address: string;
+            /** Base Text */
+            base_text: string;
+            /** Current Text */
+            current_text: string;
+            /** Model Id */
+            model_id: string;
+            /** New Text */
+            new_text: string;
+            /** Op */
+            op: string;
+            /** Probe Reason */
+            probe_reason: string | null;
+            /** Probe Verdict */
+            probe_verdict: string;
+            /** Supersedes Memory Item Ids */
+            supersedes_memory_item_ids: string[];
+        };
         /** SemanticFieldRow */
         SemanticFieldRow: {
             /** Datatype */
@@ -44752,6 +45016,42 @@ export interface components {
             name: string;
             /** Role */
             role: string;
+        };
+        /** SemanticFindingIn */
+        SemanticFindingIn: {
+            /**
+             * Action
+             * @default create
+             * @enum {string}
+             */
+            action: "create" | "update" | "retire";
+            /** Address */
+            address: string;
+            /** Annotation Id */
+            annotation_id?: string | null;
+            /** New Text */
+            new_text?: string | null;
+            /** Op */
+            op?: ("append_caveat" | "replace_text") | null;
+            /** Statement */
+            statement: string;
+            /** Supersedes Memory Item Ids */
+            supersedes_memory_item_ids?: string[];
+        };
+        /** SemanticFindingOut */
+        SemanticFindingOut: {
+            /** Action */
+            action: string;
+            /** Address */
+            address: string;
+            /** Directive Findings */
+            directive_findings: {
+                [key: string]: unknown;
+            }[];
+            /** Proposal Id */
+            proposal_id: string;
+            /** Status */
+            status: string;
         };
         /** SemanticGlossaryDetail */
         SemanticGlossaryDetail: {
@@ -63408,6 +63708,102 @@ export interface operations {
             };
         };
     };
+    list_semantic_annotations_api_admin_semantic_annotations_get: {
+        parameters: {
+            query?: {
+                model_id?: string | null;
+                status?: ("active" | "suspended" | "orphaned" | "retired" | "superseded" | "landed") | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticAnnotationAdminListOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_semantic_annotation_api_admin_semantic_annotations__annotation_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                annotation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticAnnotationAdminOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     semantic_auto_draft_sweep_api_admin_semantic_auto_draft_sweep_post: {
         parameters: {
             query?: never;
@@ -63569,6 +63965,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_semantic_finding_api_admin_semantic_findings_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SemanticFindingIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticFindingOut"];
                 };
             };
             /** @description Not authenticated */
@@ -89507,6 +89952,7 @@ export interface operations {
             query?: {
                 status?: ("unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
+                target_kind?: "memory" | "semantic_model";
             };
             header?: {
                 authorization?: string | null;
@@ -90290,8 +90736,10 @@ export interface operations {
                 view?: "full" | "summary";
                 include?: string | null;
                 q?: string | null;
-                domain?: string | null;
-                source?: string | null;
+                domain?: string[] | null;
+                source?: string[] | null;
+                model?: string[] | null;
+                no_model?: boolean;
                 owner?: ("mine" | "unassigned" | "all") | null;
                 state?: ("approved" | "lapsed" | "none") | null;
                 preset?: "attention" | null;
@@ -91814,7 +92262,10 @@ export interface operations {
     };
     export_semantic_model_api_semantic_models__slug__yaml_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description effective: with approved annotations; source: the stored document, reviewers only */
+                layer?: "effective" | "source";
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -91832,6 +92283,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_model_annotations_api_semantic_models__slug__annotations_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SemanticAnnotationListOut"];
                 };
             };
             /** @description Not authenticated */
@@ -103391,12 +103889,10 @@ export interface operations {
             };
         };
     };
-    artifacts_list_page_artifacts_get: {
+    artifacts_index_alias_artifacts_filters_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -103408,16 +103904,27 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
+                    "application/json": unknown;
                 };
             };
-            /** @description Validation Error */
-            422: {
+        };
+    };
+    artifacts_index_alias_artifacts_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": unknown;
                 };
             };
         };

@@ -1,9 +1,10 @@
 """Metrics API endpoints — CRUD for metric definitions stored in DuckDB."""
 
+import json
 from typing import Any, List, Literal, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, model_validator
 
 from app.api.metric_catalog_models import MetricCatalog, MetricDetail
@@ -48,6 +49,23 @@ def with_description_text(metric: dict) -> dict:
     wants the stored source keeps getting it.
     """
     return {**metric, "description_text": plain_description(metric)}
+
+
+def decode_json_objects(metric: dict) -> dict:
+    out = dict(metric)
+    for key in ("sql_variants", "validation"):
+        if key not in out:
+            continue
+        value = out[key]
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                value = None
+            if not isinstance(value, dict):
+                value = None
+        out[key] = value
+    return out
 
 
 def _metric_table_names(metric: dict) -> List[str]:
@@ -123,8 +141,10 @@ async def list_metrics(
     view: Literal["full", "summary"] = "full",
     include: Optional[str] = None,
     q: Optional[str] = None,
-    domain: Optional[str] = None,
-    source: Optional[str] = None,
+    domain: Optional[List[str]] = Query(None),
+    source: Optional[List[str]] = Query(None),
+    model: Optional[List[str]] = Query(None),
+    no_model: bool = False,
     owner: Optional[Literal["mine", "unassigned", "all"]] = None,
     state: Optional[Literal["approved", "lapsed", "none"]] = None,
     preset: Optional[Literal["attention"]] = None,
@@ -141,11 +161,15 @@ async def list_metrics(
     Opt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus
     facet counts over the readable set; ``include=approval`` adds each row's
     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
-    ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
-    the rows. Governance filters are ignored on the DuckDB backend, where rows
+    ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
+    the rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows
     carry ``approval.state`` ``unavailable``.
     """
-    if view != "full" or include or any((q, domain, source, owner, state, preset)):
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        include, owner, state, preset = None, None, None, None
+    if view != "full" or include or any((q, domain, source, model, no_model, owner, state, preset)):
         from app.api.metric_catalog import build_catalog
 
         return build_catalog(
@@ -158,6 +182,8 @@ async def list_metrics(
             q=q,
             domain=domain,
             source=source,
+            model=model,
+            no_model=no_model,
             owner=owner,
             state=state,
             preset=preset,
@@ -193,11 +219,15 @@ async def get_metric(
     denial_id = _first_inaccessible_table(metric, allowed)
     if denial_id is not None:
         raise HTTPException(status_code=403, detail=table_not_in_stack_message(denial_id))
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return with_description_text(decode_json_objects(metric))
     from app.api.metric_catalog import detail_extras
 
     block = approval_block(metric)
     return {
-        **with_description_text(metric),
+        **with_description_text(decode_json_objects(metric)),
         "approval": block,
         **detail_extras(metric, block, request, user, conn),
     }

@@ -480,6 +480,7 @@
             <span class="rail-i-label">Memory</span>
         </a>
         {% endif %}
+        {% if can_metric_governance %}
         <a class="rail-i {% if _on_metrics %}on{% endif %}" href="/metric-catalog" id="nav-metrics"{% if _on_metrics %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 19V11M12 19V5M19 19v-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
             <span class="rail-i-label">Metrics</span>
@@ -488,6 +489,7 @@
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.9 8.2-7 10-4.1-1.8-7-5.6-7-10V6l7-3Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <span class="rail-i-label">Certified queries</span>
         </a>
+        {% endif %}
         {% if can_wallet %}
         <a class="rail-i {% if _on_wallet %}on{% endif %}" href="/wallet" id="nav-wallet"{% if _on_wallet %} aria-current="page"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7.5A2.5 2.5 0 0 1 6.5 5H18v3" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><rect x="4" y="7.5" width="16" height="11.5" rx="2.5" stroke="currentColor" stroke-width="1.7"/><path d="M15.5 13.25h1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>

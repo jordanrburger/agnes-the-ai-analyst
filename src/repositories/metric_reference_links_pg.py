@@ -16,11 +16,10 @@ class ReferenceNotCurrent(Exception):
     pass
 
 
-def lock_metric(conn: Connection, metric_id: str) -> None:
-    conn.execute(
-        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-        {"key": f"metric_approval:{metric_id}"},
-    )
+def _lock_metric(conn: Connection, metric_id: str) -> None:
+    from src.repositories.metric_approvals_pg import lock_metrics
+
+    lock_metrics(conn, [metric_id])
 
 
 def lock_link(conn: Connection, metric_id: str) -> dict[str, Any] | None:
@@ -121,7 +120,7 @@ class MetricReferenceLinksPgRepository:
         approval_definition_hash: str,
     ) -> dict[str, Any]:
         with self._engine.begin() as conn:
-            lock_metric(conn, metric_id)
+            _lock_metric(conn, metric_id)
             lock_link(conn, metric_id)
             current = (
                 conn.execute(
@@ -176,7 +175,7 @@ class MetricReferenceLinksPgRepository:
 
     def delete(self, metric_id: str) -> bool:
         with self._engine.begin() as conn:
-            lock_metric(conn, metric_id)
+            _lock_metric(conn, metric_id)
             result = conn.execute(
                 sa.text("DELETE FROM metric_reference_links WHERE metric_id = :id"), {"id": metric_id}
             )

@@ -317,6 +317,6 @@
 0253_drop_memory_mining_consent
 0254_metric_approvals
 0255_chat_turn_stop
-0256_certified_queries
-0257_certification_requests
-0258_metric_reference_links
+0256_semantic_annotations
+0257_artifact_verified_numbers
+0258_memory_explicit_capture

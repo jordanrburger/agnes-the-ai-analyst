@@ -55,6 +55,33 @@ def test_an_admin_lists_signals_with_counts(tmp_path, monkeypatch, pg_engine):
     assert body["signals"][0]["evidence_turn_ids"] == [2]
 
 
+def test_a_capture_made_in_chat_is_listed_with_its_origin(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import memory_signals_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    _seed()
+    memory_signals_repo().record_direct(
+        origin="explicit_capture",
+        source="chat",
+        thread_id="c2",
+        user_id="u2",
+        subject="fiscal year",
+        statement="Our fiscal year starts in July.",
+        pii_findings=[],
+        confirmed_by_user=True,
+        capture_id="cap-1",
+    )
+    body = client.get("/api/memory/signals", headers=_auth(token)).json()
+    by_subject = {s["subject"]: s for s in body["signals"]}
+    assert set(by_subject) == {"definition of bench", "fiscal year"}
+    capture = by_subject["fiscal year"]
+    assert capture["origin"] == "explicit_capture"
+    assert capture["confirmed_by_user"] is True
+    assert capture["consumed_by_proposal_id"] is None
+    assert by_subject["definition of bench"]["origin"] == "session_analysis"
+    assert body["counts"] == {"user_taught": 2}
+
+
 def test_signals_from_an_older_prompt_version_are_not_listed(tmp_path, monkeypatch, pg_engine):
     from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
