@@ -1,27 +1,13 @@
-import type { ExclusiveFacet } from '../../patterns'
 import type { ExpectedResult, ParamDeclaration, Tolerance } from './types'
 
-export const OWNER_FACET: ExclusiveFacet = {
-  key: 'owner',
-  label: 'Filter by owner',
-  options: [
-    { value: 'all', label: 'All' },
-    { value: 'mine', label: 'Mine' },
-  ],
-  defaultValue: 'all',
-}
+export const OWNER_FACET_VALUE = 'Mine'
 
-export const STATE_FACET: ExclusiveFacet = {
-  key: 'state',
-  label: 'Filter by state',
-  options: [
-    { value: 'all', label: 'All' },
-    { value: 'certified', label: 'Certified' },
-    { value: 'stale', label: 'Stale' },
-    { value: 'uncertified', label: 'Not certified' },
-  ],
-  defaultValue: 'all',
-}
+export const STATE_VIEWS = [
+  { id: 'all', label: 'All' },
+  { id: 'certified', label: 'Certified' },
+  { id: 'stale', label: 'Stale' },
+  { id: 'uncertified', label: 'Not certified' },
+] as const
 
 export type StateTone = 'green' | 'amber-inverse' | 'gray-inverse'
 

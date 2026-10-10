@@ -1,13 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
-import { IndexPage } from '../../patterns'
+import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { certifiedQueriesApi } from '../../features/certified-queries/api'
 import { LoadMore } from '../../features/certified-queries/LoadMore'
 import { queryColumns } from '../../features/certified-queries/columns'
-import { QueryFilters } from '../../features/certified-queries/QueryFilters'
+import { OWNER_FACET_VALUE, STATE_VIEWS } from '../../features/certified-queries/state'
 import type { CertifiedQuery, QuerySearch } from '../../features/certified-queries/types'
-import { certifiedQueryPath } from '../../features/certified-queries/url'
+import { CERTIFIED_QUERIES_PATH, certifiedQueryPath } from '../../features/certified-queries/url'
 
 const OWNERS = ['mine'] as const
 const STATES = ['certified', 'stale', 'uncertified'] as const
@@ -29,6 +29,7 @@ function CertifiedQueriesRoute() {
   const client = useMemo(() => certifiedQueriesApi(api), [api])
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  const ownerSelection: FacetSelection = search.owner ? { owner: [OWNER_FACET_VALUE] } : {}
   const [term, setTerm] = useState(search.q ?? '')
 
   useEffect(() => {
@@ -74,14 +75,48 @@ function CertifiedQueriesRoute() {
         onChange: setTerm,
         matches: () => true,
       }}
-      filter={
-        <QueryFilters
-          search={search}
-          onChange={(patch) => {
-            void navigate({ search: (prev) => ({ ...prev, ...patch }) })
+      views={
+        <ViewTabs
+          views={STATE_VIEWS.map((view) => ({
+            id: view.id,
+            label: view.label,
+            href:
+              view.id === 'all'
+                ? CERTIFIED_QUERIES_PATH
+                : `${CERTIFIED_QUERIES_PATH}?state=${view.id}`,
+          }))}
+          activeId={search.state ?? 'all'}
+          onSelect={(id) => {
+            void navigate({
+              search: (prev) => ({
+                ...prev,
+                state: id === 'all' ? undefined : (id as QuerySearch['state']),
+              }),
+            })
           }}
         />
       }
+      facets={{
+        label: 'Filter certified queries',
+        list: [
+          {
+            key: 'owner',
+            label: 'Owner',
+            values: () => [OWNER_FACET_VALUE],
+            options: [OWNER_FACET_VALUE],
+          },
+        ],
+        selection: ownerSelection,
+        onChange: (next: FacetSelection) => {
+          void navigate({
+            search: (prev) => ({
+              ...prev,
+              owner: (next.owner ?? []).length > 0 ? 'mine' : undefined,
+            }),
+          })
+        },
+        noun: 'certified query',
+      }}
       query={{
         data: rows,
         isPending: list.isPending,
