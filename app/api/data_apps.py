@@ -107,7 +107,7 @@ from src.data_apps.spec import (
     build_config_json,
     build_container_spec,
 )
-from src.repositories import access_token_repo, audit_repo, data_apps_repo, users_repo
+from src.repositories import access_token_repo, audit_repo, data_apps_repo, use_pg, users_repo
 
 logger = logging.getLogger(__name__)
 
@@ -1792,6 +1792,27 @@ async def _redeploy_for_data_identity_locked(row: dict) -> dict:
     return {"triggered": True, "ok": True}
 
 
+async def _propagate_data_identity_to_drafts(repo, parent: dict, data_identity: str) -> list[dict]:
+    outcomes: list[dict] = []
+    for draft in repo.list_drafts(parent["id"]):
+        draft_slug = draft["slug"]
+        repo.set_data_identity(draft_slug, data_identity)
+        acquired, holder = try_acquire_op_lease(draft_slug)
+        if not acquired:
+            outcomes.append({"slug": draft_slug, "redeploy": {"triggered": False, "detail": "busy"}})
+            continue
+        try:
+            fresh = repo.get_by_slug(draft_slug) or draft
+            if fresh.get("state") in REACHABLE_STATES:
+                result = await _redeploy_for_data_identity_locked(fresh)
+            else:
+                result = {"triggered": False}
+        finally:
+            release_op_lease(draft_slug, holder)
+        outcomes.append({"slug": draft_slug, "redeploy": result})
+    return outcomes
+
+
 @router.patch("/{slug}", response_model=DataAppPatchOut, response_model_exclude_unset=True)
 async def patch_data_app(
     slug: str,
@@ -1820,8 +1841,10 @@ async def patch_data_app(
     so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501 before
     anything else is touched. A reachable app is redeployed synchronously
     (see ``_redeploy_for_data_identity_locked``); the response carries the outcome
-    under ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_
-    identity``); linked apps have no container (400, after authz so the
+    under ``redeploy``. A draft follows its parent app's identity: it is
+    set on the parent and propagated to every draft (their outcomes are
+    under ``redeploy.drafts``), and a direct PATCH on a draft is refused
+    (400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the
     distinct code never leaks an app's kind to a caller who'd get 403).
 
     **data_package_ids** (**linked and external-hosted apps only**, issue
@@ -2008,12 +2031,20 @@ async def patch_data_app(
             if payload.data_identity != previous_identity:
                 repo.set_data_identity(slug, payload.data_identity)  # RequiresPostgresBackend -> 501 on DuckDB
                 redeploy = await _redeploy_for_data_identity_locked(repo.get_by_slug(slug) or row)
+                draft_outcomes = await _propagate_data_identity_to_drafts(repo, row, payload.data_identity)
+                if draft_outcomes:
+                    redeploy = {**redeploy, "drafts": draft_outcomes}
                 _audit(
                     conn,
                     user["id"],
                     "data_app.data_identity_changed",
                     f"data_app:{slug}",
-                    {"from": previous_identity, "to": payload.data_identity, "redeploy": redeploy},
+                    {
+                        "from": previous_identity,
+                        "to": payload.data_identity,
+                        "redeploy": redeploy,
+                        "drafts": [outcome["slug"] for outcome in draft_outcomes],
+                    },
                 )
             else:
                 redeploy = {"triggered": False}
@@ -2556,6 +2587,9 @@ async def create_draft(
     (``_mint_git_credential(parent)``), since that's the repo the branch —
     and thus any push — actually lives in.
 
+    The draft starts with its parent's data identity and follows later changes
+    to it (``patch_data_app``).
+
     Ordering is deliberate: the registry row is inserted BEFORE the git
     branch is created. Doing it the other way round would leave an orphaned
     branch on the parent's repo whenever ``create_draft`` hits a slug
@@ -2595,6 +2629,9 @@ async def create_draft(
         )
     except (duckdb.ConstraintException, sa_exc.IntegrityError):
         raise HTTPException(status_code=409, detail="slug_exists")
+
+    if use_pg():
+        repo.set_data_identity(draft_slug, data_identity_of(parent))
 
     from src.data_apps.git_repos import delete_branch, ensure_branch
 

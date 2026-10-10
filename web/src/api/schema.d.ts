@@ -16696,8 +16696,10 @@ export interface paths {
          *     so on DuckDB the repo raises ``RequiresPostgresBackend`` → 501 before
          *     anything else is touched. A reachable app is redeployed synchronously
          *     (see ``_redeploy_for_data_identity_locked``); the response carries the outcome
-         *     under ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_
-         *     identity``); linked apps have no container (400, after authz so the
+         *     under ``redeploy``. A draft follows its parent app's identity: it is
+         *     set on the parent and propagated to every draft (their outcomes are
+         *     under ``redeploy.drafts``), and a direct PATCH on a draft is refused
+         *     (400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the
          *     distinct code never leaks an app's kind to a caller who'd get 403).
          *
          *     **data_package_ids** (**linked and external-hosted apps only**, issue
@@ -16755,6 +16757,9 @@ export interface paths {
          *     git credential handed back is likewise minted against the parent
          *     (``_mint_git_credential(parent)``), since that's the repo the branch —
          *     and thus any push — actually lives in.
+         *
+         *     The draft starts with its parent's data identity and follows later changes
+         *     to it (``patch_data_app``).
          *
          *     Ordering is deliberate: the registry row is inserted BEFORE the git
          *     branch is created. Doing it the other way round would leave an orphaned
