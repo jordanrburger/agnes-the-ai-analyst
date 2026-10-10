@@ -812,3 +812,28 @@ class TestReaderLoopAfterFailedSend:
 
         with pytest.raises(RuntimeError, match="not connected"):
             self._run_route(tmp_path, WebSocketState.CONNECTED)
+
+
+
+def test_the_gate_forwards_an_explicit_close_code_and_still_closes_plainly_without_one():
+    import asyncio
+
+    from app.chat.replay import GapReplayGate
+
+    calls = []
+
+    class Socket:
+        async def close(self, code=1000, reason=None):
+            calls.append((code, reason))
+
+    class PlainSocket:
+        async def close(self):
+            calls.append("plain")
+
+    async def run():
+        await GapReplayGate(Socket()).close(code=1012, reason="stop_teardown")
+        await GapReplayGate(Socket()).close()
+        await GapReplayGate(PlainSocket()).close()
+
+    asyncio.run(run())
+    assert calls == [(1012, "stop_teardown"), (1000, None), "plain"]

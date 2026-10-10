@@ -19,8 +19,12 @@ import {
   createTurnStatusWatcher,
   quiesceRetryDelay,
   reconcileStillValid,
+  chooseStopTransport,
   createStopLine,
+  shouldSendSocketCancel,
+  stopContextHolds,
   stopEntryFromDecision,
+  wsCloseAction,
   stopPollDelay,
   stopTargetIds,
   stopTargetsFromStatus,
@@ -7819,30 +7823,27 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     resetServerReady(chatId);
     // A rejection is not a dropped connection — a new socket would be turned
     // away identically, so skip the retries and say so now.
-    if (WS_CLOSE_REJECTED.has(ev.code)) {
+    const closeAction = wsCloseAction(ev.code, ev.reason, {
+      rejected: WS_CLOSE_REJECTED,
+      shuttingDown: WS_CLOSE_SHUTTING_DOWN,
+      quiesce: QUIESCE_COPY,
+    });
+    if (closeAction === "rejected") {
       _stopTurnWatcher();
       setStatus(WS_RECONNECT_FAILED_COPY, "error");
       return;
     }
-    // The server is draining (see WS_CLOSE_SHUTTING_DOWN's own comment) —
-    // no silent reconnect, and no status pill either: same as every other
-    // recovery here, the failure belongs in the transcript with the draft
-    // it protects, not in a corner nobody is looking at while typing.
-    if (WS_CLOSE_SHUTTING_DOWN.has(ev.code)) {
+    if (closeAction === "shutting_down") {
       _stopTurnWatcher();
       _restoreUndeliveredSubmits(currentChatId);
       return;
     }
-    if (ev.code === 1013 && QUIESCE_COPY[ev.reason]) {
+    if (closeAction === "quiesce_retry") {
       _scheduleQuiesceRetry(chatId, ev.reason);
       return;
     }
-    // Everything below is connection state, which the reader is not asked to
-    // care about: clear the line rather than leave stale text behind.
     setStatus("");
-    // A clean 1000 is this page or the server ending the stream on purpose.
-    // Nothing to recover, nothing to say.
-    if (ev.code === 1000) return;
+    if (closeAction === "final") return;
     _scheduleWsReconnect(chatId);
   };
   _noteDurable(chatId, turnStatus);
@@ -14393,20 +14394,22 @@ async function requestStop() {
   const chatId = currentChatId;
   const clickedSocket = ws;
   if (!chatId) return;
+  const holds = () => stopContextHolds({ chatId, socket: clickedSocket }, { chatId: currentChatId, socket: ws });
   const durable = await _resolveDurable(chatId);
-  if (durable === null) {
+  const transport = chooseStopTransport(durable);
+  if (transport === "unknown") {
     if (chatId === currentChatId) setStatus(STOP_COPY.unknown, "error");
     return;
   }
-  if (!durable) {
-    if (chatId === currentChatId && ws === clickedSocket) _sendSocketCancel(clickedSocket);
+  if (transport === "socket") {
+    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(clickedSocket);
     return;
   }
   const generation = ++_stopGeneration;
   try {
     const { ids, untracked } = await _stopTargets(chatId);
     if (!ids.length) {
-      if (untracked && chatId === currentChatId && ws === clickedSocket) _sendSocketCancel(clickedSocket);
+      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(clickedSocket);
       return;
     }
     const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {

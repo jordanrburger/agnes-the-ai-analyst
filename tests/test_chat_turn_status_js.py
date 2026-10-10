@@ -12,7 +12,7 @@ MODULE = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "js
 pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 
 HARNESS = r"""
-import { stopPollCopy, createStopLine, stopEntryFromDecision, createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
+import { wsCloseAction, stopContextHolds, chooseStopTransport, shouldSendSocketCancel, stopPollCopy, createStopLine, stopEntryFromDecision, createTurnStatusWatcher, assistantIdFromFingerprint, TURN_COPY, QUIESCE_COPY, QUIESCE_DEADLINE_MS, TURN_OUTCOME_COPY, STOP_COPY, quiesceRetryDelay, turnStateReconcileAction, reconcileStillValid, stopCopy, stopTargetIds, stopTargetsFromStatus, stopResolved, stopPollDelay, stopResultCopy } from "./chat_turn_status.js";
 
 const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
@@ -894,3 +894,57 @@ console.log(JSON.stringify({ settled, newer, newerDone, fresh, copy: STOP_COPY }
     assert out["newer"] == copy["requested"]
     assert out["newerDone"] == copy["confirmed"]
     assert out["fresh"] is None
+
+
+def test_the_stop_transport_is_chosen_from_durability_and_the_click_time_identity() -> None:
+    out = _run(
+        """
+const click = { chatId: "A", socket: "s1" };
+console.log(JSON.stringify({
+  unknown: chooseStopTransport(null),
+  undefinedIsUnknown: chooseStopTransport(undefined),
+  socket: chooseStopTransport(false),
+  http: chooseStopTransport(true),
+  same: stopContextHolds(click, { chatId: "A", socket: "s1" }),
+  otherChat: stopContextHolds(click, { chatId: "B", socket: "s1" }),
+  otherSocket: stopContextHolds(click, { chatId: "A", socket: "s2" }),
+  plainSocket: shouldSendSocketCancel({ transport: "socket", holds: true }),
+  plainSocketSwitched: shouldSendSocketCancel({ transport: "socket", holds: false }),
+  untrackedRunning: shouldSendSocketCancel({ transport: "http", holds: true, ids: [], untracked: true }),
+  untrackedSwitched: shouldSendSocketCancel({ transport: "http", holds: false, ids: [], untracked: true }),
+  trackedNothing: shouldSendSocketCancel({ transport: "http", holds: true, ids: [], untracked: false }),
+  hasTargets: shouldSendSocketCancel({ transport: "http", holds: true, ids: ["t"], untracked: true }),
+}));
+"""
+    )
+    assert (out["unknown"], out["undefinedIsUnknown"], out["socket"], out["http"]) == ("unknown", "unknown", "socket", "http")
+    assert out["same"] is True and out["otherChat"] is False and out["otherSocket"] is False
+    assert out["plainSocket"] is True and out["plainSocketSwitched"] is False
+    assert out["untrackedRunning"] is True and out["untrackedSwitched"] is False
+    assert out["trackedNothing"] is False and out["hasTargets"] is False
+
+
+def test_a_service_restart_close_reconnects_while_final_rejected_and_draining_closes_do_not() -> None:
+    out = _run(
+        """
+const sets = { rejected: new Set([4404, 4409]), shuttingDown: new Set([4512]), quiesce: { chat_turn_quiescing: "x" } };
+console.log(JSON.stringify({
+  stopTeardown: wsCloseAction(1012, "stop_teardown", sets),
+  clean: wsCloseAction(1000, "", sets),
+  rejected: wsCloseAction(4404, "", sets),
+  draining: wsCloseAction(4512, "", sets),
+  quiescing: wsCloseAction(1013, "chat_turn_quiescing", sets),
+  otherBusy: wsCloseAction(1013, "other", sets),
+  abnormal: wsCloseAction(1006, "", sets),
+}));
+"""
+    )
+    assert out == {
+        "stopTeardown": "reconnect",
+        "clean": "final",
+        "rejected": "rejected",
+        "draining": "shutting_down",
+        "quiescing": "quiesce_retry",
+        "otherBusy": "reconnect",
+        "abnormal": "reconnect",
+    }

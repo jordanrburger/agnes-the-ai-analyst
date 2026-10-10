@@ -1384,3 +1384,31 @@ def test_a_verified_stop_ends_the_turn_for_the_browser_and_closes_its_socket_for
     assert "done" in frames
     assert closed == (1012, "stop_teardown")
     assert sinks == []
+
+
+def test_the_close_code_of_a_stop_teardown_reaches_the_real_socket_behind_the_replay_gate(tmp_path, durable):
+    from app.chat.replay import GapReplayGate
+
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        closed = {}
+
+        class RealSocket:
+            async def send_json(self, frame):
+                return None
+
+            async def close(self, code=1000, reason=None):
+                closed["args"] = (code, reason)
+
+        live.sinks[0].sink = GapReplayGate(RealSocket())
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        await _stop(mgr, provider)
+        return recovered, closed.get("args")
+
+    assert asyncio.run(run()) == (True, (1012, "stop_teardown"))

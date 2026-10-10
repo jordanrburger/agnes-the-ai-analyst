@@ -397,3 +397,26 @@ export function createTurnStatusWatcher(deps) {
 
   return { observe, stop, visibilityChanged, trackedIds, untrack, isActive: () => session !== null };
 }
+
+export function wsCloseAction(code, reason, { rejected, shuttingDown, quiesce }) {
+  if (rejected.has(code)) return "rejected";
+  if (shuttingDown.has(code)) return "shutting_down";
+  if (code === 1013 && quiesce[reason]) return "quiesce_retry";
+  if (code === 1000) return "final";
+  return "reconnect";
+}
+
+export function stopContextHolds(click, current) {
+  return click.chatId === current.chatId && click.socket === current.socket;
+}
+
+export function chooseStopTransport(durable) {
+  if (durable === null || durable === undefined) return "unknown";
+  return durable ? "http" : "socket";
+}
+
+export function shouldSendSocketCancel({ transport, holds, ids = [], untracked = false }) {
+  if (!holds) return false;
+  if (transport === "socket") return true;
+  return transport === "http" && ids.length === 0 && untracked === true;
+}
