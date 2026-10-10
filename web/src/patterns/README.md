@@ -116,6 +116,16 @@ feature-specific filter bar or use a `Select` as a list filter:
 | A logo with an initials fallback                | `LogoOrMonogram`                                           |
 | A connection to another service                 | `ConnectionCard`                                           |
 
+## Inside other patterns, or not for pages yet
+
+- `PageHeader`: every archetype renders it from its `header` prop; a route
+  never places one itself.
+- `SideNavPage` / `SideNav`: rendered by the settings archetypes.
+- `DialogHost`: lets a dialog open inside a drawer or panel (`DialogShell`).
+- `FacetToggle`, `FilterTabs`: exported but not used by any page and not
+  styled for one yet. Use a facet in the `FacetFilter` menu or an
+  `ExclusiveFacetFilter` instead.
+
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not

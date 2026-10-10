@@ -102,9 +102,11 @@ component imported directly into a route.
 
 If a page needs something `web/src/patterns/` does not offer yet — a new
 column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story, never
-copied into a local, one-off component next to the route. The story is
-enforced by `web/src/patterns/stories-coverage.test.ts` and published at
+`web/src/patterns/` in its own PR, with its own story and a row in the
+catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
+component next to the route. The catalogue row is enforced by
+`web/src/patterns/catalogue-coverage.test.ts`, the story by
+`web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
 Storybook*). Changing an
 existing archetype re-verifies every page already built on it in the same
