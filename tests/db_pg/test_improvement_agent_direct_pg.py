@@ -67,6 +67,34 @@ def _capture(signals, call, *, statement="Our fiscal year starts in July.", user
     )
 
 
+def _session_signal(signals, *, thread, statement="Our fiscal year starts in July.", user="u1"):
+    from datetime import UTC, datetime
+
+    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
+
+    signals.replace_for_conversation(
+        source="chat",
+        thread_id=thread,
+        conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
+        prompt_version=SIGNALS_PROMPT_VERSION,
+        rows=[
+            {
+                "signal_ordinal": 0,
+                "user_id": user,
+                "signal_kind": "user_taught",
+                "subject": "fiscal year",
+                "statement": statement,
+                "evidence_quote": "fiscal year starts in July",
+                "evidence_turn_ids": [2],
+                "audience_hint": "org-wide",
+                "entities": [],
+                "pii_findings": [],
+                "model": "m",
+            }
+        ],
+    )
+
+
 def _run(extractor, **kw):
     from src.corporate_memory.improvement_agent import run_improvement
 
@@ -282,34 +310,28 @@ def test_an_unconfirmed_capture_does_not_hide_a_later_confirmed_one_in_the_same_
 
 
 def test_an_unconfirmed_capture_does_not_hide_a_session_analysis_signal_in_the_same_thread(store):
-    from datetime import UTC, datetime
-
-    from src.session_analysis.record import SIGNALS_PROMPT_VERSION
-
     signals, proposals = store
     _capture(signals, "n1", user="u1", confirmed=False, thread="s1")
     proposal_id = _run(Scripted(_create()), direct_only=True)["proposal_ids"][0]
-    signals.replace_for_conversation(
-        source="chat",
-        thread_id="s1",
-        conversation_end=datetime(2026, 10, 1, tzinfo=UTC),
-        prompt_version=SIGNALS_PROMPT_VERSION,
-        rows=[
-            {
-                "signal_ordinal": 0,
-                "user_id": "u1",
-                "signal_kind": "user_taught",
-                "subject": "fiscal year",
-                "statement": "Our fiscal year starts in July.",
-                "evidence_quote": "fiscal year starts in July",
-                "evidence_turn_ids": [2],
-                "audience_hint": "org-wide",
-                "entities": [],
-                "pii_findings": [],
-                "model": "m",
-            }
-        ],
-    )
+    _session_signal(signals, thread="s1")
     stats = _run(Scripted())
     assert stats["attached"] == 1
     assert proposals.get(proposal_id)["support_distinct_users"] == 1
+
+
+def test_a_confirmed_capture_is_decided_afresh_after_its_thread_evidence_was_rejected(store):
+    from src.corporate_memory.review import decide
+
+    signals, proposals = store
+    _session_signal(signals, thread="s1")
+    rejected_id = _run(Scripted(_create()))["proposal_ids"][0]
+    decide(rejected_id, decision="reject", actor_id="admin1")
+    assert proposals.get(rejected_id)["status"] == "rejected"
+    confirmed = _capture(signals, "n1", user="u1", confirmed=True, thread="s1")
+    extractor = Scripted(_create())
+    stats = _run(extractor, direct_only=True)
+    assert extractor.calls == 1 and stats["created"] == 1 and stats["skipped"] == 0
+    [new_id] = stats["proposal_ids"]
+    assert new_id != rejected_id
+    assert _consumed_proposal(signals, confirmed["id"]) == new_id
+    assert [(e["thread_id"], e["confirmed_by_user"]) for e in proposals.get(new_id)["evidence"]] == [("s1", True)]
