@@ -202,3 +202,82 @@ def test_a_failed_apply_adopts_nothing(world):
     assert checks.get_check(fresh["id"])["status"] == "active"
     assert checks.get_check(old["id"])["status"] == "active"
     assert _statuses(checks, proposal_id=proposal["id"]) == ["active"]
+
+
+def test_an_update_leaves_the_checks_of_items_named_in_its_conflict_ids_active(world):
+    from src.corporate_memory.review import decide
+
+    proposals, items, checks = world
+    _item(items, "mem_1")
+    _item(items, "mem_2")
+    bystander = _check(checks, item_id="mem_2", origin="authored", question="Bystander?")
+    proposal = proposals.create(
+        action="update",
+        subject="bench",
+        target_id="mem_1",
+        payload=_payload(statement="Bench is anyone under 20% utilisation.", conflict_item_ids=["mem_2"]),
+    )
+    _check(checks, proposal_id=proposal["id"], question="New?")
+
+    decide(proposal["id"], decision="approve", actor_id="admin1")
+
+    assert items.get("mem_2")["status"] == "active"
+    assert checks.get_check(bystander["id"])["status"] == "active"
+
+
+def test_an_update_without_checks_keeps_the_targets_existing_checks(world):
+    from src.corporate_memory.review import decide
+
+    proposals, items, checks = world
+    _item(items, "mem_1")
+    existing = _check(checks, item_id="mem_1", origin="authored", question="Existing?")
+    proposal = proposals.create(
+        action="update",
+        subject="bench",
+        target_id="mem_1",
+        payload=_payload(statement="Bench is anyone under 20% utilisation."),
+    )
+
+    decide(proposal["id"], decision="approve", actor_id="admin1")
+
+    assert checks.get_check(existing["id"])["status"] == "active"
+    assert [c["id"] for c in checks.list_checks(item_id="mem_1")] == [existing["id"]]
+
+
+def test_auto_applying_a_proposal_adopts_its_checks(world, monkeypatch, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    from src.corporate_memory import review
+
+    proposals, _, checks = world
+    monkeypatch.setattr(
+        review,
+        "get_memory_config",
+        lambda: {"enabled": True, "approval_policy": "auto", "min_distinct_users": 1},
+    )
+    proposal = proposals.create(
+        action="create",
+        subject="bench",
+        payload=_payload(),
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c1",
+                "user_id": "u1",
+                "statement": "Bench means the is_bench flag.",
+            }
+        ],
+    )
+    created = _check(checks, proposal_id=proposal["id"])
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE improvement_proposals SET status = 'verified' WHERE id = :id"), {"id": proposal["id"]}
+        )
+
+    result = review.auto_apply_if_allowed(proposal["id"])
+
+    assert result["proposal"]["policy_decision"] == "auto"
+    adopted = checks.get_check(created["id"])
+    assert adopted["item_id"] == result["item"]["id"]
+    assert adopted["status"] == "active"
