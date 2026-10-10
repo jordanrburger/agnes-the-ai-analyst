@@ -1,5 +1,6 @@
 import type { Facet, FacetSelection } from '../../patterns'
 import { applyFacets } from '../../patterns/facets'
+import { METRICS_PATH } from '../metrics/url'
 import type {
   LayerFacet,
   LayerMetric,
@@ -19,14 +20,18 @@ function facetRaw(key: string, row: FacetSource): string {
   return ''
 }
 
+function facetLabels(f: LayerFacet): Map<string, string> {
+  const repeated = new Set(
+    f.options.map((o) => o.label).filter((l, i, all) => all.indexOf(l) !== i),
+  )
+  return new Map(
+    f.options.map((o) => [o.value, repeated.has(o.label) ? `${o.label} (${o.value})` : o.label]),
+  )
+}
+
 export function layerFacets<T>(facets: LayerFacet[], source: (row: T) => FacetSource): Facet<T>[] {
   return facets.map((f) => {
-    const repeated = new Set(
-      f.options.map((o) => o.label).filter((l, i, all) => all.indexOf(l) !== i),
-    )
-    const labels = new Map(
-      f.options.map((o) => [o.value, repeated.has(o.label) ? `${o.label} (${o.value})` : o.label]),
-    )
+    const labels = facetLabels(f)
     return {
       key: f.key,
       label: f.label,
@@ -105,4 +110,25 @@ export function matchCounts(
     all_metrics: narrow(lists.metrics, metricMatches, lists.metricFacets),
     all_glossary: narrow(lists.glossary, termMatches, lists.termFacets),
   }
+}
+
+export function metricCatalogHref(
+  facets: LayerFacet[],
+  q: string,
+  selection: FacetSelection,
+  fromChat: string | undefined,
+): string {
+  const params = new URLSearchParams()
+  if (q.trim()) params.set('q', q)
+  for (const f of facets) {
+    const chosen = selection[f.key] ?? []
+    for (const [value, label] of facetLabels(f)) {
+      if (!chosen.includes(label)) continue
+      if (f.key === 'model' && value === 'direct') params.append('no_model', 'true')
+      else params.append(f.key, value)
+    }
+  }
+  if (fromChat) params.set('from_chat', fromChat)
+  const query = params.toString()
+  return METRICS_PATH + (query ? `?${query}` : '')
 }

@@ -317,3 +317,4 @@
 0253_drop_memory_mining_consent
 0254_metric_approvals
 0255_chat_turn_stop
+0256_semantic_annotations

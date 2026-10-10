@@ -1,28 +1,80 @@
-import { Select, type SelectItem } from '@keboola/design'
-import { ExclusiveFacetFilter } from '../../patterns'
+import { ExclusiveFacetFilter, FacetFilter, type Facet, type FacetSelection } from '../../patterns'
 import { APPROVAL_FACET, OWNER_FACET } from './state'
-import type { ApprovalFacet, CatalogSearch, MetricCatalog, OwnerFacet } from './types'
+import type { ApprovalFacet, CatalogSearch, MetricCatalog, MetricRow, OwnerFacet } from './types'
 
-const ANY = '__any__'
+export const DIRECT_LABEL = 'Defined directly'
 
-function items(label: string, counts: Record<string, number> | undefined, current?: string) {
-  const values = Object.entries(counts ?? {})
-  if (current && !values.some(([value]) => value === current)) values.push([current, 0])
-  const rows: SelectItem[] = values.map(([value, count]) => ({
-    value,
-    label: `${value} (${count})`,
-  }))
-  return [{ value: ANY, label: label } as SelectItem, ...rows]
+export function metricFacets(
+  facets: MetricCatalog['facets'],
+  search: CatalogSearch,
+): Facet<MetricRow>[] {
+  const keep = (counts: Record<string, number> | undefined, selected?: string[]) => [
+    ...Object.keys(counts ?? {}),
+    ...(selected ?? []),
+  ]
+  return [
+    {
+      key: 'model',
+      label: 'Model',
+      values: (row) => (row.model?.slug ? [row.model.slug] : []),
+      options: keep(facets?.model, search.model),
+    },
+    {
+      key: 'definition',
+      label: 'Definition',
+      values: (row) => (row.model?.slug ? [] : [DIRECT_LABEL]),
+      options: facets?.no_model?.count || search.no_model ? [DIRECT_LABEL] : [],
+    },
+    {
+      key: 'domain',
+      label: 'Domain',
+      values: (row) => (row.domain ? [row.domain] : []),
+      options: keep(facets?.domain, search.domain),
+    },
+    {
+      key: 'source',
+      label: 'Source',
+      values: (row) => (row.source ? [row.source] : []),
+      options: keep(facets?.source, search.source),
+    },
+  ]
+}
+
+export function facetSelection(search: CatalogSearch): FacetSelection {
+  return {
+    model: search.model ?? [],
+    definition: search.no_model ? [DIRECT_LABEL] : [],
+    domain: search.domain ?? [],
+    source: search.source ?? [],
+  }
+}
+
+export function searchPatch(selection: FacetSelection): CatalogSearch {
+  const list = (values: readonly string[] | undefined) =>
+    values && values.length > 0 ? [...values] : undefined
+  return {
+    model: list(selection.model),
+    no_model: (selection.definition ?? []).includes(DIRECT_LABEL) ? true : undefined,
+    domain: list(selection.domain),
+    source: list(selection.source),
+  }
 }
 
 export interface CatalogFiltersProps {
   search: CatalogSearch
   facets: MetricCatalog['facets']
+  rows: MetricRow[]
   governance: boolean
   onChange: (patch: CatalogSearch) => void
 }
 
-export function CatalogFilters({ search, facets, governance, onChange }: CatalogFiltersProps) {
+export function CatalogFilters({
+  search,
+  facets,
+  rows,
+  governance,
+  onChange,
+}: CatalogFiltersProps) {
   return (
     <>
       {governance && (
@@ -45,24 +97,13 @@ export function CatalogFilters({ search, facets, governance, onChange }: Catalog
           }
         />
       )}
-      <div className="tw:w-56">
-        <Select
-          aria-label="Filter by domain"
-          sizing="medium"
-          items={items('All domains', facets?.domain, search.domain)}
-          value={search.domain ?? ANY}
-          onValueChange={(value) => onChange({ domain: value === ANY ? undefined : String(value) })}
-        />
-      </div>
-      <div className="tw:w-56">
-        <Select
-          aria-label="Filter by source"
-          sizing="medium"
-          items={items('All sources', facets?.source, search.source)}
-          value={search.source ?? ANY}
-          onValueChange={(value) => onChange({ source: value === ANY ? undefined : String(value) })}
-        />
-      </div>
+      <FacetFilter<MetricRow>
+        label="Filter metrics"
+        facets={metricFacets(facets, search)}
+        rows={rows}
+        selection={facetSelection(search)}
+        onChange={(selection) => onChange(searchPatch(selection))}
+      />
     </>
   )
 }

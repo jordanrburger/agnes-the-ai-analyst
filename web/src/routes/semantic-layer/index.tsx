@@ -14,6 +14,7 @@ import { semanticLayerApi } from '../../features/semantic-layer/api'
 import {
   layerLists,
   matchCounts,
+  metricCatalogHref,
   metricMatches,
   metricName,
   modelMatches,
@@ -89,6 +90,12 @@ function SemanticLayerRoute() {
   const setSearch = (patch: Partial<LayerSearch>, replace = false) =>
     void navigate({ search: (prev) => validateSearch({ ...prev, ...patch }), replace })
 
+  const openTab = (next: LayerTab) => {
+    if (next === 'all_metrics')
+      window.location.assign(metricCatalogHref(data?.facets ?? [], q, selection, search.from_chat))
+    else setSearch({ tab: next })
+  }
+
   const back = search.from_chat
     ? {
         href: `/chat?session=${encodeURIComponent(search.from_chat)}`,
@@ -116,7 +123,7 @@ function SemanticLayerRoute() {
         tab: t,
         count: counts?.[t] ?? 0,
       }))}
-      onJump={(t) => setSearch({ tab: t })}
+      onJump={openTab}
     />
   )
   const sortControl = (
@@ -223,7 +230,7 @@ function SemanticLayerRoute() {
           value={tab}
           onChange={(value) => {
             const next = LAYER_TABS.find((t) => t === value)
-            if (next) setSearch({ tab: next })
+            if (next) openTab(next)
           }}
         />
       }

@@ -22,7 +22,10 @@ it takes no ``documents`` argument at all.
 
 from __future__ import annotations
 
+from collections.abc import Collection, Sequence
 from typing import Any
+
+from src.semantic.effective import caveats_of
 
 # Public API type name -> the document key that type's objects live under in
 # a semantic_model document (src/semantic_validation.py's documented shape).
@@ -70,9 +73,22 @@ def _summary(obj: dict[str, Any]) -> str:
     return ""
 
 
+def _compact(obj: dict[str, Any], semantic_type: str, applied_ids: Collection[str]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"name": obj["name"], "summary": _summary(obj)}
+    caveats = caveats_of(obj, applied_ids)
+    if semantic_type == "dataset":
+        for field in obj.get("fields") or []:
+            if isinstance(field, dict):
+                caveats.extend(f"{field.get('name')}: {c}" for c in caveats_of(field, applied_ids))
+    if caveats:
+        entry["caveats"] = caveats
+    return entry
+
+
 def get_semantic_context(
     documents: list[dict[str, Any]],
     selections: list[dict[str, Any]],
+    annotation_ids: Sequence[Collection[str]] | None = None,
 ) -> dict[str, Any]:
     """Resolve typed ``selections`` against ``documents``.
 
@@ -98,7 +114,9 @@ def get_semantic_context(
     "unknown_types": [...]}`` -- one results entry per selection, in the
     order given.
     """
-    documents = [d for d in (documents or []) if isinstance(d, dict)]
+    documents = list(documents or [])
+    applied = list(annotation_ids) if annotation_ids is not None else [()] * len(documents)
+    pairs = [(d, ids) for d, ids in zip(documents, applied, strict=True) if isinstance(d, dict)]
 
     results: list[dict[str, Any]] = []
     unknown_types: list[str] = []
@@ -126,14 +144,16 @@ def get_semantic_context(
         mode = "full" if wanted is not None else "compact"
 
         objects: list[dict[str, Any]] = []
-        for document in documents:
+        for document, document_annotation_ids in pairs:
             model_name = document.get("name")
             for obj in document.get(doc_key) or []:
                 if not isinstance(obj, dict) or not obj.get("name"):
                     continue
                 if wanted is not None and str(obj["name"]).casefold() not in wanted:
                     continue
-                entry: dict[str, Any] = dict(obj) if mode == "full" else {"name": obj["name"], "summary": _summary(obj)}
+                entry: dict[str, Any] = (
+                    dict(obj) if mode == "full" else _compact(obj, semantic_type, document_annotation_ids)
+                )
                 entry["model"] = model_name
                 objects.append(entry)
 
