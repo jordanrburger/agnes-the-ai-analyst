@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from tests.db_pg.test_artifact_reminders_telemetry_pg import _upgrade
 
-DEADLINE = datetime(2099, 10, 10, tzinfo=UTC)  # exclusive: last valid day is 2099-10-09
+DEADLINE = datetime(2099, 10, 10, tzinfo=UTC)
 
 
 @pytest.fixture
