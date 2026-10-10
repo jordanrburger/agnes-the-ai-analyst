@@ -383,7 +383,7 @@ def _judge_row(extractor: Any, row: dict) -> dict:
 
 
 def judge_key(judge_model: str, epoch: str = "") -> str:
-    material = "\n".join((judge_model, epoch, Path(scoring.__file__).read_text()))
+    material = judge_model + "\n" + Path(scoring.__file__).read_text() + (f"\n{epoch}" if epoch else "")
     return hashlib.sha256(material.encode()).hexdigest()[:12]
 
 
