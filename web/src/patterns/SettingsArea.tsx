@@ -6,6 +6,7 @@ import { openConnectionEvent } from './ConnectionCard'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import { SideNavPage } from './SideNavPage'
+import { StateView } from './StateView'
 import { SectionCard } from './SectionCard'
 import {
   currentValue,
@@ -451,6 +452,10 @@ function SettingsAreaBody<T>({
 export function SettingsArea<T>({ query, loading, failed, ...rest }: SettingsAreaProps<T>) {
   if (query.isPending) return <SettingsPending label={loading} />
   if (query.isError || query.data === undefined)
-    return <SettingsFrame nav={null}>{failed ?? null}</SettingsFrame>
+    return (
+      <SettingsFrame nav={null}>
+        {failed ?? <StateView state="failed" message="Couldn't load these settings." />}
+      </SettingsFrame>
+    )
   return <SettingsAreaBody data={query.data} {...rest} />
 }

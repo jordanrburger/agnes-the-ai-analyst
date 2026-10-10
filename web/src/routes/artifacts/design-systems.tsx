@@ -100,7 +100,7 @@ function DesignSystemsRoute() {
       }}
       tabs={
         <DesignSystemsTabs
-          count={list.isPending ? null : rows.length}
+          count={list.isPending || list.isError ? null : rows.length}
           contentSystemsCount={contentSystems.data ?? null}
         />
       }
