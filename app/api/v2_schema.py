@@ -131,14 +131,16 @@ def _ossie_field_descriptions(table_id: str, user: dict, conn: duckdb.DuckDBPyCo
     """
     from app.api.semantic_models import _can_read_model
     from src.repositories import semantic_model_repo
+    from src.semantic.effective import effective_rows
     from src.semantic_context import dataset_field_descriptions
 
     descriptions: dict[str, str] = {}
-    for row in semantic_model_repo().list_all():
-        if row.get("status") != "valid" or not row.get("document_json"):
-            continue
-        if not _can_read_model(user, row, conn):
-            continue
+    readable = [
+        row
+        for row in semantic_model_repo().list_all()
+        if row.get("status") == "valid" and row.get("document_json") and _can_read_model(user, row, conn)
+    ]
+    for row in effective_rows(readable):
         for model in row["document_json"].get("semantic_model") or []:
             if not isinstance(model, dict):
                 continue
