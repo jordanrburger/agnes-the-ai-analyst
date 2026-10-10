@@ -31,7 +31,7 @@
   max-height: 88vh;
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 16px;
+  border-radius: var(--ds-radius-card);
   box-shadow: var(--ds-shadow-lg);
   overflow: hidden;
 }

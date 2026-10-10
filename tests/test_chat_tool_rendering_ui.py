@@ -1528,9 +1528,9 @@ def test_a_step_sits_tighter_to_its_prose_than_two_messages_do():
     assert "padding: 0" in step
     # Status has to live somewhere: with no edge to tint, it is the icon, which
     # makes each of these a meaningful graphic owing 3:1 (WCAG 1.4.11). Success
-    # takes -ink because -line measured only 3.30:1 against the chat surface;
-    # the other two measure 3.82 and 4.83 and stay on -line, which also keeps
-    # them distinguishable from the label's secondary ink beside them.
+    # takes -ink because -line measured only 3.30:1 against the chat surface,
+    # and info takes -ink because paper's info-line is a pale sky border colour
+    # (1.7:1); danger measures 4.83 and stays on -line.
     #
     # Asserted on `.cloud-chat-tool.is-*`, NOT a `--step` variant. The two carry
     # identical specificity (0,3,0), so a `--step` copy placed above this block
@@ -1539,7 +1539,7 @@ def test_a_step_sits_tighter_to_its_prose_than_two_messages_do():
     # Whitespace-normalised: the rules are column-aligned in the sheet.
     flat = re.sub(r"\s+", " ", css)
     for state, token in (
-        ("is-running", "--ds-accent-info-line"),
+        ("is-running", "--ds-accent-info-ink"),
         ("is-done", "--ds-accent-success-ink"),
         ("is-error", "--ds-accent-danger-line"),
     ):

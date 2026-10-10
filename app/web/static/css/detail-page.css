@@ -48,7 +48,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     --rdet-gap-section: 40px;   /* between content sections */
     --rdet-gap-block: 24px;     /* between blocks inside a section */
     --rdet-gap-row: 8px;
-    --rdet-radius: 14px;        /* the 12–16px band; tiles use 12px */
+    --rdet-radius: var(--ds-radius-card);      /* the card corner (D21); tiles use 12px */
     --rdet-aside-w: 296px;
     --rdet-aside-top: calc(var(--app-header-height, 0px) + 24px);  /* sticky offset for the right rail, below any top chrome */
     --rdet-read: 68ch;          /* comfortable reading measure for prose */
@@ -1333,7 +1333,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     transition: background var(--rdet-motion);
 }
 
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover { background: var(--ds-surface-dim); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__link:hover { background: var(--ds-state-hover); }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-related__glyph {
     flex: none;
@@ -1419,7 +1419,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-section .ds-table tbody tr:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-cols .ds-table tbody tr:last-child td,
@@ -1490,7 +1490,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:last-child { border-bottom: 0; }
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:hover { background: var(--ds-surface-dim); }
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__item:hover { background: var(--ds-state-hover); }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-list__glyph {
     flex: none;
@@ -1552,7 +1552,7 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .files > .file:last-child { border-bottom: 0; }
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail .file:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
     border-color: var(--ds-border-light);
     box-shadow: none;
 }
@@ -1764,8 +1764,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail--panels {
     /* The page's whole spacing and shape vocabulary, declared once. */
-    --rdp-radius: 14px;          /* panels */
-    --rdp-radius-inner: 10px;    /* surfaces nested inside a panel */
+    --rdp-radius: var(--ds-radius-card); /* panels are cards (D21) */
+    --rdp-radius-inner: var(--ds-radius-md); /* surfaces nested inside a panel */
     --rdp-radius-tile: 9px;      /* icon tiles */
     --rdp-pad: 22px 24px;        /* panel padding */
     --rdp-gap: 16px;             /* between panels */

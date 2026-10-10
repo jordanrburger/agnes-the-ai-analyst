@@ -60,12 +60,13 @@
 .fbar__search-input { width: 100%; }
 
 /* Segmented control — fixed width, never shrinks (labels would clip). */
-.fbar-seg { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); border: 1px solid var(--ds-border); border-radius: 10px; }
+/* Segmented control: tinted track (filled, so no outline), selected option a white chip. */
+.fbar-seg { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: var(--ds-surface-sunken); border: 1px solid transparent; border-radius: var(--ds-radius-lg); }
 .fbar-seg__btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; font: inherit; font-size: 13px; font-weight: 600; color: var(--ds-text-secondary); background: transparent; border: none; border-radius: 8px; cursor: pointer; white-space: nowrap; }
-.fbar-seg__btn:hover { color: var(--ds-text-primary); }
-.fbar-seg__btn.is-active { background: var(--ds-surface); color: var(--ds-primary); box-shadow: 0 1px 2px color-mix(in srgb, var(--ds-text-primary) 14%, transparent); }
+.fbar-seg__btn:hover { color: var(--ds-text-primary); background: var(--ds-state-hover); }
+.fbar-seg__btn.is-active { background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm); }
 .fbar-seg__n { font-size: 11px; font-weight: 700; color: var(--ds-text-muted); }
-.fbar-seg__btn.is-active .fbar-seg__n { color: var(--ds-primary); }
+.fbar-seg__btn.is-active .fbar-seg__n { color: var(--ds-text-secondary); }
 
 /* Native <select> filters — --ds- chrome + a CSS chevron so no data-URI hex
    sneaks past the design-system contract guard. */
@@ -87,7 +88,7 @@
    not filters), so they are NOT folded into this menu. */
 .fbar-filter { flex: 0 0 auto; position: relative; }
 .fbar-filter__btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 32px; padding: 0 12px; font: inherit; font-size: 12px; font-weight: 500; line-height: 16px; color: var(--ds-text-primary); background: transparent; border: 1px solid transparent; border-radius: var(--ds-radius-btn); cursor: pointer; white-space: nowrap; transition: background-color .15s, color .15s, border-color .15s; }
-.fbar-filter__btn:hover { color: var(--ds-primary); background: color-mix(in srgb, var(--ds-primary) 10%, transparent); border-color: color-mix(in srgb, var(--ds-primary) 10%, transparent); }
+.fbar-filter__btn:hover { background: var(--ds-state-hover); }
 .fbar-filter__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .fbar-filter__btn svg { width: 16px; height: 16px; flex-shrink: 0; color: currentColor; }
 .fbar-filter__btn.is-active, .fbar-filter__btn.is-on { color: var(--ds-primary); }
@@ -103,12 +104,12 @@
    every unfiltered toolbar. */
 .fbar-filter__n[hidden] { display: none; }
 
-.fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md); padding: 6px; }
+.fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-md); padding: 6px; }
 .fbar-menu[hidden] { display: none; }
 .fbar-menu__group + .fbar-menu__group { border-top: 1px solid var(--ds-border); margin-top: 4px; padding-top: 4px; }
 .fbar-menu__title { font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ds-text-muted); padding: 8px 10px 4px; }
 .fbar-menu__opt { display: flex; align-items: center; gap: 9px; padding: 7px 10px; border-radius: 8px; font-size: 13.5px; color: var(--ds-text-primary); cursor: pointer; }
-.fbar-menu__opt:hover { background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); }
+.fbar-menu__opt:hover { background: var(--ds-state-hover); }
 .fbar-menu__opt input { accent-color: var(--ds-primary); width: 15px; height: 15px; flex-shrink: 0; }
 /* An option's LABEL is data, not chrome: a facet value can be a long
    underscored identifier ("acme_engagement_offerings"), which has no break
@@ -268,7 +269,7 @@
   background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
   border-color: transparent;
 }
-.fbar--ranked .fbar__search > input:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
+.fbar--ranked .fbar__search > input:hover { background: var(--ds-state-hover); }
 .fbar--ranked .fbar__search > input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
 .fbar--ranked .fbar__search > svg { left: 9px; width: 15px; height: 15px; }
 
@@ -279,7 +280,7 @@
 }
 .fbar--ranked .fbar-toggle:hover {
   color: var(--ds-text-primary);
-  background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
+  background: var(--ds-state-hover);
   border-color: transparent;
 }
 /* On = a tint, not an outline. An outline here competed with the primary. */
@@ -300,13 +301,13 @@
   background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent);
   border-color: transparent;
 }
-.fbar--ranked .fbar-select .ds-dropdown-btn:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
+.fbar--ranked .fbar-select .ds-dropdown-btn:hover { background: var(--ds-state-hover); }
 
 /* View switcher: same weight as its neighbours, no box of its own. */
 .fbar--ranked .fbar-view { border: 0; border-radius: 8px; overflow: hidden; }
 .fbar--ranked .fbar-view__btn { width: 30px; height: 32px; background: transparent; }
 .fbar--ranked .fbar-view__btn + .fbar-view__btn { border-left: 0; }
-.fbar--ranked .fbar-view__btn:hover { background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); }
+.fbar--ranked .fbar-view__btn:hover { background: var(--ds-state-hover); }
 .fbar--ranked .fbar-view__btn svg { width: 16px; height: 16px; }
 
 /* Narrow viewports: search goes back to growing rather than being squeezed to a
@@ -585,7 +586,7 @@
      the edge to be readable on its own if the shadow were gone, without the
      drawn-outline weight the earlier 30% mix had. */
   border: 1px solid color-mix(in srgb, var(--ds-text-muted) 9%, var(--ds-border));
-  border-radius: 18px;
+  border-radius: var(--ds-radius-card);
   /* ── Elevation ──
      Four layers, each with one job. The previous stack tried to do the whole
      lift with three increasingly dark blurs, topping out at 30% ink, and that
@@ -798,7 +799,7 @@ body:has(.fbar-dock) footer { margin-bottom: 140px; }
   background: transparent; border: 1px solid transparent;
   border-radius: var(--ds-radius-pill); cursor: pointer; white-space: nowrap;
 }
-.fbar-bulk__btn:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
+.fbar-bulk__btn:hover { background: var(--ds-state-hover); }
 .fbar-bulk__btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .fbar-bulk__btn[hidden] { display: none; }
 .fbar-bulk__btn:disabled { opacity: .5; cursor: default; }
@@ -858,7 +859,7 @@ body:has(.fbar-bulk) footer { margin-bottom: 96px; }
 .fbar-card {
   position: relative; display: flex; flex-direction: column; min-width: 0;
   padding: 0; overflow: hidden;
-  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px;
+  background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card);
   transition: border-color var(--ds-motion-fast, .14s) ease, box-shadow var(--ds-motion-fast, .14s) ease;
 }
 /* The card IS the link to its detail page, so it must say so before it is
@@ -1050,7 +1051,8 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
    Clear/Done out of reach. Nothing to restore here; the base rule is correct. */
 .fbar-cat { position: relative; }
 .fbar-cat__btn { display: flex; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: none; background: none; border-radius: 8px; font: inherit; font-size: 13.5px; font-weight: 500; color: var(--ds-text-primary); text-align: left; cursor: pointer; }
-.fbar-cat__btn:hover, .fbar-cat.is-open > .fbar-cat__btn { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); color: var(--ds-primary); }
+.fbar-cat__btn:hover { background: var(--ds-state-hover); }
+.fbar-cat.is-open > .fbar-cat__btn { background: var(--ds-state-pressed); color: var(--ds-primary); }
 .fbar-cat__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The count and the chevron ride one trailing group pinned to the far right, so
    the chevron sits at the row's edge whether or not the count is showing. (An
@@ -1074,7 +1076,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
    here: `fixed` also takes the popover out of every ancestor's clipping box, so
    a scrolling menu can't swallow it, and it makes the collision maths plain
    viewport arithmetic. The coordinates are never hardcoded. */
-.fbar-cat__pop { position: fixed; top: 0; left: 0; z-index: 41; width: 232px; max-height: 54vh; overflow-y: auto; padding: 6px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md); }
+.fbar-cat__pop { position: fixed; top: 0; left: 0; z-index: 41; width: 232px; max-height: 54vh; overflow-y: auto; padding: 6px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-xl); box-shadow: var(--ds-shadow-md); }
 .fbar-cat__pop[hidden] { display: none; }
 
 /* Search WITHIN a long category. filter_toolbar.js injects this field (and the
@@ -1157,7 +1159,7 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-grouprow td,
 .fbar-groupband { padding: 0; background: var(--ds-surface-dim); border-bottom: 1px solid var(--ds-border); }
 .fbar-grouptoggle { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 16px; background: none; border: none; cursor: pointer; font: inherit; text-align: left; color: var(--ds-text-primary); }
-.fbar-grouptoggle:hover { background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent); }
+.fbar-grouptoggle:hover { background: var(--ds-state-hover); }
 .fbar-grouptoggle:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
 .fbar-group__caret { flex-shrink: 0; width: 16px; height: 16px; color: var(--ds-text-muted); transition: transform .15s ease; }
 /* Driven off the toggle's OWN `aria-expanded` rather than an `.is-collapsed`

@@ -84,9 +84,13 @@
     color: var(--ds-text-primary);
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover,
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
+    /* The wash over the button's own white, so it stays opaque on any parent. */
+    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
+}
+
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 /* ── Inputs — tight corners, hairline borders, emerald focus ──── */
@@ -104,7 +108,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="number"]:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) textarea:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) select:where(:not(.tailwindcss-preflight *)) {
-    border-radius: 12px;
+    border-radius: var(--ds-radius-lg);
     border-color: var(--ds-border);
     background: var(--ds-surface);
     color: var(--ds-text-primary);
@@ -142,7 +146,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .ds-card,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-card,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .card {
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     border: 1px solid var(--ds-border);
     box-shadow: none;
     transition: border-color var(--ds-motion-fast) var(--ds-ease-standard),
@@ -195,9 +199,10 @@
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.is-active,
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .filter-pill.on {
-    background: var(--ds-primary-light);
-    border-color: var(--ds-brand-accent);
-    color: var(--ds-primary-dark);
+    /* Selected chip: the tint carries it, so no outline on the filled surface. */
+    background: var(--ds-state-selected-bg);
+    border-color: transparent;
+    color: var(--ds-state-selected-ink);
 }
 
 /* Categorical kind tags — sticker palette, never the brand color. */
@@ -231,7 +236,7 @@
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .callout-agnes {
     background: var(--ds-assistant-soft);
     border: 1px solid var(--ds-assistant-line);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     color: var(--ds-text-primary);
 }
 
@@ -359,7 +364,7 @@
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope label:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .mp-hero .scope input[type="checkbox"] {
@@ -369,9 +374,11 @@
 /* ── Stack tabs — light segmented control (prototype .segmented)
    instead of the dark hero-tinted bar. ───────────────────────────── */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs {
-    background: var(--ds-surface);
-    border: 1px solid var(--ds-border);
-    box-shadow: var(--ds-shadow-sm);
+    /* Segmented control: a tinted track (no outline, it is a filled surface)
+       with the selected option as a white chip lifted off it. */
+    background: var(--ds-surface-sunken);
+    border: 1px solid transparent;
+    box-shadow: none;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button {
@@ -384,13 +391,14 @@
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button:hover {
     color: var(--ds-text-primary);
-    background: var(--ds-surface-dim);
-    border-color: var(--ds-border);
+    background: var(--ds-state-hover);
+    border-color: transparent;
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .stack-tabs button.is-active {
-    background: var(--ds-surface-dim);
-    border-color: var(--ds-border);
+    background: var(--ds-surface-raised);
+    border-color: transparent;
+    box-shadow: var(--ds-shadow-sm);
     color: var(--ds-text-primary);
     font-weight: 600;
 }

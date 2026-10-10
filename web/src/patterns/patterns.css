@@ -66,7 +66,7 @@
   min-width: 0;
   padding: 14px 16px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
 }
 
@@ -88,7 +88,7 @@
 }
 
 .index-row--activatable:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 
 .index-card--activatable {
@@ -101,7 +101,7 @@
 
 .index-row--activatable.is-selected,
 .index-row--activatable.is-selected:hover {
-  background: var(--ds-primary-light);
+  background: var(--ds-state-selected-bg);
 }
 
 .index-card--activatable.is-selected {
@@ -111,7 +111,7 @@
 tr.is-checked,
 tr.is-checked:hover,
 .index-card.is-checked {
-  background: var(--ds-primary-light);
+  background: var(--ds-state-selected-bg);
 }
 
 .index-card.is-checked {
@@ -502,7 +502,7 @@ tr.is-checked:hover,
 
 .fbar-exclusive-cards__opt[data-state='off']:not(:disabled):hover {
   border-color: color-mix(in srgb, var(--ds-primary) 50%, var(--ds-border));
-  background: color-mix(in srgb, var(--ds-primary) 5%, var(--ds-surface));
+  background: var(--ds-state-hover);
 }
 
 .fbar-exclusive-cards__opt[data-state='on'] {
@@ -916,7 +916,7 @@ tr.is-expired,
   overflow-y: auto;
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: var(--ds-shadow-md);
   padding: 6px;
 }
@@ -934,7 +934,7 @@ tr.is-expired,
   cursor: pointer;
 }
 .fbar-menu__opt:hover {
-  background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
+  background: var(--ds-state-hover);
 }
 .fbar-menu__opt input {
   accent-color: var(--ds-primary);
@@ -1019,9 +1019,11 @@ tr.is-expired,
   text-align: left;
   cursor: pointer;
 }
-.fbar-cat__btn:hover,
+.fbar-cat__btn:hover {
+  background: var(--ds-state-hover);
+}
 .fbar-cat.is-open > .fbar-cat__btn {
-  background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent);
+  background: var(--ds-state-pressed);
   color: var(--ds-primary);
 }
 .fbar-cat__label {
@@ -1069,7 +1071,7 @@ tr.is-expired,
   padding: 6px;
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: var(--ds-shadow-md);
 }
 .fbar-cat__pop[hidden] {
@@ -1476,7 +1478,7 @@ tr.is-expired,
   display: grid;
   margin: 0 22px;
   padding: 4px 0;
-  border-radius: 12px;
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface-dim);
   box-shadow: inset 0 0 0 1px var(--ds-border-light);
 }
@@ -1588,7 +1590,7 @@ tr.is-expired,
   gap: 12px;
   margin: 0 22px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--ds-radius-card);
   font-size: 14px;
 }
 
@@ -1705,7 +1707,7 @@ tr.is-expired,
 }
 
 .rd-row:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 .rd-row + .rd-row::before {
@@ -1877,7 +1879,7 @@ tr.is-expired,
 }
 
 .rd-fold__trigger:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 .rd-fold__trigger:focus-visible {
@@ -2285,13 +2287,13 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 }
 .sidenav__item:hover {
   color: var(--ds-text-primary);
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 .sidenav__item[aria-current='page'] {
-  color: var(--ds-primary);
+  /* Selected exactly like the rail beside it: the tint, no edge bar. */
+  color: var(--ds-state-selected-ink);
   font-weight: 600;
-  background: var(--ds-primary-light);
-  box-shadow: inset 2px 0 0 var(--ds-primary);
+  background: var(--ds-state-selected-bg);
 }
 .sidenav__select {
   display: none;
@@ -2648,7 +2650,7 @@ html[data-ui-layout='rail'] .container .sidenav-page {
 .settings__row-control
   label:has(> span > [role='radio'][data-state='unchecked']:not(:disabled)):hover {
   border-color: var(--ds-primary);
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 .settings__row-control label:has(> span > [role='radio']) [role='radio'][data-state='unchecked'] {
   background: transparent;
@@ -3324,7 +3326,7 @@ p.connection__result {
   gap: 14px 40px;
   margin: 0;
   padding: 14px 20px;
-  border-radius: 12px;
+  border-radius: var(--ds-radius-card);
   border: 1px solid var(--ds-border);
   background: var(--ds-surface);
 }
@@ -3444,7 +3446,7 @@ p.connection__result {
 }
 
 a.prompt-list__item:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 a.prompt-list__item:focus-visible {
@@ -3519,7 +3521,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 }
 
 .related-list__row:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 .related-list__text {
@@ -3569,7 +3571,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 }
 
 .related-chips__chip:hover {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 
 .related-chips__label {
@@ -3925,7 +3927,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
 }
 
 .choice-list__item:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 
 .choice-list__item.is-chosen {
@@ -4218,7 +4220,7 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   gap: 12px;
   padding: 8px 12px;
   border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
+  border-radius: var(--ds-radius-card);
   background: var(--ds-surface);
   box-shadow: var(--ds-shadow-md);
   pointer-events: auto;

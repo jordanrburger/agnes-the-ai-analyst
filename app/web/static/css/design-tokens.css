@@ -244,6 +244,73 @@
     --ds-text-link:     var(--ds-primary);
 }
 
+/* ─── Foundation scale: radius, lines, interaction states ──────────────
+   One place a component reads its corner, its line, and how it reacts to
+   hover / press / select / focus / disable. Every value derives from the
+   palette, so each theme inherits it; new CSS uses these, never a literal.
+
+   Where @keboola/design has the concept, the token means the same thing
+   as the React component's, so a Jinja row and a React row agree:
+   selected = the design system's `accent` tint (--ds-primary-light, which
+   the brand file maps onto `accent`), focus = its `ring` (--ds-primary).
+   Hover, pressed, disabled and the scrim have no design-system token yet;
+   they live here until the package grows them.
+
+   Radius — lg is THE control corner (buttons, inputs, select lists,
+   toasts); every card takes --ds-radius-card (see below). The steps alias
+   style-custom.css's --radius-* scale, which the brand file sets for both
+   layers.
+     sm 6px  rows, menu items, code chips, small tiles
+     md 8px  thumbnails, dense inline controls
+     lg 10px buttons, inputs, select lists, toasts, notices
+     card    = lg (10px): every card, matching the design-system Card
+     xl 16px menus, popovers (the design system's own menus are 16px)
+     2xl 24px modals (the @keboola/design Modal ships at 24px too)
+     pill    badges, avatars, round icon buttons (--ds-radius-pill)
+
+   Hover and pressed are ink WASHES over whatever surface the element sits
+   on, so the step is equally visible on white, canvas or sunken; a fixed
+   grey disappears on a surface of its own shade. */
+:root {
+    --ds-radius-sm: var(--radius-sm, 6px);
+    --ds-radius-md: var(--radius-md, 8px);
+    --ds-radius-lg: var(--radius-lg, 10px);
+    --ds-radius-xl: 16px;
+    /* THE card corner: every card, Jinja or React, reads this. It equals the
+       corner the @keboola/design Card renders (it uses --radius-lg), so the
+       two families match by construction. Never round a card with a literal
+       or another step. */
+    --ds-radius-card: var(--ds-radius-lg);
+    --ds-radius-2xl: 24px;
+
+    /* A surface lifted off its parent: menus, the chip of a segmented
+       control. White in light; in dark it must be LIGHTER than the surface
+       and the sunken track, or the lifted part reads as a hole. */
+    --ds-surface-raised: var(--ds-surface);
+    --ds-divider: var(--ds-border-light);
+    --ds-border-strong: color-mix(in srgb, var(--ds-text-muted) 28%, var(--ds-border));
+    --ds-scrim: rgba(15, 23, 42, 0.55);
+
+    --ds-state-hover: color-mix(in srgb, var(--ds-text-primary) 5.5%, transparent);
+    --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 9.5%, transparent);
+    /* The hover wash pre-composited onto the surface, for the rare cell that
+       must be opaque (a sticky/pinned column over scrolling content). */
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 5.5%, var(--ds-surface));
+    --ds-state-selected-bg: var(--ds-primary-light);
+    --ds-state-selected-ink: var(--ds-primary-dark);
+    --ds-state-selected-line: var(--ds-primary);
+    --ds-focus-halo: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 25%, transparent);
+    --ds-disabled-opacity: 0.5;
+}
+
+/* A light ink at 5.5% vanishes on a dark surface; dark needs a stronger wash. */
+:root[data-theme="dark"] {
+    --ds-state-hover: color-mix(in srgb, var(--ds-text-primary) 7%, transparent);
+    --ds-state-pressed: color-mix(in srgb, var(--ds-text-primary) 11%, transparent);
+    --ds-state-hover-solid: color-mix(in srgb, var(--ds-text-primary) 7%, var(--ds-surface));
+    --ds-surface-raised: color-mix(in srgb, var(--ds-text-primary) 10%, var(--ds-surface));
+}
+
 /* ─── Categorical "kind" vocabulary + assistant accent ─────────────
    Shared across all themes (append-only). Introduced by the paper
    redesign but declared globally so any theme can consume them:
@@ -339,7 +406,8 @@
     --ds-ease-standard: cubic-bezier(.2, .7, .2, 1);
     --ds-ease-enter: cubic-bezier(.22, .9, .22, 1);
 
-    --ds-radius-btn: 12px;
+    /* Buttons wear the component corner (foundation scale, lg). */
+    --ds-radius-btn: var(--ds-radius-lg);
     --ds-radius-pill: 9999px;
 }
 
@@ -564,7 +632,8 @@
     --ds-text-primary: #0f172a;
     --ds-text-secondary: #475569;
     --ds-text-muted: #5c6b80;
-    --ds-text-disabled: #cbd5e1;
+    /* Readable at 2.6:1 — #cbd5e1 (1.5:1) made disabled text all but vanish. */
+    --ds-text-disabled: #94a3b8;
 
     /* Hero — the `--ds-hero-*` family stays DARK under paper: /home's
        install hero and /dashboard's setup CTA embed terminal mockups
@@ -592,9 +661,10 @@
 
     /* Status vocabularies — teal-leaning success, amber warn,
        red danger; info keeps the cool indigo family. */
-    --ds-info-bg: #eef3ff;
-    --ds-info-ink: #1c3994;
-    --ds-info-line: #4f7cf2;
+    /* Info is the primary's sky family, not a neighbouring indigo. */
+    --ds-info-bg: #f0f9ff;
+    --ds-info-ink: #075985;
+    --ds-info-line: #7dd3fc;
     --ds-warn-bg: #fff7e8;
     --ds-warn-ink: #a16207;
     --ds-warn-line: #f6dfb4;

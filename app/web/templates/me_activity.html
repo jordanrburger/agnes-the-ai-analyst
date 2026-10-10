@@ -47,16 +47,19 @@
 .act-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin: 2px 0 0; }
 .act-head .page-lede { max-width: 62ch; }
 
-.act-seg { display: inline-flex; gap: 4px; flex-wrap: wrap; }
-.act-seg__item {
-    padding: 5px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
-    border: 1px solid var(--ds-border); color: var(--ds-text-secondary);
-    text-decoration: none; background: var(--ds-surface); white-space: nowrap;
-    transition: background 0.15s, border-color 0.15s, color 0.15s;
+.act-seg {
+    /* The segmented control: tinted track, selected option a white chip (D21). */
+    display: inline-flex; gap: 2px; flex-wrap: wrap; padding: 3px;
+    background: var(--ds-surface-sunken); border-radius: var(--ds-radius-lg);
 }
-.act-seg__item:hover { border-color: var(--ds-primary); color: var(--ds-primary); }
+.act-seg__item {
+    padding: 4px 12px; border-radius: var(--ds-radius-sm); font-size: 12.5px; font-weight: 600;
+    color: var(--ds-text-secondary); text-decoration: none; background: transparent; white-space: nowrap;
+    transition: background 0.15s, color 0.15s;
+}
+.act-seg__item:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
 .act-seg__item.is-active {
-    background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse);
+    background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm);
 }
 .act-period { margin-top: 4px; flex-shrink: 0; }
 
@@ -145,10 +148,10 @@
 .act-tip.is-on { opacity: 1; }
 .act-tip strong { font-weight: 650; }
 
-.act-rhythm-controls { margin: 0 0 12px; padding: 0; border: 0; }
+.act-rhythm-controls { margin: 0 0 12px; padding: 3px; border: 0; width: fit-content; }
 .act-rhythm-controls .act-seg__item { color: var(--ds-text-secondary); }
 .act-rhythm-controls label { cursor: pointer; display: inline-flex; }
-.act-rhythm-controls input:checked + span { background: var(--ds-primary-dark); border-color: var(--ds-primary-dark); color: var(--ds-text-inverse); }
+.act-rhythm-controls input:checked + span { background: var(--ds-surface-raised); color: var(--ds-text-primary); box-shadow: var(--ds-shadow-sm); }
 .act-rhythm-controls input:focus-visible + span { outline: 2px solid var(--ds-primary); outline-offset: 3px; }
 .act-rhythm-panel, .act-rhythm-panel > [data-state="ready"] { flex: 1; display: flex; flex-direction: column; }
 .act-rhythm-panel[hidden], .act-rhythm-panel > [hidden] { display: none; }
@@ -244,7 +247,7 @@
    its own head. ── */
 .act-record .dsec-head { align-items: center; flex-wrap: wrap; gap: 10px 14px; }
 .act-record .dsec-body { padding-top: 14px; }
-.act-record .act-seg { flex: 1 1 auto; }
+.act-record .act-seg { flex: 0 1 auto; }
 .act-record .act-record-label { font-size: 12.5px; font-weight: 600; color: var(--ds-text-muted); margin: 0; flex: 0 0 auto; }
 .act-view { display: none; }
 .act-view.is-active { display: block; }

@@ -82,8 +82,9 @@
     /* Border radius */
     --radius-sm: 6px;
     --radius-md: 8px;
-    --radius-lg: 12px;
-    --radius-xl: 12px;
+    --radius-lg: 10px;
+    /* Legacy step, used only on cards: it follows the card corner (D21). */
+    --radius-xl: var(--radius-lg);
     --radius-2xl: 16px;
     --radius-full: 9999px;
 
@@ -277,6 +278,18 @@ body:has(.container--app-screen) { overflow: hidden; }
 .container.container--app-screen > footer { display: none; }
 .container.container--app-screen > main { margin: 0; padding: 0; }
 
+/* ── Keyboard focus, one look ─────────────────────────────────────────────
+   The fallback for every focusable element no rule of its own styles: the
+   same outline the components use (`--ds-focus-outline`), instead of the
+   browser's default ring, which clipped on tabs and differed by browser.
+   `:where()` keeps it at zero specificity, so any component's own focus rule
+   still wins. */
+:where(a, button, summary, [role="tab"], [role="button"],
+       input[type="checkbox"], input[type="radio"]):focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
 /* ── A content page as a white SHEET ──────────────────────────────────────
    `.idx` below (index pages) and `.container--full` in admin_page.css (every
    admin page) both paint their shell `--ds-surface`, and both say why in their
@@ -425,7 +438,7 @@ html[data-ui-layout="rail"] body.detail-page footer {
     cursor: pointer;
 }
 .cbn-dismiss:hover {
-    background: color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+    background: var(--ds-state-hover);
     color: var(--ds-text-primary);
 }
 .cbn-dismiss:focus-visible {
@@ -737,7 +750,7 @@ a.logo:hover h1 { color: var(--primary); }
 /* Cards */
 .card {
     background: var(--card-bg);
-    border-radius: var(--radius);
+    border-radius: var(--ds-radius-card);
     padding: 24px;
     margin-bottom: 20px;
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
@@ -1052,7 +1065,7 @@ code {
 
 .login-card {
     background: var(--card-bg);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     padding: 48px 40px;
     text-align: center;
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -1443,7 +1456,7 @@ footer {
 }
 
 .cc-setup-card .btn-copy-block:hover {
-    background: var(--border-light);
+    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), white;
     transform: translateY(-1px);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
@@ -1812,7 +1825,7 @@ footer {
 .card-v2 {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--ds-radius-card);
     padding: var(--space-5);
     margin-bottom: var(--space-5);
     box-shadow: var(--shadow-sm);
@@ -1881,7 +1894,7 @@ footer {
 }
 
 .ai-setup-card .btn-copy-v2:hover {
-    background: var(--border-light);
+    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), white;
     transform: translateY(-1px);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
@@ -2306,7 +2319,7 @@ footer {
     padding: var(--space-4) var(--space-5);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--ds-radius-card);
     text-decoration: none;
     transition: all 0.15s ease;
     margin-bottom: var(--space-5);
@@ -2686,7 +2699,7 @@ a.slack-badge:hover {
 }
 
 .setup-compact .btn-copy-v2:hover {
-    background: var(--border-light);
+    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), white;
     transform: translateY(-1px);
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
 }
@@ -3038,7 +3051,7 @@ a.slack-badge:hover {
 .kpi-card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--ds-radius-card);
     overflow: hidden;
 }
 
@@ -3318,7 +3331,7 @@ a.slack-badge:hover {
     gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     background: rgba(255, 255, 255, 0.1);
-    border-radius: var(--radius-lg);
+    border-radius: var(--ds-radius-card);
     border: 1px solid rgba(255, 255, 255, 0.15);
 }
 
@@ -3403,7 +3416,7 @@ a.slack-badge:hover {
 
 .login-page .login-card {
     background: var(--surface);
-    border-radius: var(--radius-xl);
+    border-radius: var(--ds-radius-card);
     padding: 48px 40px;
     text-align: center;
     box-shadow: 0 4px 24px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
@@ -3975,7 +3988,7 @@ a.app-header-logo:focus-visible {
 }
 .app-nav-link:hover {
     color: var(--primary-dark);
-    background: var(--primary-light);
+    background: var(--ds-state-hover);
 }
 .app-nav-link.is-active,
 .app-nav-link[aria-expanded="true"] {
@@ -4004,7 +4017,7 @@ a.app-header-logo:focus-visible {
 .app-btn-logout:hover {
     color: var(--text-primary, #111827);
     border-color: #d1d5db;
-    background: var(--border-light, #f3f4f6);
+    background: var(--ds-state-hover);
 }
 
 /* ── User menu (dropdown) ── */
@@ -4015,7 +4028,7 @@ a.app-header-logo:focus-visible {
     border-radius: 999px; padding: 4px 10px 4px 4px;
     cursor: pointer; transition: all 0.15s ease;
 }
-.app-user-menu-trigger:hover { background: var(--border-light, #f3f4f6); border-color: var(--border, #e5e7eb); }
+.app-user-menu-trigger:hover { background: var(--ds-state-hover); border-color: var(--border, #e5e7eb); }
 .app-user-menu-trigger[aria-expanded="true"] { background: var(--border-light, #f3f4f6); border-color: var(--border, #e5e7eb); }
 .app-user-menu-chevron { color: var(--text-secondary, #6b7280); transition: transform 0.15s ease; }
 .app-user-menu-trigger[aria-expanded="true"] .app-user-menu-chevron { transform: rotate(180deg); }
@@ -4052,8 +4065,8 @@ a.app-header-logo:focus-visible {
     font-size: 13px; color: var(--text-primary, #111827);
     text-decoration: none; border-radius: 6px;
 }
-.app-user-menu-item:hover { background: var(--border-light, #f3f4f6); }
-.app-user-menu-item.is-active { background: var(--primary-light); color: var(--primary); font-weight: 500; }
+.app-user-menu-item:hover { background: var(--ds-state-hover); }
+.app-user-menu-item.is-active { background: var(--ds-state-selected-bg); color: var(--ds-state-selected-ink); font-weight: 500; }
 /* Onboarding launcher — the "?" help icon in the header that re-opens the
    guided tour. Borderless icon button that sits next to the user menu. */
 .app-onboarding-launch {
@@ -4062,7 +4075,7 @@ a.app-header-logo:focus-visible {
     border: 0; border-radius: 8px; background: transparent;
     color: var(--text-secondary, #6b7280); cursor: pointer;
 }
-.app-onboarding-launch:hover { background: var(--border-light, #f3f4f6); color: var(--text-primary, #111827); }
+.app-onboarding-launch:hover { background: var(--ds-state-hover); color: var(--text-primary, #111827); }
 .app-onboarding-launch:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 
 /* ── Theme toggle — Light / Dark / System segmented control in the user menu.
@@ -4141,8 +4154,8 @@ a.app-header-logo:focus-visible {
     font-size: 13px; color: var(--text-primary, #111827);
     text-decoration: none; border-radius: 6px;
 }
-.app-nav-menu-item:hover { background: var(--border-light, #f3f4f6); }
-.app-nav-menu-item.is-active { background: var(--primary-light); color: var(--primary-dark); font-weight: 500; }
+.app-nav-menu-item:hover { background: var(--ds-state-hover); }
+.app-nav-menu-item.is-active { background: var(--ds-state-selected-bg); color: var(--ds-state-selected-ink); font-weight: 500; }
 
 /* ── Admin mega-menu — first-class, admin-only. The trigger reuses
    `.app-nav-link`; this styles its wide multi-column panel so all admin
@@ -4181,7 +4194,7 @@ a.app-header-logo:focus-visible {
     padding: 2px 8px;
     border-radius: 6px;
 }
-.app-admin-menu-hub:hover { background: var(--primary-light); }
+.app-admin-menu-hub:hover { background: var(--ds-state-hover); }
 .app-admin-menu-hub.is-active { background: var(--primary-light); }
 .app-admin-menu-grid {
     display: grid;
@@ -4506,7 +4519,7 @@ a.news-cta:hover { background: #0056A3; }
     vertical-align: top;
 }
 .news-content tbody tr:last-child td { border-bottom: none; }
-.news-content tbody tr:hover { background: var(--ds-surface-dim); }
+.news-content tbody tr:hover { background: var(--ds-state-hover); }
 .news-content table code {
     /* Same tint as the inline-code pill above — the original's slightly
        lighter #EEF2F7 vs #F3F4F6 was a marginal, unintentional-looking
@@ -4720,7 +4733,7 @@ a.news-cta:hover { background: #0056A3; }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {
-    background-color: var(--border-light);
+    background-color: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--surface);
 }
 
 .btn-ghost {
@@ -4730,7 +4743,7 @@ a.news-cta:hover { background: #0056A3; }
 }
 .btn-ghost:hover,
 .btn-ghost-v2:hover {
-    background-color: var(--border-light);
+    background-color: var(--ds-state-hover);
     color: var(--text-primary);
 }
 
@@ -4834,7 +4847,7 @@ a.news-cta:hover { background: #0056A3; }
 .btn[aria-disabled="true"] { pointer-events: none; }
 
 .btn:focus { outline: none; }
-.btn:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
 .btn-primary:focus-visible {
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
@@ -4924,15 +4937,16 @@ a.news-cta:hover { background: #0056A3; }
 }
 
 .filter-pill:hover {
-    background: var(--border-light);
+    background: var(--ds-state-hover);
     color: var(--text-primary);
 }
 
 .filter-pill.is-active,
 .filter-pill[aria-pressed="true"] {
-    background: var(--primary-light);
-    color: var(--primary);
-    border-color: var(--primary);
+    /* A filled chip carries no outline of its own. */
+    background: var(--ds-state-selected-bg);
+    color: var(--ds-state-selected-ink);
+    border-color: transparent;
 }
 
 /* Form input — sibling of .search-input for forms (multi-line capable). */
@@ -5386,7 +5400,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .sub-table tbody tr:hover,
 .subs-table tbody tr:hover,
 .ud-table tbody tr:hover {
-    background: var(--border-light);
+    background: var(--ds-state-hover);
 }
 
 /* Compact modifier — for dense lists like /admin/activity (audit log). */
@@ -5499,7 +5513,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .stat-card {
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--ds-radius-card);
     padding: var(--space-4);
     display: flex;
     flex-direction: column;
@@ -5586,7 +5600,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
 .ds-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: var(--radius-lg);
+    border-radius: var(--ds-radius-card);
     padding: var(--space-6);
     box-shadow: var(--shadow-sm);
     margin-bottom: 0;
@@ -5703,7 +5717,7 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     .obs-table, .overview-stats-table, .registry-table, .sample-table,
     .sched-table, .sess-table, .sub-table, .subs-table, .ud-table,
     .versions) tbody tr:hover {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-hover);
 }
 .ds-table th.num, .ds-table td.num,
 :is(.data-table, .ad-table, .ea-table, .md-table, .members-table,
@@ -5982,13 +5996,13 @@ textarea.form-textarea::placeholder { color: var(--text-muted); }
     background: var(--ds-surface);
     --dtw-pin-bg: var(--ds-surface);
 }
-/* The hovered row paints `--ds-surface-dim`, not the `--border-light` the
-   rule further up this file declares — measured in the browser, because a
-   pinned cell that guesses its neighbour's tint shows the guess as a seam
-   down the edge of the column the moment anyone hovers a row. */
+/* The hovered row paints the shared hover wash; the pinned cell sits over
+   scrolling content, so it needs the same tint OPAQUE — a cell that guesses
+   its neighbour's tint shows the guess as a seam down the column's edge the
+   moment anyone hovers a row. */
 .data-table--pinned-actions tbody tr:hover td:last-child:not([colspan]) {
-    background: var(--ds-surface-dim);
-    --dtw-pin-bg: var(--ds-surface-dim);
+    background: var(--ds-state-hover-solid);
+    --dtw-pin-bg: var(--ds-state-hover-solid);
 }
 
 /* ─── Badges — accent vocabulary ──────────────────────────────────────
@@ -6047,7 +6061,7 @@ body.news-page .news-card {
     margin-top: var(--space-7);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: var(--radius-xl);
+    border-radius: var(--ds-radius-card);
     padding: var(--space-8) var(--space-9);
 }
 body.news-page .news-meta {
@@ -6093,7 +6107,7 @@ body.news-page .news-empty h2 {
     .profile-page { padding: 20px 0 var(--space-8); }
 }
 .section-card {
-    border-radius: var(--radius-xl);
+    border-radius: var(--ds-radius-card);
     padding: var(--space-5) var(--space-6);
     margin-bottom: var(--space-4);
 }
@@ -6550,7 +6564,7 @@ details.section-card > summary {
 }
 .modal-backdrop.is-open { display: flex; }
 .modal-card {
-    background: var(--surface, #fff); border-radius: 12px;
+    background: var(--surface, #fff); border-radius: var(--ds-radius-2xl);
     padding: 24px; width: 100%; max-width: 440px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
 }
@@ -6588,7 +6602,7 @@ details.section-card > summary {
     color: var(--ds-text-muted, #6b7280); font-size: 20px; line-height: 1;
     cursor: pointer; border-radius: 6px;
 }
-.modal-card__close:hover { background: var(--ds-surface-sunken, rgba(0, 0, 0, 0.05)); }
+.modal-card__close:hover { background: var(--ds-state-hover)); }
 
 /* Privacy content (_privacy_content.html) — shared by the bare /privacy
    page and the in-app popup (_privacy_modal.html). Lives here rather than
@@ -6599,7 +6613,7 @@ details.section-card > summary {
 .pv-eyebrow { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-text-muted); margin: 0 0 6px; }
 .pv-title { font-size: 30px; line-height: 1.2; margin: 0 0 14px; color: var(--ds-text-primary); }
 .pv-lede { font-size: 16px; line-height: 1.6; color: var(--ds-text-secondary); margin: 0 0 26px; }
-.pv-card { border: 1px solid var(--ds-border); border-radius: 14px; background: var(--ds-surface); padding: 6px 18px; }
+.pv-card { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); background: var(--ds-surface); padding: 6px 18px; }
 .pv-row { display: flex; gap: 12px; align-items: flex-start; padding: 15px 0; line-height: 1.6; color: var(--ds-text-secondary); }
 .pv-row + .pv-row { border-top: 1px solid var(--ds-border); }
 .pv-row strong { color: var(--ds-text-primary); }

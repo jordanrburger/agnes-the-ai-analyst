@@ -161,7 +161,7 @@ html[data-ui-layout="rail"] .rail {
        tint anywhere: /chat is the landing surface and New chat is the active row
        there, so the row the accent lands on most often is the one you most
        wanted coloured. */
-    --rail-active-bg: var(--ds-primary-light);
+    --rail-active-bg: var(--ds-state-selected-bg);
     /* The hover fill, shared by every hoverable row in the rail — nav
        destinations, conversation rows and Admin flyout links. Defined once
        beside --rail-active-bg for the same reason: three rules, one value, no
@@ -173,14 +173,9 @@ html[data-ui-layout="rail"] .rail {
        be PERCEPTIBLE — the pointer is already on the row, so the user knows what
        they are pointing at and colour tells them nothing new.
 
-       `--ds-surface-dim` rather than a wash mixed from the ink: the ink-mix
-       trick exists to stay monotonic against a NEUTRAL sibling, and hover's
-       sibling is now an accent tint, so there is no ramp-ordering problem to
-       solve. (For the record: the neutral surface ramp is not monotonic across
-       themes — light runs surface → dim → sunken progressively darker, but in
-       dark `sunken` lands darker than `dim` — so if both states ever go neutral
-       again, the stronger one must be an ink-mix, not `--ds-surface-sunken`.) */
-    --rail-hover-bg: var(--ds-surface-dim);
+       The shared state token (design-tokens.css, foundation scale): an ink
+       wash, so rail rows hover exactly like every other row in the product. */
+    --rail-hover-bg: var(--ds-state-hover);
     --rail-peek-text-delay: .14s;
     --rail-peek-text-out: .1s;
     /* `visible` (not `auto`) so popovers can escape the rail's edges instead
@@ -779,7 +774,9 @@ html[data-ui-layout="rail"] .agnes-search-row {
     cursor: pointer;
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] {
-    background: var(--ds-surface-sunken);
+    /* The keyboard's only marker in the palette: the pressed step, a notch
+       stronger than hover, so the active option stays findable. */
+    background: var(--ds-state-pressed);
 }
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-where,
 html[data-ui-layout="rail"] .agnes-search-row[aria-selected="true"] .agnes-search-row-sub {
@@ -1408,7 +1405,7 @@ html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"
 
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn:hover,
 html[data-ui-layout="rail"] .rail-history .chat-rowmenu-btn[aria-expanded="true"] {
-    background: var(--ds-surface-dim);
+    background: var(--ds-state-pressed);
     color: var(--ds-text-primary);
 }
 
@@ -1976,7 +1973,7 @@ html[data-ui-layout="rail"] .rail-user {
 }
 
 html[data-ui-layout="rail"] .rail-user:hover {
-    background: var(--ds-surface-dim);
+    background: var(--rail-hover-bg);
 }
 
 /* The one rail icon whose size wasn't already pinned. Every other leading icon
@@ -2338,7 +2335,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step {
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step:hover {
-    background: var(--ds-surface-dim);
+    background: var(--rail-hover-bg);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step:focus-visible {
@@ -2389,12 +2386,12 @@ html[data-ui-layout="rail"] .cloud-chat-journey-step.done .cloud-chat-journey-ma
    every other row is equally clickable. */
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active {
     color: var(--ds-text-primary);
-    background: var(--ds-primary-light);
+    background: var(--ds-state-selected-bg);
     font-weight: 600;
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active:hover {
-    background: var(--ds-primary-light);
+    background: var(--ds-state-selected-bg);
 }
 
 html[data-ui-layout="rail"] .cloud-chat-journey-step.active .cloud-chat-journey-mark {
@@ -4263,7 +4260,7 @@ html[data-ui-layout="rail"] .rail-setupchain-step a {
     line-height: 1.35;
 }
 html[data-ui-layout="rail"] .rail-setupchain-step a:hover {
-    background: var(--ds-surface-sunken);
+    background: var(--ds-state-hover);
 }
 /* The marker is the only thing separating the three states at a glance, so
    it is dual-encoded — glyph AND colour — rather than colour alone. */

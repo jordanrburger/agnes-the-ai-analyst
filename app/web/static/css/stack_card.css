@@ -21,7 +21,7 @@
   overflow: hidden;
   /* Hero gradient + shadow flip per theme via `--ds-hero-*`. */
   background: linear-gradient(135deg, var(--ds-hero-bg) 0%, var(--ds-hero-bg-deep) 100%);
-  border-radius: 14px;
+  border-radius: var(--ds-radius-card);
   padding: 28px 32px 24px;
   margin: 0 0 var(--space-5);
   box-sizing: border-box;
@@ -147,10 +147,11 @@
  * explain the page purpose. The slot sits between hero and tab strip
  * so it feels like part of the page chrome, not a banner. */
 .stack-curator-block {
-  background: rgba(0, 115, 209, 0.06);
-  border: 1px solid rgba(0, 115, 209, 0.18);
-  border-left: 3px solid var(--primary, #0073D1);
-  border-radius: 8px;
+  /* The info vocabulary, not a private blue, so it follows the theme. */
+  background: var(--ds-info-bg);
+  border: 1px solid color-mix(in srgb, var(--ds-info-line) 45%, transparent);
+  border-left: 3px solid var(--ds-info-line);
+  border-radius: 0 var(--ds-radius-md) var(--ds-radius-md) 0;
   padding: 12px 16px;
   margin-bottom: 18px;
 }
@@ -346,7 +347,7 @@
   flex-direction: column;
   background: var(--surface, #ffffff);
   border: 1px solid var(--border, #eceff1);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-card);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
   overflow: hidden;
   transition: all 0.15s ease;

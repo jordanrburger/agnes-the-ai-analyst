@@ -9,7 +9,7 @@
 .vc-acts { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .vc-acts [hidden] { display: none; }
 .vc-btn { display: inline-flex; align-items: center; height: 32px; padding: 0 12px; font-family: inherit; font-size: 13px; font-weight: 600; border-radius: var(--ds-radius-btn); border: 1px solid var(--ds-border); background: var(--ds-surface); color: var(--ds-text-primary); text-decoration: none; cursor: pointer; white-space: nowrap; }
-.vc-btn:hover { background: var(--ds-surface-dim); }
+.vc-btn:hover { background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface); }
 .vc-transcript { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse); }
 .vc-transcript:hover { background: var(--ds-primary-dark); border-color: var(--ds-primary-dark); }
 .vc-hangup { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-line); }

@@ -1150,9 +1150,19 @@ class TestRailTwoZones:
         ):
             assert "background: var(--rail-hover-bg)" in block_for(selector), selector
 
-        # Active owns the accent; hover is neutral. Exactly one owner.
-        active_token = css.split("--rail-active-bg:", 1)[1].split(";", 1)[0]
-        hover_token = css.split("--rail-hover-bg:", 1)[1].split(";", 1)[0]
+        # Active owns the accent; hover is neutral. Exactly one owner. Both read
+        # the shared state tokens (design-tokens.css foundation scale), so
+        # resolve one step through them before checking which owns the accent.
+        tokens = web_client.get("/static/css/design-tokens.css").text
+
+        def resolve(value):
+            for name in ("--ds-state-selected-bg", "--ds-state-hover"):
+                if f"var({name})" in value:
+                    return tokens.split(f"{name}:", 1)[1].split(";", 1)[0]
+            return value
+
+        active_token = resolve(css.split("--rail-active-bg:", 1)[1].split(";", 1)[0])
+        hover_token = resolve(css.split("--rail-hover-bg:", 1)[1].split(";", 1)[0])
         assert "--ds-primary" in active_token, "the active row must own the accent"
         assert "--ds-primary" not in hover_token, "hover must not spend the accent a second time"
         # If both states ever go neutral again, the stronger must be an ink-mix:
