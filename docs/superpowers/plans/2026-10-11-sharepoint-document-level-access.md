@@ -469,7 +469,8 @@ alias that only one deleted file carried disappears while its entity stays throu
    the `true` path of D7, which this plan does not build.
 3. **Admin surfaces** operational-only (D2): ingest runs, `/admin/data-sources` labels, raw connection config,
    wizard (folder names only, N5), collection graph summary fast path, approximate counts.
-4. **Collection-derived SQL tables**: SharePoint spreadsheets never become `table_registry` rows.
+4. **Collection-derived SQL tables**: SharePoint spreadsheets already never become `table_registry` rows (design H6:
+   the crawl stores every file as Markdown). Add a test that keeps it so.
 
 **Check.** S05 (digest 404 for `p-none`, no memory item cites a `B/` file, pull manifest has no SharePoint package);
 `p-admin` sees counts and errors only on every admin page of the connection.
