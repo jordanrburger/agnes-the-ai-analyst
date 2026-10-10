@@ -1524,7 +1524,7 @@ async def update_mcp_source(
         scheduled = sorted(
             t["exposed_name"]
             for t in tool_registry_repo().list_for_source(source_id)
-            if t.get("mode") == "materialize" and t.get("enabled", True)
+            if t.get("mode") == "materialize"
         )
         if scheduled:
             raise HTTPException(
@@ -1532,7 +1532,7 @@ async def update_mcp_source(
                 detail=(
                     "materialize_needs_shared_credential: each person signs in to an OAuth source with their own "
                     "account, so a scheduled run has no token to call it with. Switch these tools to passthrough "
-                    f"or disable them first: {', '.join(scheduled)}."
+                    f"or delete them first: {', '.join(scheduled)}."
                 ),
             )
     # Repointing `url` sends every stored credential for this source to a
@@ -2789,7 +2789,11 @@ async def update_mcp_tool(
     merged = _merge_tool_patch(existing, payload)
     if merged["exposed_name"] != existing.get("exposed_name"):
         _refuse_reserved_tool_name(merged["exposed_name"])
-    if merged["mode"] != existing.get("mode") or merged["source_id"] != existing.get("source_id"):
+    if (
+        merged["mode"] != existing.get("mode")
+        or merged["source_id"] != existing.get("source_id")
+        or (merged.get("enabled", True) and not existing.get("enabled", True))
+    ):
         _refuse_materialize_on_oauth_source(mcp_sources_repo().get(merged["source_id"]) or {}, merged["mode"])
     audited = ("source_id", "exposed_name", "mode", "schedule", "enabled", "mutating")
     before = {k: existing.get(k) for k in audited}
