@@ -5,7 +5,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from app.instance_config import get_memory_config
+from app.instance_config import get_memory_config, get_session_analysis_config
 from src.anonymization import find_contact_details, redact_contact_details
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import use_pg
@@ -26,7 +26,7 @@ class PreparedStatement:
 
 def organization_capture_available() -> bool:
     try:
-        return get_memory_config() is not None and bool(use_pg())
+        return get_memory_config() is not None and get_session_analysis_config() is not None and bool(use_pg())
     except Exception:
         logger.exception("explicit capture: availability could not be resolved; treating it as unavailable")
         return False

@@ -43,6 +43,7 @@ def instance(pg_engine_with_schema, monkeypatch, tmp_path):
     config = {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
     for module in (explicit_capture, review, job):
         monkeypatch.setattr(module, "get_memory_config", lambda: config)
+    monkeypatch.setattr(explicit_capture, "get_session_analysis_config", lambda: {"model": "m"})
     queued = []
     monkeypatch.setattr(explicit_capture, "_enqueue", lambda: queued.append(1) or True)
     monkeypatch.setattr(am, "enqueue_direct_improvement", lambda: queued.append(1) or True)

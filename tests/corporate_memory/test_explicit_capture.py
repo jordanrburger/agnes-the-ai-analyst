@@ -26,10 +26,17 @@ def test_prepare_statement_reports_directive_findings():
 
 
 @pytest.mark.parametrize(
-    ("config", "postgres", "expected"), [({"enabled": True}, True, True), (None, True, False), ({"enabled": True}, False, False)]
+    ("config", "analysis", "postgres", "expected"),
+    [
+        ({"enabled": True}, {"model": "m"}, True, True),
+        (None, {"model": "m"}, True, False),
+        ({"enabled": True}, None, True, False),
+        ({"enabled": True}, {"model": "m"}, False, False),
+    ],
 )
-def test_organization_capture_needs_memory_on_and_postgres(monkeypatch, config, postgres, expected):
+def test_organization_capture_needs_memory_session_analysis_and_postgres(monkeypatch, config, analysis, postgres, expected):
     monkeypatch.setattr(ec, "get_memory_config", lambda: config)
+    monkeypatch.setattr(ec, "get_session_analysis_config", lambda: analysis)
     monkeypatch.setattr(ec, "use_pg", lambda: postgres)
     assert ec.organization_capture_available() is expected
 
