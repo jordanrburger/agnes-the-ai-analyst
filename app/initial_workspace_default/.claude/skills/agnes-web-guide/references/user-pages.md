@@ -62,6 +62,9 @@ user sees there, and when to send them.
   that reach the user (title, text, revision) — read-only, no vote or
   dismiss. With corporate memory off (`corporate_memory_v2`, the default)
   every domain is empty and no memory reaches the agent.
+  The old address `/corporate-memory` forwards to `/memory` (switch on) or
+  to the Library's Memory band, and shows the Memory listing's empty state
+  when no domain has anything for the user.
 - `/agents` — the agent builder: create a named, scoped agent over the
   user's own stack — identity, knowledge, capabilities, surfaces,
   schedules, boundaries. The model and other boundaries are admin-set
