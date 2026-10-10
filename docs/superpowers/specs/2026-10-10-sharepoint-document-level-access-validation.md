@@ -77,6 +77,8 @@ What this means:
 | E8 | Directory reads for membership snapshots | `transitiveMemberOf`, `ownedObjects`, `accountEnabled` and group `transitiveMembers` answer `403` for every app with only `Sites.*`, and `200` for the app that also has `GroupMember.Read.All` and `User.Read.All`. Which of the two is strictly needed was not isolated. | ✅ (consent needed) |
 
 | E11 | A custom permission level without "Open Items" (View Items, Open, View Pages, Browse User Information) given to `p-none` on a fixture file | Graph `/permissions` reports the role as **`restrictedView`**, not `read`; `p-none` can read the item's metadata (`200`) but not its content (`403`). The site's role definitions are readable app-only through SharePoint REST. | ✅ (mapper: only `read`, `write`, `owner` grant) |
+| E12 | "Everyone except external users" granted Read on a fixture file | `siteUser` entry with login `c:0-.f|rolemanager|spo-grid-all-users/<tenant id>`, role `read`; `p-none` (a member) downloads the file. | ✅ (`tenant_members` row) |
+| E13 | Disable `p-disabled` in Entra | Sign-in is refused at once (`AADSTS50057`); Graph still returned `accountEnabled: true` 5 s later (directory replication). Irrelevant for a 3 h snapshot, but a test must wait before checking. | ✅ |
 | E10 | A site group set to "only members can view membership", granted Read on a fixture file next to the three site groups | `/permissions` lists it as an ordinary `siteGroup` entry; SharePoint REST answers `403` for its members; its member `p-none` opens the file. | ⚠ see below |
 
 What this means:
