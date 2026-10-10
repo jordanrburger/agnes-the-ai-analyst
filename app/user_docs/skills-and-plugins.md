@@ -153,7 +153,7 @@ agnes library add skill <id>             # add one to your stack
 agnes marketplace search -q "pdf"        # search curated and community items
 agnes store publish-md my-skill ./SKILL.md --type skill   # publish from one Markdown file
 agnes store upload skill ./my-skill.zip  # publish a skill folder with supporting files
-agnes store status <id> --wait           # follow the review
+agnes store status <id> --wait           # follow the review; a blocked one lists what to fix
 agnes store mine                         # download a copy of what you have published
 ```
 

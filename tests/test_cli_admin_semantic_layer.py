@@ -1,5 +1,3 @@
-
-from tests import _ds_page_source
 def test_every_agnes_command_this_module_suggests_is_runnable():
     """Devin Review on #1248: the empty-state hint printed a flag that does not exist.
 
@@ -88,18 +86,6 @@ def test_a_registry_gap_is_not_reported_as_a_definition_defect():
 # invariant it guarded — a registry gap is not reported as a definition defect
 # — still holds and is covered by test_a_registry_gap_is_not_reported_as_a_
 # definition_defect via DEFINITION_BLOCKED_REASONS.)
-
-
-def test_the_token_mismatch_strip_stays_hidden_when_empty():
-    """`display:flex` beats the UA sheet's `[hidden] { display: none }`, so an
-    empty orange band rendered under every Keboola connection card."""
-    import pathlib
-
-    src = _ds_page_source.page_source()
-    assert ".ds-token-mismatch[hidden]" in src
-    assert src.index(".ds-token-mismatch[hidden]") < src.index(".ds-token-mismatch {"), (
-        "the hidden rule must not be overridden by the later display:flex"
-    )
 
 
 class TestTheStorageTokenReadHonoursTheAllowlist:

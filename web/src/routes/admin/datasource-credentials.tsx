@@ -64,10 +64,7 @@ function DatasourceCredentialsRoute() {
       notes={(s) => (
         <>
           {!s.can_store_secrets && <VaultKeyMissing />}
-          <Note
-            tone="neutral"
-            action={{ label: 'Data sources', href: '/admin/data-sources', variant: 'secondary' }}
-          >
+          <Note tone="neutral" action={{ label: 'Data sources', href: '/admin/data-sources' }}>
             Keboola projects moved — connect, browse and register tables at Data sources.
           </Note>
         </>

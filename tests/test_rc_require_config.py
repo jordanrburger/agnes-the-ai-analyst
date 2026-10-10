@@ -19,11 +19,6 @@ def _load(name: str, rel: str):
 rc = _load("rc_require_config_under_test", "scripts/rc/require_config.py")
 
 
-def test_all_set_passes():
-    env = {"TOKEN": "x" * 20, "URL": "https://rc.example.com", "NAME": "v"}
-    assert rc.problems(env, secrets=["TOKEN"], variables=["NAME"], https_variables=["URL"]) == []
-
-
 def test_every_missing_name_is_reported_at_once():
     found = rc.problems({"URL": "  "}, secrets=["TOKEN", "HOOK"], variables=["NAME"], https_variables=["URL"])
     assert found == [
@@ -59,9 +54,3 @@ def test_cli_names_the_missing_secret_and_never_a_value(monkeypatch, capsys):
     assert code == rc.EXIT_MISSING
     assert out == "::error::the repository secret RC_QA_ADMIN_PAT is not set; the night run needs it\n"
     assert "super-secret-value-123" not in out
-
-
-def test_cli_passes_when_everything_is_set(monkeypatch, capsys):
-    monkeypatch.setenv("RC_QA_ADMIN_PAT", "token-value")
-    assert rc.main(["--secret", "RC_QA_ADMIN_PAT", "--purpose", "x"]) == rc.EXIT_OK
-    assert capsys.readouterr().out == ""

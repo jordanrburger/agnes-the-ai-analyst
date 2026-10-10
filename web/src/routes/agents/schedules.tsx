@@ -209,7 +209,6 @@ function AgentSchedulesRoute() {
               action={{
                 label: 'Reconnect',
                 href: lapsed.length === 1 ? lapsed[0].href : '/me/connections',
-                variant: 'primary',
               }}
             >
               {lapsed.length === 1

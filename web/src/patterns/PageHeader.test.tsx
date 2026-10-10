@@ -197,4 +197,11 @@ describe('PageHeader action slots and status', () => {
     const { container } = render(<PageHeader title="CRM" kind="data" />)
     expect(container.querySelector('.page-header__actions')).toBeNull()
   })
+
+  it('leaves the fact band out when it would hold a single fact', () => {
+    render(
+      <PageHeader title="Finance ledger" kind="data" facts={[{ label: 'Tables', value: '0' }]} />,
+    )
+    expect(screen.queryByLabelText('At a glance')).toBeNull()
+  })
 })

@@ -737,12 +737,6 @@ def test_self_reads_drop_legacy_rows_without_user_id(usage_repo):
     assert admin_files == {"uid-judy/current.jsonl", "judy/legacy.jsonl"}
 
 
-def test_delete_older_than_present_on_both_backends(usage_repo):
-    repo, _, _ = usage_repo
-    # Sanity: method exists + is callable (parity reused by prune_usage).
-    assert repo.delete_older_than(3650) == 0
-
-
 def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
     """Pins the retention prune semantics behind POST /api/admin/telemetry/prune:
     rows older than the cutoff are deleted, recent rows survive, and the

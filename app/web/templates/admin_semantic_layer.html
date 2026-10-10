@@ -1,10 +1,4 @@
 {% extends "base_admin_page.html" %}
-{# NAME: "Semantic layer health" — the question this page answers (is what
-   was imported complete and healthy), not the layer itself. Plain "Semantic
-   layer" was worn by three pages at once. The h1 stays the SECTION name
-   ("Data", below) per tests/test_web_admin_page_pattern.py; the page name
-   lives in the <title> and in the admin-nav tab (app/web/admin_nav.py).
-   Guarded by tests/test_semantic_page_names_contract.py. #}
 {% block title %}Semantic layer health — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {# Section-level and PLAIN, matching /admin/data-sources: the h1 names the

@@ -38,6 +38,8 @@ import { Route as MarketplaceFormatGuideRouteImport } from './routes/marketplace
 import { Route as MeConnectionsRouteImport } from './routes/me/connections'
 import { Route as MeIssuesRouteImport } from './routes/me/issues'
 import { Route as MeMemoriesRouteImport } from './routes/me/memories'
+import { Route as MetricCatalogIndexRouteImport } from './routes/metric-catalog/index'
+import { Route as MetricCatalogSplatRouteImport } from './routes/metric-catalog/$'
 import { Route as StoreExamplesRouteImport } from './routes/store/examples'
 import { Route as WalletIndexRouteImport } from './routes/wallet/index'
 import { Route as WalletAccessRouteImport } from './routes/wallet/access'
@@ -221,6 +223,16 @@ const MeIssuesRoute = MeIssuesRouteImport.update({
 const MeMemoriesRoute = MeMemoriesRouteImport.update({
   id: '/me/memories',
   path: '/me/memories',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MetricCatalogIndexRoute = MetricCatalogIndexRouteImport.update({
+  id: '/metric-catalog/',
+  path: '/metric-catalog/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MetricCatalogSplatRoute = MetricCatalogSplatRouteImport.update({
+  id: '/metric-catalog/$',
+  path: '/metric-catalog/$',
   getParentRoute: () => rootRouteImport,
 } as any)
 const StoreExamplesRoute = StoreExamplesRouteImport.update({
@@ -451,6 +463,7 @@ export interface FileRoutesByFullPath {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
+  '/metric-catalog/$': typeof MetricCatalogSplatRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -458,6 +471,7 @@ export interface FileRoutesByFullPath {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
+  '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -520,6 +534,7 @@ export interface FileRoutesByTo {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
+  '/metric-catalog/$': typeof MetricCatalogSplatRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -527,6 +542,7 @@ export interface FileRoutesByTo {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
+  '/metric-catalog': typeof MetricCatalogIndexRoute
   '/wallet': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -590,6 +606,7 @@ export interface FileRoutesById {
   '/me/connections': typeof MeConnectionsRoute
   '/me/issues': typeof MeIssuesRoute
   '/me/memories': typeof MeMemoriesRoute
+  '/metric-catalog/$': typeof MetricCatalogSplatRoute
   '/store/examples': typeof StoreExamplesRoute
   '/wallet/access': typeof WalletAccessRoute
   '/wallet/notices': typeof WalletNoticesRoute
@@ -597,6 +614,7 @@ export interface FileRoutesById {
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
+  '/metric-catalog/': typeof MetricCatalogIndexRoute
   '/wallet/': typeof WalletIndexRoute
   '/admin/agents/requests': typeof AdminAgentsRequestsRoute
   '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
@@ -661,6 +679,7 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
+    | '/metric-catalog/$'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -668,6 +687,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/documentation/'
+    | '/metric-catalog/'
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -730,6 +750,7 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
+    | '/metric-catalog/$'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -737,6 +758,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps'
     | '/documentation'
+    | '/metric-catalog'
     | '/wallet'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -799,6 +821,7 @@ export interface FileRouteTypes {
     | '/me/connections'
     | '/me/issues'
     | '/me/memories'
+    | '/metric-catalog/$'
     | '/store/examples'
     | '/wallet/access'
     | '/wallet/notices'
@@ -806,6 +829,7 @@ export interface FileRouteTypes {
     | '/wallet/settings'
     | '/apps/'
     | '/documentation/'
+    | '/metric-catalog/'
     | '/wallet/'
     | '/admin/agents/requests'
     | '/admin/data-packages/$package_id'
@@ -869,6 +893,7 @@ export interface RootRouteChildren {
   MeConnectionsRoute: typeof MeConnectionsRoute
   MeIssuesRoute: typeof MeIssuesRoute
   MeMemoriesRoute: typeof MeMemoriesRoute
+  MetricCatalogSplatRoute: typeof MetricCatalogSplatRoute
   StoreExamplesRoute: typeof StoreExamplesRoute
   WalletAccessRoute: typeof WalletAccessRoute
   WalletNoticesRoute: typeof WalletNoticesRoute
@@ -876,6 +901,7 @@ export interface RootRouteChildren {
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
+  MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
   WalletIndexRoute: typeof WalletIndexRoute
   AdminAgentsRequestsRoute: typeof AdminAgentsRequestsRoute
   AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
@@ -1114,6 +1140,20 @@ declare module '@tanstack/react-router' {
       path: '/me/memories'
       fullPath: '/me/memories'
       preLoaderRoute: typeof MeMemoriesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/metric-catalog/': {
+      id: '/metric-catalog/'
+      path: '/metric-catalog'
+      fullPath: '/metric-catalog/'
+      preLoaderRoute: typeof MetricCatalogIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/metric-catalog/$': {
+      id: '/metric-catalog/$'
+      path: '/metric-catalog/$'
+      fullPath: '/metric-catalog/$'
+      preLoaderRoute: typeof MetricCatalogSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/store/examples': {
@@ -1413,6 +1453,7 @@ const rootRouteChildren: RootRouteChildren = {
   MeConnectionsRoute: MeConnectionsRoute,
   MeIssuesRoute: MeIssuesRoute,
   MeMemoriesRoute: MeMemoriesRoute,
+  MetricCatalogSplatRoute: MetricCatalogSplatRoute,
   StoreExamplesRoute: StoreExamplesRoute,
   WalletAccessRoute: WalletAccessRoute,
   WalletNoticesRoute: WalletNoticesRoute,
@@ -1420,6 +1461,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
+  MetricCatalogIndexRoute: MetricCatalogIndexRoute,
   WalletIndexRoute: WalletIndexRoute,
   AdminAgentsRequestsRoute: AdminAgentsRequestsRoute,
   AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,

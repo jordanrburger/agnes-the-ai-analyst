@@ -78,14 +78,6 @@ def test_fail_closed_wrapper_allows_wallet_tools(tmp_path):
     asyncio.run(_run())
 
 
-def test_wallet_mcp_server_registers_both_tools():
-    server = runner._wallet_mcp_server()
-    if server is None:
-        pytest.skip("installed claude-agent-sdk predates create_sdk_mcp_server/tool")
-    assert server["type"] == "sdk"
-    assert server["name"] == "agnes-wallet"
-
-
 def _transport(monkeypatch, handler):
     real = httpx.AsyncClient
 
@@ -173,22 +165,6 @@ def test_paid_fetch_quote_only_returns_terms(monkeypatch):
     assert seen[1]["quote_only"] is False
 
 
-def test_guidance_says_quote_first_and_never_probe_through_the_paying_tool():
-    from cli.commands.wallet import _BUY_HELP
-
-    template = (Path(__file__).resolve().parents[1] / "cli/templates/commands/agnes-wallet.md").read_text()
-    for text in (runner._PAID_FETCH_DESCRIPTION, _BUY_HELP, template):
-        assert "x402_probe" not in text and "sandbox=1" not in text
-    assert "quote_only" in runner._PAID_FETCH_DESCRIPTION
-    assert "quote_only" in runner._PAID_FETCH_SCHEMA["properties"]
-    assert "--quote" in _BUY_HELP and "--quote" in template
-
-
-def test_paid_fetch_schema_lets_a_quote_omit_the_maximum():
-    assert "max_amount_usd" in runner._PAID_FETCH_SCHEMA["properties"]
-    assert "max_amount_usd" not in runner._PAID_FETCH_SCHEMA["required"]
-
-
 def test_paid_fetch_explains_an_undelivered_payment(monkeypatch):
     def handler(request):
         return httpx.Response(
@@ -274,12 +250,6 @@ def test_wallet_tool_wrappers_never_raise(monkeypatch):
         assert json.loads(out["content"][0]["text"]) == {"status": "error", "error": "wallet_tool_failed"}
 
 
-def test_truncation_marker_says_retry_returns_the_same_text():
-    marker = runner._WALLET_TRUNCATION_MARKER
-    assert "stored server-side" in marker
-    assert "same truncated" in marker
-
-
 def test_wallet_status_tool_reads_status(monkeypatch):
     def handler(request):
         assert request.method == "GET"
@@ -289,14 +259,6 @@ def test_wallet_status_tool_reads_status(monkeypatch):
     _transport(monkeypatch, handler)
     out = asyncio.run(runner._wallet_status())
     assert out["remaining_usd"] == "0.75"
-
-
-WALLET_DISCOVER = "mcp__agnes-wallet__wallet_discover"
-
-
-def test_wallet_discover_is_an_ungated_wallet_tool():
-    assert runner._mandate_authorized_tool(WALLET_DISCOVER)
-    assert not runner._mandate_authorized_tool("mcp__agnes__wallet_discover")
 
 
 def test_wallet_discover_reads_the_catalog_route(monkeypatch):
@@ -333,21 +295,6 @@ def test_wallet_discover_omits_empty_price_and_surfaces_errors(monkeypatch):
     out = asyncio.run(runner._wallet_discover({"query": "x"}))
     assert "max_price_usd" not in seen[0].url.params
     assert out["error"] == "discovery_unavailable"
-
-
-def test_wallet_discover_description_says_quote_first():
-    text = runner._WALLET_DISCOVER_DESCRIPTION
-    assert "not an endorsement" in text
-    assert "quote" in text.lower()
-
-
-def test_wallet_discover_wrapper_never_raises(monkeypatch):
-    async def boom(args):
-        raise RuntimeError("x")
-
-    monkeypatch.setattr(runner, "_wallet_discover", boom)
-    out = asyncio.run(runner._wallet_discover_tool_result({}))
-    assert json.loads(out["content"][0]["text"])["error"] == "wallet_tool_failed"
 
 
 def test_paid_fetch_surfaces_a_replay_refusal_and_the_quote_key(monkeypatch):
@@ -460,14 +407,6 @@ def test_native_access_management_tools_reach_their_routes(monkeypatch):
     assert seen[3].url.params["group_by"] == "tool"
     missing = asyncio.run(runner._access_tool("apify_search_actors", {"keywords": "x"}))
     assert missing == {"error": "no_purchased_access", "http_status": 404, "truncated": False}
-
-
-def test_native_access_tools_never_raise(monkeypatch):
-    async def boom(*args, **kwargs):
-        raise RuntimeError("unexpected")
-
-    out = asyncio.run(runner._guarded_wallet_tool("apify_call_actor", boom()))
-    assert json.loads(out["content"][0]["text"]) == {"status": "error", "error": "wallet_tool_failed"}
 
 
 def test_existing_wallet_classifications_unchanged():

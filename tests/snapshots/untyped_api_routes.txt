@@ -183,8 +183,6 @@ GET /api/memory/my-contributions
 GET /api/memory/my-votes
 GET /api/memory/tree
 GET /api/memory/{item_id}/provenance
-GET /api/metrics
-GET /api/metrics/{metric_id}
 GET /api/recipes
 GET /api/recipes/{slug}
 GET /api/scripts

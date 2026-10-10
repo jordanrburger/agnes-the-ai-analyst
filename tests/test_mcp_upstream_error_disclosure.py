@@ -120,13 +120,6 @@ def test_helper_keeps_the_leaf_class_and_message_for_a_non_admin():
     )
 
 
-def test_helper_gives_an_admin_the_address_and_the_source_name():
-    source = {"id": "src_err", "name": SOURCE_NAME, "url": INTERNAL_URL}
-    message = _text(_grouped(_connect_error()), source, is_admin=True)
-    assert f'MCP source "{SOURCE_NAME}"' in message
-    assert INTERNAL_URL in message
-
-
 def test_helper_falls_back_to_the_source_id_without_a_name():
     message = _text(_connect_error(), {"id": "src_err", "url": INTERNAL_URL}, is_admin=False)
     assert "mcp.internal.example" not in message

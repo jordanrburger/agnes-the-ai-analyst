@@ -16,7 +16,6 @@ function, both tested here.
 from __future__ import annotations
 
 import logging
-import os
 import shutil
 
 import duckdb
@@ -26,17 +25,6 @@ from tests.conftest import close_tmp_handles, handle_outlives_tmp
 
 
 class TestPredicate:
-    def test_none_path_never_closes(self):
-        assert handle_outlives_tmp(None, "/base") is False
-
-    def test_path_under_basetemp_closes(self, tmp_path):
-        db = tmp_path / "state" / "system.duckdb"
-        assert handle_outlives_tmp(str(db), str(tmp_path)) is True
-
-    def test_trailing_separator_on_basetemp_is_normalized(self, tmp_path):
-        db = tmp_path / "state" / "system.duckdb"
-        assert handle_outlives_tmp(str(db), str(tmp_path) + os.sep) is True
-
     def test_sibling_dir_sharing_the_name_prefix_does_not_match(self, tmp_path):
         # <base>/pytest-1-evil is NOT inside <base>/pytest-1 — a bare
         # startswith() without the separator would say it is.

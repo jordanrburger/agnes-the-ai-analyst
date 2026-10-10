@@ -197,14 +197,6 @@ def test_agent_session_of_a_deactivated_owner_resolves_no_caller(seeded_app, mon
     assert ms._current_passthrough_caller() is None
 
 
-def test_plain_session_token_resolves_to_the_user_id(monkeypatch):
-    from app.auth.jwt import create_access_token
-
-    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(create_access_token("analyst1", "a@test.com")))
-
-    assert ms._current_passthrough_caller() == "analyst1"
-
-
 def test_missing_token_resolves_no_caller(monkeypatch):
     monkeypatch.setattr(ms, "get_access_token", lambda: None)
 

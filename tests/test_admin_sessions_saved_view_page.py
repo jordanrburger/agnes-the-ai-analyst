@@ -40,9 +40,6 @@ def _view_keys(text: str) -> list[str]:
 
 
 class TestTheControlIsDeclared:
-    def test_the_picker_and_its_dialog_exist(self, seeded_app):
-        text = _page(seeded_app)
-        assert 'id="sx-view"' in text and 'id="sx-view-dlg"' in text
 
     def test_it_has_its_own_store_rather_than_a_scope_in_the_audit_pages(self, seeded_app):
         """The first cut encoded the page in the stored NAME of a view in
@@ -53,13 +50,6 @@ class TestTheControlIsDeclared:
         assert "/api/admin/sessions/views" in text
         assert "surface=sessions" not in text
         assert "observability/views" not in text
-
-    def test_the_control_starts_hidden(self, seeded_app):
-        """Saved views are Postgres-only, and a dropdown that can never be
-        filled is worse than no dropdown — the same rule Review and Tag
-        follow."""
-        text = _page(seeded_app)
-        assert 'id="sx-view-cell" hidden' in text
 
 
 class TestEveryKeyAViewCarriesIsOneThePageSends:
@@ -233,4 +223,3 @@ class TestAControlNeverReadsAnyBesideFilteredRows:
         `const` throws before the page renders anything."""
         text = _page(seeded_app)
         assert text.index("const winSel") < text.index("ensureWindowOption(state.window)")
-

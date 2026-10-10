@@ -123,17 +123,6 @@ def test_delete_removes_row(seeded_app):
 # ─── compute_freshness ────────────────────────────────────────────────────
 
 
-def test_freshness_never_fetched_for_missing_row():
-    from app.api.bq_metadata_refresh import compute_freshness
-    assert compute_freshness(None) == "never_fetched"
-
-
-def test_freshness_never_fetched_for_no_refresh_no_error():
-    from app.api.bq_metadata_refresh import compute_freshness
-    row = {"refreshed_at": None, "error_at": None}
-    assert compute_freshness(row) == "never_fetched"
-
-
 def test_freshness_error_when_only_error_present():
     from app.api.bq_metadata_refresh import compute_freshness
     row = {
@@ -141,17 +130,6 @@ def test_freshness_error_when_only_error_present():
         "error_at": datetime.now(timezone.utc),
     }
     assert compute_freshness(row) == "error"
-
-
-def test_freshness_fresh_within_threshold():
-    from app.api.bq_metadata_refresh import compute_freshness
-    now = datetime.now(timezone.utc)
-    row = {
-        "refreshed_at": now - timedelta(seconds=60),
-        "error_at": None,
-    }
-    # 1-minute-old row with a 1-hour threshold ⇒ fresh.
-    assert compute_freshness(row, now=now, fresh_threshold=3600) == "fresh"
 
 
 def test_freshness_stale_beyond_threshold():

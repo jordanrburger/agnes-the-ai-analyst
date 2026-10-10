@@ -324,7 +324,7 @@ function useNoticeActions(overview: WalletOverview, canChat: boolean) {
 
 function TruncationNote({ shown, href, label }: { shown: number; href: string; label: string }) {
   return (
-    <Note tone="warn" action={{ label, href, variant: 'secondary' }}>
+    <Note tone="warn" action={{ label, href }}>
       {`Showing the latest ${shown}. Older items are on the Notices page.`}
     </Note>
   )

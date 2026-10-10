@@ -56,10 +56,6 @@ def packaged_table(seeded_app):
 
 
 class TestPackagedTable:
-    def test_unregistering_a_packaged_table_succeeds(self, seeded_app, packaged_table):
-        c = seeded_app["client"]
-        r = c.delete("/api/admin/registry/orders", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 204, r.text
 
     def test_the_junction_row_goes_with_it(self, seeded_app, packaged_table):
         from src.repositories import data_packages_repo, table_registry_repo

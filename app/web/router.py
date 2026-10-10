@@ -93,6 +93,7 @@ from app.web import vocabulary
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
 from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
+from src.metric_urls import metric_path
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -4249,6 +4250,7 @@ async def semantic_layer_list(
                 "description_rich": _definition_is_rich(render_safe(m.get("description"), html_source=stores_html(m))),
                 "sql_variants": _variants(m.get("sql_variants")),
                 "model_href": document_hrefs.get(m.get("id")),
+                "catalog_href": metric_path(str(m.get("id") or "")),
             }
             for m in visible_metrics
         ]
@@ -5670,7 +5672,7 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     raw = (params.get("from_chat") if params else None) or ""
     if not _CHAT_RETURN_ID_RE.match(raw):
         return None
-    return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
+    return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
 def _wallet_nav_enabled(user: dict | None) -> bool:

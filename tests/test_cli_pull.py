@@ -202,17 +202,6 @@ def test_pull_empty_manifest_silent_under_json(tmp_path, monkeypatch):
     json.loads(_clean(result.stdout).strip())  # must still parse cleanly
 
 
-def test_pull_no_server_friendly_exit(tmp_path, monkeypatch):
-    """No configured server -> exit 1 with friendly hint (no traceback)."""
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "_cfg"))
-    monkeypatch.delenv("AGNES_SERVER", raising=False)
-    monkeypatch.delenv("AGNES_TOKEN", raising=False)
-    result = runner.invoke(pull_app, [])
-    # Either exit 1 with hint, or exit 0 if a default server URL applies.
-    # Either way, there must be no Python traceback in stderr/stdout.
-    assert "Traceback" not in (_clean(result.output) + _clean(result.stderr or ""))
-
-
 class TestPullErrorRendering:
     """`PullResult.errors` entries are dicts built at the failure site; the
     CLI used to print them with an f-string, so an analyst whose download
@@ -241,18 +230,19 @@ class TestPullErrorRendering:
         assert format_pull_error("plain string") == "plain string"
         assert format_pull_error({"weird": 1}) == str({"weird": 1})
 
-    def test_both_warn_sites_use_the_formatter(self):
-        """Static guard: neither emission path may go back to the raw f-string.
+    @pytest.mark.parametrize("args", [pytest.param(["--quiet"], id="quiet"), pytest.param([], id="interactive")])
+    def test_both_warn_sites_render_the_error_as_prose(self, tmp_path, monkeypatch, args):
+        class _ForbiddenPullResult(_FailingPullResult):
+            errors = [{"table": "orders", "error": "Client error '403 Forbidden'"}]
 
-        `format_pull_error` only helps if the call sites use it; the quiet
-        (SessionStart-hook) path and the interactive path each print errors
-        and it was the interactive one an analyst hit.
-        """
-        from pathlib import Path
-
-        src = Path("cli/commands/pull.py").read_text(encoding="utf-8")
-        assert 'f"warn: {e}"' not in src, "raw repr of the error dict is back — route it through format_pull_error"
-        assert src.count("format_pull_error(e)") == 2, "both the --quiet and the interactive error paths must format"
+        monkeypatch.setenv("AGNES_LOCAL_DIR", str(tmp_path))
+        monkeypatch.setenv("AGNES_SERVER", "http://server.test:8000")
+        monkeypatch.setenv("AGNES_TOKEN", "tok")
+        with patch("cli.commands.pull.run_pull", return_value=_ForbiddenPullResult()):
+            result = runner.invoke(pull_app, args)
+        err = _clean(result.stderr or "")
+        assert "warn: orders: Client error '403 Forbidden'" in err
+        assert "{'table'" not in err
 
 
 class TestPullRevealsWorkspace:

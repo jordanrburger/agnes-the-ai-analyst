@@ -886,6 +886,9 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session.ticket": AuditEvent(
         "chat.session.ticket", "mutation", "A fresh WebSocket ticket was issued for an existing chat session."
     ),
+    "chat.turn.cancel": AuditEvent(
+        "chat.turn.cancel", "mutation", "A user asked for specific turns of a chat session to be stopped."
+    ),
     "chat.status.ticket": AuditEvent(
         "chat.status.ticket", "mutation", "A WebSocket ticket was issued for a user's own session status stream."
     ),

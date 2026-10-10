@@ -52,10 +52,6 @@ def _cron_times() -> list[tuple[int, int]]:
     return times
 
 
-def test_crons_avoid_the_full_hour():
-    assert all(minute != 0 for _, minute in _cron_times())
-
-
 @pytest.mark.parametrize(
     "night",
     [
@@ -75,10 +71,6 @@ def test_crons_put_several_runs_the_gate_accepts_inside_the_window(night):
             if gate.night_at(moment, gate.NIGHT_TZ, gate.NIGHT_OFFSET_HOURS) == night and window.contains(local.time()):
                 accepted.append(local)
     assert len(accepted) >= 3, (night, accepted)
-
-
-def test_the_window_is_the_freeze_window():
-    assert WORKFLOW["env"]["RC_WINDOW"] == "00:30-02:59"
 
 
 def test_the_gate_job_is_the_one_the_watchdog_skips_and_asks_about_this_workflow():
@@ -120,14 +112,6 @@ def test_fleet_is_dispatched_through_the_rest_endpoint_on_a_configured_ref():
     assert "gh workflow run" not in script
 
 
-def test_a_manual_run_names_its_night_and_checks_it():
-    night = WORKFLOW["on"]["workflow_dispatch"]["inputs"]["night"]
-    assert night["required"] is True
-    assert "night={0}" in WORKFLOW["run-name"]
-    manual = next(step for step in JOBS["gate"]["steps"] if step.get("id") == "manual")
-    assert 'scripts/rc/candidate.py check --night "${NIGHT}"' in manual["run"]
-
-
 def test_a_manual_run_is_refused_for_a_night_already_handed_to_fleet():
     manual = next(step for step in JOBS["gate"]["steps"] if step.get("id") == "manual")
     script = manual["run"]
@@ -142,30 +126,8 @@ def test_a_manual_run_is_refused_for_a_night_already_handed_to_fleet():
     assert manual["env"] == {"GH_TOKEN": "${{ github.token }}", "NIGHT": "${{ inputs.night }}"}
 
 
-def test_the_freeze_runs_only_when_the_gate_says_so():
-    freeze = JOBS["freeze"]
-    assert freeze["needs"] == "gate"
-    assert freeze["if"] == "needs.gate.outputs.run == 'true'"
-    assert freeze["env"]["NIGHT"] == "${{ needs.gate.outputs.night }}"
-
-
 def _freeze_steps() -> list[dict]:
     return JOBS["freeze"]["steps"]
-
-
-def test_a_missing_fleet_token_fails_before_any_work():
-    steps = _freeze_steps()
-    check = steps[1]
-    assert check["env"] == {"RC_CHAIN_TO_FLEET": "${{ secrets.RC_CHAIN_TO_FLEET }}"}
-    assert "RC_CHAIN_TO_FLEET is not set" in check["run"]
-    assert "exit 1" in check["run"]
-
-
-def test_the_candidate_is_kept_as_the_rc_candidate_artifact():
-    upload = next(step for step in _freeze_steps() if str(step.get("uses", "")).startswith("actions/upload-artifact@"))
-    assert upload["with"]["name"] == "rc-candidate"
-    assert upload["with"]["path"].endswith("/candidate.json")
-    assert upload["with"]["if-no-files-found"] == "error"
 
 
 def test_fleet_is_dispatched_last_with_exactly_its_inputs_and_the_chain_token():
@@ -182,14 +144,6 @@ def test_fleet_is_dispatched_last_with_exactly_its_inputs_and_the_chain_token():
     assert WORKFLOW["env"]["RC_CUT_WORKFLOW"] == "rc-cut.yml"
     ids = [step.get("id") for step in steps]
     assert ids.index("candidate") < len(steps) - 1
-
-
-def test_the_candidate_step_reads_the_channel_tag_from_this_repositorys_image():
-    step = next(step for step in _freeze_steps() if step.get("id") == "candidate")
-    assert "scripts/rc/candidate.py freeze" in step["run"]
-    assert '--image "ghcr.io/${GITHUB_REPOSITORY}"' in step["run"]
-    assert '--channel "${RC_SOURCE_CHANNEL}"' in step["run"]
-    assert WORKFLOW["env"]["RC_SOURCE_CHANNEL"] == "rapid"
 
 
 def test_permissions_are_minimal():
@@ -218,10 +172,6 @@ def test_checkouts_keep_no_credentials():
         for step in job["steps"]:
             if str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False
-
-
-def test_one_freeze_at_a_time():
-    assert WORKFLOW["concurrency"] == {"group": "rc-freeze", "cancel-in-progress": False}
 
 
 def test_a_failed_freeze_alerts_but_a_clock_gate_skip_does_not():

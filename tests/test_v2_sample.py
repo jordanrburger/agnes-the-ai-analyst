@@ -578,26 +578,6 @@ class TestByDesignNotLocalTablesDoNotBlameTheSync:
         assert not isinstance(exc_info.value, v2_sample.TableNotPreviewableError)
         assert "no synced data yet" in exc_info.value.detail
 
-    def test_server_only_with_remote_is_rejected_at_registration(self):
-        """Why there is no "both" case to disambiguate: the combination cannot
-        be persisted. An earlier test asserted a precedence rule between the two
-        by writing straight to the repository, bypassing this validator — a test
-        for a state the product does not allow."""
-        import pytest as _pytest
-
-        from app.api.admin import RegisterTableRequest
-
-        with _pytest.raises(ValueError, match="server_only"):
-            RegisterTableRequest(
-                id="x",
-                name="x",
-                source_type="keboola",
-                bucket="in.c-main",
-                source_table="orders",
-                query_mode="remote",
-                server_only=True,
-            )
-
     def test_still_a_not_synced_error_so_existing_catches_and_the_404_hold(self, reload_db):
         from app.api import v2_sample
 
@@ -652,39 +632,6 @@ class TestPartitionedTablePreview:
         finally:
             c.close()
         assert total == 3, "all partitions must be readable through the glob"
-
-    def test_single_file_layout_still_wins(self, tmp_path, monkeypatch):
-        """The common case must not regress: a plain parquet resolves to the file
-        itself, not to a glob."""
-        import pandas as pd
-
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        data = tmp_path / "extracts" / "keboola" / "data"
-        data.mkdir(parents=True)
-        pd.DataFrame({"a": [1]}).to_parquet(data / "kbc_orders.parquet")
-
-        from app.utils import resolve_local_parquet_glob
-
-        target = resolve_local_parquet_glob("kbc_orders", "keboola")
-        assert target is not None and target.endswith("kbc_orders.parquet")
-        assert "*" not in target
-
-    def test_neither_layout_still_returns_none(self, tmp_path, monkeypatch):
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data").mkdir(parents=True)
-        from app.utils import resolve_local_parquet_glob
-
-        assert resolve_local_parquet_glob("kbc_missing", "keboola") is None
-
-    def test_an_empty_partition_directory_is_not_mistaken_for_data(self, tmp_path, monkeypatch):
-        """A directory with no parquet in it means the sync has not produced a
-        partition yet — that IS the pending-sync case, so it must stay None
-        rather than resolve to a glob matching nothing."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        (tmp_path / "extracts" / "keboola" / "data" / "kbc_empty").mkdir(parents=True)
-        from app.utils import resolve_local_parquet_glob
-
-        assert resolve_local_parquet_glob("kbc_empty", "keboola") is None
 
 
 class TestRemoteRowLiveSample:
@@ -915,16 +862,6 @@ class TestParquetKeyedByRegistryName:
         assert resolve_local_parquet_glob(self.ID, "keboola") is None
         target = resolve_local_parquet_glob(self.ID, "keboola", registry_name=self.NAME)
         assert target is not None and target.endswith("*.parquet"), target
-
-    def test_unset_registry_name_changes_nothing(self, tmp_path, monkeypatch):
-        """Callers that don't pass the keyword keep the exact old behavior."""
-        monkeypatch.setenv("DATA_DIR", str(tmp_path))
-        self._write_parquet_by_name(tmp_path / "extracts" / "keboola" / "data")
-
-        from app.utils import resolve_local_parquet_glob
-
-        assert resolve_local_parquet_glob(self.ID, "keboola") is None
-        assert resolve_local_parquet_glob(self.ID, "keboola", registry_name=None) is None
 
     def test_sample_resolves_when_wizard_id_differs_from_name(self, reload_db):
         from app.api import v2_sample

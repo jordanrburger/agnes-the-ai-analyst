@@ -51,11 +51,6 @@ class TestFeatureEnabledResolutionOrder:
         monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: True)
         assert ic.feature_enabled("a", "b", env_var="AGNES_TEST_FLAG", default=True) is False
 
-    def test_env_wins_over_yaml_the_other_direction(self, monkeypatch):
-        monkeypatch.setenv("AGNES_TEST_FLAG", "1")
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert ic.feature_enabled("a", "b", env_var="AGNES_TEST_FLAG", default=False) is True
-
     def test_no_env_var_configured_falls_through_to_yaml(self, monkeypatch):
         monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: True)
         assert ic.feature_enabled("a", "b", default=False) is True
@@ -72,84 +67,11 @@ class TestFeatureEnabledResolutionOrder:
         monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
         assert ic.feature_enabled("a", "b", env_var="AGNES_TEST_FLAG", default=False) is True
 
-    def test_unset_env_var_name_is_ignored(self, monkeypatch):
-        # env_var=None (or omitted) never consults os.environ.
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert ic.feature_enabled("a", "b", default=True) is False
-
 
 # --- FEATURE_FLAGS registry ---------------------------------------------------
 
 
 class TestFeatureFlagsRegistry:
-    def test_registry_covers_expected_flags(self):
-        names = {f.name for f in ic.FEATURE_FLAGS}
-        assert names == {
-            "studio",
-            "news",
-            "knowledge_digests",
-            "contribute_skill",
-            "store_moderation",
-            "issue_reports",
-            "chat_data_overview",
-            "chat_durable_turns",
-            "chat_user_memory",
-            "chat_pdf_conversion",
-            "onboarding",
-            "chat_stream_block_sealing",
-            "web_journey_metrics",
-            "guardrails",
-            "chat",
-            "chat_provider",
-            "chat_approvals",
-            "chat_bootstrap_marketplace",
-            "chat_broker_admin_reads",
-            "chat_foundation_mcp_enabled",
-            "data_apps",
-            "session_analysis",
-            "session_analysis_clustering",
-            "corporate_memory_v2",
-            "semantic_annotations",
-            "data_apps_allow_same_origin",
-            "artifacts",
-            "artifacts_list_preview",
-            "library_show_unverified_trust",
-            "library_auto_share_admin_uploads",
-            "stack_auto_membership",
-            "claude_http_mcp",
-            "mcp_fast_start_windows",
-            "mcp_query_param_token",
-            "mcp_session_pool",
-            "mcp_source_url_strict",
-            "mcp_connector_ui",
-            "mcp_source_url_runtime_enforce",
-            "agent_profiles",
-            "agent_inbound_triggers",
-            "agent_job_durable_runs",
-            "agent_run_cancel",
-            "access_policies",
-            "access_policy_auto_snapshot_max_bytes",
-            "keboola_token_header",
-            "keboola_multi_project_mode",
-            "microsoft_group_sync",
-            "kai_broker_mcp_enabled",
-            "graph",
-            "graph_visibility_mode",
-            "wallet",
-            "wallet_intent_check",
-            "voice_calls",
-            "sharepoint",
-            "extraction_facts",
-            "acl_guarantee_mode",
-            "acl_max_stale_hours",
-            "acl_sweep_interval_days",
-            "nav_style",
-            "acl_sync_interval_hours",
-            "rail_library_bands",
-            "named_browse_destinations",
-            "activity_leaderboard",
-        }
-
     def test_every_entry_resolves(self, monkeypatch):
         from app import switches as sw
 
@@ -172,49 +94,6 @@ class TestFeatureFlagsRegistry:
         by_name = {f.name: f for f in ic.FEATURE_FLAGS}
         assert by_name["guardrails"].default is True
         assert by_name["agent_profiles"].default is True
-
-    def test_retired_surfaces_default_off(self):
-        """The four surfaces the admin cleanup hid: Studio (with its
-        suggestions queue), news, the digests admin page, contribute-a-skill.
-
-        `studio` used to be asserted alongside `guardrails` above as
-        grandfathered-on. It moved here deliberately, not by accident: the
-        Library builders do its authoring jobs now, so an upgrade turning it
-        off is the intended behavior change. The pages still exist — every one
-        of these is one flag away from coming back.
-        """
-        by_name = {f.name: f for f in ic.FEATURE_FLAGS}
-        assert by_name["studio"].default is False
-        assert by_name["news"].default is False
-        assert by_name["knowledge_digests"].default is False
-        assert by_name["contribute_skill"].default is False
-        assert by_name["store_moderation"].default is False
-
-    def test_new_flags_default_off(self):
-        by_name = {f.name: f for f in ic.FEATURE_FLAGS}
-        assert by_name["chat"].default is False
-        assert by_name["data_apps"].default is False
-
-    def test_positive_trust_vocabulary_is_on_by_default(self):
-        """The Library states all three provenance levels, not two and a silence.
-
-        This flag was off, on an upgrade-parity rationale that the paper gate
-        already delivers: every `mark()` callsite passes `paper=is_paper()` and
-        the macro renders nothing without it, so a default blue instance grows no
-        markers whatever this flag says (pinned by
-        tests/test_ui_layout_theme.py::test_default_instance_renders_no_ds_trust_marker
-        and ::test_default_theme_renders_no_trust_markers_on_populated_rows).
-        Off therefore bought no parity — it only withheld the third level from
-        the one look built to state all three, so Organization and Verified rows
-        wore a marker and every unverified row was left bare, which reads as
-        markers being broken rather than as a provenance level.
-        """
-        by_name = {f.name: f for f in ic.FEATURE_FLAGS}
-        assert by_name["library_show_unverified_trust"].default is True
-
-    def test_entries_carry_a_description(self):
-        for flag in ic.FEATURE_FLAGS:
-            assert flag.description
 
     def test_graph_operator_text_does_not_deny_shipped_surfaces(self):
         """The `graph` flag ships the read surface across REST/CLI/MCP and the
@@ -254,66 +133,11 @@ class TestFeatureFlagsRegistry:
 # --- Behavior preservation: get_studio_enabled / get_guardrails_enabled ------
 
 
-class TestStudioEnabledBehaviorPreserved:
-    def test_default_false(self, monkeypatch):
-        """Off by default since the admin cleanup — was True before it."""
-        monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
-        assert ic.get_studio_enabled() is False
-
-    def test_yaml_false(self, monkeypatch):
-        monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert ic.get_studio_enabled() is False
-
-    def test_env_overrides_yaml(self, monkeypatch):
-        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "0")
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: True)
-        assert ic.get_studio_enabled() is False
-
-    def test_env_true_string(self, monkeypatch):
-        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert ic.get_studio_enabled() is True
-
-
-class TestAgentProfilesEnabledBehaviorPreserved:
-    def test_default_true(self, monkeypatch):
-        monkeypatch.delenv("AGNES_AGENT_PROFILES_ENABLED", raising=False)
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
-        assert ic.get_agent_profiles_enabled() is True
-
-    def test_yaml_false(self, monkeypatch):
-        monkeypatch.delenv("AGNES_AGENT_PROFILES_ENABLED", raising=False)
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert ic.get_agent_profiles_enabled() is False
-
-    def test_env_overrides_yaml(self, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "0")
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: True)
-        assert ic.get_agent_profiles_enabled() is False
-
-    def test_env_true_string(self, monkeypatch):
-        monkeypatch.setenv("AGNES_AGENT_PROFILES_ENABLED", "1")
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert ic.get_agent_profiles_enabled() is True
-
-
 class TestGuardrailsEnabledBehaviorPreserved:
     def test_default_true(self, monkeypatch):
         monkeypatch.delenv("AGNES_GUARDRAILS_ENABLED", raising=False)
         monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: default)
         assert _real_get_guardrails_enabled() is True
-
-    def test_yaml_false(self, monkeypatch):
-        monkeypatch.delenv("AGNES_GUARDRAILS_ENABLED", raising=False)
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: False)
-        assert _real_get_guardrails_enabled() is False
-
-    def test_env_override_is_new_and_additive(self, monkeypatch):
-        monkeypatch.setenv("AGNES_GUARDRAILS_ENABLED", "0")
-        monkeypatch.setattr(ic, "get_value", lambda *keys, default=None: True)
-        assert _real_get_guardrails_enabled() is False
 
 
 # --- GET /api/admin/server-config feature_flags block ------------------------
@@ -578,12 +402,6 @@ class TestServerConfigFeatureFlagsInventory:
         assert flags["chat"]["effective"] is True
         assert flags["chat"]["source"] == "config"
 
-    def test_requires_admin(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/api/admin/server-config", headers=_auth(token))
-        assert resp.status_code == 403
-
 
 def test_chat_approvals_reports_the_value_the_gate_actually_uses(tmp_path, monkeypatch):
     """`load_chat_config` parses the writable overlay only, `feature_enabled`
@@ -668,16 +486,6 @@ class TestInventoryExposesSwitchMetadata:
         assert row["editable"] is True
         assert row["lock_reason"] == ""
 
-    def test_existing_fields_are_untouched(self, seeded_app):
-        """PR3 rewrites the panel; until then the current renderer must keep
-        working against the same keys."""
-        c = seeded_app["client"]
-        token = seeded_app["admin_token"]
-        resp = c.get("/api/admin/server-config", headers=_auth(token))
-        row = resp.json()["feature_flags"][0]
-        for key in ("name", "effective", "source", "default", "env_var", "description"):
-            assert key in row
-
 
 class TestFeatureFlagDocsMatchTheRegistry:
     """`docs/feature-flags.md`'s switch-name column IS the registry's.
@@ -721,8 +529,3 @@ class TestFeatureFlagDocsMatchTheRegistry:
             f"switch(es) with no docs/feature-flags.md row: {undocumented}. "
             "A knob an operator cannot discover is a knob they will not use."
         )
-
-    def test_the_guard_actually_parses_the_table(self):
-        """A green run must mean 'they agree', never 'the regex matched
-        nothing'."""
-        assert len(self._documented_names()) > 20

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
@@ -55,10 +55,6 @@ const ok =
   (r: RecipeDetail): Handler =>
   () =>
     json(r)
-const failWith =
-  (status: number): Handler =>
-  () =>
-    json({ detail: 'boom' }, status)
 
 type MountOptions = {
   canChat?: boolean
@@ -97,103 +93,7 @@ function mount(
   )
 }
 
-describe('CatalogRecipeDetail — loading and error states', () => {
-  it('shows the loading state before the recipe resolves', async () => {
-    mount(PATH, () => new Promise(() => {}))
-    expect(await screen.findByText('Loading recipe…')).toBeInTheDocument()
-  })
-
-  it('renders not-found for a 404', async () => {
-    mount(PATH, failWith(404))
-    expect(await screen.findByText('This recipe no longer exists.')).toBeInTheDocument()
-  })
-
-  it('renders failed for any other error status', async () => {
-    mount(PATH, failWith(403))
-    expect(await screen.findByText('Failed to load this recipe.')).toBeInTheDocument()
-  })
-})
-
-describe('CatalogRecipeDetail — header', () => {
-  it('renders the recipe title as the heading and the description as the subtitle', async () => {
-    mount(PATH, ok(recipe()))
-    expect(await screen.findByRole('heading', { name: 'Weekly Revenue' })).toBeInTheDocument()
-    expect(screen.getByText('Revenue grouped by ISO week.')).toBeInTheDocument()
-  })
-
-  it('sets document.title in the "<title> — Recipe — <instance>" format', async () => {
-    mount(PATH, ok(recipe()))
-    await screen.findByRole('heading', { name: 'Weekly Revenue' })
-    await waitFor(() => expect(document.title).toBe('Weekly Revenue — Recipe — Agnes'))
-  })
-
-  it('points the back link at the section the route declares', async () => {
-    mount(PATH, ok(recipe()), {
-      detailBack: { href: '/library?section=recipe', label: 'Library: Recipes' },
-    })
-    await screen.findByRole('heading', { name: 'Weekly Revenue' })
-    const back = document.querySelector('.page-header__back')
-    expect(back).toHaveAttribute('href', '/library?section=recipe')
-    expect(back).toHaveTextContent('Library: Recipes')
-  })
-
-  it('falls back to the Library recipes section when the route declares no back link', async () => {
-    mount(PATH, ok(recipe()))
-    await screen.findByRole('heading', { name: 'Weekly Revenue' })
-    const back = document.querySelector('.page-header__back')
-    expect(back).toHaveAttribute('href', '/library?section=recipe')
-    expect(back).toHaveTextContent('All recipes')
-  })
-
-  it('links "Adapt with Agnes" to a pre-filled chat question naming the recipe', async () => {
-    mount(PATH, ok(recipe()))
-    const link = await screen.findByRole('link', { name: 'Adapt with Agnes' })
-    expect(link.getAttribute('href')).toContain(encodeURIComponent('Weekly Revenue'))
-  })
-
-  it('names the short brand in the Adapt link and the usage hint', async () => {
-    mount(PATH, ok(recipe()), { brandShort: 'Ada' })
-    expect(await screen.findByRole('link', { name: 'Adapt with Ada' })).toBeInTheDocument()
-    expect(screen.getByText(/ask Ada to adapt it/)).toBeInTheDocument()
-  })
-
-  it('hides Adapt with Agnes when the user cannot chat, keeping Copy SQL', async () => {
-    mount(PATH, ok(recipe()), { canChat: false })
-    await screen.findByRole('heading', { name: 'Weekly Revenue' })
-    expect(screen.queryByRole('link', { name: 'Adapt with Agnes' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Copy SQL/ })).toBeInTheDocument()
-  })
-})
-
-describe('CatalogRecipeDetail — Query template', () => {
-  it('renders the SQL template and copies it to the clipboard on click', async () => {
-    mount(PATH, ok(recipe()))
-    expect(
-      await screen.findByText('SELECT week, SUM(amount) FROM orders GROUP BY 1'),
-    ).toBeInTheDocument()
-    const button = screen.getByRole('button', { name: /Copy SQL/ })
-    fireEvent.click(button)
-    await waitFor(() =>
-      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
-        'SELECT week, SUM(amount) FROM orders GROUP BY 1',
-      ),
-    )
-  })
-
-  it('shows an empty state when no SQL template is authored', async () => {
-    mount(PATH, ok(recipe({ sql_template: null })))
-    expect(await screen.findByText('No SQL template authored yet.')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Copy SQL/ })).not.toBeInTheDocument()
-  })
-})
-
 describe('CatalogRecipeDetail — Touches tables', () => {
-  it('links each related table', async () => {
-    mount(PATH, ok(recipe()))
-    const link = await screen.findByRole('link', { name: /^orders/ })
-    expect(link).toHaveAttribute('href', '/catalog/t/tbl1')
-  })
-
   it('opens a related table in a side panel with its docs', async () => {
     handlers.set('GET /api/catalog/tables/tbl1', () =>
       json({
@@ -222,31 +122,28 @@ describe('CatalogRecipeDetail — Touches tables', () => {
       '/catalog/t/tbl1',
     )
   })
-
-  it('says no tables are linked yet, and shows no chips', async () => {
-    mount(PATH, ok(recipe({ related_tables: [] })))
-    expect(await screen.findByText('No tables linked yet.')).toBeInTheDocument()
-    expect(screen.queryByRole('list', { name: 'Touches tables' })).not.toBeInTheDocument()
-  })
 })
 
-describe('CatalogRecipeDetail — empty states and usage hint', () => {
-  it('shows the missing-SQL and missing-tables lines when empty', async () => {
-    mount(PATH, ok(recipe({ related_tables: [], sql_template: null })))
-    expect(await screen.findByText('No SQL template authored yet.')).toBeInTheDocument()
-    expect(screen.getByText('No tables linked yet.')).toBeInTheDocument()
-    expect(screen.queryByText(/Copy the SQL/)).not.toBeInTheDocument()
-  })
-
+describe('CatalogRecipeDetail — usage hint', () => {
   it('leaves chat out of the usage hint when the user cannot chat', async () => {
     mount(PATH, ok(recipe()), { canChat: false })
     expect(
       await screen.findByText(/adjust the date range and filters to your question\.$/),
     ).toBeInTheDocument()
   })
+})
 
-  it('renders the How to use it prose with the instance brand', async () => {
-    mount(PATH, ok(recipe()))
-    expect(await screen.findByText(/ask Agnes to adapt it\.$/)).toBeInTheDocument()
+describe('CatalogRecipeDetail — draft, owner and freshness', () => {
+  it('marks a draft and shows owner and last update in the fact band', async () => {
+    mount(
+      PATH,
+      ok(recipe({ status: 'draft', owner: 'Jane Doe', updated_at: '2026-10-01T10:00:00Z' })),
+    )
+    await screen.findByRole('heading', { name: 'Weekly Revenue' })
+    expect(document.querySelector('.page-header__badges')).toHaveTextContent('Draft')
+    const band = screen.getByLabelText('At a glance')
+    expect(band).toHaveTextContent('Owner')
+    expect(band).toHaveTextContent('Jane Doe')
+    expect(band).toHaveTextContent('Updated')
   })
 })

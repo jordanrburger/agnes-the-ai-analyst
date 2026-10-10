@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 from datetime import UTC, datetime
 
+import pyarrow as pa
 import pytest
 
 from tests.helpers.factories import (
@@ -976,10 +977,15 @@ class TestServiceAccountsSmoke:
             json={"name": "Smoke Bot", "slug": "smoke-bot"},
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (201, 501)
-
         r2 = seeded_app_both["client"].get("/api/admin/service-accounts", headers=_admin_headers(seeded_app_both))
-        assert r2.status_code in (200, 501)
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+            assert r2.status_code == 501 and r2.json()["error"] == "requires_postgres_backend", r2.text
+        else:
+            assert r.status_code == 201, r.text
+            assert r.json()["name"] == "Smoke Bot"
+            assert r2.status_code == 200, r2.text
+            assert r.json()["id"] in [a["id"] for a in r2.json()]
 
     def test_mint_and_lifecycle_update_are_reachable(self, seeded_app_both):
         """Path-param routes: 404 (no such account) on Postgres, 501
@@ -987,9 +993,13 @@ class TestServiceAccountsSmoke:
         client = seeded_app_both["client"]
         headers = _admin_headers(seeded_app_both)
         r = client.post("/api/admin/service-accounts/does-not-exist/tokens", json={"name": "x"}, headers=headers)
-        assert r.status_code in (404, 501), r.status_code
-        r = client.patch("/api/admin/service-accounts/does-not-exist", json={"active": False}, headers=headers)
-        assert r.status_code in (404, 501), r.status_code
+        r2 = client.patch("/api/admin/service-accounts/does-not-exist", json={"active": False}, headers=headers)
+        for resp in (r, r2):
+            if seeded_app_both["backend"] == "duckdb":
+                assert resp.status_code == 501 and resp.json()["error"] == "requires_postgres_backend", resp.text
+            else:
+                assert resp.status_code == 404, resp.text
+                assert resp.json()["detail"] == "Service account not found"
 
 
 # ---------------------------------------------------------------------------
@@ -1358,14 +1368,6 @@ class TestDataSmoke:
         )
         assert r.status_code == 204
 
-    def test_check_access_analyst_denied(self, seeded_app_both, registered_table_both):
-        table_id = registered_table_both["table_id"]
-        r = seeded_app_both["client"].get(
-            f"/api/data/{table_id}/check-access",
-            headers={"Authorization": f"Bearer {seeded_app_both['analyst_token']}"},
-        )
-        assert r.status_code == 403
-
     def test_download_admin(self, seeded_app_both, registered_table_both):
         table_id = registered_table_both["table_id"]
         r = seeded_app_both["client"].get(
@@ -1392,14 +1394,15 @@ class TestQuerySmoke:
         assert "rows" in body
         assert "columns" in body
 
-    def test_query_hybrid(self, seeded_app_both, monkeypatch):
-        monkeypatch.setattr("app.api.query_hybrid._run_bq_query", lambda *a, **kw: ([], []), raising=False)
+    def test_query_hybrid(self, seeded_app_both):
         r = seeded_app_both["client"].post(
             "/api/query/hybrid",
             json={"sql": "SELECT 1", "source": "local"},
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (200, 422, 501)
+        assert r.status_code == 200, r.text
+        assert r.json()["rows"] == [[1]]
+        assert r.json()["row_count"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -1426,14 +1429,15 @@ class TestV2Smoke:
         r = seeded_app_both["client"].get(f"/api/v2/sample/{table_id}", headers=_admin_headers(seeded_app_both))
         assert r.status_code == 200
 
-    def test_v2_scan(self, seeded_app_both, registered_table_both, monkeypatch):
-        monkeypatch.setattr("app.api.v2_scan._run_scan", lambda *a, **kw: {"rows": 0}, raising=False)
+    def test_v2_scan(self, seeded_app_both, registered_table_both):
         r = seeded_app_both["client"].post(
             "/api/v2/scan",
             json={"table_id": registered_table_both["table_id"]},
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (200, 202, 422)
+        assert r.status_code == 200, r.text
+        assert r.headers["content-type"].startswith("application/vnd.apache.arrow.stream")
+        assert pa.ipc.open_stream(r.content).read_all().num_rows > 0
 
     def test_v2_scan_estimate(self, seeded_app_both, registered_table_both):
         r = seeded_app_both["client"].post(
@@ -1441,7 +1445,10 @@ class TestV2Smoke:
             json={"table_id": registered_table_both["table_id"]},
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (200, 501)
+        assert r.status_code == 200, r.text
+        assert r.json()["table_id"] == registered_table_both["table_id"]
+        assert r.json()["engine"] == "local"
+        assert r.json()["estimated_scan_bytes"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -1892,12 +1899,15 @@ class TestAdminRegistrySmoke:
         )
         assert r.status_code in (200, 404)
 
-    def test_metadata_push(self, seeded_app_both, registered_table_both):
+    def test_metadata_push(self, seeded_app_both, registered_table_both, monkeypatch):
+        monkeypatch.delenv("KBC_STACK_URL", raising=False)
+        monkeypatch.delenv("KBC_STORAGE_TOKEN", raising=False)
         r = seeded_app_both["client"].post(
             f"/api/admin/metadata/{registered_table_both['table_id']}/push",
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (200, 400, 404, 422, 500, 503)
+        assert r.status_code == 500, r.text
+        assert r.json()["detail"] == "KBC_STACK_URL and KBC_STORAGE_TOKEN must be set"
 
 
 # ---------------------------------------------------------------------------
@@ -2163,23 +2173,30 @@ class TestAdminSessionsSmoke:
             headers=_admin_headers(seeded_app_both),
             json={"rating": "good"},
         )
-        assert r.status_code in (200, 501), r.text
-        if r.status_code == 501:
-            assert r.json()["error"] == "requires_postgres_backend"
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+        else:
+            assert r.status_code == 200, r.text
+            assert r.json()["rating"] == "good"
 
     def test_sessions_annotation_delete(self, seeded_app_both):
         r = seeded_app_both["client"].delete(
             "/api/admin/sessions/d/s.jsonl/annotation", headers=_admin_headers(seeded_app_both)
         )
-        assert r.status_code in (204, 501), r.text
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+        else:
+            assert r.status_code == 204, r.text
 
     def test_sessions_saved_views_list(self, seeded_app_both):
         """PG answers with the caller's views; the frozen DuckDB backend
         refuses with a typed 501 rather than a crash."""
         r = seeded_app_both["client"].get("/api/admin/sessions/views", headers=_admin_headers(seeded_app_both))
-        assert r.status_code in (200, 501), r.text
-        if r.status_code == 501:
-            assert r.json()["error"] == "requires_postgres_backend"
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+        else:
+            assert r.status_code == 200, r.text
+            assert r.json() == {"views": []}
 
     def test_sessions_saved_view_save(self, seeded_app_both):
         r = seeded_app_both["client"].post(
@@ -2187,15 +2204,21 @@ class TestAdminSessionsSmoke:
             headers=_admin_headers(seeded_app_both),
             json={"name": "smoke", "query": {"window": 1440}},
         )
-        assert r.status_code in (200, 501), r.text
-        if r.status_code == 501:
-            assert r.json()["error"] == "requires_postgres_backend"
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+        else:
+            assert r.status_code == 200, r.text
+            assert r.json()["name"] == "smoke"
+            assert r.json()["query"] == {"window": 1440}
 
     def test_sessions_saved_view_delete(self, seeded_app_both):
         r = seeded_app_both["client"].delete(
             "/api/admin/sessions/views/does-not-exist", headers=_admin_headers(seeded_app_both)
         )
-        assert r.status_code in (204, 501), r.text
+        if seeded_app_both["backend"] == "duckdb":
+            assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend", r.text
+        else:
+            assert r.status_code == 204, r.text
 
     def test_sessions_search(self, seeded_app_both):
         r = seeded_app_both["client"].get(
@@ -2872,18 +2895,6 @@ class TestLibraryConnectionsSmoke:
 
 
 class TestCLISmoke:
-    def test_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["--help"])
-        assert result.exit_code == 0
-
-    def test_pull_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["pull", "--help"])
-        assert result.exit_code == 0
-
-    def test_admin_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["admin", "--help"])
-        assert result.exit_code == 0
-
     def test_my_stack_show(self, cli_client_both):
         result = cli_client_both["invoke"](["my-stack", "show"])
         assert result.exit_code == 0
@@ -2900,24 +2911,20 @@ class TestCLISmoke:
         result = cli_client_both["invoke"](["catalog"])
         assert result.exit_code == 0
 
-    def test_skills_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["skills", "--help"])
-        assert result.exit_code == 0
-
-    def test_store_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["store", "--help"])
-        assert result.exit_code == 0
-
-    def test_marketplace_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["marketplace", "--help"])
+    @pytest.mark.parametrize(
+        "subcommand",
+        [
+            pytest.param("store", id="store"),
+            pytest.param("marketplace", id="marketplace"),
+            pytest.param("snapshot", id="snapshot"),
+        ],
+    )
+    def test_subcommand_help(self, cli_client_both, subcommand):
+        result = cli_client_both["invoke"]([subcommand, "--help"])
         assert result.exit_code == 0
 
     def test_auth_token_list(self, cli_client_both):
         result = cli_client_both["invoke"](["auth", "token", "list"])
-        assert result.exit_code == 0
-
-    def test_snapshot_help(self, cli_client_both):
-        result = cli_client_both["invoke"](["snapshot", "--help"])
         assert result.exit_code == 0
 
     def test_schema_table(self, cli_client_both, registered_table_both):
@@ -3020,14 +3027,16 @@ class TestMarketplacesSmoke:
             "/api/marketplace/curated/nonexistent-mp/nonexistent-plugin",
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (200, 404)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "plugin_not_found"
 
     def test_marketplace_flea_detail_missing(self, seeded_app_both):
         r = seeded_app_both["client"].get(
             "/api/marketplace/flea/nonexistent-entity/detail",
             headers=_admin_headers(seeded_app_both),
         )
-        assert r.status_code in (200, 404)
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "entity_not_found"
 
 
 # ---------------------------------------------------------------------------

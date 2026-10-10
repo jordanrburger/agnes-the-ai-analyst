@@ -4023,6 +4023,24 @@ refuse a submission whose review is in flight with `409`
 `{"code": "review_state_unavailable"}` when the coordination backend cannot
 say.
 
+The same list, retry and override routes back `agnes admin store submissions
+list|retry|override`. Override takes a required `reason` of 4-2000 characters
+and always force-publishes; there is no publish-or-not choice. The CLI
+exposes no MCP counterpart on purpose: forcing past a guardrail verdict stays
+a deliberate human action.
+
+`GET /api/store/entities/{entity_id}/status` (owner or admin) returns, on
+`submission`, the reviewer's `findings` (`severity`, `category`, `file`,
+`message`, `fix_hint`) and `content_quality` (`verdict` plus `issues` with
+`file`, `field`, `issue`, `hint`). A submission without recorded findings
+returns `findings: []` and `content_quality: null`.
+
+Creating an entity, or renaming one, onto a name its owner already uses
+answers `409` with
+`{"code": "conflict_owner_name", "entity_id", "name", "type", "status",
+"message", "hint"}` naming the conflicting entity. It only ever names the
+caller's own entity.
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
@@ -5453,8 +5471,7 @@ credential-provisioning exemption in CONTRIBUTING.md.
 "icon", "description", "action": {"kind", "text"}, "sources"}]}` — the chat
 empty state's "Suggested for you" starters, computed fresh per caller (never
 cached across users). `sources` is `[]` on every item today: the migration
-off `chat_dashboard.js` (the capture-and-compare contract,
-`tests/test_chat_suggestions_parity.py`) pins the SELECTION exactly, and
+off `chat_dashboard.js` kept the SELECTION exactly as it was, and
 that retired JS never carried per-source items either, so there is nothing
 to populate it from yet — do not key a cache or a refresh trigger on this
 field ever being non-empty.
@@ -5592,15 +5609,34 @@ field ever being non-empty.
   view-as gets `404`. The ticket response carries the same value as `turn_status`.
   With `chat_durable_turns` on, the answer also carries `turns`: every pending
   turn plus the ones named in `turn_ids` (comma separated, at most 20, more is
-  `422`), each `{turn_id, seq, state, exec_state, evidence}`. `state` is
+  `422`), each `{turn_id, seq, state, exec_state, evidence, stop}`. `state` is
   `queued`, `running`, `stale`, `quiescing` or the turn's outcome (`completed`,
-  `failed`, `interrupted`, `not_answered`); the list is empty otherwise. A
+  `failed`, `interrupted`, `not_answered`, `stopped`); `stop` is `requested`
+  once a Stop was asked for, `confirmed` only when the turn's execution is
+  proven over and `unconfirmed` once the bounded retries ran out without proof
+  (later proof can still confirm it), else absent. The list is empty otherwise and `durable` is
+  absent. `durable` is `true` only for a conversation the server tracks (it has an
+  owner record or turns); a conversation started before the switch was enabled
+  reports `false` and keeps the plain socket Stop. A
   conversation another server runs, or one whose interrupted sandbox is still
   being stopped, answers `503 chat_owned_elsewhere` or `503 chat_turn_quiescing`
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
+- /api/chat/sessions/{chat_id}/turns/cancel — `POST {turn_ids: [1..8 ids]}`
+  (`agnes chat stop <chat_id>`), the Stop button for a conversation that may have
+  no live socket. Each turn answers `requested` (recorded and signalled, the
+  server has no proof yet that its execution is over), `stopped` (proof exists),
+  `finished` (it had already ended with proof), `unconfirmed` (the bounded retries ran out without proof; the outcome is kept and later proof can still confirm it) or `not_found` (not a turn of this
+  conversation); `202` when any is `requested`, else `200`, plus `poll_url`
+  (`GET .../status`, whose `turns[].stop` turns `confirmed`). An executing turn
+  that ignores the signal has its sandbox torn down, but only the sandbox it was
+  dispatched into and only while the request, the turn and the sandbox still
+  match; turns of that sandbox queued behind it end as not answered. With
+  `chat_durable_turns` off the signal is sent and nothing is recorded
+  (`durable: false`). Owner or live participant only; anyone else, any
+  restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
@@ -7262,7 +7298,22 @@ retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 - /api/metric-approvals/{metric_id}/preview
 - /api/metric-approvals/{metric_id}/revoke
 
-`GET /api/metrics/{metric_id}` carries an `approval` block: `state` is `approved`
+`GET /api/metrics` keeps its default envelope (`{metrics, count}` with full rows).
+Two opt-ins turn it into the catalog the Metrics page reads: `view=summary` drops SQL
+and contract from each row, adds `domain` (empty for a metric projected from a semantic
+model, whose `category` is the model's name) and `model` (the declaring model with its
+object link, only when the caller can read it) and returns `facets` counted over the
+readable metrics matching `q`; `include=approval` adds each row's `approval` block and
+`capabilities` (`can_manage`: the owner or an admin with a person's own credential;
+`can_assign_owner`: an admin with one). `q` searches name, display name, synonyms,
+description and exact id; `domain`, `source`, `owner` (`mine`, `unassigned`, `all`)
+and `state` (`approved`, `lapsed`, `none`) narrow the rows; `preset=attention` keeps
+the metrics the caller must act on: their own `none` or `lapsed` metrics and, for an
+admin, also unassigned and every `lapsed` one. On the DuckDB app-state backend the
+catalog still answers: rows carry `approval.state` `unavailable`, capabilities are
+false, `governance` is false and the governance filters are ignored.
+
+`GET /api/metrics/{metric_id}` also carries `capabilities`, `domain` and `model`, and an `approval` block: `state` is `approved`
 (the live definition still hashes to a non-revoked approval), `lapsed` (an
 approval exists but the definition changed since) or `none`, with `approval_id`,
 `definition_hash`, `owner`, `approved_by`, `approved_at`, `admin_override`,

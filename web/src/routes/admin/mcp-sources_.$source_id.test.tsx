@@ -114,19 +114,75 @@ function mount(overrides: Record<string, Handler> = {}, entry: string = PAGE) {
 }
 
 describe('McpSourceDetailRoute', () => {
-  it('renders the source and links the config form to the builder', async () => {
+  it('renders the header slots and the configuration reference', async () => {
     mount()
     await screen.findByRole('heading', { name: 'Linear' })
-    expect(screen.getByText('Vault secret')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Edit in builder' })).toHaveAttribute(
+    expect(screen.getByText('MCP source')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All MCP sources/ })).toHaveAttribute(
       'href',
-      '/admin/mcp-sources/s1/edit',
+      '/admin/mcp-sources',
     )
+    expect(screen.getByText('http · mcp.example.com')).toBeInTheDocument()
+    expect(screen.getByText('Needs auth')).toBeInTheDocument()
+    const band = screen.getByLabelText('At a glance')
+    expect(within(band).getByText('0 tools')).toBeInTheDocument()
+    expect(within(band).getByText('API token')).toBeInTheDocument()
+    expect(within(band).getByText('Shared')).toBeInTheDocument()
+    const config = screen.getByText('Configuration').closest('section') as HTMLElement
+    expect(within(config).getByText('Transport')).toBeInTheDocument()
+    expect(within(config).queryByText('Enabled')).not.toBeInTheDocument()
+    expect(within(config).queryByText('Name')).not.toBeInTheDocument()
+    expect(screen.getByText('Vault secret')).toBeInTheDocument()
     const toggle = screen.getByRole('button', { name: 'Advanced settings' })
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('form', { name: 'Advanced settings' })).not.toBeInTheDocument()
     await userEvent.click(toggle)
     expect(screen.getByRole('form', { name: 'Advanced settings' })).toBeInTheDocument()
+  })
+
+  it('links Edit in builder from the header', async () => {
+    mount()
+    await screen.findByRole('heading', { name: 'Linear' })
+    expect(screen.getByRole('link', { name: 'Edit in builder' })).toHaveAttribute(
+      'href',
+      '/admin/mcp-sources/s1/edit',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Linear' }))
+    expect(screen.queryByRole('menuitem', { name: 'Edit in builder' })).not.toBeInTheDocument()
+  })
+
+  it('deletes the source after confirming and returns to the list', async () => {
+    mount({
+      'DELETE /api/admin/mcp-sources/s1': () => json({ ok: true }),
+      'GET /api/admin/mcp-sources': () => json({ sources: [] }),
+    })
+    await screen.findByRole('heading', { name: 'Linear' })
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Linear' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Delete source' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete MCP source?' })
+    expect(within(dialog).getByText(/Remove "Linear" and all its registered tools/)).toBeVisible()
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(toasts).toContain('MCP source deleted'))
+    expect(calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/mcp-sources/s1')).toBe(
+      true,
+    )
+  })
+
+  it('clears the vault secret from the actions menu after confirming', async () => {
+    mount({
+      'GET /api/admin/mcp-sources/s1': () => json({ ...SOURCE, has_vault_secret: true }),
+      'DELETE /api/admin/mcp-sources/s1/secret': () => json({ ok: true }),
+    })
+    await screen.findByRole('heading', { name: 'Linear' })
+    await userEvent.click(screen.getByRole('button', { name: 'More actions for Linear' }))
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Clear vault secret' }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog', { name: 'Clear vault secret?' })).getByRole(
+        'button',
+        { name: 'Clear' },
+      ),
+    )
+    await waitFor(() => expect(toasts).toContain('Vault secret cleared'))
   })
 
   it('tests the connection and announces the result', async () => {

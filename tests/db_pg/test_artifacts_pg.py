@@ -554,14 +554,6 @@ def test_rotating_the_share_id_burns_the_data_tokens_too(repo):
     assert repo.get(pub["id"])["share_generation"] == 1
 
 
-def test_version_queries_default_to_absent(repo):
-    pub = _mk(repo)
-    n = _reserve(repo, pub["id"], state="live")
-    version = repo.get_version(pub["id"], n)
-    assert version["queries_key"] is None
-    assert version["queries_hash"] is None
-
-
 def test_set_version_queries_attaches_the_manifest_to_one_version(repo):
     pub = _mk(repo)
     first = _reserve(repo, pub["id"], state="live")

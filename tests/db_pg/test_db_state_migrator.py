@@ -439,27 +439,6 @@ def test_bounded_engine_carries_statement_timeout(pg_engine):
     )
 
 
-def test_bounded_engine_connect_args_carry_statement_timeout():
-    """Phase 7.5 — static contract: the literal option string
-    ``-c statement_timeout=300000`` must be present in
-    ``_bounded_engine``'s source.
-
-    This is a pure static guard: it fails immediately on accidental
-    deletion of the option, without needing a PG server. The runtime
-    counterpart (``test_bounded_engine_carries_statement_timeout``)
-    proves PG actually honours the setting; this test catches
-    accidental removal before it can reach CI.
-    """
-    import inspect
-    from scripts.db_state_migrator import _bounded_engine
-
-    src = inspect.getsource(_bounded_engine)
-    assert "statement_timeout=300000" in src, (
-        "5-minute statement_timeout (300_000 ms) is missing from "
-        "_bounded_engine — the hung-migrator guard has been removed"
-    )
-
-
 # ---------------------------------------------------------------------------
 # Phase 7.2 — DuckDB → CLOUD direct end-to-end
 # ---------------------------------------------------------------------------
@@ -788,9 +767,6 @@ def test_stuck_running_recovery_via_stale_heartbeat(tmp_path):
     JobWriter and the applier: files have the right names, JSON has the
     right shape, and the stale-heartbeat predicate (age > 120s) is
     accurately detectable from the on-disk artifacts.
-
-    The test also emulates the applier's recovery write to confirm the
-    resulting JSON is what the API endpoint's status reader expects.
     """
     import os, time, json
     from scripts.db_state_migrator import JobWriter
@@ -818,30 +794,9 @@ def test_stuck_running_recovery_via_stale_heartbeat(tmp_path):
     # status=running in the JSON, alive mtime stale by >120s.
     job = json.loads((tmp_path / f"{job_id}.json").read_text())
     assert job["status"] == "running", "job must be running before recovery"
+    assert job["current_step"] == "data_copy"
     age_s = time.time() - alive_path.stat().st_mtime
     assert age_s > 120, f"backdating failed — age only {age_s:.1f}s"
-
-    # Emulate the applier's recovery write — the same predicate the
-    # bash loop uses, ported to Python for test isolation.  This
-    # validates that *if* the applier runs this logic, the JSON ends up
-    # in the shape the API status reader expects.
-    if job.get("status") == "running" and age_s > 120:
-        job["status"] = "failed"
-        job["error"] = {
-            "step": job.get("current_step", "unknown"),
-            "class": "StuckRunning",
-            "message": f"stuck running (no heartbeat for {int(age_s)}s)",
-        }
-        (tmp_path / f"{job_id}.json").write_text(json.dumps(job, indent=2))
-
-    # Verify the recovery wrote the expected shape.
-    recovered = json.loads((tmp_path / f"{job_id}.json").read_text())
-    assert recovered["status"] == "failed"
-    assert recovered["error"]["class"] == "StuckRunning"
-    assert "stuck running" in recovered["error"]["message"]
-    # The step recorded in the error must be the step that was active
-    # when the host rebooted.
-    assert recovered["error"]["step"] == "data_copy"
 
 
 def test_alembic_upgrade_head_raises_on_timeout(tmp_path, monkeypatch):

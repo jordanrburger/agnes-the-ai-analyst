@@ -53,7 +53,7 @@ function CatalogPackageDetailRoute() {
     bootstrap.user.is_admin && from === 'admin'
       ? {
           href: `/admin/data-packages/${encodeURIComponent(pkg.id)}`,
-          label: `Back to Admin: ${pkg.name}`,
+          label: `${pkg.name} in Admin`,
         }
       : sectionBack
 

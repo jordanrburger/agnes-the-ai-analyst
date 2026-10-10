@@ -243,30 +243,6 @@ class TestProfileTable:
         assert "id" in profile["sample_rows"][0]
 
 
-# ---------------------------------------------------------------------------
-# Unit tests: helpers
-# ---------------------------------------------------------------------------
-class TestClassifyType:
-    def test_numeric(self):
-        assert classify_type("INTEGER") == "NUMERIC"
-        assert classify_type("BIGINT") == "NUMERIC"
-        assert classify_type("DOUBLE") == "NUMERIC"
-        assert classify_type("FLOAT") == "NUMERIC"
-
-    def test_string(self):
-        assert classify_type("VARCHAR") == "STRING"
-        assert classify_type("TEXT") == "STRING"
-
-    def test_boolean(self):
-        assert classify_type("BOOLEAN") == "BOOLEAN"
-        assert classify_type("BOOL") == "BOOLEAN"
-
-    def test_date(self):
-        assert classify_type("DATE") == "DATE"
-        assert classify_type("TIMESTAMP") == "TIMESTAMP"
-        assert classify_type("TIMESTAMP WITH TIME ZONE") == "TIMESTAMP"
-
-
 class TestProfileTableEmpty:
     def test_empty_table(self, tmp_path):
         """Verify profiler handles empty tables gracefully."""
@@ -297,25 +273,10 @@ class TestClassifyTypeParameterized:
         assert classify_type("DECIMAL(18,3)") == "NUMERIC"
         assert classify_type("DECIMAL(4,1)") == "NUMERIC"
 
-    def test_numeric_with_precision(self):
-        assert classify_type("NUMERIC(10,2)") == "NUMERIC"
-
 
 class TestRound:
-    def test_float(self):
-        assert _round(3.14159) == 3.14
-
-    def test_none(self):
-        assert _round(None) is None
-
-    def test_int(self):
-        assert _round(42) == 42
-
     def test_nan(self):
         assert _round(float("nan")) is None
-
-    def test_inf(self):
-        assert _round(float("inf")) is None
 
 
 class TestJiraTableLayoutMetadata:

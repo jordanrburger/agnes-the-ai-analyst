@@ -141,7 +141,7 @@ function PackageDetailPage({
       })}
       notes={(pkg) =>
         pkg.status === 'draft' ? (
-          <Note tone="warn" action={{ label: 'Publish', href: '#', variant: 'primary' }}>
+          <Note tone="warn" action={{ label: 'Publish', href: '#' }}>
             This package is a draft. Members of granted groups do not see it until it is published.
           </Note>
         ) : null

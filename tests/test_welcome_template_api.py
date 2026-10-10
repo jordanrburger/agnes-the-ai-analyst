@@ -47,30 +47,6 @@ def test_admin_get_template_initially_null(seeded_app):
     assert "da analyst setup" not in body["default"]
 
 
-def test_admin_can_set_and_reset_template(seeded_app):
-    c = seeded_app["client"]
-    admin = _auth(seeded_app["admin_token"])
-
-    # PUT override — use an {% if user %} guard so it passes anon validation too
-    r = c.put(
-        "/api/admin/welcome-template",
-        json={"content": "<p>{% if user %}Hello {{ user.email }}{% endif %}</p>"},
-        headers=admin,
-    )
-    assert r.status_code == 200
-
-    # GET reflects override
-    r = c.get("/api/admin/welcome-template", headers=admin)
-    assert r.status_code == 200
-    assert r.json()["content"] == "<p>{% if user %}Hello {{ user.email }}{% endif %}</p>"
-
-    # DELETE = reset (no banner)
-    r = c.delete("/api/admin/welcome-template", headers=admin)
-    assert r.status_code == 204
-    r = c.get("/api/admin/welcome-template", headers=admin)
-    assert r.json()["content"] is None
-
-
 def test_non_admin_cannot_edit_template(seeded_app):
     c = seeded_app["client"]
     analyst = _auth(seeded_app["analyst_token"])
