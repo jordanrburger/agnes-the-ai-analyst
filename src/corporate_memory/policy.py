@@ -6,12 +6,28 @@ AUTO_ACTIONS = frozenset({"create", "update"})
 ORG_WIDE_HINT = "org-wide"
 
 
+def _trusted_upstream(proposal: dict[str, Any], payload: dict[str, Any], config: dict[str, Any]) -> bool:
+    return bool(
+        config.get("trust_upstream_approval")
+        and payload.get("approved_upstream")
+        and proposal.get("action") in AUTO_ACTIONS
+        and proposal.get("status") == "verified"
+        and not proposal.get("directive_findings")
+        and len(payload.get("domain_ids") or []) == 1
+        and not payload.get("conflict_item_ids")
+    )
+
+
 def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None) -> str:
     if (proposal.get("target_kind") or "memory") != "memory":
         return "review"
-    if not config or config.get("approval_policy") != "auto":
+    if not config:
         return "review"
     payload = proposal.get("payload") or {}
+    if _trusted_upstream(proposal, payload, config):
+        return "auto"
+    if config.get("approval_policy") != "auto":
+        return "review"
     if proposal.get("action") not in AUTO_ACTIONS:
         return "review"
     if proposal.get("status") != "verified":

@@ -3894,6 +3894,9 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        "trust_upstream_approval": coerce_flag_value(
+            get_value("corporate_memory_v2", "trust_upstream_approval", default=False), False
+        ),
     }
 
 

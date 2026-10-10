@@ -38,7 +38,12 @@ def test_memory_is_off_when_disabled(monkeypatch):
 
 def test_memory_is_on_when_enabled(monkeypatch):
     _patch_config(monkeypatch, {"enabled": True})
-    assert get_memory_config() == {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
+    assert get_memory_config() == {
+        "enabled": True,
+        "approval_policy": "review",
+        "min_distinct_users": 2,
+        "trust_upstream_approval": False,
+    }
 
 
 def test_a_truthy_string_counts_as_on(monkeypatch):
@@ -64,6 +69,15 @@ def test_min_distinct_users_is_clamped(monkeypatch, raw, expected):
     assert get_memory_config()["min_distinct_users"] == expected
 
 
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), (True, True), ("true", True), ("false", False), ("", False)])
+def test_trust_upstream_approval_is_an_opt_in(monkeypatch, raw, expected):
+    values = {"enabled": True}
+    if raw is not None:
+        values["trust_upstream_approval"] = raw
+    _patch_config(monkeypatch, values)
+    assert get_memory_config()["trust_upstream_approval"] is expected
+
+
 def test_the_policy_keys_are_editable_in_server_config():
     from app.api.admin import _KNOWN_FIELDS
 
@@ -73,6 +87,8 @@ def test_the_policy_keys_are_editable_in_server_config():
     assert fields["approval_policy"]["default"] == "review"
     assert fields["min_distinct_users"]["kind"] == "int"
     assert fields["min_distinct_users"]["default"] == 2
+    assert fields["trust_upstream_approval"]["kind"] == "bool"
+    assert fields["trust_upstream_approval"]["default"] is False
 
 
 def test_the_switch_is_live_and_has_no_environment_variable():

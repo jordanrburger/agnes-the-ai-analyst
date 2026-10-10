@@ -16,8 +16,14 @@ from src.corporate_memory.improvement_prompt import collapse
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_domains_repo, memory_signals_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_domains_repo,
+    memory_signals_repo,
+    resource_source_tags_repo,
+)
 from src.repositories.improvement_proposals_pg import normalise_statement
+from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
@@ -56,7 +62,13 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "evidence_quote": signal.get("evidence_quote") or "",
         "conversation_end": signal.get("conversation_end"),
         "confirmed_by_user": signal.get("confirmed_by_user"),
+        "approved_upstream": signal.get("approved_upstream"),
     }
+
+
+def _connection_domain_ids(connection_id: str) -> list[str]:
+    tags = resource_source_tags_repo().list_for_source(connection_id)
+    return [t["resource_id"] for t in tags if t["resource_type"] == "memory_domain"]
 
 
 class _Run:
@@ -109,16 +121,21 @@ class _Run:
         return True
 
     def _write(self, decision: Decision, signal: dict) -> None:
+        domain_ids = list(decision.domain_ids)
+        if signal.get("source") == KAI_MEMORY_SOURCE:
+            domain_ids = _connection_domain_ids(signal["source_ref"])
         payload = {
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
             "audience": "all",
             "audience_hint": signal.get("audience_hint"),
-            "domain_ids": list(decision.domain_ids),
+            "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
         }
+        if signal.get("approved_upstream"):
+            payload["approved_upstream"] = True
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
         proposal = self.proposals.create(
             action=decision.action,
@@ -129,7 +146,7 @@ class _Run:
             directive_findings=findings,
             evidence=[_evidence(signal)],
         )
-        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, decision.domain_ids))
+        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
         self._touch(proposal["id"])
         if decision.fallback:
