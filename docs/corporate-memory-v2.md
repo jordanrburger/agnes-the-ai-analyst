@@ -418,7 +418,8 @@ back with new text restores nothing and closes nothing: its old claim is still
 not approved, and the new text is decided fresh.
 
 **`trust_upstream_approval`.** `corporate_memory_v2.trust_upstream_approval`
-(default `false`, editable in `/admin/server-config`) lets a note that Kai
+(the `memory_trust_upstream_approval` switch, default `false`, editable in
+`/admin/server-config`, read on every call) lets a note that Kai
 already approved skip the person: `policy_decision` answers `auto` when the
 proposal is an `approved_upstream` create or update, is `verified`, has no
 directive findings, names exactly one domain, has no conflict items and has an

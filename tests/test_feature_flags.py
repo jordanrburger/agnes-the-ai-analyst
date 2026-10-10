@@ -179,6 +179,7 @@ class TestServerConfigFeatureFlagsInventory:
             "session_analysis",
             "session_analysis_clustering",
             "corporate_memory_v2",
+            "memory_trust_upstream_approval",
             "semantic_annotations",
             "data_apps_allow_same_origin",
             "artifacts",

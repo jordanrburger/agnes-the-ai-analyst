@@ -98,5 +98,10 @@ def test_the_switch_is_live_and_has_no_environment_variable():
     assert switch.config_keys == ("corporate_memory_v2", "enabled")
     assert switch.env_var == ""
     assert switch.effect == "live"
+    trust = get_switch("memory_trust_upstream_approval")
+    assert trust.config_keys == ("corporate_memory_v2", "trust_upstream_approval")
+    assert trust.env_var == ""
+    assert trust.effect == "live"
+    assert trust.default is False
     assert switch.default is False
     assert switch.editable is True
