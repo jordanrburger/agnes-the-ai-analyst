@@ -1317,3 +1317,39 @@ def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app
     ids = {t["tool_id"] for t in r.json()}
     assert "test-upstream.broken" not in ids
     assert {"test-upstream.lookup", "test-upstream.private"} <= ids
+
+
+def test_invoke_per_user_unreadable_credential_refuses_with_retryable_403(seeded_app, monkeypatch):
+    import src.repositories as repositories
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    _seed_per_user_passthrough_tool()
+    monkeypatch.setattr(repositories, "per_user_secrets_repo", lambda: _Unreachable())
+    client = seeded_app["client"]
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = client.post(
+            "/api/mcp/passthrough/tools/pu-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 403, r.text
+    assert "Try again in a moment" in r.json()["detail"]
+    mock.assert_not_called()
+
+
+def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_app):
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    _seed_two_tools_two_groups()
+    client = seeded_app["client"]
+    with _patch_upstream_call(raise_exc=PerUserCredentialUnavailable("src_x")):
+        r = client.post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {"q": "Alice"}},
+        )
+    assert r.status_code == 403, r.text
+    assert "Try again in a moment" in r.json()["detail"]

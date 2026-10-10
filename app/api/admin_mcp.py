@@ -1052,18 +1052,20 @@ def _probe_caller_user_id(src: dict[str, Any], user: dict) -> str | None:
     """
     if (src.get("scope") or "shared").strip().lower() != "per_user":
         return None
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
     try:
         if per_user_secrets_repo().get(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(src["id"]) from exc
     try:
         from src.repositories import mcp_user_oauth_tokens_repo
 
         if mcp_user_oauth_tokens_repo().has(src["id"], user["id"]):
             return user["id"]
-    except Exception:  # noqa: BLE001, S110
-        pass
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(src["id"]) from exc
     return None
 
 
@@ -2429,9 +2431,15 @@ class MCPSourceTestResult(BaseModel):
 def _test_blocked_reason(src: dict[str, Any], user: dict) -> str | None:
     if not src.get("enabled", True):
         return "disabled"
-    if (src.get("auth_method") or "").lower() == "oauth" and _probe_caller_user_id(src, user) is None:
-        return "missing_credential"
-    return None
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    if (src.get("auth_method") or "").lower() != "oauth":
+        return None
+    try:
+        missing = _probe_caller_user_id(src, user) is None
+    except PerUserCredentialUnavailable:
+        return None
+    return "missing_credential" if missing else None
 
 
 @router.post(

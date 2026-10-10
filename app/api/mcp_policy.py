@@ -601,6 +601,11 @@ class SignInUnavailable(GrantDenied):
         )
 
 
+class CredentialReadUnavailable(GrantDenied):
+    def __init__(self, source_label: str):
+        super().__init__(f"Could not check how {source_label} signs in for you right now. Try again in a moment.")
+
+
 def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], authority: CallerAuthority) -> Optional[str]:
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -618,6 +623,18 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
 
         check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(user_id)))
     return user_id
+
+
+def _read_or_refuse(source: dict[str, Any], read: Callable[[], Any]) -> Any:
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    try:
+        return read()
+    except Exception as exc:
+        logger.warning(
+            "per-user credential check failed for source %s — refusing the forward", source["id"], exc_info=True
+        )
+        raise PerUserCredentialUnavailable(source["id"]) from exc
 
 
 def _oauth_credential_missing(source_id: str, caller_user_id: str) -> bool:
@@ -713,7 +730,7 @@ def enforce_per_user_credential(
         if agent_mcp_credential(agent_id, source.get("id")):
             return
     if is_oauth:
-        if _oauth_credential_missing(source["id"], caller_user_id):
+        if _read_or_refuse(source, lambda: _oauth_credential_missing(source["id"], caller_user_id)):
             raise PerUserCredentialMissing(
                 source_label=source.get("name") or source["id"],
                 source_id=source["id"],
@@ -723,7 +740,7 @@ def enforce_per_user_credential(
 
     from src.repositories import per_user_secrets_repo
 
-    if not per_user_secrets_repo().get(source["id"], caller_user_id):
+    if not _read_or_refuse(source, lambda: per_user_secrets_repo().get(source["id"], caller_user_id)):
         raise PerUserCredentialMissing(
             source_label=source.get("name") or source["id"],
             source_id=source["id"],
