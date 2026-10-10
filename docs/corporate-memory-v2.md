@@ -1,9 +1,9 @@
-# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3, M5a)
+# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3, M5a, M5b)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b, M3 and M5a ship. It is the only corporate memory: the
+page covers what M2a, M2b, M3, M5a and M5b ship. It is the only corporate memory: the
 legacy store (`knowledge_items` with its votes, Required flag, dismissals,
 contradictions, relations, verification evidence, item↔domain junction and
 follow-ups, the `/api/memory` CRUD and admin surface, `agnes admin memory
@@ -316,6 +316,130 @@ yet, so the hook answers `{"status": "not_available", "milestone": "M4"}`, and
 a captured fact reaches the queue `unverified`. M4 replaces this one function;
 no caller changes. The criterion 9 test is
 `tests/db_pg/test_explicit_capture_end_to_end.py`.
+
+## Kai's approved notes (M5b)
+
+A note a Keboola Kai admin approved is a signal source. It reaches the review
+queue as a proposal, like a captured fact, and is never applied without a
+review unless the instance opts in (see below).
+
+**Where it runs.** `sync_kai_memory(connection_id)` in
+`src/corporate_memory/external_kb.py` is called from the semantic-sources
+sweep (`app/api/semantic_sources_refresh.py`) for each enabled Keboola Metastore
+semantic source that names a `connection_id` (not legacy credentials), right
+after that source's import succeeds. A connection with no such source never
+syncs Kai's notes, and a sweep where the import fails skips the Kai read for
+that source. There is no separate schedule; the sweep's per-source result carries a `kai_memory` entry with the
+counts (`approved`, `created`, `changed`, `unchanged`, `withdrawn`,
+`returned`, `restored`, `superseded`, `retire_proposals`, `update_proposals`,
+`recheck_items`, `unreadable_ids`, `schema_missing`). A created or changed note
+enqueues the same `{"only": "direct"}` improvement job as an explicit capture.
+
+**Read-only.** `connectors/keboola/kai_memory.py` lists the `kai-memory`
+objects of the connection's Keboola Metastore with the connection's master
+token (`semantic_source_credentials`). Only objects with `status = approved`
+count. Nothing is ever written back to Kai.
+
+**One signal per note and connection.** The signal has `origin =
+'external_kb'`, `source = 'keboola_kai_memory'`, `source_ref = <connection id>`,
+`external_id = <note uuid>` and `thread_id = <connection_id>/<note uuid>`
+(migration `0264_memory_external_signals`). The key is per connection: if a
+different connection becomes the one that syncs a project, its notes form a new
+evidence trail and never overwrite the old one. The sweep imports a project
+through one source only (`skipped_duplicate_project`), so one connection reads a
+given project per sweep. The signal is marked `approved_upstream`.
+
+**Idempotent.** `upsert_external` stores a SHA-256 of the statement. Reading an
+unchanged note again changes nothing. A changed note updates the signal and
+makes it drainable again (`consumed_at`, the lease and `attempts` are reset),
+so the improvement agent decides it as a new fact. The note text goes through
+`prepare_statement`, as a captured fact does, so contact details are masked.
+
+**What the Metastore can answer.**
+
+- `404 Schema not found`: the project has no `kai-memory` type. No notes, and
+  `schema_missing` is true. Nothing is failing.
+- An empty list: no notes. Nothing is withdrawn. A list that holds objects but
+  no approved note is a real answer: the notes it no longer approves are
+  withdrawn. So a note deleted while it was the last object in the schema is
+  not seen until another object exists.
+- Any other error (network, auth, a non-list answer): the connection's entry is
+  `error`, and **nothing is withdrawn**. A failed read is never read as "every
+  note was deleted".
+- An object that does not parse (no id, a missing or mistyped field, blank
+  content, content over 4000 characters): skipped, named in `unreadable_ids`
+  and logged. The other notes are still synced, and a note already synced
+  whose object turns unreadable is never withdrawn on that account.
+
+**Absent, not failing.** With corporate memory off, on the DuckDB backend, or
+for a connection that is not a usable Keboola connection (no credentials), the
+sync answers `absent` and does nothing. An instance without a Keboola
+connection never runs it.
+
+**Domains.** A proposal made from a Kai note takes the memory domain tagged to
+its connection (a `resource_source_tags` row of type `memory_domain`) instead
+of the model's pick. A connection with no tagged domain leaves the proposal
+with no domain, and it waits for a reviewer.
+
+**A note deleted in Kai.** A note the connection no longer lists as approved
+(deleted, or no longer `approved`) is withdrawn
+(`withdraw_external` sets `withdrawn_at`), and `withdraw_evidence` in
+`src/corporate_memory/withdrawal.py` marks the evidence rows of its thread
+withdrawn. Withdrawn evidence stops counting as support. For each active item
+that evidence reached:
+
+- no revision of the item has any live evidence left: Agnes opens a **retire**
+  proposal, with the withdrawal as its evidence. It proposes retirement only
+  when the deleted note was the item's only support;
+- the item's current revision lost its support but an earlier one still has
+  some: Agnes opens an **update** proposal that returns the item to that
+  revision;
+- the current revision keeps other support, or the earlier revision reads the
+  same: nothing is proposed, and the item is listed in the run's
+  `recheck_items`. M4's memory checks will act on that list; until then it is
+  only reported.
+
+Withdrawal never retires or changes an item by itself. Both proposals go to a
+reviewer, are opened once per item, and are asked for checks through
+`request_memory_checks` like any other. The sweep skips withdrawal when the
+read listed no objects at all.
+
+**A note edited in Kai.** When a live note's text changes, the evidence
+recorded for its old text is withdrawn first, by the same rules as a deletion
+(`withdraw_evidence(..., changed=True)` withdraws only the rows whose
+normalised statement is the old text), and a retire or update proposal it
+opens gives the reason that the note "was changed upstream". Only then is the
+signal rewritten with the new text and queued again, so the new text is
+decided fresh. If the withdrawal fails, the signal still holds the old text and
+the next sync retries. A change that only touches whitespace or letter case
+withdraws nothing.
+
+**A restored note.** When a withdrawn note is approved again, or a note's
+text changes, the signal's `withdrawn_at` is cleared and only the evidence
+rows that match its current text are restored (`restore_evidence` with a
+statement filter); the machine-opened retire or update proposals that this
+note alone triggered for that text and that are still open are rejected with
+a note that the Kai note was read again. So a note edited away and back again
+gets its first text's evidence back and closes the retire the first edit
+opened. Evidence for any other text stays withdrawn: a note that returns with
+text no earlier evidence carries restores nothing, and that text is decided
+fresh. A proposal that also carries a withdrawal from another note, and a
+proposal a person opened, is never touched.
+
+**`trust_upstream_approval`.** `corporate_memory_v2.trust_upstream_approval`
+(the `memory_trust_upstream_approval` switch, default `false`, editable in
+`/admin/server-config`, read on every call) lets a note that Kai
+already approved skip the person: `policy_decision` answers `auto` when the
+proposal is an `approved_upstream` create or update, is `verified`, has no
+directive findings, names exactly one domain, has no conflict items and has an
+audience hint of `org-wide` or none. Neither `approval_policy` nor
+`min_distinct_users` is consulted for it. Everything else still waits for a
+person. The setting is inert until M4: only `verified` proposals qualify and
+nothing sets `verified` before memory checks exist. A Kai note that arrives
+while a proposal with the same statement is already open only adds evidence to
+that proposal, whether the same-statement attach or the model's own `attach`
+decision made it. The payload is unchanged, so the proposal carries no
+`approved_upstream` mark and trust never applies to an attached proposal.
 
 ## What is out of scope here
 

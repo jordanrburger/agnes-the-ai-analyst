@@ -1,7 +1,7 @@
 """certification requests on semantic_feedback, with occurrences and votes
 
-Revision ID: 0264_certification_requests
-Revises: 0263_drop_knowledge_items
+Revision ID: 0265_certification_requests
+Revises: 0264_memory_external_signals
 Create Date: 2026-10-10
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0264_certification_requests"
-down_revision: str | Sequence[str] | None = "0263_drop_knowledge_items"
+revision: str = "0265_certification_requests"
+down_revision: str | Sequence[str] | None = "0264_memory_external_signals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

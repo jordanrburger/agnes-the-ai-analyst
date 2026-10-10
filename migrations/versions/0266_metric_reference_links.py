@@ -1,7 +1,7 @@
 """metric_reference_links and the reference columns of metric_approvals
 
-Revision ID: 0265_metric_reference_links
-Revises: 0264_certification_requests
+Revision ID: 0266_metric_reference_links
+Revises: 0265_certification_requests
 Create Date: 2026-10-10
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0265_metric_reference_links"
-down_revision: str | Sequence[str] | None = "0264_certification_requests"
+revision: str = "0266_metric_reference_links"
+down_revision: str | Sequence[str] | None = "0265_certification_requests"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

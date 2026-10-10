@@ -90,6 +90,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.auth.access import require_admin
 from src.audit_helpers import log_safe
+from src.corporate_memory.external_kb import kai_connection_id, sync_kai_memory
 from src.repositories import semantic_source_repo
 from src.semantic.adapters import unconfigured_reason
 from src.semantic.legacy_migration import (
@@ -372,6 +373,15 @@ def _run_sweep() -> dict[str, Any]:
                 reconciled = {}
             if reconciled:
                 entry["reconciled_legacy"] = reconciled
+            connection_id = kai_connection_id(source)
+            if connection_id is not None:
+                try:
+                    entry["kai_memory"] = sync_kai_memory(connection_id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "semantic sources refresh: kai notes for %s failed: %s", source_id, type(exc).__name__
+                    )
+                    entry["kai_memory"] = {"status": "error", "error": type(exc).__name__}
             results.append(entry)
 
     return {

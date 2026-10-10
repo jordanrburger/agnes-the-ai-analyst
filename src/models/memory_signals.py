@@ -38,6 +38,11 @@ class MemorySignal(Base):
     consumed_by_proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
     claimed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
+    external_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    content_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         Index(
@@ -57,6 +62,14 @@ class MemorySignal(Base):
             "capture_id",
             unique=True,
             postgresql_where=text("origin = 'explicit_capture'"),
+        ),
+        Index(
+            "uq_memory_signals_external",
+            "source",
+            "source_ref",
+            "external_id",
+            unique=True,
+            postgresql_where=text("origin = 'external_kb'"),
         ),
         Index(
             "idx_memory_signals_direct_unconsumed",
