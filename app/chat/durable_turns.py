@@ -5,6 +5,7 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
@@ -152,7 +153,13 @@ def derive_turn_states(rows: list[dict[str, Any]], owner: dict[str, Any] | None)
     return records
 
 
-def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | None:
+@dataclass(frozen=True)
+class TurnSnapshot:
+    records: list[dict[str, Any]]
+    tracked: bool
+
+
+def turn_snapshot(chat_id: str, turn_ids: list[str]) -> TurnSnapshot | None:
     if not enabled():
         return None
     try:
@@ -161,7 +168,12 @@ def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | No
         owner = repo.get_owner(chat_id)
     except RequiresPostgresBackend:
         return None
-    return derive_turn_states(rows, owner)
+    return TurnSnapshot(derive_turn_states(rows, owner), tracked=owner is not None or bool(rows))
+
+
+def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | None:
+    snapshot = turn_snapshot(chat_id, turn_ids)
+    return snapshot.records if snapshot is not None else None
 
 
 class DurableTurns:

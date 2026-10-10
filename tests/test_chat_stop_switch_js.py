@@ -98,3 +98,54 @@ console.log(JSON.stringify({ inFlight: _turnInFlight, calls }));
 """
     )
     assert _run(script) == {"inFlight": False, "calls": [False]}
+
+
+STATUS_MODULE = CHAT_JS.parent / "chat_turn_status.js"
+
+
+def _durable_stop_script(status: dict) -> str:
+    return (
+        f"""
+const {{ stopTargetIds, stopTargetsFromStatus, stopEntryFromDecision, createStopLine }} = await import({json.dumps(STATUS_MODULE.as_uri())});
+const makeSocket = (name) => ({{ name, sent: [], send(message) {{ this.sent.push(message); }} }});
+let ws = makeSocket("A");
+let currentChatId = "A";
+const setStatus = () => {{}};
+const STOP_COPY = {{ unknown: "unknown" }};
+const _resolveDurable = async () => true;
+const _turnWatcher = {{ trackedIds: () => [] }};
+const _turnInFlight = true;
+const currentAssistantArticle = null;
+const api = async () => ({json.dumps(status)});
+const _stopLine = () => createStopLine();
+const _noteStopTurns = () => {{}};
+const _pollStopConfirmation = () => {{}};
+const handleExpiredSession = () => {{}};
+"""
+        + _stop_block()
+        + """
+await requestStop();
+console.log(JSON.stringify({ sent: ws.sent.length }));
+"""
+    )
+
+
+def _run_module(script: str) -> dict:
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=30, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+    return json.loads(proc.stdout)
+
+
+def test_a_running_conversation_the_server_does_not_track_still_gets_the_socket_cancel() -> None:
+    assert _run_module(_durable_stop_script({"state": "running", "durable": True, "turns": []})) == {"sent": 1}
+
+
+def test_an_idle_or_fully_tracked_conversation_with_nothing_to_stop_sends_no_cancel() -> None:
+    idle = _durable_stop_script({"state": "idle", "durable": True, "turns": []})
+    tracked_but_finished = _durable_stop_script(
+        {"state": "running", "durable": True, "turns": [{"turn_id": "t0", "state": "completed", "exec_state": "ended"}]}
+    )
+    assert _run_module(idle) == {"sent": 0}
+    assert _run_module(tracked_but_finished) == {"sent": 0}

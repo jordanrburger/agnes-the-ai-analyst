@@ -14363,7 +14363,8 @@ async function _stopTargets(chatId) {
   });
   const query = known.length ? `?turn_ids=${encodeURIComponent(known.join(","))}` : "";
   const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
-  return stopTargetsFromStatus(known, status.turns, _turnInFlight);
+  const untracked = !(status.turns || []).length && status.state === "running";
+  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked };
 }
 
 async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt = 0) {
@@ -14403,8 +14404,11 @@ async function requestStop() {
   }
   const generation = ++_stopGeneration;
   try {
-    const ids = await _stopTargets(chatId);
-    if (!ids.length) return;
+    const { ids, untracked } = await _stopTargets(chatId);
+    if (!ids.length) {
+      if (untracked && chatId === currentChatId && ws === clickedSocket) _sendSocketCancel(clickedSocket);
+      return;
+    }
     const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
       method: "POST",
       body: JSON.stringify({ turn_ids: ids }),

@@ -41,7 +41,7 @@ from app.chat.artifact_sources import (
 from app.chat.audit import write_audit
 from app.chat.conversation_link import conversation_url
 from app.chat.document_links import attach_document_urls
-from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, turn_records
+from app.chat.durable_turns import ChatOwnedElsewhere, ChatTurnQuiescing, TurnSnapshot, turn_snapshot
 from app.chat.durable_turns import enabled as durable_turns_enabled
 from app.chat.frame_seq import stamp_frame
 from app.chat.manager import (
@@ -1189,14 +1189,14 @@ class TurnStatusResponse(BaseModel):
 _MAX_TRACKED_TURN_IDS = 20
 
 
-def _turn_status_response(status: TurnStatus, turns: list[dict[str, Any]] | None) -> TurnStatusResponse:
-    if turns is None:
+def _turn_status_response(status: TurnStatus, snapshot: TurnSnapshot | None) -> TurnStatusResponse:
+    if snapshot is None:
         return TurnStatusResponse(state=status.state, last_assistant_message_id=status.last_assistant_message_id)
     return TurnStatusResponse(
         state=status.state,
         last_assistant_message_id=status.last_assistant_message_id,
-        turns=[TurnRecordResponse(**turn) for turn in turns],
-        durable=True,
+        turns=[TurnRecordResponse(**turn) for turn in snapshot.records],
+        durable=snapshot.tracked,
     )
 
 
@@ -2500,7 +2500,7 @@ async def reissue_ticket(
     log_safe(user_id=user["id"], action="chat.session.ticket", resource=f"session:{chat_id}")
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    turns = await asyncio.to_thread(turn_records, chat_id, _parse_turn_ids(turn_ids))
+    turns = await asyncio.to_thread(turn_snapshot, chat_id, _parse_turn_ids(turn_ids))
     ws_path = "join" if is_participant else "stream"
     return {
         "id": chat_id,
@@ -2533,7 +2533,7 @@ async def get_turn_status(
         raise HTTPException(404)
     mgr = getattr(request.app.state, "chat_manager", None)
     status = await asyncio.to_thread(turn_status, mgr, repo, chat_id)
-    turns = await asyncio.to_thread(turn_records, chat_id, wanted)
+    turns = await asyncio.to_thread(turn_snapshot, chat_id, wanted)
     return _turn_status_response(status, turns)
 
 

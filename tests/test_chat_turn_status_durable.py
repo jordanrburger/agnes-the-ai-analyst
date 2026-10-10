@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.chat import durable_turns
+from app.chat.types import Surface
 from app.coordination.factory import reset_coordination_for_tests
 from tests._fake_chat_turns import FakeTurnsRepo
 from tests.test_chat_turn_status import _client_and_session
@@ -128,3 +129,22 @@ def test_the_ticket_carries_the_same_turns(durable):
     body = client.post(f"/api/chat/sessions/{session.id}/ticket").json()
     assert [t["turn_id"] for t in body["turn_status"]["turns"]] == ["running-one", "queued-one"]
     assert "turn_in_flight" in body
+
+
+def test_durability_is_reported_per_conversation_not_from_the_switch_alone(durable):
+    client, repo, tracked = _client_and_session()
+    untracked = repo.create_session(user_email=tracked.user_email, surface=Surface.WEB)
+    _seed(durable, tracked.id)
+    tracked_body = client.get(f"/api/chat/sessions/{tracked.id}/status").json()
+    untracked_body = client.get(f"/api/chat/sessions/{untracked.id}/status").json()
+    assert tracked_body["durable"] is True
+    assert untracked_body["durable"] is False and untracked_body["turns"] == []
+    ticket = client.post(f"/api/chat/sessions/{untracked.id}/ticket").json()
+    assert ticket["turn_status"]["durable"] is False
+
+
+def test_a_conversation_with_an_owner_but_no_turns_yet_is_tracked(durable):
+    client, _repo, session = _client_and_session()
+    durable.acquire_owner(session.id, "gw-a", 60.0)
+    body = client.get(f"/api/chat/sessions/{session.id}/status").json()
+    assert body["durable"] is True and body["turns"] == []

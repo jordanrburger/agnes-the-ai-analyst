@@ -5501,7 +5501,9 @@ field ever being non-empty.
   once a Stop was asked for, `confirmed` only when the turn's execution is
   proven over and `unconfirmed` once the bounded retries ran out without proof
   (later proof can still confirm it), else absent. The list is empty otherwise and `durable` is
-  absent. A
+  absent. `durable` is `true` only for a conversation the server tracks (it has an
+  owner record or turns); a conversation started before the switch was enabled
+  reports `false` and keeps the plain socket Stop. A
   conversation another server runs, or one whose interrupted sandbox is still
   being stopped, answers `503 chat_owned_elsewhere` or `503 chat_turn_quiescing`
   (with `Retry-After`) wherever a session has to be made live, and closes the
