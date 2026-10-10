@@ -1862,6 +1862,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer retired a memory item.",
     ),
+    "memory_check.browse": AuditEvent(
+        "memory_check.browse",
+        "read",
+        "A reviewer read memory checks and their runs.",
+    ),
+    "memory_check.evaluation_requested": AuditEvent(
+        "memory_check.evaluation_requested",
+        "mutation",
+        "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
+    ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
         "read",

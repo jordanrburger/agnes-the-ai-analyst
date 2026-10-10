@@ -27,6 +27,8 @@ __all__ = [
     "column_not_found_hint",
     "graph_not_found_hint",
     "library_not_found_hint",
+    "memory_check_not_found_hint",
+    "memory_proposal_not_found_hint",
     "missing_table",
     "passthrough_copies_removed_notice",
     "artifact_not_found_hint",
@@ -116,6 +118,14 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def memory_check_not_found_hint() -> str:
+    return "No such memory check. List them: agnes admin memory checks list --status active"
+
+
+def memory_proposal_not_found_hint() -> str:
+    return "No such memory proposal. List them: agnes admin memory proposals list"
 
 
 def artifact_not_found_hint(ref: str) -> str:

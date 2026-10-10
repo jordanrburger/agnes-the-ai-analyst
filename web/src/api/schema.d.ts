@@ -17770,7 +17770,8 @@ export interface paths {
         put?: never;
         /**
          * Enqueue Job
-         * @description Enqueue a job. 400 if ``kind`` isn't registered in ``JOB_KINDS``.
+         * @description Enqueue a job. 400 unless ``kind`` is registered in ``JOB_KINDS`` or is a chat-bound kind
+         *     (``CHAT_BOUND_JOB_KINDS``), which enqueues on any role and runs where chat runs.
          *
          *     Dedup: passing an ``idempotency_key`` that matches an existing
          *     queued/running job of the caller returns that job unchanged instead of
@@ -20240,6 +20241,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Checks
+         * @description Memory checks, oldest first; a domain curator sees those whose proposal or item is in their domains.
+         */
+        get: operations["list_memory_checks_api_memory_checks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/checks/{check_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Check
+         * @description One memory check with its latest 20 runs, newest first, for an admin or a curator of its domains.
+         */
+        get: operations["get_memory_check_api_memory_checks__check_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/domains": {
         parameters: {
             query?: never;
@@ -20522,6 +20563,26 @@ export interface paths {
          *     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
          */
         patch: operations["decide_memory_proposal_api_memory_proposals__proposal_id__patch"];
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/evaluations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Memory Proposal Evaluation
+         * @description Queue an unverified or verified memory proposal so the next check tick evaluates it again.
+         */
+        post: operations["request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/memory/signals": {
@@ -39810,6 +39871,86 @@ export interface components {
             /** Content */
             content?: string | null;
         };
+        /** MemoryCheckDetailOut */
+        MemoryCheckDetailOut: {
+            /** Created At */
+            created_at: string | null;
+            /** Expectations */
+            expectations: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Item Id */
+            item_id: string | null;
+            /** Origin */
+            origin: string;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Question */
+            question: string;
+            /** Runs */
+            runs: components["schemas"]["MemoryCheckRunOut"][];
+            /** Runs Per Check */
+            runs_per_check: number;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+        };
+        /** MemoryCheckListResponse */
+        MemoryCheckListResponse: {
+            /** Checks */
+            checks: components["schemas"]["MemoryCheckOut"][];
+        };
+        /** MemoryCheckOut */
+        MemoryCheckOut: {
+            /** Created At */
+            created_at: string | null;
+            /** Expectations */
+            expectations: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: string;
+            /** Item Id */
+            item_id: string | null;
+            /** Origin */
+            origin: string;
+            /** Proposal Id */
+            proposal_id: string | null;
+            /** Question */
+            question: string;
+            /** Runs Per Check */
+            runs_per_check: number;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+        };
+        /** MemoryCheckRunOut */
+        MemoryCheckRunOut: {
+            /** Arm */
+            arm: string;
+            /** Attempts */
+            attempts: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Created At */
+            created_at: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Evaluation Id */
+            evaluation_id: string;
+            /** Passes */
+            passes: number;
+            /** Role */
+            role: string;
+            /** Verdict */
+            verdict: string | null;
+        };
         /** MemoryCreateRequest */
         MemoryCreateRequest: {
             /** Content */
@@ -39896,6 +40037,16 @@ export interface components {
              * @default 0
              */
             upvotes: number;
+        };
+        /** MemoryEvaluationQueuedOut */
+        MemoryEvaluationQueuedOut: {
+            /** Proposal Id */
+            proposal_id: string;
+            /**
+             * Status
+             * @constant
+             */
+            status: "drafted";
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
@@ -40124,6 +40275,7 @@ export interface components {
             target_kind: string;
             /** Title */
             title: string;
+            verification?: components["schemas"]["MemoryVerificationOut"] | null;
         };
         /** MemoryProposalSummaryOut */
         MemoryProposalSummaryOut: {
@@ -40296,6 +40448,29 @@ export interface components {
             categories: string[];
             /** Total */
             total: number;
+        };
+        /** MemoryVerificationOut */
+        MemoryVerificationOut: {
+            /** Baseline Rate */
+            baseline_rate: number | null;
+            /** Candidate Rate */
+            candidate_rate: number | null;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Evaluation Id */
+            evaluation_id: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Margin */
+            margin: number;
+            /** Reason */
+            reason: string | null;
+            /** Runs Per Arm */
+            runs_per_arm: number;
+            /** Started At */
+            started_at: string | null;
+            /** Status */
+            status: string;
         };
         /** MerchantControlResult */
         MerchantControlResult: {
@@ -86302,6 +86477,103 @@ export interface operations {
             };
         };
     };
+    list_memory_checks_api_memory_checks_get: {
+        parameters: {
+            query?: {
+                proposal_id?: string | null;
+                item_id?: string | null;
+                status?: "active" | "superseded" | "retired";
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCheckListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_memory_check_api_memory_checks__check_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                check_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryCheckDetailOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_memory_domains_api_memory_domains_get: {
         parameters: {
             query?: never;
@@ -86892,6 +87164,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryDecisionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
                 };
             };
             /** @description Not authenticated */

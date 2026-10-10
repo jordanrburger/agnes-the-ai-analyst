@@ -97,6 +97,7 @@ class TestEnqueueJob:
         detail = resp.json()["detail"]
         assert "does-not-exist" in detail
         assert fake_kind in detail
+        assert "corporate-memory-check" in detail
 
     def test_a_chat_bound_kind_enqueues_where_chat_does_not_run(self, seeded_app, fake_kind):
         from app.worker.registry import CHAT_BOUND_JOB_KINDS, JOB_KINDS

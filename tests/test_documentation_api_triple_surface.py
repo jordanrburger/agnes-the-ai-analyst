@@ -2992,6 +2992,9 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
+    "/api/memory/checks": "agents never run or read memory checks (spec §7)",
+    "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
+    "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"

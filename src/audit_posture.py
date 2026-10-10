@@ -678,6 +678,7 @@ POSTURE: dict[str, str] = {
     "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
     "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
+    "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory": "corporate_memory.create",
     "POST /api/memory/admin/approve": "corporate_memory.dynamic",
     "POST /api/memory/admin/batch": "corporate_memory.dynamic",
@@ -1782,6 +1783,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
     "GET /api/memory/items": "memory.items_browse",
     "GET /api/memory/items/{item_id}": "memory.items_browse",
+    "GET /api/memory/checks": "memory_check.browse",
+    "GET /api/memory/checks/{check_id}": "memory_check.browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",

@@ -556,3 +556,71 @@ def test_closing_on_a_shared_connection_rolls_back_with_it(stores, checks, propo
         proposals.finish_evaluation(proposal_id, status="verified", conn=conn)
     assert checks.running_evaluation(proposal_id) is None
     assert proposals.get(proposal_id)["status"] == "verified"
+
+
+def _backdate_run(engine, run_id, *, hours):
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE memory_check_runs SET created_at = :s WHERE id = :i"),
+            {"s": datetime.now(UTC) - timedelta(hours=hours), "i": run_id},
+        )
+
+
+def test_runs_for_check_lists_one_checks_runs_newest_first_across_evaluations(
+    checks, proposal_id, pg_engine_with_schema
+):
+    check = _check(checks, proposal_id=proposal_id)
+    other = _check(checks, proposal_id=proposal_id, question="Other?")
+    first = _open(checks, proposal_id)
+    old = checks.ensure_run(
+        evaluation_id=first["id"], check_id=check["id"], arm="baseline", role="proposal", overlay=None
+    )
+    checks.ensure_run(evaluation_id=first["id"], check_id=other["id"], arm="baseline", role="proposal", overlay=None)
+    _backdate_run(pg_engine_with_schema, old["id"], hours=2)
+    checks.close_evaluation(
+        first["id"], status="unverified", reason="no_lift", baseline_rate=0.5, candidate_rate=0.5, cost_usd=0.0
+    )
+    second = _open(checks, proposal_id)
+    new = checks.ensure_run(
+        evaluation_id=second["id"], check_id=check["id"], arm="candidate", role="proposal", overlay=None
+    )
+    assert [r["id"] for r in checks.runs_for_check(check["id"])] == [new["id"], old["id"]]
+    assert [r["id"] for r in checks.runs_for_check(check["id"], limit=1)] == [new["id"]]
+    assert checks.runs_for_check("mchk_missing") == []
+
+
+def test_list_checks_in_domains_keeps_checks_whose_proposal_or_item_is_in_one(stores, checks):
+    proposals, items, _ = stores
+    from src.repositories import memory_domains_repo
+
+    memory_domains_repo().ensure_seed(domain_id="md_data", slug="data", name="Data")
+    finance_proposal = proposals.create(
+        action="create", subject="a", payload={"statement": "A.", "domain_ids": ["md_finance"]}
+    )["id"]
+    data_proposal = proposals.create(
+        action="create", subject="b", payload={"statement": "B.", "domain_ids": ["md_data"]}
+    )["id"]
+    unassigned_proposal = proposals.create(action="create", subject="c", payload={"statement": "C."})["id"]
+    finance_item = _make_item(items, "mem_fin")["id"]
+    data_item = items.create_item(
+        item_id="mem_data",
+        title="data",
+        statement="Data.",
+        entities=[],
+        audience="all",
+        domain_ids=["md_data"],
+        provenance="proposal",
+        proposal_id=None,
+        created_by="u1",
+    )["id"]
+    on_finance_proposal = _check(checks, proposal_id=finance_proposal)
+    on_finance_item = _check(checks, item_id=finance_item, origin="authored")
+    on_data_proposal_and_finance_item = _check(checks, proposal_id=data_proposal, item_id=finance_item)
+    _check(checks, proposal_id=data_proposal)
+    _check(checks, item_id=data_item, origin="authored")
+    _check(checks, proposal_id=unassigned_proposal)
+    _check(checks, question="Orphan?")
+    visible = {c["id"] for c in checks.list_checks(domain_ids=["md_finance"])}
+    assert visible == {on_finance_proposal["id"], on_finance_item["id"], on_data_proposal_and_finance_item["id"]}
+    assert checks.list_checks(domain_ids=[]) == []
+    assert len(checks.list_checks(domain_ids=None)) == 7

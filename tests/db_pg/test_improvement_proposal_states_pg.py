@@ -117,3 +117,13 @@ def test_requeue_leaves_a_decided_or_already_drafted_proposal_alone(proposals):
     assert proposals.requeue_for_evaluation(drafted["id"]) is False
     assert proposals.requeue_for_evaluation(decided["id"]) is False
     assert proposals.get(decided["id"])["status"] == "rejected"
+
+
+def test_requeue_can_be_narrowed_to_the_statuses_a_person_may_requeue(proposals):
+    evaluating = _create(proposals, "Being checked.")
+    proposals.claim_for_evaluation(limit=1)
+    assert proposals.requeue_for_evaluation(evaluating["id"], statuses=("unverified", "verified")) is False
+    assert proposals.get(evaluating["id"])["status"] == "evaluating"
+    proposals.finish_evaluation(evaluating["id"], status="verified")
+    assert proposals.requeue_for_evaluation(evaluating["id"], statuses=("unverified", "verified")) is True
+    assert proposals.get(evaluating["id"])["status"] == "drafted"

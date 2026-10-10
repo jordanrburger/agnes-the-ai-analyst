@@ -321,14 +321,19 @@ class ImprovementProposalsPgRepository:
             )
             return [row[0] for row in rows]
 
-    def requeue_for_evaluation(self, proposal_id: str) -> bool:
+    def requeue_for_evaluation(
+        self,
+        proposal_id: str,
+        *,
+        statuses: Sequence[str] = (STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED),
+    ) -> bool:
         with self._engine.begin() as conn:
             result = conn.execute(
                 sa.update(self._proposals)
                 .where(
                     self._proposals.c.id == proposal_id,
                     self._proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
-                    self._proposals.c.status.in_((STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)),
+                    self._proposals.c.status.in_(list(statuses)),
                 )
                 .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
             )

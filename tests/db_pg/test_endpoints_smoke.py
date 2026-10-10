@@ -508,6 +508,34 @@ class TestMemoryReviewSmoke:
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
 
+class TestMemoryChecksSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/checks", headers=h),
+            c.get("/api/memory/checks/mchk_x", headers=h),
+            c.post("/api/memory/proposals/prop_x/evaluations", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 3, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"checks": []}
+        assert responses[1].json()["detail"] == {"error": "check_not_found"}
+        assert responses[2].json()["detail"] == {"error": "proposal_not_found"}
+
+    def test_requires_a_curator(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/checks", headers=h),
+            c.get("/api/memory/checks/mchk_x", headers=h),
+            c.post("/api/memory/proposals/prop_x/evaluations", headers=h),
+        ]
+        assert [r.status_code for r in responses] == [403] * 3, [r.text for r in responses]
+        assert {r.json()["detail"]["error"] for r in responses} == {"not_a_curator"}
+
+
 class TestArtifactsStoreProbeSmoke:
     def test_probe_answers_a_status_and_never_a_500(self, seeded_app_both):
         c = seeded_app_both["client"]

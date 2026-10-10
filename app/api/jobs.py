@@ -124,7 +124,8 @@ async def enqueue_job(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Enqueue a job. 400 if ``kind`` isn't registered in ``JOB_KINDS``.
+    """Enqueue a job. 400 unless ``kind`` is registered in ``JOB_KINDS`` or is a chat-bound kind
+    (``CHAT_BOUND_JOB_KINDS``), which enqueues on any role and runs where chat runs.
 
     Dedup: passing an ``idempotency_key`` that matches an existing
     queued/running job of the caller returns that job unchanged instead of
@@ -141,10 +142,10 @@ async def enqueue_job(
             ),
         )
     if payload.kind not in JOB_KINDS and payload.kind not in CHAT_BOUND_JOB_KINDS:
-        registered = sorted(JOB_KINDS) or ["(none registered)"]
+        accepted = sorted(set(JOB_KINDS) | CHAT_BOUND_JOB_KINDS)
         raise HTTPException(
             status_code=400,
-            detail=f"unknown_job_kind: {payload.kind!r}. Registered kinds: {registered}",
+            detail=f"unknown_job_kind: {payload.kind!r}. Accepted kinds: {accepted}",
         )
 
     job = jobs_repo().enqueue(

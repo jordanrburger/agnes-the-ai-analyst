@@ -7,11 +7,14 @@ from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.corporate_memory.candidates import candidate_item_id
+from src.models.improvement_proposals import ImprovementProposal
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
+from src.models.memory_items import MemoryItemDomain
 
 CHECK_ACTIVE = "active"
 CHECK_SUPERSEDED = "superseded"
@@ -100,9 +103,12 @@ class MemoryChecksPgRepository:
         item_id: str | None = None,
         status: str | None = CHECK_ACTIVE,
         limit: int = 50,
+        domain_ids: Sequence[str] | None = None,
     ) -> list[dict]:
         checks = self._checks
         stmt = sa.select(checks).order_by(checks.c.created_at, checks.c.id).limit(limit)
+        if domain_ids is not None:
+            stmt = stmt.where(self._in_domains(list(domain_ids)))
         if proposal_id is not None:
             stmt = stmt.where(checks.c.proposal_id == proposal_id)
         if item_id is not None:
@@ -111,6 +117,23 @@ class MemoryChecksPgRepository:
             stmt = stmt.where(checks.c.status == status)
         with self._engine.connect() as conn:
             return [_row(r) for r in conn.execute(stmt)]
+
+    def _in_domains(self, domain_ids: list[str]) -> sa.ColumnElement:
+        if not domain_ids:
+            return sa.false()
+        checks = self._checks
+        proposals = ImprovementProposal.__table__
+        item_domains = MemoryItemDomain.__table__
+        proposal_domains = proposals.c.payload["domain_ids"]
+        on_proposal = sa.exists().where(
+            proposals.c.id == checks.c.proposal_id,
+            sa.func.jsonb_typeof(proposal_domains) == "array",
+            proposal_domains.has_any(sa.cast(domain_ids, ARRAY(sa.String))),
+        )
+        on_item = sa.exists().where(
+            item_domains.c.item_id == checks.c.item_id, item_domains.c.domain_id.in_(domain_ids)
+        )
+        return sa.or_(on_proposal, on_item)
 
     def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int) -> list[dict]:
         wanted = list(dict.fromkeys(item_ids))
@@ -374,6 +397,19 @@ class MemoryChecksPgRepository:
                     sa.select(runs)
                     .where(runs.c.evaluation_id == evaluation_id)
                     .order_by(runs.c.created_at, runs.c.arm, runs.c.id)
+                )
+            ]
+
+    def runs_for_check(self, check_id: str, *, limit: int = 20) -> list[dict]:
+        runs = self._runs
+        with self._engine.connect() as conn:
+            return [
+                _row(r)
+                for r in conn.execute(
+                    sa.select(runs)
+                    .where(runs.c.check_id == check_id)
+                    .order_by(runs.c.created_at.desc(), runs.c.id.desc())
+                    .limit(limit)
                 )
             ]
 
