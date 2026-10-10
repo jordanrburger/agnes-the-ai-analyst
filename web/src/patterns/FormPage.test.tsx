@@ -724,7 +724,7 @@ function DetailWithForm({
   return (
     <DetailPage
       query={{ isPending: false, isError: false, data: SETTINGS }}
-      header={() => ({ title: 'Acme' })}
+      header={() => ({ eyebrow: 'Settings', title: 'Acme' })}
       sections={() => [
         {
           id: general.id,

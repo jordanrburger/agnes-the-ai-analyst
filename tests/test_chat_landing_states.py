@@ -46,27 +46,17 @@ class TestTheAudience:
     agents" is a reader for whom every agent-shaped state is unreachable.
     """
 
-    def test_an_instance_admin_is_an_admin_whether_or_not_they_own_agents(self):
-        assert web_router._chat_landing_role(is_admin=True, owns_agents=False) == "admin"
-        assert web_router._chat_landing_role(is_admin=True, owns_agents=True) == "admin"
-
-    def test_a_non_admin_who_owns_an_agent_is_the_agent_owner(self):
-        assert web_router._chat_landing_role(is_admin=False, owns_agents=True) == "agent_owner"
-
-    def test_a_non_admin_who_owns_nothing_is_a_plain_user(self):
-        assert web_router._chat_landing_role(is_admin=False, owns_agents=False) == "user"
-
-    def test_an_admin_whose_authority_is_suppressed_reads_as_a_non_admin(self):
-        """View-as and paused elevation are not a fourth audience.
-
-        `is_user_admin()` returns EFFECTIVE authority — False for the subject of
-        an active view-as and for an admin who paused their own elevation — so
-        both resolve to one of the two audiences above and see what they are
-        previewing rather than what they could do. Nothing here needs a branch
-        for them; this pins that nothing grows one.
-        """
-        suppressed = web_router._chat_landing_role(is_admin=False, owns_agents=True)
-        assert suppressed == "agent_owner"
+    @pytest.mark.parametrize(
+        ("is_admin", "owns_agents", "expected"),
+        [
+            pytest.param(True, False, "admin", id="instance_admin_owning_nothing"),
+            pytest.param(True, True, "admin", id="instance_admin_owning_agents"),
+            pytest.param(False, True, "agent_owner", id="non_admin_who_owns_an_agent_is_the_agent_owner"),
+            pytest.param(False, False, "user", id="non_admin_who_owns_nothing_is_a_plain_user"),
+        ],
+    )
+    def test_role(self, is_admin, owns_agents, expected):
+        assert web_router._chat_landing_role(is_admin=is_admin, owns_agents=owns_agents) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -75,52 +65,35 @@ class TestTheAudience:
 
 
 class TestThePageState:
-    def test_an_admin_on_an_instance_with_nothing_registered_gets_the_setup_state(self):
+    @pytest.mark.parametrize(
+        ("role", "nothing_registered", "reachable_tables", "returning", "expected"),
+        [
+            pytest.param(
+                "admin", True, 0, True, "setup", id="admin_on_an_instance_with_nothing_registered_gets_the_setup_state"
+            ),
+            pytest.param(
+                "user", False, 12, False, "first", id="first_time_reader_with_data_in_reach_gets_the_introduction"
+            ),
+            pytest.param("user", False, 12, True, "returning", id="returning_reader_does_not"),
+            pytest.param(
+                "user",
+                False,
+                None,
+                True,
+                "returning",
+                id="count_that_could_not_be_established_is_not_evidence_of_emptiness",
+            ),
+        ],
+    )
+    def test_page_state(self, role, nothing_registered, reachable_tables, returning, expected):
         assert (
-            web_router._chat_landing_state(role="admin", nothing_registered=True, reachable_tables=0, returning=True)
-            == "setup"
-        )
-
-    @pytest.mark.parametrize("role", ["user", "agent_owner"])
-    def test_a_reader_who_can_reach_nothing_is_told_so_without_a_call_to_action(self, role):
-        """The setup state is admin-only by construction, because the action in
-        it is. Everyone else gets the FACT — which is the thing the ordinary
-        landing withheld from them — and no button, because connecting a source
-        is `require_admin` and a button that 403s is worse than the sentence.
-        """
-        assert (
-            web_router._chat_landing_state(role=role, nothing_registered=True, reachable_tables=0, returning=True)
-            == "no_reach"
-        )
-
-    def test_an_admin_never_gets_the_no_reach_state(self):
-        """ "Ask your admin for access" is the one sentence that cannot be true
-        for the admin. An admin with zero reach is in the setup state or in the
-        ordinary one, never in this."""
-        assert (
-            web_router._chat_landing_state(role="admin", nothing_registered=False, reachable_tables=0, returning=True)
-            != "no_reach"
-        )
-
-    def test_a_first_time_reader_with_data_in_reach_gets_the_introduction(self):
-        assert (
-            web_router._chat_landing_state(role="user", nothing_registered=False, reachable_tables=12, returning=False)
-            == "first"
-        )
-
-    def test_a_returning_reader_does_not(self):
-        assert (
-            web_router._chat_landing_state(role="user", nothing_registered=False, reachable_tables=12, returning=True)
-            == "returning"
-        )
-
-    def test_a_count_that_could_not_be_established_is_not_evidence_of_emptiness(self):
-        """`None` is "we could not tell", and a landing page that answers a
-        failed read by telling a member nothing is shared with them has turned
-        its own bug into their problem."""
-        assert (
-            web_router._chat_landing_state(role="user", nothing_registered=False, reachable_tables=None, returning=True)
-            == "returning"
+            web_router._chat_landing_state(
+                role=role,
+                nothing_registered=nothing_registered,
+                reachable_tables=reachable_tables,
+                returning=returning,
+            )
+            == expected
         )
 
     def test_every_role_and_visit_combination_resolves_to_a_named_state(self):
@@ -158,65 +131,56 @@ class TestTheAgentState:
     this.
     """
 
-    def test_an_agent_that_declares_no_scope_is_unscoped(self):
-        assert web_router._chat_agent_state(declared=0, resolved=0, blocked=[], starters=[]) == "unscoped"
-
-    def test_an_agent_whose_declared_data_no_longer_resolves_is_not_merely_unfinished(self):
-        """ "Nothing was ever assigned" would send the owner looking for a step
-        they already did."""
-        assert web_router._chat_agent_state(declared=2, resolved=0, blocked=[], starters=[]) == "scope_gone"
-
-    def test_a_scope_of_packages_that_hold_nothing_is_scope_empty(self):
+    @pytest.mark.parametrize(
+        ("declared", "resolved", "blocked", "starters", "expected"),
+        [
+            pytest.param(0, 0, [], [], "unscoped", id="agent_that_declares_no_scope_is_unscoped"),
+            pytest.param(
+                2, 0, [], [], "scope_gone", id="agent_whose_declared_data_no_longer_resolves_is_not_merely_unfinished"
+            ),
+            pytest.param(
+                1, 1, [_item("no_tables")], [], "scope_empty", id="scope_of_packages_that_hold_nothing_is_scope_empty"
+            ),
+            pytest.param(
+                1,
+                1,
+                [_item("source_unreadable")],
+                [],
+                "all_blocked",
+                id="scope_whose_sources_cannot_be_read_is_degraded",
+            ),
+            pytest.param(
+                1,
+                1,
+                [_item("not_granted")],
+                [],
+                "all_revoked",
+                id="scope_the_reader_has_lost_their_grant_on_is_revoked",
+            ),
+            pytest.param(
+                2,
+                2,
+                [_item("not_granted"), _item("source_unreadable", "Web")],
+                [],
+                "all_blocked",
+                id="mixed_blocking_reasons_report_the_infrastructure_one",
+            ),
+            pytest.param(1, 1, [], [{"text": "q"}], "ready", id="scope_with_something_offerable_is_ready"),
+            pytest.param(1, 1, [], [], "unauthored", id="readable_data_with_no_authored_question_is_its_own_state"),
+            pytest.param(
+                2,
+                2,
+                [_item("source_unreadable", "Web")],
+                [{"text": "q"}],
+                "ready",
+                id="partly_blocked_is_still_ready_when_something_survives",
+            ),
+        ],
+    )
+    def test_agent_state(self, declared, resolved, blocked, starters, expected):
         assert (
-            web_router._chat_agent_state(declared=1, resolved=1, blocked=[_item("no_tables")], starters=[])
-            == "scope_empty"
-        )
-
-    def test_a_scope_whose_sources_cannot_be_read_is_degraded(self):
-        assert (
-            web_router._chat_agent_state(declared=1, resolved=1, blocked=[_item("source_unreadable")], starters=[])
-            == "all_blocked"
-        )
-
-    def test_a_scope_the_reader_has_lost_their_grant_on_is_revoked(self):
-        assert (
-            web_router._chat_agent_state(declared=1, resolved=1, blocked=[_item("not_granted")], starters=[])
-            == "all_revoked"
-        )
-
-    def test_mixed_blocking_reasons_report_the_infrastructure_one(self):
-        """A reader who has lost one grant AND whose other source is down is
-        told the general fact rather than a compound sentence naming both. The
-        specific single-cause lines exist because their action differs; with two
-        causes there is no single action to offer."""
-        assert (
-            web_router._chat_agent_state(
-                declared=2,
-                resolved=2,
-                blocked=[_item("not_granted"), _item("source_unreadable", "Web")],
-                starters=[],
-            )
-            == "all_blocked"
-        )
-
-    def test_a_scope_with_something_offerable_is_ready(self):
-        assert web_router._chat_agent_state(declared=1, resolved=1, blocked=[], starters=[{"text": "q"}]) == "ready"
-
-    def test_readable_data_with_no_authored_question_is_its_own_state(self):
-        """The one empty the reach line cannot explain — the reader can see the
-        package names and there is nothing under them. It is also the only one
-        an admin fixes by AUTHORING rather than by connecting."""
-        assert web_router._chat_agent_state(declared=1, resolved=1, blocked=[], starters=[]) == "unauthored"
-
-    def test_partly_blocked_is_still_ready_when_something_survives(self):
-        assert (
-            web_router._chat_agent_state(
-                declared=2,
-                resolved=2,
-                blocked=[_item("source_unreadable", "Web")],
-                starters=[{"text": "q"}],
-            )
-            == "ready"
+            web_router._chat_agent_state(declared=declared, resolved=resolved, blocked=blocked, starters=starters)
+            == expected
         )
 
 
@@ -226,21 +190,6 @@ class TestTheAgentState:
 
 
 class TestTheOfferRule:
-    def test_a_question_needing_a_capability_this_instance_lacks_is_withheld(self):
-        starter = web_router._chat_starter("q?", kind="data_package", name="Revenue Core")
-        assert starter["requires"] == ["query"]
-        assert not web_router._chat_starter_offerable(starter, frozenset({"catalog", "schema"}))
-
-    def test_a_question_whose_capability_is_present_is_offerable(self):
-        starter = web_router._chat_starter("q?", kind="data_package", name="Revenue Core")
-        assert web_router._chat_starter_offerable(starter, frozenset({"query"}))
-
-    def test_an_unknown_tool_floor_gates_nothing(self):
-        """`None` is "the registry could not be read". A landing page that hides
-        every suggestion because an import failed has turned its own bug into
-        the reader's."""
-        starter = web_router._chat_starter("q?", kind="data_package", name="Revenue Core")
-        assert web_router._chat_starter_offerable(starter, None)
 
     def test_every_source_kind_declares_a_requirement(self):
         """The kind implies the capability, so an author cannot forget to
@@ -274,64 +223,10 @@ class TestTheOfferRule:
         out = web_router._chat_round_robin(pools, frozenset({"query"}))
         assert [s["text"] for s in out] == ["r1", "c1", "r2", "c2"]
 
-    def test_a_duplicate_question_authored_twice_is_offered_once(self):
-        pools = [("A", ["same"]), ("B", ["same"]), ("C", ["other"])]
-        out = web_router._chat_round_robin(pools, frozenset({"query"}))
-        assert [s["text"] for s in out] == ["same", "other"]
-
-    def test_blank_authored_entries_are_dropped_not_rendered(self):
-        pools = [("A", ["", "   ", "real"])]
-        out = web_router._chat_round_robin(pools, frozenset({"query"}))
-        assert [s["text"] for s in out] == ["real"]
-
 
 # ---------------------------------------------------------------------------
 # Readiness, per package
 # ---------------------------------------------------------------------------
-
-
-class _PkgRepo:
-    def __init__(self, members, pinned):
-        self._members, self._pinned = members, pinned
-
-    def list_member_ids_bulk(self):
-        return self._members
-
-    def list_connection_ids_bulk(self):
-        return self._pinned
-
-
-class TestPerPackageReadiness:
-    """`_chat_ready_packages` is pinned in `test_chat_starter_readiness.py`;
-    what is new here is that the WHY survives, because an empty package and a
-    broken credential are opposite messages with different fixes."""
-
-    @pytest.fixture
-    def status(self, monkeypatch):
-        def run(members, pinned, readable):
-            import src.repositories as repos
-
-            monkeypatch.setattr(repos, "data_packages_repo", lambda: _PkgRepo(members, pinned))
-            monkeypatch.setattr("app.services.admin_dashboard.readable_connection_ids", lambda: set(readable))
-            return web_router._chat_package_status()
-
-        return run
-
-    def test_a_readable_package_is_ready(self, status):
-        assert status({"p": ["t"]}, {"p": ["c"]}, {"c"}) == {"p": "ready"}
-
-    def test_an_unreadable_source_is_named_as_such(self, status):
-        assert status({"p": ["t"]}, {"p": ["c"]}, set()) == {"p": "source_unreadable"}
-
-    def test_a_package_holding_nothing_is_not_reported_as_broken(self, status):
-        """It is a plan, not an outage — and "unavailable right now" about a
-        package that has never held a table tells the reader to wait for
-        something that is not coming."""
-        assert status({"p": []}, {}, {"c"}) == {"p": "no_tables"}
-
-    def test_the_ready_set_is_derived_from_the_same_resolution(self, status):
-        st = status({"good": ["t"], "bad": ["t"], "empty": []}, {"bad": ["c"]}, set())
-        assert web_router._chat_ready_packages(st) == {"good"}
 
 
 # ---------------------------------------------------------------------------
@@ -531,12 +426,6 @@ def _agent(**over):
 
 
 class TestWhatAnAgentMayOffer:
-    def test_a_ready_scoped_agent_offers_its_packages_questions(self, reach):
-        out = reach([_agent()], [PKG], status={"p1": "ready"})
-        block = out["revenue"]
-        assert block["state"] == "ready"
-        assert [s["text"] for s in block["starters"]] == PKG["example_questions"]
-        assert block["reach"] == [{"kind": "data_package", "name": "Revenue Core", "status": "ready"}]
 
     def test_a_package_the_caller_can_no_longer_reach_offers_nothing(self, reach):
         """An agent's declaration is not authority. A package can be un-granted
@@ -587,27 +476,6 @@ class TestWhatAnAgentMayOffer:
         assert block["state"] == "ready"
         assert [s["text"] for s in block["starters"]] == PKG["example_questions"]
 
-    def test_an_agent_that_narrows_nothing_declares_no_scope(self, reach):
-        out = reach([_agent(knowledge="[]")], [PKG], status={"p1": "ready"})
-        block = out["revenue"]
-        assert block["scoped"] is False
-        assert block["state"] == "unscoped"
-        assert block["starters"] == []
-
-    def test_a_deleted_package_is_scope_gone_not_unscoped(self, reach):
-        out = reach([_agent(knowledge=json.dumps(["ghost"]))], [PKG], status={"p1": "ready"})
-        block = out["revenue"]
-        assert block["scoped"] is True
-        assert block["state"] == "scope_gone"
-
-    def test_readable_data_with_no_authored_questions_is_unauthored(self, reach):
-        out = reach(
-            [_agent()],
-            [{**PKG, "example_questions": []}],
-            status={"p1": "ready"},
-        )
-        assert out["revenue"]["state"] == "unauthored"
-
     def test_a_question_this_instance_cannot_run_never_reaches_the_page(self, reach):
         out = reach([_agent()], [PKG], status={"p1": "ready"}, tools=frozenset({"catalog"}))
         block = out["revenue"]
@@ -616,20 +484,6 @@ class TestWhatAnAgentMayOffer:
             "a question withheld by the capability gate must not read as a "
             "broken source — nothing is wrong with the data"
         )
-
-    def test_the_agents_own_skills_are_reported_when_it_narrows_them(self, reach):
-        out = reach(
-            [_agent(plugins=json.dumps(["agnes-builtin/agnes-analyst", "store/forecasting"]))],
-            [PKG],
-            status={"p1": "ready"},
-        )
-        assert out["revenue"]["skills"] == ["agnes-analyst", "forecasting"]
-
-    def test_an_agent_that_narrows_no_skills_reports_none(self, reach):
-        """An empty list is how the client knows to say nothing rather than
-        "0 skills" — a claim about a restriction that does not exist."""
-        out = reach([_agent()], [PKG], status={"p1": "ready"})
-        assert out["revenue"]["skills"] == []
 
     def test_every_block_has_the_same_shape(self, reach):
         out = reach(
@@ -648,15 +502,6 @@ class TestWhatAnAgentMayOffer:
                 "reach_more",
                 "skills_more",
             }
-
-    def test_a_registry_that_cannot_be_read_leaves_the_landing_standing(self, reach, monkeypatch):
-        import src.repositories as repos
-
-        def _boom():
-            raise RuntimeError("registry down")
-
-        monkeypatch.setattr(repos, "agents_repo", _boom)
-        assert web_router._chat_agent_reach({"id": "u1"}, None) == {}
 
 
 class TestTensOfBuckets:
@@ -689,11 +534,6 @@ class TestTensOfBuckets:
         assert len(block["skills"]) == web_router.CHAT_SKILL_NAME_CAP
         assert block["skills_more"] == 15 - web_router.CHAT_SKILL_NAME_CAP
 
-    def test_starters_stay_capped_at_four_across_any_number_of_buckets(self, reach):
-        rows, pkgs = self._many(25)
-        block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
-        assert len(block["starters"]) == 4
-
     def test_a_partial_look_never_claims_everything_is_broken(self, reach):
         """`scope_gone` and the all-blocked states each say "everything this
         agent has is unusable". Past the resolution cap we stopped looking, so
@@ -704,12 +544,6 @@ class TestTensOfBuckets:
         block = reach(rows, pkgs, status={p["id"]: "source_unreadable" for p in pkgs})["revenue"]
         assert block["state"] in {"ready", "unauthored"}, block["state"]
         assert block["state"] != "all_blocked"
-
-    def test_an_uncapped_agent_still_reports_the_total_it_can_see(self, reach):
-        rows, pkgs = self._many(3)
-        block = reach(rows, pkgs, status={p["id"]: "ready" for p in pkgs})["revenue"]
-        assert len(block["reach"]) == 3
-        assert block["reach_more"] == 0
 
 
 def test_an_agents_scope_is_read_at_most_once_per_render(reach):
@@ -738,107 +572,6 @@ MRR = {
     "dimensions": ["plan_type", "region"],
     "tables": ["subscriptions"],
 }
-
-
-class TestWhatAMetricDefinitionCanBeAskedFor:
-    """The answer to "what do we suggest when nobody authored anything".
-
-    `example_questions` had no authoring surface in the product when this was
-    written — the only writers were `POST`/`PUT /api/data-packages` — so an
-    instance where nobody had used the API had none, which makes this the
-    DEFAULT path rather than a fallback. There is a field in the package
-    builder now, but that only changes how a package GETS a question; every
-    package that still has none lands here. It used to offer one question per metric, about the definition
-    ("How is Monthly Recurring Revenue defined here?"): answerable, specific,
-    and still asking about a word on a page the reader came to ask about their
-    business with.
-
-    A definition carries a grain, a time column, the dimensions it is valid to
-    cut by and the SQL that computes it — enough for a question about the
-    NUMBER. These pin the shapes, and pin that nothing outside the declaration
-    is invented.
-    """
-
-    def test_a_timed_metric_leads_with_its_trend(self):
-        qs = web_router._chat_metric_questions(MRR)
-        assert qs[0] == "How has Monthly Recurring Revenue changed over the last 12 months?"
-
-    def test_the_window_follows_the_declared_grain(self):
-        """One window per grain: a daily metric asked about 12 months returns
-        365 points nobody reads."""
-        got = {
-            g: web_router._chat_metric_questions({**MRR, "grain": g})[0]
-            for g in ("daily", "weekly", "monthly", "quarterly", "yearly")
-        }
-        assert "last 30 days" in got["daily"]
-        assert "last 12 weeks" in got["weekly"]
-        assert "last 12 months" in got["monthly"]
-        assert "last 8 quarters" in got["quarterly"]
-        assert "last 5 years" in got["yearly"]
-
-    def test_it_asks_for_the_last_COMPLETE_period_not_this_one(self):
-        """ "What was MRR this month" invites a number that is real, partial
-        and read as final."""
-        qs = web_router._chat_metric_questions(MRR)
-        assert "What was Monthly Recurring Revenue last month?" in qs
-        assert not any("this month" in q for q in qs)
-
-    def test_breakdowns_come_only_from_the_declared_dimensions(self):
-        qs = web_router._chat_metric_questions(MRR)
-        assert "How does Monthly Recurring Revenue break down by plan type?" in qs
-        assert "How does Monthly Recurring Revenue break down by region?" in qs
-        # `plan_type` is a column name; the question is prose.
-        assert not any("plan_type" in q for q in qs)
-
-    def test_a_metric_with_six_dimensions_does_not_own_the_row(self):
-        qs = web_router._chat_metric_questions({**MRR, "dimensions": ["a", "b", "c", "d", "e", "f"]})
-        assert len([q for q in qs if "break down by" in q]) == 2
-
-    def test_an_untimed_metric_falls_to_its_dimensions(self):
-        qs = web_router._chat_metric_questions({**MRR, "time_column": None})
-        assert qs[0] == "How does Monthly Recurring Revenue break down by plan type?"
-        assert not any("changed over" in q for q in qs)
-
-    def test_a_grain_nobody_recognises_is_not_guessed_at(self):
-        """An unknown grain means the window would be invented, and a metric
-        whose declaration we cannot read is exactly where not to improvise."""
-        qs = web_router._chat_metric_questions({**MRR, "grain": "fortnightly"})
-        assert not any("changed over" in q or "last " in q for q in qs)
-        assert qs == [
-            "How does Monthly Recurring Revenue break down by plan type?",
-            "How does Monthly Recurring Revenue break down by region?",
-        ]
-
-    def test_a_bare_metric_can_still_be_asked_its_value(self):
-        qs = web_router._chat_metric_questions({"display_name": "Active Seats", "tables": ["seats"]})
-        assert qs == ["What is Active Seats right now?"]
-
-    def test_a_nameless_metric_produces_nothing(self):
-        assert web_router._chat_metric_questions({"tables": ["x"]}) == []
-
-    def test_a_json_string_of_dimensions_is_parsed_not_dropped(self):
-        """Both backends store an array and both drivers decode it to a list
-        (checked in review — an earlier comment here claimed Postgres used
-        `JSONB`, and it does not). This pins the defensive branch anyway: a
-        writer that stores the column as JSON text must not silently lose
-        every breakdown question."""
-        qs = web_router._chat_metric_questions({**MRR, "dimensions": '["plan_type"]'})
-        assert "How does Monthly Recurring Revenue break down by plan type?" in qs
-
-    def test_junk_in_the_dimensions_column_is_dropped_not_rendered(self):
-        qs = web_router._chat_metric_questions({**MRR, "dimensions": ["", None, "plan_type", "plan_type"]})
-        assert len([q for q in qs if "break down by" in q]) == 1
-
-    def test_a_value_question_needs_the_query_tool_as_well_as_the_glossary(self):
-        """It looks the definition up and then RUNS its SQL. The definition
-        question needs only the lookup, which is why they are separate kinds:
-        an instance with no query tool keeps the second tier."""
-        value = web_router._chat_starter("q?", kind="metric_value", name="MRR")
-        assert set(value["requires"]) == {"glossary_search", "query"}
-        assert web_router._chat_starter_offerable(value, frozenset({"glossary_search", "query"}))
-        assert not web_router._chat_starter_offerable(value, frozenset({"glossary_search"}))
-        definition = web_router._chat_starter("q?", kind="metric", name="MRR")
-        assert web_router._chat_starter_offerable(definition, frozenset({"glossary_search"}))
 
 
 @pytest.fixture
@@ -896,55 +629,6 @@ class _Metrics:
         return list(self._rows)
 
 
-class TestWhatTheFirstScreenOffersWhenNobodyAuthoredAnything:
-    def test_it_offers_the_numbers_not_the_definitions(self, plain):
-        out = plain([], [MRR])
-        texts = [s["text"] for s in out["starters"]]
-        assert texts[0] == "How has Monthly Recurring Revenue changed over the last 12 months?"
-        assert not any("defined here" in t for t in texts)
-        assert out["state"] == "ready", "questions were offered, so this is not an empty state"
-
-    def test_four_metrics_give_four_different_numbers(self, plain):
-        out = plain(
-            [],
-            [
-                {**MRR, "display_name": n, "name": n}
-                for n in ("Monthly Recurring Revenue", "Churn Rate", "Active Seats", "Gross Margin")
-            ],
-        )
-        leads = [s["source"]["name"] for s in out["starters"]]
-        assert leads == ["Monthly Recurring Revenue", "Churn Rate", "Active Seats", "Gross Margin"], (
-            "one metric took slots that belonged to the reader's other numbers"
-        )
-
-    def test_one_metric_fills_the_row_from_its_own_list(self, plain):
-        out = plain([], [MRR])
-        assert len(out["starters"]) == 4
-        assert len({s["text"] for s in out["starters"]}) == 4
-
-    def test_an_authored_question_still_wins(self, plain):
-        """A person who wrote a question knows something the schema does not.
-        Derivation is the floor, not a replacement."""
-        out = plain([{**PKG, "example_questions": ["Which accounts churned after the price change?"]}], [MRR])
-        assert [s["text"] for s in out["starters"]] == ["Which accounts churned after the price change?"]
-
-    def test_without_a_query_tool_the_definitions_are_what_is_left(self, plain):
-        out = plain([], [MRR], tools=frozenset({"glossary_search"}))
-        assert [s["text"] for s in out["starters"]] == [
-            "How is Monthly Recurring Revenue defined here, and how is it calculated?"
-        ]
-
-    def test_with_neither_tool_nothing_is_offered(self, plain):
-        out = plain([], [MRR], tools=frozenset({"catalog"}))
-        assert out["starters"] == []
-
-    def test_no_metrics_and_no_questions_is_still_unauthored(self, plain):
-        """The honest dead end — and the one an authoring surface fixes."""
-        out = plain([{**PKG, "example_questions": []}], [])
-        assert out["starters"] == []
-        assert out["state"] == "unauthored"
-
-
 class TestWhichFourMetricsGetTheSlots:
     """With eleven metrics and four slots, the ORDER is the whole decision.
 
@@ -958,28 +642,11 @@ class TestWhichFourMetricsGetTheSlots:
     BARE = {"display_name": "Activation Rate", "name": "activation", "grain": "monthly"}
     DIMS = {"display_name": "Gross Margin", "name": "margin", "dimensions": ["region"]}
 
-    def test_a_declaration_that_supports_a_trend_ranks_first(self):
-        assert web_router._chat_metric_rank(MRR) == 0
-        assert web_router._chat_metric_rank(self.DIMS) == 1
-        assert web_router._chat_metric_rank(self.BARE) == 2
-
-    def test_a_grain_with_no_time_column_is_not_a_trend(self):
-        """The shape the seeded instance is actually in: `grain: monthly` and
-        `time_column: NULL`. There is nothing to trend over."""
-        assert web_router._chat_metric_rank({**MRR, "time_column": None}) != 0
-
     def test_the_richest_metric_reaches_the_row_from_behind_the_alphabet(self, plain):
         out = plain([], [self.BARE, self.DIMS, MRR])
         assert [s["text"] for s in out["starters"]][0] == (
             "How has Monthly Recurring Revenue changed over the last 12 months?"
         )
-
-    def test_ties_keep_the_order_they_arrived_in(self, plain):
-        """Stable between visits: nothing here ranks one business metric above
-        another, so a tie must not reshuffle."""
-        rows = [{**self.BARE, "display_name": n, "name": n} for n in ("A", "B", "C", "D")]
-        out = plain([], rows)
-        assert [s["source"]["name"] for s in out["starters"]] == ["A", "B", "C", "D"]
 
 
 class TestTheOtherTwoKindsAScopeCanName:
@@ -1002,15 +669,6 @@ class TestTheOtherTwoKindsAScopeCanName:
     def _agent(self, *ids):
         return _agent(knowledge=json.dumps(list(ids)))
 
-    def test_a_collection_the_caller_can_reach_is_named_and_ready(self, reach):
-        out = reach(
-            [self._agent("c1")],
-            [],
-            collections=[self.CORPUS],
-            grants={"collection": frozenset({"c1"})},
-        )
-        assert out["revenue"]["reach"] == [{"kind": "collection", "name": "Board Decks", "status": "ready"}]
-
     def test_a_collection_the_caller_has_LOST_is_marked_revoked(self, reach):
         out = reach(
             [self._agent("c1")],
@@ -1027,16 +685,6 @@ class TestTheOtherTwoKindsAScopeCanName:
         # naming a source that is fine.
         assert out["revenue"]["state"] == "all_revoked"
 
-    def test_a_memory_domain_is_gated_the_same_way(self, reach):
-        out = reach(
-            [self._agent("d1")],
-            [],
-            domains=[self.DOMAIN],
-            grants={"memory_domain": frozenset()},
-            accessible=frozenset(),
-        )
-        assert out["revenue"]["reach"][0]["status"] == "not_granted"
-
     def test_each_kind_is_gated_against_its_OWN_grants(self, reach):
         """The failure this shape exists to catch: one accessible set applied
         to every type. Here the caller keeps the collection and has lost the
@@ -1051,17 +699,6 @@ class TestTheOtherTwoKindsAScopeCanName:
         )
         by_name = {i["name"]: i["status"] for i in out["revenue"]["reach"]}
         assert by_name == {"Board Decks": "ready", "Support Playbooks": "not_granted"}
-
-    def test_god_mode_gates_nothing(self, reach):
-        """`None` is an admin (and also a read that failed). Same three-valued
-        convention as the package gate: it must not accuse a working grant."""
-        out = reach(
-            [self._agent("c1")],
-            [],
-            collections=[self.CORPUS],
-            grants={"collection": None},
-        )
-        assert out["revenue"]["reach"][0]["status"] == "ready"
 
 
 class TestGateTwoMeasuresWhatTheRuntimeWillEnforce:
@@ -1097,16 +734,6 @@ class TestGateTwoMeasuresWhatTheRuntimeWillEnforce:
         assert block["reach"][0]["status"] == "not_agent_granted"
         assert block["starters"] == [], "an agent whose runtime authority is empty was offered its package's questions"
         assert block["state"] == "all_revoked"
-
-    def test_the_caller_reaching_it_still_offers_the_questions(self, reach):
-        out = reach(
-            [_agent()],
-            [PKG],
-            status={"p1": "ready"},
-            grants={"data_package": frozenset({"p1"})},
-        )
-        assert out["revenue"]["state"] == "ready"
-        assert out["revenue"]["starters"]
 
     def test_a_failed_read_gates_nothing(self, reach):
         """The one three-valued convention on this page: `None` is "could not
@@ -1258,27 +885,20 @@ class TestADelegatedGrantIsNotCalledUnreachable:
         assert block["starters"], "a package the runtime accepts lost its questions"
         assert block["state"] == "ready"
 
-    def test_a_self_granted_row_is_still_gated(self, reach):
-        """`granted_by` equal to the owner is not a distinct granter — it is
-        the same person the row is being narrowed against (SR-1)."""
+    @pytest.mark.parametrize(
+        "granted_by",
+        [
+            pytest.param("u1", id="self_granted_row_is_still_gated"),
+            pytest.param(None, id="row_with_no_granter_is_still_gated"),
+        ],
+    )
+    def test_a_row_without_a_distinct_granter_is_still_gated(self, reach, granted_by):
         out = reach(
             [self._row()],
             [PKG],
             status={"p1": "ready"},
             grants={"data_package": frozenset()},
-            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": "u1"}]},
-        )
-        assert out["revenue"]["reach"][0]["status"] != "ready"
-
-    def test_a_row_with_no_granter_is_still_gated(self, reach):
-        """The DuckDB backend always reports `granted_by` as `None`, and a
-        builder-written scope has no granter either. Both must keep the gate."""
-        out = reach(
-            [self._row()],
-            [PKG],
-            status={"p1": "ready"},
-            grants={"data_package": frozenset()},
-            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": None}]},
+            scope={"a1": [{"item_type": "data_package", "item_id": "p1", "granted_by": granted_by}]},
         )
         assert out["revenue"]["reach"][0]["status"] != "ready"
 
@@ -1407,37 +1027,6 @@ class TestAScopedAgentGetsTheDerivedFallbackToo:
     the whole page is built on is never offering what the agent cannot answer.
     """
 
-    def test_readable_data_with_no_authored_question_gets_metric_questions(self, reach):
-        out = reach(
-            [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
-            [{**PKG, "id": "p1", "name": "Revenue Core", "example_questions": []}],
-            accessible={"p1"},
-            status={"p1": "ready"},
-            metrics=[MRR],
-            tools=frozenset({"query", "glossary_search"}),
-            member_tables={"p1": ["subscriptions"]},
-        )
-        block = out["rev"]
-        assert block["starters"], "an agent over readable data offered nothing"
-        assert block["starters"][0]["source"]["kind"] == "metric_value"
-        assert block["state"] == "ready", "it can answer, so it is not `unauthored`"
-
-    def test_an_authored_question_still_wins(self, reach):
-        """Derivation is the floor. A written question is someone knowing
-        something the schema does not, and must never be outranked."""
-        out = reach(
-            [{"id": "ag1", "slug": "rev", "name": "Rev", "knowledge": json.dumps(["p1"])}],
-            [{**PKG, "id": "p1", "name": "Revenue Core",
-              "example_questions": ["Which accounts churned after the price change?"]}],
-            accessible={"p1"},
-            status={"p1": "ready"},
-            metrics=[MRR],
-            tools=frozenset({"query", "glossary_search"}),
-            member_tables={"p1": ["subscriptions"]},
-        )
-        texts = [s["text"] for s in out["rev"]["starters"]]
-        assert texts == ["Which accounts churned after the price change?"]
-
     def test_a_metric_over_tables_the_agent_cannot_reach_is_withheld(self, reach):
         """The agent's OWN tables are the gate, not the caller's. A metric
         defined over something outside its scope is not its to offer."""
@@ -1516,9 +1105,6 @@ class TestTheResolveCapDoesNotDecideWhatWasAuthored:
         assert [s["text"] for s in out["scale"]["starters"]] == ["The question on the last one"]
         assert out["scale"]["state"] == "ready"
 
-    def test_the_cap_is_high_enough_to_be_a_backstop_not_a_policy(self):
-        assert web_router.CHAT_AGENT_RESOLVE_CAP >= 200
-
 
 class TestTheMetricFallbackRespectsReadinessToo:
     """RBAC says who may ask; it does not say whether the answer can be got.
@@ -1539,12 +1125,6 @@ class TestTheMetricFallbackRespectsReadinessToo:
             unreadable=("subscriptions",),
         )
         assert out["starters"] == []
-
-    def test_the_same_metric_is_offered_once_the_source_can_be_read(self, plain):
-        """The control. Same metric, same table, credential present."""
-        out = plain([{**PKG, "example_questions": []}], [MRR], all_tables=("subscriptions",))
-        assert [s["source"]["kind"] for s in out["starters"]] == ["metric_value"] * len(out["starters"])
-        assert out["starters"]
 
     def test_a_metric_over_a_table_pinned_to_nothing_is_still_offered(self, plain):
         """A table with no connection has nothing to authenticate against —

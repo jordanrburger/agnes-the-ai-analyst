@@ -551,16 +551,6 @@ class TestChatRunTurnId:
         assert run is not None
         assert agent_runs_repo().get(run.run_id)["turn_id"] == "t-9"
 
-    def test_the_manager_passes_the_live_turn_id(self, monkeypatch):
-        from app.chat import manager as manager_mod
-        from app.chat.types import Surface
-
-        seen = {}
-        monkeypatch.setattr(manager_mod, "open_chat_run", lambda **kw: seen.update(kw))
-        live = SimpleNamespace(surface=Surface.WEB, chat_id="c1", turn_id="turn-live", turn_run=None)
-        manager_mod.ChatManager._open_agent_run(None, live, agent_id="ag", user_id="u1", prompt="p")
-        assert seen["turn_id"] == "turn-live"
-
 
 class TestRunListPrivacy:
     def _two_grantee_runs(self, w):

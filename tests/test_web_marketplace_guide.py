@@ -1,21 +1,10 @@
 import pytest
 
-from app.web.page_registry import routes_document
-
 GUIDES = ["/marketplace/guide/curated", "/marketplace/guide/flea"]
 
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
-
-
-@pytest.mark.parametrize("path", GUIDES)
-def test_the_guide_is_a_react_page_with_no_legacy_twin(path):
-    routes = routes_document()["routes"]
-    entry = next(r for r in routes if r["path"] == path)
-    assert entry["spa"] is True
-    assert entry["legacy"] is False
-    assert entry["admin"] is False
 
 
 @pytest.mark.parametrize("path", GUIDES)

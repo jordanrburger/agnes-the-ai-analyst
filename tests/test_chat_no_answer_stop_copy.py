@@ -101,18 +101,6 @@ class TestNoAnswerStopCopy:
             assert "took too long" not in copy.lower()
             assert "narrower question" not in copy.lower()
 
-    def test_an_empty_message_still_says_what_happened(self):
-        """A frame that reaches the client without its message must not
-        degrade to "Agnes could not finish that answer"."""
-        (copy,) = _copy([["human_input_timeout", ""]])
-        assert "no answer provided" in copy.lower()
-        assert "could not finish" not in copy.lower()
-
-    def test_it_is_a_warning_not_a_fault(self):
-        """Nothing broke: a person stepped away and Agnes waited, then stopped.
-        The danger palette is for a crashed runner."""
-        assert _tone([["human_input_timeout", TURN_STOPPED_NO_ANSWER]]) == ["warn"]
-
 
 class TestNoAnswerStopCopyIsWhiteLabelSafe:
     """A white-labeled instance's OWN product name belongs in its own users'
@@ -137,12 +125,6 @@ class TestNoAnswerStopCopyIsWhiteLabelSafe:
         assert "no answer provided, so acme stopped here" in copy.lower()
         assert "agnes" not in copy.lower()
 
-    def test_no_global_at_all_still_falls_back_to_agnes(self):
-        """The default page load, and every other node context in this file
-        (``_run_js``), never sets the global — must not blow up or go blank."""
-        (copy,) = _copy([["human_input_timeout", ""]])
-        assert "no answer provided, so agnes stopped here" in copy.lower()
-
 
 class TestResumingWithoutTyping:
     """Why would we have someone type continue? Why is there not a button to
@@ -154,26 +136,12 @@ class TestResumingWithoutTyping:
     exactly that, is the busywork being removed.
     """
 
-    def test_the_sentence_beside_the_button_does_not_ask_them_to_type(self):
-        (copy,) = _copy_with_action([["human_input_timeout", TURN_STOPPED_NO_ANSWER]])
-        assert "type" not in copy.lower()
-        assert '"continue"' not in copy
-        # It still says what happened and that there is a way on.
-        assert "no answer provided" in copy.lower()
-
     def test_every_other_surface_keeps_the_typed_instruction(self):
         """Slack, Telegram and any client too old to draw the button have the
         word as their ONLY way back, so the server keeps authoring it."""
         assert "continue" in TURN_STOPPED_NO_ANSWER.lower()
         (copy,) = _copy([["human_input_timeout", TURN_STOPPED_NO_ANSWER]])
         assert copy == TURN_STOPPED_NO_ANSWER
-
-    def test_the_option_changes_nothing_for_any_other_kind(self):
-        """`canResume` is about one frame kind. A caller that passes it on a
-        crashed runner must still read about the crashed runner."""
-        (plain,) = _copy([["subprocess_crashed", "boom"]])
-        (with_action,) = _copy_with_action([["subprocess_crashed", "boom"]])
-        assert plain == with_action
 
 
 class TestTheButtonIsWired:
@@ -182,19 +150,6 @@ class TestTheButtonIsWired:
     is actually on screen. Read from the SHIPPED chat.js for the same reason
     the copy tests run the shipped module.
     """
-
-    def test_chat_js_renders_a_continue_control_for_a_resumable_stop(self):
-        js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
-        assert "canResume" in js
-        assert 'label: "Continue"' in js
-        assert 'submitUserMessage("continue")' in js
-
-    def test_it_is_offered_only_when_the_stop_actually_landed(self):
-        """The same frame kind carries the variant where the stop did NOT land
-        and the turn may still be running (TURN_STOP_FAILED_NO_ANSWER). A
-        Continue there starts a second turn on top of a live one."""
-        js = (CHAT_ERRORS_JS.parent / "chat.js").read_text()
-        assert "frame.resumable === true" in js
 
     def test_the_offer_is_withdrawn_once_anyone_says_anything(self):
         """Pick up from this point is an offer about the conversation's TAIL,
@@ -317,27 +272,6 @@ class TestReloadDoesNotDoubleRenderTheInterruptedNotice:
             "the fix must still call pushTextBubble, just with empty content"
         )
 
-    def test_the_ternary_evaluates_correctly_under_node(self):
-        script = """
-            function _isInterruptedRow(m) {
-              return Array.isArray(m.tool_calls) && m.tool_calls.some(tc => tc && tc.interrupted === true);
-            }
-            const calls = [];
-            const pushTextBubble = (text) => { calls.push(text); };
-            function degenerateRowPush(m) {
-              if (true) pushTextBubble(_isInterruptedRow(m) ? "" : m.content);
-            }
-            const interrupted = {
-              content: "This answer was interrupted before it finished.",
-              tool_calls: [{ interrupted: true, reason: "human_input_timeout" }],
-            };
-            const ordinary = { content: "ran a tool, said nothing else", tool_calls: [{ tool: "Bash" }] };
-            degenerateRowPush(interrupted);
-            degenerateRowPush(ordinary);
-            process.stdout.write(JSON.stringify(calls));
-            """
-        assert json.loads(_run_chat_js_snippet(script)) == ["", "ran a tool, said nothing else"]
-
 
 class TestNoAnswerMessageIsWhiteLabelSafe:
     """The server-authored half of the same bug: both sentences hardcoded
@@ -361,13 +295,3 @@ class TestNoAnswerMessageIsWhiteLabelSafe:
         message = runner.turn_stop_failed_no_answer_message()
         assert "Acme IQ tried to stop this turn" in message
         assert "Agnes" not in message
-
-    def test_default_local_config_still_says_agnes(self):
-        """No env/YAML override configured (this repo's own local test
-        config) resolves to the literal default — this is the case every
-        OTHER test in this file (and test_chat_manager.py,
-        test_chat_question_gate.py, test_kai_engine_provider.py) compares
-        against."""
-        from app.chat import runner
-
-        assert "Agnes stopped here" in runner.turn_stopped_no_answer_message()

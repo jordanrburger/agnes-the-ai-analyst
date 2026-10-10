@@ -1,19 +1,17 @@
 import { Badge, Link } from '@keboola/design'
 import type { ComponentProps } from 'react'
 import {
+  CodeBlock,
   FactList,
   IndexBody,
   StateView,
   type Column,
   type DetailSection,
-  type Fact,
 } from '../../patterns'
-import { datasetObjectHref, modelRootHref } from './links'
+import { datasetObjectHref } from './links'
 import type { SemanticFieldRow, SemanticObjectDetail } from './types'
 
 type BadgeColor = ComponentProps<typeof Badge>['color']
-
-const EXPRESSION = 'tw:whitespace-pre-wrap tw:break-words'
 
 const AI_GROUPS: Array<[keyof NonNullable<SemanticObjectDetail['ai']>, string]> = [
   ['keywords', 'Keywords'],
@@ -22,6 +20,12 @@ const AI_GROUPS: Array<[keyof NonNullable<SemanticObjectDetail['ai']>, string]> 
   ['hints', 'Hints'],
   ['warnings', 'Warnings'],
 ]
+
+const FIELDS_EMPTY =
+  'No fields are declared for this dataset yet. An admin adds them to the semantic model.'
+
+const EXPRESSION_EMPTY =
+  'No SQL expression is declared for this metric yet. An admin adds it to the semantic model.'
 
 const CHIP_GROUPS = new Set(['keywords', 'synonyms', 'anti_keywords'])
 
@@ -51,22 +55,20 @@ const FIELD_COLUMNS: Column<SemanticFieldRow>[] = [
 ]
 
 function aiGroupValues(group: string, values: string[]) {
-  if (values.length === 0) {
-    return <span className="tw:text-xs tw:italic tw:text-muted-foreground">None declared.</span>
-  }
+  if (values.length === 0) return <span>None declared.</span>
   if (CHIP_GROUPS.has(group)) {
     return (
-      <span className="tw:flex tw:flex-wrap tw:gap-1">
+      <>
         {values.map((value) => (
           <Pill key={value} color={group === 'anti_keywords' ? 'orange-inverse' : 'gray-inverse'}>
             {value}
           </Pill>
         ))}
-      </span>
+      </>
     )
   }
   return (
-    <ul className="tw:m-0 tw:pl-4 tw:text-sm tw:text-muted-foreground">
+    <ul>
       {values.map((value) => (
         <li key={value}>{value}</li>
       ))}
@@ -82,25 +84,22 @@ function aiContextSection(detail: SemanticObjectDetail): DetailSection[] {
       id: 'slb-ai',
       title: 'AI context',
       body: (
-        <div className="tw:flex tw:flex-col tw:gap-4">
-          {ai.instructions && <p className="tw:m-0">{ai.instructions}</p>}
+        <>
+          {ai.instructions && <p>{ai.instructions}</p>}
           {ai.examples.length > 0 && (
-            <p className="tw:m-0">
+            <p>
               <strong>Examples:</strong> {ai.examples.join(' · ')}
             </p>
           )}
-          <dl
-            className="tw:m-0 tw:grid tw:gap-4"
-            style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}
-          >
-            {AI_GROUPS.map(([group, label]) => (
-              <div key={group} data-ai-group={group} className="tw:flex tw:flex-col tw:gap-2">
-                <dt className="tw:text-xs tw:font-semibold">{label}</dt>
-                <dd className="tw:m-0">{aiGroupValues(group, ai[group] as string[])}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+          <FactList
+            layout="grid"
+            facts={AI_GROUPS.map(([group, label]) => ({
+              label,
+              id: `ai-${group}`,
+              value: aiGroupValues(group, ai[group] as string[]),
+            }))}
+          />
+        </>
       ),
     },
   ]
@@ -120,10 +119,10 @@ function datasetSections(detail: SemanticObjectDetail): DetailSection[] {
             rows={dataset.fields}
             rowKey={(f) => f.name}
             state="ready"
-            messages={{ loading: 'Loading…', empty: 'No fields declared.' }}
+            messages={{ loading: 'Loading…', empty: FIELDS_EMPTY }}
           />
         ) : (
-          <StateView state="empty" message="No fields declared." />
+          <StateView state="empty" message={FIELDS_EMPTY} />
         ),
     },
   ]
@@ -144,25 +143,19 @@ function metricSections(detail: SemanticObjectDetail): DetailSection[] {
     {
       id: 'slb-expression',
       title: 'SQL expression',
-      body: (
-        <>
-          {metric.expressions.length > 0 ? (
-            metric.expressions.map((e, i) => (
+      body:
+        metric.expressions.length > 0 ? (
+          <>
+            {metric.expressions.map((e, i) => (
               <div key={i}>
                 <Pill>{e.dialect}</Pill>
-                <pre className={EXPRESSION}>{e.expression}</pre>
+                <CodeBlock code={e.expression} label={`SQL expression (${e.dialect})`} />
               </div>
-            ))
-          ) : (
-            <StateView state="empty" message="No expression declared." />
-          )}
-          {detail.registry_href && (
-            <p>
-              <Link href={detail.registry_href}>Open in the metric registry →</Link>
-            </p>
-          )}
-        </>
-      ),
+            ))}
+          </>
+        ) : (
+          <StateView state="empty" message={EXPRESSION_EMPTY} />
+        ),
     },
   ]
 }
@@ -226,7 +219,7 @@ function constraintSections(detail: SemanticObjectDetail): DetailSection[] {
             </Pill>{' '}
             · {constraint.constraint_type || '—'}
           </p>
-          <pre className={EXPRESSION}>{constraint.rule}</pre>
+          <CodeBlock code={constraint.rule} label="Rule" />
           <p>Applies to metrics: {constraint.metrics.join(', ')}</p>
           <p>
             Only <code>required_filter</code> constraints are statically checkable today — an
@@ -267,52 +260,13 @@ export function mainSections(modelId?: string) {
   ]
 }
 
-function modelFacts(detail: SemanticObjectDetail, modelId?: string): Fact[] {
-  const detached = detail.sync_mode === 'detached'
-  const facts: Fact[] = []
-  if (detail.is_imported) facts.push({ label: 'Source', value: detail.source_label })
-  if (detail.source_ref) facts.push({ label: 'Source ref', value: detail.source_ref })
-  facts.push(
+export function asideSections(detail: SemanticObjectDetail): DetailSection[] {
+  if (!detail.source_ref) return []
+  return [
     {
-      label: 'Model',
-      value: <Link href={modelRootHref(detail.slug, modelId)}>{detail.model_name}</Link>,
+      id: 'slb-reference',
+      title: 'Reference',
+      body: <FactList facts={[{ label: 'Source ref', value: detail.source_ref }]} />,
     },
-    {
-      label: 'Sync',
-      value: (
-        <Pill
-          color={detached ? 'amber-inverse' : 'green-inverse'}
-          data-sync={detached ? 'detached' : 'synced'}
-        >
-          {detached ? 'Detached' : 'Synced'}
-        </Pill>
-      ),
-    },
-  )
-  return facts
-}
-
-export function asideSections(isAdmin: boolean, modelId?: string) {
-  return (detail: SemanticObjectDetail): DetailSection[] => {
-    const sections: DetailSection[] = [
-      {
-        id: 'slb-model-facts',
-        title: 'Model',
-        body: <FactList facts={modelFacts(detail, modelId)} />,
-      },
-    ]
-    if (isAdmin) {
-      sections.push({
-        id: 'slb-manage',
-        title: 'Manage this model',
-        meta: 'Admin',
-        body: (
-          <Link href="/admin/semantic-layer">
-            Semantic layer health <span aria-hidden="true">→</span>
-          </Link>
-        ),
-      })
-    }
-    return sections
-  }
+  ]
 }

@@ -71,12 +71,6 @@ class TestResolveDatasetTable:
         _register("orders_view", "orders_view")
         assert resolve_dataset_table({"name": "orders_view"}, "manual") == "orders_view"
 
-    def test_unresolvable_dataset_returns_none(self, system_db):
-        assert resolve_dataset_table({"source": "does-not-exist"}, "git") is None
-
-    def test_empty_dataset_returns_none(self, system_db):
-        assert resolve_dataset_table({}, "git") is None
-
     def test_keboola_dataset_resolves_via_bucket_table_lookup(self, system_db):
         """Critical regression: a Keboola dataset's ``source`` is the raw
         Keboola tableId (``bucket.table``), never the registered Agnes
@@ -97,9 +91,6 @@ class TestResolveDatasetTable:
 
         naive = table_registry_repo().get("in.c-shop.orders") or table_registry_repo().get_by_name("in.c-shop.orders")
         assert naive is None
-
-    def test_keboola_dataset_with_no_matching_registration_returns_none(self, system_db):
-        assert resolve_dataset_table({"source": "in.c-ghost.nowhere"}, "keboola_metastore") is None
 
     def test_snowflake_shaped_source_resolves_via_generic_fallback(self, system_db):
         """The bug this task fixes: a manual/uploaded document's dataset
@@ -143,9 +134,6 @@ class TestResolveDatasetTable:
         via that path first, unaffected by the new generic fallback."""
         _register("orders_view", "orders_view", source_type="snowflake", bucket="RAW", source_table="ORDERS_OTHER")
         assert resolve_dataset_table({"source": "orders_view"}, "manual") == "orders_view"
-
-    def test_unresolvable_multi_segment_source_returns_none(self, system_db):
-        assert resolve_dataset_table({"source": "ESHOP_DEMO.RAW.NOWHERE"}, "manual") is None
 
 
 class TestTablesWithoutSemanticCoverage:

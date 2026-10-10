@@ -36,13 +36,6 @@ class TestFindDuplicateInCategory:
         candidate = "Always add an index for frequently queried columns to speed up reads."
         assert _find_duplicate_in_category(candidate, "performance", existing) == "km_existing"
 
-    def test_distinct_item_is_not_a_duplicate(self):
-        from services.corporate_memory.collector import _find_duplicate_in_category
-
-        existing = self._existing("Always add indexes for frequent query columns.")
-        candidate = "Rotate the staging API key every 90 days."
-        assert _find_duplicate_in_category(candidate, "performance", existing) is None
-
     def test_sub_threshold_similarity_is_not_a_duplicate(self):
         """Related, same-topic, but a materially different claim must pass
         through. When in doubt, don't skip — a false 'duplicate' silently

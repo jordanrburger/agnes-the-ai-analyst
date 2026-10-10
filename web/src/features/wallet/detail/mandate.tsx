@@ -1,8 +1,13 @@
-import { Badge, Button } from '@keboola/design'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { ApiError } from '../../../api/errors'
-import { FactList, type DetailSection, type QueryLike } from '../../../patterns'
+import {
+  FactList,
+  type DetailSection,
+  type OverflowMenuItem,
+  type PageHeaderStatus,
+  type QueryLike,
+} from '../../../patterns'
 import { mandatesApi, type FinanceMandate } from '../api/mandates'
 import { MANDATE_STATUS_TEXT, windowBounds } from '../mandates/columns'
 import { limitRows } from '../mandates/LimitsPopover'
@@ -110,51 +115,37 @@ function LimitsBody({ mandate }: { mandate: FinanceMandate }) {
   )
 }
 
-function StatusFact({ mandate }: { mandate: FinanceMandate }) {
+function RevocationFact({ mandate }: { mandate: FinanceMandate }) {
   return (
     <span className="tw:flex tw:flex-col tw:items-start tw:gap-1">
-      <Badge color={STATUS_COLOR[mandate.status]}>{MANDATE_STATUS_TEXT[mandate.status]}</Badge>
-      {mandate.status === 'revoked' && (
-        <>
-          <span className={MUTED}>
-            By <PersonName person={mandate.revoked_by} />
-            {mandate.revoked_at ? ` on ${utcText(mandate.revoked_at) ?? ''}` : ''}
-          </span>
-          <span className="tw:whitespace-pre-wrap tw:break-words">
-            {mandate.revoke_reason || 'No reason recorded'}
-          </span>
-        </>
-      )}
+      <span className={MUTED}>
+        By <PersonName person={mandate.revoked_by} />
+        {mandate.revoked_at ? ` on ${utcText(mandate.revoked_at) ?? ''}` : ''}
+      </span>
+      <span className="tw:whitespace-pre-wrap tw:break-words">
+        {mandate.revoke_reason || 'No reason recorded'}
+      </span>
     </span>
   )
 }
 
-function MandateControls({ mandate }: { mandate: FinanceMandate }) {
+export function mandateStatus(mandate: FinanceMandate): PageHeaderStatus {
+  return { label: MANDATE_STATUS_TEXT[mandate.status], color: STATUS_COLOR[mandate.status] }
+}
+
+export function useMandateControls(mandate: FinanceMandate | undefined, canControl: boolean) {
   const api = useWalletApi()
   const client = useMemo(() => mandatesApi(api), [api])
   const [revoking, setRevoking] = useState(false)
-  return (
-    <>
-      {mandate.status === 'active' ? (
-        <>
-          <p>Stop new purchases under this mandate. The agent keeps its other mandates.</p>
-          <p className={MUTED}>
-            Revoking also stops Agnes from sending a signed payment again. It does not recall a
-            payment the merchant already received: that one can still be collected until its window
-            ends.
-          </p>
-          <Button type="button" variant="danger" size="small" onClick={() => setRevoking(true)}>
-            Revoke
-          </Button>
-        </>
-      ) : (
-        <p>{`This mandate is ${MANDATE_STATUS_TEXT[mandate.status].toLowerCase()}; no new purchase can be made under it.`}</p>
-      )}
-      {revoking && (
-        <RevokeMandate client={client} mandate={mandate} onClose={() => setRevoking(false)} />
-      )}
-    </>
-  )
+  const menu: OverflowMenuItem[] =
+    canControl && mandate?.status === 'active'
+      ? [{ label: 'Revoke mandate', danger: true, onSelect: () => setRevoking(true) }]
+      : []
+  const dialogs =
+    revoking && mandate ? (
+      <RevokeMandate client={client} mandate={mandate} onClose={() => setRevoking(false)} />
+    ) : null
+  return { menu, dialogs }
 }
 
 export function mandateSections(mandate: FinanceMandate): DetailSection[] {
@@ -175,40 +166,24 @@ export function mandateSections(mandate: FinanceMandate): DetailSection[] {
   ]
 }
 
-export function mandateAside(canControl: boolean) {
-  return (mandate: FinanceMandate): DetailSection[] => {
-    const sections: DetailSection[] = [
-      {
-        id: 'facts',
-        title: 'Spending Mandate',
-        body: (
-          <FactList
-            facts={[
-              { label: 'Funding User', value: <PersonName person={mandate.funding_user} /> },
-              { label: 'Agent', value: <AgentName agent={mandate.agent} /> },
-              { label: 'Status', value: <StatusFact mandate={mandate} /> },
-              { label: 'Created', value: utcText(mandate.created_at) ?? 'Time not recorded' },
-              { label: 'Expires', value: utcText(mandate.expires_at) ?? 'Unknown' },
-              {
-                label: 'Mandate ID',
-                value: (
-                  <span className="tw:inline-flex tw:items-center tw:gap-2">
-                    <code>{mandate.id}</code>
-                    <CopyButton value={mandate.id} label={`Copy mandate ID ${mandate.id}`} />
-                  </span>
-                ),
-              },
-            ]}
-          />
-        ),
-      },
-    ]
-    if (canControl)
-      sections.push({
-        id: 'controls',
-        title: 'Containment',
-        body: <MandateControls mandate={mandate} />,
-      })
-    return sections
-  }
+export function mandateAside(mandate: FinanceMandate): DetailSection[] {
+  const facts = [
+    { label: 'Funding User', value: <PersonName person={mandate.funding_user} /> },
+    { label: 'Agent', value: <AgentName agent={mandate.agent} /> },
+    ...(mandate.status === 'revoked'
+      ? [{ label: 'Revoked', value: <RevocationFact mandate={mandate} /> }]
+      : []),
+    { label: 'Created', value: utcText(mandate.created_at) ?? 'Time not recorded' },
+    { label: 'Expires', value: utcText(mandate.expires_at) ?? 'Unknown' },
+    {
+      label: 'Mandate ID',
+      value: (
+        <span className="tw:inline-flex tw:items-center tw:gap-2">
+          <code>{mandate.id}</code>
+          <CopyButton value={mandate.id} label={`Copy mandate ID ${mandate.id}`} />
+        </span>
+      ),
+    },
+  ]
+  return [{ id: 'facts', title: 'Spending Mandate', body: <FactList facts={facts} /> }]
 }

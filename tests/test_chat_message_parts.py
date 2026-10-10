@@ -261,7 +261,11 @@ class TestExtendToolHistory:
     def test_a_user_message_contributes_nothing(self):
         """A user row carries no tool activity of its own — folding it in
         must be a no-op, not an AttributeError on a field it never has."""
-        row = _Row(role="user", tool_calls=None, parts=None)
+        row = _Row(
+            role="user",
+            tool_calls=[{"tool": "Bash", "args": {}}],
+            parts=[{"type": "tool", "tool": "Bash", "args": {}, "result": "Acme_Report.pdf"}],
+        )
         tool_calls: list = []
         tool_results: list = []
         extend_tool_history(row, tool_calls, tool_results)

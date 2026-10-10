@@ -6,6 +6,7 @@
   "route": {
     "spa": true,
     "legacy": false,
+    "sheet": true,
     "title": "Data package",
     "chrome": "app",
     "admin": false,

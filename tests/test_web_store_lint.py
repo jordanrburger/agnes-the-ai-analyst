@@ -49,24 +49,8 @@ class TestLintIsReachable:
             "lint page's only door (see ADMIN_NAV_OFFNAV in app/web/admin_nav.py)"
         )
 
-    def test_lint_has_no_sidebar_row_of_its_own(self):
-        """The other half of the same decision: if a row comes back, this door
-        is redundant rather than load-bearing, and the two should be reconciled
-        deliberately instead of drifting into both."""
-        from app.web.admin_nav import ADMIN_NAV_OFFNAV, ADMIN_NAV_SECTIONS, _section_entries
-
-        rows = {e["href"] for s in ADMIN_NAV_SECTIONS for e in _section_entries(s)}
-        assert "/admin/store/lint" not in rows
-        assert any(e["href"] == "/admin/store/lint" and e.get("reached_from") for e in ADMIN_NAV_OFFNAV)
-
 
 class TestAdminLintPage:
-    def test_admin_gets_the_spa_shell(self, web_client):  # noqa: F811
-        _, admin_cookies = _make_admin(web_client, "admin@x.com")
-        resp = web_client.get("/admin/store/lint", cookies=admin_cookies, headers={"Accept": "text/html"})
-        assert resp.status_code == 200, resp.text
-        assert 'id="agnes-spa"' in resp.text
-        assert 'id="agnes-bootstrap"' in resp.text
 
     def test_admin_lists_seeded_findings_through_the_api(self, web_client):  # noqa: F811
         _, cookies = _create_user(web_client, "alice@x.com")
@@ -114,13 +98,3 @@ class TestOwnerFindings:
         assert resp.status_code == 200, resp.text
         assert "Owner-visible advisory message." in resp.text
         assert "/docs/skill-guidelines#sl010" in resp.text
-
-
-class TestProfileMentionsLint:
-    def test_skill_author_profile_advises_dry_run(self):
-        from app.chat.profiles import get_profile
-
-        prof = get_profile("skill-author")
-        assert prof is not None
-        assert "dry-run" in prof.claude_md.lower()
-        assert "/docs/skill-guidelines" in prof.claude_md

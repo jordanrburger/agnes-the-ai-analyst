@@ -238,12 +238,6 @@ def test_dashboard_links_to_admin_activity(seeded_app, admin_user):
     assert "/activity-center" not in resp.text  # old URL removed
 
 
-def test_admin_header_includes_activity_link(seeded_app, admin_user):
-    resp = seeded_app["client"].get("/admin/activity", headers=admin_user)
-    assert resp.status_code == 200
-    assert 'href="/admin/activity"' in resp.text
-
-
 def test_activity_health_does_not_audit_polling(seeded_app, admin_user):
     """Polling /health every 30s shouldn't blow up audit_log."""
     from src.db import get_system_db

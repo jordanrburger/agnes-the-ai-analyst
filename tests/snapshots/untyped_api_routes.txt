@@ -87,12 +87,10 @@ GET /api/admin/sharepoint/connections/{connection_id}/split-plan
 GET /api/admin/sharepoint/connections/{connection_id}/tree
 GET /api/admin/sharepoint/connections/{connection_id}/tree/search
 GET /api/admin/sharepoint/extraction/runs
-GET /api/admin/slack-secrets
 GET /api/admin/source-connections
 GET /api/admin/source-connections/{connection_id}
 GET /api/admin/source-connections/{connection_id}/tables
 GET /api/admin/source-pipelines
-GET /api/admin/sso/config
 GET /api/admin/sso/identities
 GET /api/admin/store/submissions/{submission_id}/bundle.zip
 GET /api/admin/telemetry/chat-cost
@@ -185,8 +183,6 @@ GET /api/memory/my-contributions
 GET /api/memory/my-votes
 GET /api/memory/tree
 GET /api/memory/{item_id}/provenance
-GET /api/metrics
-GET /api/metrics/{metric_id}
 GET /api/recipes
 GET /api/recipes/{slug}
 GET /api/scripts
@@ -247,7 +243,6 @@ POST /api/admin/initial-workspace/sync
 POST /api/admin/initial-workspace/sync-if-configured
 POST /api/admin/issues/{issue_id}/resolve
 POST /api/admin/issues/{issue_id}/unlink-external
-POST /api/admin/keboola/test-connection
 POST /api/admin/mcp-sources/builder/turn
 POST /api/admin/mcp-sources/preview-introspect
 POST /api/admin/memory-domain-suggestions/{sid}/approve
@@ -299,7 +294,6 @@ POST /api/admin/semantic-model/coverage/tags
 POST /api/admin/semantic-models
 POST /api/admin/semantic-models/{model_id}/detach
 POST /api/admin/semantic-models/{model_id}/reattach
-POST /api/admin/server-config
 POST /api/admin/session-analysis/backfill/estimate
 POST /api/admin/session-analysis/facets/{source}/{thread_id}/reextract
 POST /api/admin/session-analysis/run
@@ -328,7 +322,6 @@ POST /api/admin/sharepoint/subscriptions/run-due
 POST /api/admin/source-connections
 POST /api/admin/source-connections/{connection_id}/chat-tools
 POST /api/admin/source-connections/{connection_id}/test
-POST /api/admin/sso/test-config
 POST /api/admin/telemetry/ask
 POST /api/admin/telemetry/prune
 POST /api/admin/telemetry/reprocess
@@ -451,7 +444,6 @@ PUT /api/admin/registry/{table_id}
 PUT /api/admin/semantic-models/{model_id}
 PUT /api/admin/sessions/{username}/{session_file}/annotation
 PUT /api/admin/source-connections/{connection_id}
-PUT /api/admin/sso/config
 PUT /api/admin/welcome-template
 PUT /api/admin/workspace-prompt-template
 PUT /api/chat/journey

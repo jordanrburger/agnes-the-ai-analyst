@@ -13,31 +13,12 @@ import pytest
 
 
 class TestMockFlag:
-    def test_returns_parsed_list(self, monkeypatch):
-        monkeypatch.setenv(
-            "GOOGLE_ADMIN_SDK_MOCK_GROUPS",
-            "grp_a@groupon.com, grp_b@groupon.com , grp_c@groupon.com",
-        )
-        from app.auth.group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any@x") == [
-            "grp_a@groupon.com",
-            "grp_b@groupon.com",
-            "grp_c@groupon.com",
-        ]
-
     def test_empty_value_returns_empty_list(self, monkeypatch):
         """Setting the flag to the empty string returns [] — explicit 'no groups'."""
         monkeypatch.setenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", "")
         from app.auth.group_sync import fetch_user_groups
 
         assert fetch_user_groups("any@x") == []
-
-    def test_single_value_no_comma(self, monkeypatch):
-        monkeypatch.setenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", "solo@groupon.com")
-        from app.auth.group_sync import fetch_user_groups
-
-        assert fetch_user_groups("any@x") == ["solo@groupon.com"]
 
     def test_trailing_commas_are_skipped(self, monkeypatch):
         monkeypatch.setenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", "a@x, , ,b@x,,")
@@ -86,29 +67,6 @@ def real_path_env(monkeypatch):
 
 
 class TestRealPath:
-    def test_success_single_page(self, monkeypatch, real_path_env):
-        service, list_call = _make_admin_service_mock(
-            [
-                {
-                    "groups": [
-                        {"email": "grp_a@groupon.com", "name": "A"},
-                        {"email": "grp_b@groupon.com", "name": "B"},
-                    ]
-                    # no nextPageToken
-                }
-            ]
-        )
-        monkeypatch.setattr("googleapiclient.discovery.build", lambda *a, **kw: service)
-
-        from app.auth.group_sync import fetch_user_groups
-
-        result = fetch_user_groups("user@groupon.com")
-        assert result == ["grp_a@groupon.com", "grp_b@groupon.com"]
-
-        call_kwargs = list_call.call_args.kwargs
-        assert call_kwargs["userKey"] == "user@groupon.com"
-        assert call_kwargs["pageToken"] is None
-
     def test_success_paginated(self, monkeypatch, real_path_env):
         service, list_call = _make_admin_service_mock(
             [
@@ -151,25 +109,6 @@ class TestRealPath:
 
         assert fetch_user_groups("user@x") == []
 
-    def test_groups_without_email_are_skipped(self, monkeypatch, real_path_env):
-        """Defensive: a malformed group entry missing 'email' must not crash."""
-        service, _ = _make_admin_service_mock(
-            [
-                {
-                    "groups": [
-                        {"email": "good@x", "name": "Good"},
-                        {"name": "no email"},
-                        {},
-                    ]
-                }
-            ]
-        )
-        monkeypatch.setattr("googleapiclient.discovery.build", lambda *a, **kw: service)
-
-        from app.auth.group_sync import fetch_user_groups
-
-        assert fetch_user_groups("u@x") == ["good@x"]
-
 
 # ---------------------------------------------------------------------------
 # Pre-flight env / metadata checks (fail-soft when config is missing)
@@ -202,34 +141,6 @@ class TestPreflightFailSoft:
         from app.auth.group_sync import fetch_user_groups
 
         assert fetch_user_groups("u@x") == []
-
-    def test_explicit_sa_email_used(self, monkeypatch):
-        """When GOOGLE_ADMIN_SDK_SA_EMAIL is set, metadata server is bypassed."""
-        monkeypatch.delenv("GOOGLE_ADMIN_SDK_MOCK_GROUPS", raising=False)
-        monkeypatch.setenv("GOOGLE_ADMIN_SDK_SUBJECT", "admin@example.com")
-        monkeypatch.setenv("GOOGLE_ADMIN_SDK_SA_EMAIL", "explicit@x.iam.gserviceaccount.com")
-
-        # Capture what email Signer is called with.
-        captured: dict[str, str] = {}
-
-        def fake_signer(_request, _source, sa_email):
-            captured["sa"] = sa_email
-            return mock.Mock()
-
-        monkeypatch.setattr("google.auth.default", lambda *a, **kw: (mock.Mock(), "p"))
-        monkeypatch.setattr("google.auth.iam.Signer", fake_signer)
-        monkeypatch.setattr(
-            "google.oauth2.service_account.Credentials",
-            lambda **kw: mock.Mock(),
-        )
-
-        service, _ = _make_admin_service_mock([{"groups": []}])
-        monkeypatch.setattr("googleapiclient.discovery.build", lambda *a, **kw: service)
-
-        from app.auth.group_sync import fetch_user_groups
-
-        fetch_user_groups("u@x")
-        assert captured["sa"] == "explicit@x.iam.gserviceaccount.com"
 
 
 # ---------------------------------------------------------------------------

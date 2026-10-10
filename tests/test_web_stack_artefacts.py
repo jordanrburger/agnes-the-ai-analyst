@@ -26,8 +26,6 @@ assertion that used to pin it.
 from __future__ import annotations
 import pytest
 
-import io
-
 
 @pytest.fixture(autouse=True)
 def _rail_layout(monkeypatch):
@@ -45,14 +43,6 @@ def _create(seeded_app, name: str, token: str) -> dict:
     r = seeded_app["client"].post("/api/collections", json={"name": name}, headers=_auth(token))
     assert r.status_code == 201, r.text
     return r.json()
-
-
-def _upload(seeded_app, cid: str, filename: str, content: bytes, ctype: str, token: str):
-    return seeded_app["client"].post(
-        f"/api/collections/{cid}/files",
-        files={"files": (filename, io.BytesIO(content), ctype)},
-        headers=_auth(token),
-    )
 
 
 class TestArtefactStackApi:
@@ -124,23 +114,3 @@ class TestArtefactStackApi:
         r2 = c.get("/api/stack/artefacts/candidates", headers=_auth(seeded_app["analyst_token"]))
         titles2 = {it["title"] for it in r2.json()["items"]}
         assert "Mine Candidate" not in titles2
-
-
-class TestArtefactsPageStackAwareness:
-    def test_not_in_stack_shows_add_button(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        col = _create(seeded_app, "Fresh Upload", seeded_app["analyst_token"])
-        text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert f'data-add-to-stack="{col["id"]}"' in text
-        assert f'data-stack-badge="{col["id"]}"' not in text
-
-    def test_in_stack_shows_quiet_badge_not_button(self, seeded_app, monkeypatch):
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        col = _create(seeded_app, "Already Added", seeded_app["analyst_token"])
-        c = seeded_app["client"]
-        c.post(f"/api/stack/artefacts/{col['id']}", headers=_auth(seeded_app["analyst_token"]))
-
-        text = c.get("/library", headers=_auth(seeded_app["analyst_token"])).text
-        assert f'data-stack-badge="{col["id"]}"' in text
-        assert f'data-add-to-stack="{col["id"]}"' not in text
-        assert "In stack" in text

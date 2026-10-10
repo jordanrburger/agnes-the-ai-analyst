@@ -762,9 +762,9 @@ def test_wallet_page_with_switch_on_and_no_wallet(env, monkeypatch, who):
 
 def test_admin_nav_links_the_wallet_page_only_when_reachable(env, monkeypatch):
     _wallet_switch(monkeypatch, False)
-    assert 'href="/wallet"' in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    assert 'href="/wallet"' in env["client"].get("/admin/server-config/classic", headers=env["admin"]).text
     _drop_wallets(env)
-    assert 'href="/wallet"' not in env["client"].get("/admin/server-config", headers=env["admin"]).text
+    assert 'href="/wallet"' not in env["client"].get("/admin/server-config/classic", headers=env["admin"]).text
 
 
 def test_wallet_page_and_rail_hidden_on_the_duckdb_backend_even_with_the_switch_on(tmp_path, monkeypatch, pg_engine):

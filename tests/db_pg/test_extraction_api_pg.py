@@ -57,6 +57,12 @@ def test_status_reads_never_run_as_null_not_as_zeros(tmp_path, monkeypatch, pg_e
     assert body["runs_total"] == 0
     assert body["as_of"]
     assert body["provider_limit"] is None
+    assert body["next_run_at"] is None
+    assert body["files_per_min"] is None
+    assert body["crawl_job"] is None
+    assert body["failed_items_count"] == 0
+    assert body["empty_items_count"] == 0
+    assert body["skipped_unsupported_count"] is None
 
 
 def test_status_surfaces_an_active_provider_limit_condition_for_this_connections_provider(
@@ -305,17 +311,6 @@ def test_config_answers_on_postgres_too(tmp_path, monkeypatch, pg_engine):
     # consolidation); the drawer's Enabled row reads it from there.
     assert any(row["key"] == "sharepoint.enabled" for row in body["effective"])
     assert any(row["key"] == "extraction.timeout_s" for row in body["effective"])
-
-
-def test_status_next_run_at_is_none_by_default(tmp_path, monkeypatch, pg_engine):
-    """D.16: with no per-connection override AND no instance-wide
-    ``extraction.schedule`` configured (this test env's default), the
-    sweep never runs at all — an honest ``None``, not a guess."""
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
-    conn_id = _connection(client, token)
-
-    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
-    assert body["next_run_at"] is None
 
 
 def test_status_next_run_at_is_present_once_a_connection_sets_its_own_interval(tmp_path, monkeypatch, pg_engine):
@@ -1097,16 +1092,6 @@ def test_status_reports_an_in_flight_facts_pass_off_the_job_queue(tmp_path, monk
 # ---------------------------------------------------------------------------
 
 
-def test_status_backlog_counts_are_zero_for_a_never_crawled_connection(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
-    conn_id = _connection(client, token, name="sp-backlog-never")
-
-    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
-    assert body["failed_items_count"] == 0
-    assert body["empty_items_count"] == 0
-    assert body["skipped_unsupported_count"] is None
-
-
 def test_status_backlog_counts_reflect_the_persisted_crawl_state(tmp_path, monkeypatch, pg_engine):
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token, name="sp-backlog-counts")
@@ -1517,16 +1502,6 @@ def test_status_reports_facts_pending_documents_and_pass_running(tmp_path, monke
     assert body["facts_pass_running"] is True
 
 
-def test_status_files_per_min_is_none_with_nothing_running(tmp_path, monkeypatch, pg_engine):
-    """`files_per_min` (source-card redesign §8) is the live line's rate —
-    absent (`null`), never `0`, when no run is currently active."""
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
-    conn_id = _connection(client, token)
-
-    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
-    assert body["files_per_min"] is None
-
-
 def test_status_files_per_min_is_derived_from_a_live_run(tmp_path, monkeypatch, pg_engine):
     """A running connection's `files_per_min` reuses the exact windowed-rate
     computation (`_files_per_min`) the fleet view's own column already
@@ -1543,14 +1518,6 @@ def test_status_files_per_min_is_derived_from_a_live_run(tmp_path, monkeypatch, 
     body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
     assert body["files_per_min"] is not None
     assert body["files_per_min"] > 0
-
-
-def test_status_crawl_job_is_null_with_nothing_queued(tmp_path, monkeypatch, pg_engine):
-    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
-    conn_id = _connection(client, token)
-
-    body = client.get(f"{BASE}/{conn_id}/extraction/status", headers=_auth(token)).json()
-    assert body["crawl_job"] is None
 
 
 def test_status_crawl_job_reports_a_queued_trigger_before_any_run_exists(tmp_path, monkeypatch, pg_engine):

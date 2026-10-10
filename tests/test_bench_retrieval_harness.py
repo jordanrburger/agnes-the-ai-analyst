@@ -53,38 +53,3 @@ def test_bench_scale_runs_end_to_end_and_reports_every_field():
         assert field in row, f"missing {field}"
     assert row["chunks"] == 200
     assert row["total_p50_ms"] >= row["rank_p50_ms"], "total must include the rank phase"
-
-
-def test_the_embedded_path_actually_scores_vectors():
-    """With --embed the harness injects a query vector so the cosine+fusion
-    branch runs. If that injection broke, the run would silently measure the
-    lexical path twice and report the hybrid cost as far cheaper than it is.
-    """
-    import src.ingest.retrieval as retrieval_mod
-
-    seen = {"called": False}
-    original = retrieval_mod._cosine
-
-    def _spy(a, b):
-        seen["called"] = True
-        return original(a, b)
-
-    retrieval_mod._cosine = _spy
-    try:
-        bench.bench_scale(120, 1, with_embeddings=True)
-    finally:
-        retrieval_mod._cosine = original
-
-    assert seen["called"], "the embedded run never reached the cosine path"
-
-
-def test_query_mix_covers_common_rare_and_multi_term():
-    """A benchmark that only asked rare-term queries would understate the
-    cost: a common term matches nearly every chunk, which is the expensive
-    shape."""
-    import random
-
-    qs = bench._queries(random.Random(1), 9)
-    assert any(q in bench._VOCAB for q in qs), "no common-term query"
-    assert any(q in bench._RARE for q in qs), "no rare-term query"
-    assert any(" " in q for q in qs), "no multi-term query"

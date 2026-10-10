@@ -10,6 +10,9 @@ T0 = "2026-09-10T12:00:00+00:00"
 T1 = "2026-09-10T12:05:00+00:00"
 
 
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
+
+
 @pytest.fixture
 def env(state_backend, seeded_app_both, monkeypatch):
     if state_backend != "pg":

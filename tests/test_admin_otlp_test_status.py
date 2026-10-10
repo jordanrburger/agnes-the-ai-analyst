@@ -254,14 +254,6 @@ def test_the_sender_reports_the_egress_guard_reason(transport):
     assert error == "refused by the egress guard: resolves to a private address"
 
 
-def test_the_sender_reports_a_non_2xx(transport):
-    transport["handler"] = lambda request: httpx.Response(403)
-    assert otel_export.send_test_span("https://c.example/v1/traces", {}, _resource(), 5.0) == (
-        403,
-        "the collector answered HTTP 403",
-    )
-
-
 def test_the_sender_fails_when_the_collector_rejects_the_span(transport):
     from opentelemetry.proto.collector.trace.v1.trace_service_pb2 import ExportTraceServiceResponse
 

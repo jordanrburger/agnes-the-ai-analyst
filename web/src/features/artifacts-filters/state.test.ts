@@ -56,6 +56,15 @@ describe('validateSearch', () => {
     expect(nextSearch({ live: true, data: 'Static' } as never)).toEqual({ data: 'Static' })
   })
 
+  it('reads the keyword chips on an artifact page as a topic filter', () => {
+    expect(validateSearch({ keyword: 'pricing' })).toEqual({ topic: 'pricing' })
+    expect(validateSearch({ keyword: ' Revenue   Q3 ' })).toEqual({ topic: 'revenue q3' })
+    expect(validateSearch({ keyword: 'pricing', topic: 'churn' })).toEqual({
+      topic: 'churn,pricing',
+    })
+    expect(nextSearch({ keyword: 'pricing', topic: 'churn' } as never)).toEqual({ topic: 'churn' })
+  })
+
   it('ignores status values that are not a status', () => {
     expect(validateSearch({ status: 'constructor' })).toEqual({})
     expect(validateSearch({ status: '__proto__' })).toEqual({})
@@ -113,11 +122,12 @@ describe('sorting and loading', () => {
     expect(sortOf({ sort: 'title' })).toBe('title')
   })
 
-  it('asks the server only for the place and the search, and filters the rest in the browser', () => {
+  it('asks the server for the place, the search and one topic, and filters the rest in the browser', () => {
     expect(listQuery({ view: 'mine', topic: 'pricing', state: 'Draft', q: 'x' })).toEqual({
       view: 'mine',
       include_trashed: false,
       q: 'x',
+      keyword: 'pricing',
       limit: 200,
       offset: 0,
       sort: 'relevance',
@@ -127,6 +137,8 @@ describe('sorting and loading', () => {
       status: 'trashed',
     })
     expect(listQuery({ watching: true }).watching).toBe(true)
+    expect(listQuery({ topic: 'pricing,churn' }).keyword).toBeUndefined()
+    expect(listQuery({ topic: 'pricing,churn', topicmatch: 'all' }).keyword).toBe('pricing')
   })
 })
 
@@ -235,6 +247,17 @@ describe('display layout', () => {
     )
     expect(layoutOf(parseDisplay({ group: 'none', hidden: ['created'] }))).toBe('list')
     expect(isDefaultDisplay({ group: 'none', hidden: ['created'], layout: 'grid' })).toBe(false)
+  })
+
+  it('keeps Opens hidden for choices saved before it existed, and shown once ticked', async () => {
+    const { parseDisplay, isDefaultDisplay, shows, storedDisplay } = await import('./Display')
+    const old = parseDisplay({ group: 'none', hidden: ['created'] })
+    expect(shows(old, 'opens')).toBe(false)
+    expect(isDefaultDisplay(old)).toBe(true)
+    const ticked = { ...old, hidden: ['created' as const] }
+    expect(shows(parseDisplay(JSON.parse(JSON.stringify(storedDisplay(ticked)))), 'opens')).toBe(
+      true,
+    )
   })
 })
 

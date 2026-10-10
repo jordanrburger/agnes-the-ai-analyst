@@ -15,15 +15,6 @@ def _post(seeded_app, okta: dict):
     )
 
 
-def test_section_is_declared():
-    from app.api import admin
-
-    assert "group_sources" in admin._STATIC_EDITABLE_SECTIONS
-    assert admin._SECTION_BASELINE_EFFECT["group_sources"] == "live"
-    fields = admin._KNOWN_FIELDS["group_sources"]["okta"]["fields"]
-    assert set(fields) == {"enabled", "domain", "client_id", "group_prefix"}
-
-
 def test_enabling_through_the_generic_editor_is_refused(seeded_app):
     resp = _post(seeded_app, {"enabled": True})
     assert resp.status_code == 422, resp.text

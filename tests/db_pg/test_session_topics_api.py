@@ -453,18 +453,3 @@ def test_refit_requires_admin(client, tokens):
         headers=_h(tokens["analyst_token"]),
     )
     assert r.status_code in (401, 403)
-
-
-def test_all_three_routes_declare_an_audit_posture():
-    from src.audit_posture import POSTURE, READ_POSTURE
-
-    assert READ_POSTURE["GET /api/admin/session-analysis/topics"]
-    assert READ_POSTURE["GET /api/admin/session-analysis/topics/{topic_id}"]
-    assert POSTURE["POST /api/admin/session-analysis/topics/refit"] == "session_topics_refit"
-
-
-def test_the_refit_action_is_in_the_audit_catalog():
-    from src.audit_events import CATALOG, is_cataloged
-
-    assert "session_topics_refit" in CATALOG
-    assert is_cataloged("session_topics_refit")

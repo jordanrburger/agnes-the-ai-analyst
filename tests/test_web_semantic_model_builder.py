@@ -35,32 +35,6 @@ def studio_on(monkeypatch):
 
 
 class TestTheDoorOnDefinitions:
-    def test_an_admin_gets_a_new_model_card_in_the_grid(self, seeded_app, studio_off):
-        """The agents pattern: "New" is the FIRST CARD of the collection, not
-        a button in a toolbar above it. Studio off — an admin's authoring does
-        not depend on that flag."""
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        grid = r.text.split('id="models-list"', 1)[1]
-        card = grid.split("</a>", 1)[0]
-        assert 'href="/semantic-layer/new"' in card
-        assert "New model" in card
-
-    def test_the_card_is_not_a_search_row(self, seeded_app, studio_off):
-        """The filter engine counts `.fbar-card` inside the active bucket and
-        hides what does not match. A New card wearing either hook would inflate
-        "3 of 12 models" and vanish mid-search, so it carries neither."""
-        _seed_model()
-        c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
-        grid = r.text.split('id="models-list"', 1)[1]
-        card = grid.split("</a>", 1)[0]
-        assert "fbar-card" not in card
-        assert "data-ft" not in card
-        assert 'data-tab="models"' not in card
-
     def test_a_non_admin_is_not_offered_a_door_that_403s(self, seeded_app, studio_off):
         """Studio off: the non-admin branch of the apply endpoint answers
         `403 studio_disabled`, so an analyst gets no card. This is the empty

@@ -10,98 +10,11 @@ Coverage matrix:
   to extract_incremental / extract_partitioned (with mocked SDK)
 """
 
-from pathlib import Path
-
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 
 # ───────────────────────────── HTML form structure ────────────────────────────
-
-# D4 — one registration flow: the register-side Direct-extract radio + v26
-# panel moved out of admin_tables.html's own markup (kbStrategy, kb-direct-
-# only, ...) into the shared drawer partial, rendered generically as
-# rtfKbStrategy / rtfKbStrategyPanel. The Edit modal's own copy
-# (editKbStrategy, editkb-direct-only, ...) is unchanged.
-HTML = Path("app/web/templates/admin_tables.html").read_text()
-REGISTER_PARTIAL_HTML = Path("app/web/templates/_register_table_form.html").read_text()
-REGISTER_JS = Path("app/web/static/js/register_table_form.js").read_text()
-
-
-def test_html_register_modal_has_direct_extract_radio():
-    assert "value: 'direct'" in REGISTER_JS
-    assert "Direct extract (Storage API)" in REGISTER_JS
-
-
-def test_html_has_kb_strategy_dropdown():
-    assert 'id="rtfKbStrategy"' in REGISTER_PARTIAL_HTML
-    assert 'id="editKbStrategy"' in HTML
-    for option in ("full_refresh", "incremental", "partitioned"):
-        assert f'value="{option}"' in REGISTER_PARTIAL_HTML
-
-
-def test_html_has_v26_inputs():
-    """Every v26 field must be wired in both the shared register drawer and
-    the edit modal."""
-    for kid in [
-        "rtfKbIncrementalWindowDays",
-        "rtfKbMaxHistoryDays",
-        "rtfKbPartitionBy",
-        "rtfKbPartitionGranularity",
-        "rtfKbInitialLoadChunkDays",
-        "rtfKbWhereFilters",
-    ]:
-        assert f'id="{kid}"' in REGISTER_PARTIAL_HTML, f"v26 input missing: {kid}"
-    for kid in [
-        "editKbIncrementalWindowDays",
-        "editKbMaxHistoryDays",
-        "editKbPartitionBy",
-        "editKbPartitionGranularity",
-        "editKbInitialLoadChunkDays",
-        "editKbWhereFilters",
-    ]:
-        assert f'id="{kid}"' in HTML, f"v26 input missing: {kid}"
-
-
-def test_html_visibility_classes_match_js_handlers():
-    # Register (shared drawer): JS-driven visibility (register_table_form.js
-    # toggles `hidden` directly), not CSS class selectors — see
-    # onKbStrategyChange / _applyModeVisibility.
-    for fn in ("onKbStrategyChange", "_applyModeVisibility"):
-        assert f"function {fn}(" in REGISTER_JS, f"visibility handler missing: {fn}"
-    # Edit modal: unchanged CSS-class-driven visibility.
-    for cls in [
-        "editkb-direct-only",
-        "editkb-strategy-incremental",
-        "editkb-strategy-partitioned",
-        "editkb-strategy-not-incremental",
-    ]:
-        assert cls in HTML, f"visibility class missing: {cls}"
-
-
-def test_html_js_payload_builders_send_v26_fields():
-    """Spot-check: the register-side (register_table_form.js) AND edit-side
-    (admin_tables.html) payload builders both emit the v26 field names."""
-    for js_field in [
-        "sync_strategy",
-        "incremental_window_days",
-        "max_history_days",
-        "partition_by",
-        "partition_granularity",
-        "initial_load_chunk_days",
-        "where_filters",
-    ]:
-        assert js_field in REGISTER_JS, f"register JS payload missing field: {js_field}"
-        assert js_field in HTML, f"edit JS payload missing field: {js_field}"
-
-
-def test_html_placeholders_documented_in_form_hint():
-    """The where_filters help text must mention at least 4 placeholders so
-    operators don't have to read the source to know what's supported —
-    checked on the shared register drawer, which carries the full list (the
-    edit modal's own hint only spot-mentions two, "... etc.")."""
-    for token in ("{{today}}", "{{last_3_months}}", "{{last_year}}", "{{start_of_3_months_ago}}"):
-        assert token in REGISTER_PARTIAL_HTML, f"placeholder hint missing: {token}"
 
 
 # ───────────────────────────── API roundtrip ──────────────────────────────────

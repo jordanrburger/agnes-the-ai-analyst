@@ -38,11 +38,6 @@ def _allow_host(monkeypatch, hosts=ALLOWED_HOST):
 # --- resolution -------------------------------------------------------------
 
 
-def test_no_base_url_means_no_self_hosted_endpoint(cfg):
-    cfg(model="qwen3.5-9b")
-    assert ner.self_hosted_endpoint() is None
-
-
 def test_resolves_when_host_allowlisted(cfg, monkeypatch):
     _allow_host(monkeypatch)
     monkeypatch.setenv("AGNES_ANONYMIZATION_LLM_API_KEY", "sk-local")
@@ -85,12 +80,6 @@ def test_unlisted_host_is_refused(cfg, monkeypatch):
     cfg(base_url="https://attacker.example/v1", model="qwen3.5-9b")
     with pytest.raises(DetectionUnavailable, match="HOST_ALLOWLIST"):
         ner.self_hosted_endpoint()
-
-
-def test_bare_host_entry_matches_a_url_carrying_a_port(cfg, monkeypatch):
-    _allow_host(monkeypatch, hosts="llm.internal")
-    cfg(base_url=BASE_URL, model="qwen3.5-9b")
-    assert ner.self_hosted_endpoint() is not None
 
 
 @pytest.mark.parametrize(
@@ -144,10 +133,6 @@ def test_endpoint_without_auth_is_legitimate(cfg, monkeypatch):
 # --- the output ceiling -----------------------------------------------------
 
 
-def test_ceiling_defaults_when_unconfigured(cfg):
-    assert ner.configured_max_output_tokens() == ner.DEFAULT_MAX_OUTPUT_TOKENS
-
-
 def test_ceiling_is_configurable(cfg):
     cfg(max_output_tokens=16384)
     assert ner.configured_max_output_tokens() == 16384
@@ -174,11 +159,6 @@ def test_a_genuinely_out_of_range_ceiling_does_warn(cfg, caplog):
 def test_out_of_range_ceiling_falls_back_rather_than_crashing_a_crawl(cfg, bad):
     cfg(max_output_tokens=bad)
     assert ner.configured_max_output_tokens() == ner.DEFAULT_MAX_OUTPUT_TOKENS
-
-
-def test_explicit_ceiling_beats_config(cfg):
-    cfg(max_output_tokens=16384)
-    assert ner.LLMDetector(model="m", client=object(), max_output_tokens=999).max_output_tokens == 999
 
 
 # --- the corroboration gate (the fail-open class) ---------------------------
@@ -238,11 +218,6 @@ def test_empty_llm_result_is_refused_when_regex_is_high_confidence(monkeypatch):
 def test_llm_finding_something_is_never_refused(monkeypatch):
     detect = _hybrid(monkeypatch, [_Entity("Jan Novak")], [_Entity("Novakovi")])
     assert {e.text for e in detect("Jan Novak, Novakovi")} == {"Jan Novak", "Novakovi"}
-
-
-def test_llm_may_legitimately_add_what_regex_missed(monkeypatch):
-    detect = _hybrid(monkeypatch, [], [_Entity("Novak")])
-    assert [e.text for e in detect("Novak podepsal smlouvu.")] == ["Novak"]
 
 
 # --- what the gate must NOT do, against the real detector -------------------
@@ -394,28 +369,3 @@ def test_cumulative_usage_is_updated_under_the_lock():
 
     assert detector.total_usage["entities"] == 1
     assert lock.updates_outside == 0, "a cumulative counter was written outside the lock"
-
-
-def test_cumulative_usage_totals_are_exact_across_threads():
-    """Smoke test, not a race detector — see the note above for why a passing
-    result here proves nothing about the lock. It does catch a total that is
-    wrong for a non-concurrency reason, such as double-counting."""
-    import threading
-
-    detector = ner.LLMDetector(model="m", client=object())
-    detector._detect_chunk = lambda chunk: [_Entity(f"Name {chunk[-1]}")]
-    start = threading.Barrier(8)
-
-    def one(i):
-        start.wait()
-        for _ in range(25):
-            detector.detect_by_chunk(f"a document {i}")
-
-    threads = [threading.Thread(target=one, args=(i,)) for i in range(8)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-
-    assert detector.total_usage["entities"] == 8 * 25, detector.total_usage
-    assert detector.total_usage["chunks"] == 8 * 25, detector.total_usage

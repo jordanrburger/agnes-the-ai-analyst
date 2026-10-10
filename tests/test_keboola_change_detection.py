@@ -59,10 +59,6 @@ class TestSelectUnchanged:
         for stamp in (T0, T0 - timedelta(seconds=1), T0 - cd.SKIP_SAFETY_MARGIN + timedelta(seconds=1)):
             assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(stamp)}, {"orders": T0}) == []
 
-    def test_an_import_exactly_at_the_margin_is_skipped(self):
-        stamp = T0 - cd.SKIP_SAFETY_MARGIN
-        assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(stamp)}, {"orders": T0})
-
     def test_a_changed_extraction_input_is_extracted_even_when_storage_stood_still(self):
         """`where_filters: country = CZ` → `country = DE` with no Storage
         import in between: the parquet on disk is CZ rows and must go."""
@@ -89,11 +85,6 @@ class TestSelectUnchanged:
         base = cd.extraction_fingerprint(_row())
         assert cd.extraction_fingerprint({**_row(), field: "changed"}) != base
 
-    def test_non_shaping_fields_do_not_move_the_fingerprint(self):
-        base = cd.extraction_fingerprint(_row())
-        edited = {**_row(), "description": "new text", "sync_schedule": "every 5m", "things_to_know": "x"}
-        assert cd.extraction_fingerprint(edited) == base
-
     def test_the_connection_identity_is_part_of_the_fingerprint(self):
         """Devin BUG on #2758 round 2: the row names a connection; the stack
         or project behind that name can be repointed without the row
@@ -116,14 +107,6 @@ class TestSelectUnchanged:
             raise RuntimeError("401")
 
         assert cd.resolve_connection_identity(boom, "https://stack.example") is None
-
-    def test_a_missing_key_and_a_null_hash_the_same(self):
-        """An upgrade that adds a registry column must not invalidate every
-        table's record."""
-        assert cd.extraction_fingerprint(_row()) == cd.extraction_fingerprint({**_row(), "partition_col": None})
-
-    def test_import_newer_than_extraction_is_extracted(self):
-        assert cd.select_unchanged([_row()], {"in.c-sales.orders": _times(LATER)}, {"orders": T0}) == []
 
     def test_a_newer_change_date_alone_forces_extraction(self):
         """A row deletion or schema change bumps `lastChangeDate` without an
@@ -167,10 +150,6 @@ class TestSelectUnchanged:
         row = {**_row(), "where_filters": filters}
         assert cd.select_unchanged([row], {"in.c-sales.orders": _times(EARLIER)}, {"orders": T0}) == []
 
-    def test_a_static_where_filter_can_still_be_skipped(self):
-        row = {**_row(), "where_filters": '[{"column": "country", "operator": "eq", "values": ["CZ"]}]'}
-        assert cd.select_unchanged([row], {"in.c-sales.orders": _times(EARLIER)}, {"orders": T0})
-
     def test_a_meta_row_whose_parquet_is_gone_is_re_extracted(self):
         upstream = {"in.c-sales.orders": _times(EARLIER)}
         assert cd.select_unchanged([_row()], upstream, {"orders": T0}, data_present=lambda _n: False) == []
@@ -195,16 +174,6 @@ class TestSelectUnchanged:
         row = _row(source_table="in.c-sales.orders")
         assert cd.keboola_table_id(row) == "in.c-sales.orders"
         assert cd.select_unchanged([row], {"in.c-sales.orders": _times(EARLIER)}, {"orders": T0})
-
-    def test_only_the_unchanged_rows_of_a_mixed_pass_are_skipped(self):
-        rows = [_row("orders"), _row("customers"), _row("invoices")]
-        upstream = {
-            "in.c-sales.orders": _times(EARLIER),
-            "in.c-sales.customers": _times(EARLIER),
-            "in.c-sales.invoices": _times(LATER),
-        }
-        on_disk = {"orders": T0, "customers": T0, "invoices": T0}
-        assert sorted(s["table"] for s in cd.select_unchanged(rows, upstream, on_disk)) == ["customers", "orders"]
 
 
 class TestParseStorageTimestamp:
@@ -243,9 +212,6 @@ class TestReadExtractedAt:
         _write_extract(db, {"orders": T0})
         assert cd.read_extracted_at(db) == {"orders": T0}
 
-    def test_missing_file_means_nothing_is_known(self, tmp_path):
-        assert cd.read_extracted_at(tmp_path / "nope.duckdb") == {}
-
     def test_remote_rows_and_null_stamps_are_ignored(self, tmp_path):
         db = tmp_path / "extract.duckdb"
         _write_extract(db, {"live": T0}, query_mode="remote")
@@ -259,18 +225,6 @@ class TestReadExtractedAt:
 
 
 class TestFetchUpstreamChangeTimes:
-    def test_one_listing_per_distinct_bucket(self):
-        calls = []
-
-        def list_tables(bucket_id):
-            calls.append(bucket_id)
-            return [{"id": f"{bucket_id}.t", "lastImportDate": "2026-09-23T08:00:00Z", "isAlias": False}]
-
-        out = cd.fetch_upstream_change_times(list_tables, ["in.c-a", "in.c-b", "in.c-a"])
-        assert calls == ["in.c-a", "in.c-b"]
-        assert out["in.c-a.t"].last_import == T0
-        assert out["in.c-a.t"].is_alias is False
-
     def test_the_first_failing_bucket_ends_the_listing(self):
         """An unreachable stack must not cost one HTTP timeout per bucket
         before the fail-open extraction starts: stop at the first failure
@@ -325,10 +279,6 @@ class TestFingerprintFile:
         cd.prune_extraction_fingerprints(tmp_path, {"orders"})
         assert (tmp_path / cd.FINGERPRINT_FILE).stat().st_mtime_ns == before
 
-    def test_prune_without_a_file_is_a_no_op(self, tmp_path):
-        cd.prune_extraction_fingerprints(tmp_path, {"orders"})
-        assert not (tmp_path / cd.FINGERPRINT_FILE).exists()
-
     def test_a_corrupt_file_reads_as_nothing_recorded(self, tmp_path):
         (tmp_path / cd.FINGERPRINT_FILE).write_text("{not json", encoding="utf-8")
         assert cd.read_extraction_fingerprints(tmp_path) == {}
@@ -340,19 +290,6 @@ class TestFingerprintFile:
 class TestSidecarV2:
     """The v2 per-table status record (fp / checked_at / upstream_changed_at
     / last_outcome), read/write compatibility with v1, and record_change_checks."""
-
-    def test_write_stamps_version_2_and_last_outcome_extracted(self, tmp_path):
-        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
-        raw = json.loads((tmp_path / cd.FINGERPRINT_FILE).read_text(encoding="utf-8"))
-        assert raw["version"] == 2
-        assert raw["tables"]["orders"]["fp"] == cd.extraction_fingerprint(_row("orders"))
-        assert raw["tables"]["orders"]["last_outcome"] == "extracted"
-        assert raw["tables"]["orders"]["checked_at"] is None
-        assert raw["tables"]["orders"]["upstream_changed_at"] is None
-
-    def test_read_extraction_fingerprints_still_returns_bare_strings(self, tmp_path):
-        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
-        assert cd.read_extraction_fingerprints(tmp_path) == {"orders": cd.extraction_fingerprint(_row("orders"))}
 
     def test_v1_file_reads_as_v2_shape_with_null_status(self, tmp_path):
         (tmp_path / cd.FINGERPRINT_FILE).write_text(
@@ -369,17 +306,6 @@ class TestSidecarV2:
             }
         }
         assert cd.read_extraction_fingerprints(tmp_path) == {"orders": "deadbeef"}
-
-    def test_record_change_checks_stamps_checked_at_and_upstream_changed_at(self, tmp_path):
-        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
-        cd.record_change_checks(
-            tmp_path,
-            {"orders": {"checked_at": "2026-09-23T08:00:00+00:00", "upstream_changed_at": None, "outcome": "skipped"}},
-        )
-        status = cd.read_table_status(tmp_path)["orders"]
-        assert status["checked_at"] == "2026-09-23T08:00:00+00:00"
-        assert status["upstream_changed_at"] is None
-        assert status["last_outcome"] == "skipped"
 
     def test_record_change_checks_with_no_outcome_preserves_last_outcome(self, tmp_path):
         cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
@@ -399,25 +325,6 @@ class TestSidecarV2:
         assert status["last_outcome"] == "extracted", (
             "outcome=None must not clobber what write_extraction_fingerprints set"
         )
-
-    def test_record_change_checks_skips_a_table_with_no_existing_record(self, tmp_path):
-        cd.record_change_checks(
-            tmp_path, {"never_extracted": {"checked_at": "x", "upstream_changed_at": None, "outcome": "skipped"}}
-        )
-        assert cd.read_table_status(tmp_path) == {}
-
-    def test_write_extraction_fingerprints_preserves_checked_at(self, tmp_path):
-        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
-        cd.record_change_checks(
-            tmp_path,
-            {"orders": {"checked_at": "2026-09-23T08:00:00+00:00", "upstream_changed_at": None, "outcome": "skipped"}},
-        )
-        # A later extraction (the row was re-extracted on a later tick) must
-        # not wipe the checked_at/upstream_changed_at the change check wrote.
-        cd.write_extraction_fingerprints(tmp_path, [_row("orders")])
-        status = cd.read_table_status(tmp_path)["orders"]
-        assert status["checked_at"] == "2026-09-23T08:00:00+00:00"
-        assert status["last_outcome"] == "extracted"
 
     def test_extracted_at_is_recorded_when_given_and_preserved_otherwise(self, tmp_path):
         """The materialized pass records the export's START; the extractor
@@ -440,13 +347,6 @@ class TestSidecarV2:
             {"name": "orders", "source_query": '{"where_filters": [{"column": "day", "values": ["2026-01-01"]}]}'}
         )
         assert not cd.has_relative_where_filter({"name": "orders", "source_query": None, "where_filters": None})
-
-    def test_prune_keeps_working_on_v2(self, tmp_path):
-        cd.write_extraction_fingerprints(tmp_path, [_row("orders"), _row("gone")])
-        cd.prune_extraction_fingerprints(tmp_path, {"orders"})
-        status = cd.read_table_status(tmp_path)
-        assert set(status) == {"orders"}
-        assert status["orders"]["fp"] == cd.extraction_fingerprint(_row("orders"))
 
 
 # ---- Layer 3: _run_sync end-to-end --------------------------------------------

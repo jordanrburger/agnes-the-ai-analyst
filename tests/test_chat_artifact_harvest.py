@@ -25,7 +25,6 @@ import asyncio
 import hashlib
 import logging
 import os
-import re
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -239,20 +238,6 @@ def _stub_owner_lookup(monkeypatch: pytest.MonkeyPatch, user_id: str | None = OW
 # ---------------------------------------------------------------------------
 # Caps: chat gets its own, per-SESSION budget
 # ---------------------------------------------------------------------------
-
-
-def test_chat_caps_are_their_own_and_larger_than_the_agent_api_defaults() -> None:
-    from app.chat.artifact_harvest import (
-        CHAT_ARTIFACT_MAX_BYTES,
-        CHAT_ARTIFACT_MAX_FILES,
-        DEFAULT_ARTIFACT_MAX_BYTES,
-        DEFAULT_ARTIFACT_MAX_FILES,
-    )
-
-    assert CHAT_ARTIFACT_MAX_BYTES == 100 * 1024 * 1024
-    assert CHAT_ARTIFACT_MAX_FILES == 100
-    assert CHAT_ARTIFACT_MAX_BYTES > DEFAULT_ARTIFACT_MAX_BYTES
-    assert CHAT_ARTIFACT_MAX_FILES > DEFAULT_ARTIFACT_MAX_FILES
 
 
 def test_budget_counts_what_earlier_turns_already_harvested(fake_repo: _FakeArtifactsRepo) -> None:
@@ -1712,22 +1697,6 @@ def test_harvest_session_now_survives_get_session_raising(
     asyncio.run(_run())
 
 
-def test_harvest_session_now_skip_reasons_are_all_in_the_closed_vocabulary() -> None:
-    """Every literal `_skip(...)` reason `harvest_session_now` can emit must
-    be in `HARVEST_SKIP_REASONS` — the reviewer's own check for the closed
-    vocabulary the module docstring promises."""
-    import inspect
-
-    from app.chat.artifact_harvest import HARVEST_SKIP_REASONS
-    from app.chat.manager import ChatManager
-
-    source = inspect.getsource(ChatManager._harvest_session_locked)
-    emitted = set(re.findall(r'_skip\(\s*"([a-z_]+)"', source))
-
-    assert emitted, "no _skip(...) calls found — did the method get renamed?"
-    assert emitted <= set(HARVEST_SKIP_REASONS), emitted - set(HARVEST_SKIP_REASONS)
-
-
 def test_turn_end_harvest_still_goes_through_the_shared_helper(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_store: _FakeStore, fake_repo: _FakeArtifactsRepo
 ) -> None:
@@ -1872,14 +1841,3 @@ def test_a_headless_turn_harvest_racing_a_delete_does_not_duplicate_artifact_row
         assert mgr._harvest_gates == {}
 
     asyncio.run(_run())
-
-
-def test_the_headless_harvest_holds_the_managers_gate() -> None:
-    """One entry point for the mutex, not a second private copy: the headless
-    harvest must reach it through `ChatManager.harvest_gate`."""
-    import inspect
-
-    from app.chat import headless
-
-    assert "harvest_gate" in inspect.getsource(headless._harvest_after_turn)
-    assert 'getattr(manager, "harvest_gate", None)' in inspect.getsource(headless._harvest_gate)

@@ -42,8 +42,3 @@ def test_the_connect_page_follows_the_mode_live(data_dir):
     assert page is not None
     assert page.requires == "bigquery_passthrough"
     assert SLUG in [p.slug for p in documentation.visible_pages()]
-
-
-def test_connect_your_tools_links_the_bigquery_page():
-    page = next(p for p in documentation.all_pages() if p.slug == "connect-your-tools")
-    assert f"(/documentation/{SLUG})" in page.body

@@ -12,13 +12,19 @@ export interface CollapsibleListProps {
   label: string
   items: CollapsibleListItem[]
   initialCount?: number
+  wrap?: boolean
 }
 
 function hasDetail(item: CollapsibleListItem) {
   return item.detail != null && item.detail !== false && item.detail !== true && item.detail !== ''
 }
 
-export function CollapsibleList({ label, items, initialCount = 5 }: CollapsibleListProps) {
+export function CollapsibleList({
+  label,
+  items,
+  initialCount = 5,
+  wrap = false,
+}: CollapsibleListProps) {
   const listId = useId()
   const [showAll, setShowAll] = useState(false)
   const [focusIndex, setFocusIndex] = useState<number | null>(null)
@@ -41,7 +47,13 @@ export function CollapsibleList({ label, items, initialCount = 5 }: CollapsibleL
 
   return (
     <div
-      className={expandable ? 'collapsible-list collapsible-list--expandable' : 'collapsible-list'}
+      className={[
+        'collapsible-list',
+        expandable && 'collapsible-list--expandable',
+        wrap && 'collapsible-list--wrap',
+      ]
+        .filter(Boolean)
+        .join(' ')}
     >
       <ul className="collapsible-list__items" id={listId} aria-label={label}>
         {visible.map((item, index) => (

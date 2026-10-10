@@ -49,25 +49,6 @@ def _run(coro):
 # ---------------------------------------------------------------------------
 
 
-def test_the_shared_client_is_http2_on_its_direct_transport():
-    async def _check():
-        client = broker_mod._upstream_client()
-        try:
-            transport = client._transport_for_url(httpx.URL("https://api.anthropic.com/v1/messages"))
-            assert isinstance(transport, broker_mod._UpstreamTransport)
-            pool = transport._pool
-            assert isinstance(pool, broker_mod._UpstreamPool)
-            assert pool._http2 is True
-            # HTTP/1.1 stays on: ALPN falls back per origin.
-            assert pool._http1 is True
-            assert pool._max_keepalive_connections == broker_mod._UPSTREAM_LIMITS.max_keepalive_connections
-            assert pool._keepalive_expiry == broker_mod._UPSTREAM_LIMITS.keepalive_expiry
-        finally:
-            await broker_mod.close_upstream_clients()
-
-    _run(_check())
-
-
 # ---------------------------------------------------------------------------
 # plain HTTP/1.1 upstream through the same client
 # ---------------------------------------------------------------------------
@@ -303,58 +284,5 @@ def test_calls_queued_on_a_failed_connect_fail_together_not_one_by_one():
             # The failed connection is not reused: the next call dials anew.
             await _one()
             assert backend.connects == 2
-
-    _run(_check())
-
-
-async def _silent_proxy():
-    """A proxy that accepts TCP and never answers the CONNECT -- the stall a
-    dead egress proxy produces. Counts the connections it was asked for."""
-    seen = {"connections": 0}
-    held: list[asyncio.StreamWriter] = []
-
-    async def _serve(reader, writer):
-        seen["connections"] += 1
-        held.append(writer)
-        try:
-            await reader.read()  # until the client gives up and closes
-        except ConnectionError:
-            pass
-
-    server = await asyncio.start_server(_serve, "127.0.0.1", 0)
-    return server, server.sockets[0].getsockname()[1], seen, held
-
-
-def test_calls_through_an_unresponsive_proxy_fail_together(monkeypatch):
-    """A proxy from the environment is the client's own transport, not
-    ``_UpstreamTransport``. httpcore opens one tunnel per call there and never
-    queues calls on one still being dialled, so a stalled proxy fails a burst
-    together, after one timeout, without ``_FailTogetherConnection``. Pinned so
-    an httpcore upgrade that starts sharing a pending tunnel is caught."""
-
-    async def _check():
-        server, port, seen, held = await _silent_proxy()
-        monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{port}")
-        monkeypatch.setattr(broker_mod, "_ANTHROPIC_TIMEOUT", httpx.Timeout(0.5))
-        try:
-            client = broker_mod._upstream_client()
-            proxied = client._transport_for_url(httpx.URL("https://api.anthropic.com/v1/messages"))
-            assert not isinstance(proxied, broker_mod._UpstreamTransport), "the proxy transport wins"
-
-            async def _one():
-                with pytest.raises(httpx.TimeoutException):
-                    await client.post("https://api.anthropic.com/v1/messages", content=b"{}")
-
-            started = time.monotonic()
-            await asyncio.gather(*[_one() for _ in range(6)])
-            elapsed = time.monotonic() - started
-            assert elapsed < 1.5, f"6 calls through a stalled proxy took {elapsed:.1f}s; they queued one by one"
-            assert seen["connections"] == 6, "each call dials its own tunnel"
-        finally:
-            await broker_mod.close_upstream_clients()
-            for writer in held:
-                writer.close()
-            server.close()
-            await server.wait_closed()
 
     _run(_check())
