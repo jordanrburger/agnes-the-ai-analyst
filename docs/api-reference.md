@@ -1329,7 +1329,10 @@ records the outcome; a failure of a personal or agent credential, a refusal
 before dialing, and a cancelled call do not. `available` is `false` on the
 DuckDB app-state backend, never a 501. `POST …/mcp-sources/{source_id}/test`
 returns `checked`, `blocked_reason` (`url_policy`, `disabled`,
-`missing_credential`) and the fresh `last_check`.
+`missing_credential`, `credential_unreadable`) and the fresh `last_check`.
+When the calling admin's own credential for a per-user source cannot be read,
+the test is not run (`credential_unreadable`), and introspect and classify
+answer `403` instead of probing under the source's shared credential.
 
 `POST …/mcp-sources/{source_id}/grants` grants a group **every** tool registered
 under one source, and `DELETE …/grants/{group_id}` revokes the set. Per-tool
@@ -1365,6 +1368,16 @@ reads it; `DELETE` stops granting future tools and keeps grants already
 written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
 `agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
 for the same reason as the source-wide grant.
+
+`POST /api/admin/mcp-sources` gives a new source Member Access as it is
+created, with write tools off. An OAuth source gets it for **Everyone**; the
+optional body field `member_access_group_ids` names the groups instead and
+also works for a source that is not OAuth. The groups are checked before the
+source is written, so an unknown group (404 `user_group_not_found`) creates
+nothing, and the field answers the typed 501 on the DuckDB app-state backend.
+Without the field, a source that is not OAuth, a Purchased Access source, or
+any source on the DuckDB backend gets only the default Everyone `mcp_source`
+grant. Sources registered earlier are not changed.
 
 ### `/api/admin/memory-domains` — Knowledge domain management (admin)
 
@@ -4904,6 +4917,12 @@ host, all of them for **signed-in readers only**:
   the rows, computed as the caller.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/numbers` — the trusted inspection page for verified
+  numbers (HTML written by Agnes, no author content). Needs a signed-in reader
+  session; the data token is not accepted (`403 sign_in_required`). Lists per
+  query the verification status, the metric, approver, data-as-of, expiry and
+  result id, a bounded sample of values, and the compiled SQL and tables read
+  only for a reader who may read every one of those tables.
 - `POST /p/{share_id}/data/token` — trade a still-valid data token for a
   fresh one: `200 {token, expires_in}`. Every check a data call makes is
   re-run, plus the password gate; the new token keeps the same binding.
@@ -8044,7 +8063,7 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
-`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "suggest", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve` and `suggest`. With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only.
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "suggest", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve` and `suggest`. With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
 
 `POST /api/v1/agents/{agent_id}/memories` — `{content: string}` → `201` (the new memory, same shape as a `GET` row). The owner adds a note that is `active` at once, with `origin: "stated"`. The same size limit and `flags` apply as for any note: blank text is `400 empty_content`, text over the limit is `413 memory_too_large`. Audited as `agent.memory.create` (with `content_length`, never the text).
 

@@ -318,5 +318,6 @@
 0254_metric_approvals
 0255_chat_turn_stop
 0256_semantic_annotations
-0257_memory_explicit_capture
-0258_memory_external_signals
+0257_artifact_verified_numbers
+0258_memory_explicit_capture
+0259_memory_external_signals

@@ -215,12 +215,7 @@ class _Run:
                     self._release(signals_repo, claimed[index:], refund=True)
                     return
                 try:
-                    handled = self.proposals.handled_statements(
-                        source=signal["source"],
-                        thread_id=signal["thread_id"],
-                        include_unconfirmed=signal.get("confirmed_by_user") is False,
-                    )
-                    proposal_id = self.handle(signal, handled)
+                    proposal_id = self.handle(signal, set())
                 except _Stop:
                     self.stats["stopped_early"] = True
                     self._release(signals_repo, claimed[index:], refund=True)

@@ -1801,6 +1801,10 @@ async def update_agent_memory(
             "invalid_action",
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
+    if target["status"] == "suggested":
+        raise _err(
+            409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook"
+        )
 
     if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
         raise _err(

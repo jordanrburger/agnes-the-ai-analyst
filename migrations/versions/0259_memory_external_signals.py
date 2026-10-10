@@ -1,7 +1,7 @@
 """memory_signals: external knowledge-base origin with withdrawal; evidence approval and withdrawal
 
-Revision ID: 0258_memory_external_signals
-Revises: 0257_memory_explicit_capture
+Revision ID: 0259_memory_external_signals
+Revises: 0258_memory_explicit_capture
 Create Date: 2026-10-10
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0258_memory_external_signals"
-down_revision: str | None = "0257_memory_explicit_capture"
+revision: str = "0259_memory_external_signals"
+down_revision: str | None = "0258_memory_explicit_capture"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

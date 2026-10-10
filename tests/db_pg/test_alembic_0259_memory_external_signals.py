@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0257_memory_explicit_capture"
-_THIS = "0258_memory_external_signals"
+_PREV = "0258_memory_explicit_capture"
+_THIS = "0259_memory_external_signals"
 
 
 def _alembic_config(db_url: str):
