@@ -119,18 +119,20 @@ def test_db_endpoint_triggers_record_query(app_with_toolbar, monkeypatch):
 
     monkeypatch.setattr(duckdb_panel, "record_query", counting_record)
 
-    client = TestClient(app_with_toolbar)
-    # /api/health is unauthenticated and calls get_system_db().execute(...)
-    # via _check_db_schema(). It's the simplest DB-touching path reachable
-    # from TestClient without auth fixtures.
-    resp = client.get("/api/health")
+    from fastapi.routing import APIRoute
 
-    if resp.status_code != 200 or counter["calls"] == 0:
-        pytest.skip(
-            "DB-touching endpoint not reachable or did not record queries; "
-            "DuckDB instrumentation contract is covered by Task 7 unit tests."
-        )
-    assert counter["calls"] > 0, (
+    from src.db import get_system_db
+
+    async def _probe() -> dict:
+        get_system_db().execute("SELECT 1")
+        return {"ok": True}
+
+    app_with_toolbar.router.routes.insert(0, APIRoute("/_db-probe", _probe, methods=["GET"]))
+    client = TestClient(app_with_toolbar)
+    resp = client.get("/_db-probe")
+
+    assert resp.status_code == 200, f"probe route returned {resp.status_code}"
+    assert counter["calls"] >= 1, (
         "record_query was not invoked; src/db.py is not handing out an InstrumentedConnection under DEBUG=1"
     )
 

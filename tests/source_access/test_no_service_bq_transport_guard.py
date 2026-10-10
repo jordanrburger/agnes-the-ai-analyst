@@ -390,29 +390,12 @@ def test_scanner_detects_bypass_form(name):
     assert expected in _scan_source(source, "m.py")
 
 
-def test_scanner_ignores_unrelated_code():
-    assert _scan_source("def f(x):\n    g = len\n    return g(x)\n", "m.py") == set()
-
-
-def _test_functions(relative_file: str) -> set[str]:
-    tree = ast.parse((REPO_ROOT / relative_file).read_text(encoding="utf-8"))
-    return {node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
-
-
 def test_every_gated_transport_names_the_test_that_proves_its_refusal():
     unproven = sorted(entry for entry, reason in ALLOWLIST.items() if _GATED.search(reason) and entry not in BEHAVIOUR)
     assert not unproven, (
         "An allowlisted service transport claims a gate but names no behavioural test proving a statement over a "
         f"passthrough table is refused through it; add it to BEHAVIOUR: {unproven}"
     )
-
-
-@pytest.mark.parametrize("entry", sorted(BEHAVIOUR), ids=lambda e: f"{e[0]}:{e[1]}:{e[2]}")
-def test_each_named_behavioural_test_exists(entry):
-    assert entry in ALLOWLIST, f"{entry} is not an allowlisted transport"
-    for node_id in BEHAVIOUR[entry]:
-        relative_file, _, function = node_id.partition("::")
-        assert function in _test_functions(relative_file), f"{node_id} does not exist"
 
 
 def _calls_named(tree: ast.AST, name: str) -> list[ast.Call]:

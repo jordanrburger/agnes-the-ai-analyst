@@ -211,12 +211,18 @@ def test_config_hash_is_stable_for_an_unbound_agent(monkeypatch):
     """Control: the pre-existing contract is untouched when nothing is bound."""
     import src.repositories as repos
     from app.chat.agent_usage import agent_config_hash
+    from src.repository_errors import RequiresPostgresBackend
 
     monkeypatch.setattr(repos, "agents_repo", lambda: _FakeAgentsRepo())
     _patch_bindings(monkeypatch, _editor_meta())
 
     agent = {"id": "a1", "slug": "a", "system_prompt": "STORED", "model": "m"}
-    assert agent_config_hash(agent) == agent_config_hash(agent)
+    unbound = agent_config_hash(agent)
+    assert unbound == agent_config_hash(agent)
+    assert unbound != agent_config_hash({**agent, "system_prompt": "OTHER"})
+
+    _patch_bindings(monkeypatch, RequiresPostgresBackend("agent_prompt_bindings"))
+    assert agent_config_hash(agent) == unbound
 
 
 def test_resolvable_and_the_resolver_agree_on_a_bundled_only_path(monkeypatch, tmp_path):

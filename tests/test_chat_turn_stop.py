@@ -708,17 +708,16 @@ def test_an_identified_late_done_is_never_treated_as_the_executing_turns_complet
     provider = UnprovenDoneProvider()
     mgr = _manager(tmp_path, provider)
     fake = durable(mgr._repo)
-    original = fake.record_done
+    original = fake.record_late_evidence
     attempts = {"late": 0}
 
-    def flaky(chat_id, turn_id, owner, generation, **kwargs):
-        if turn_id == "t1" and kwargs["failure_reason"] is None:
-            attempts["late"] += 1
-            if attempts["late"] <= failures:
-                raise TimeoutError("database timed out")
-        return original(chat_id, turn_id, owner, generation, **kwargs)
+    def flaky(chat_id, turn_id, **kwargs):
+        attempts["late"] += 1
+        if attempts["late"] <= failures:
+            raise TimeoutError("database timed out")
+        return original(chat_id, turn_id, **kwargs)
 
-    monkeypatch.setattr(fake, "record_done", flaky)
+    monkeypatch.setattr(fake, "record_late_evidence", flaky)
 
     async def run():
         session, _ws, live = await _open(mgr)
@@ -883,3 +882,29 @@ def test_the_confirmation_frame_carries_the_outcome_that_was_already_persisted(t
 
     frame = asyncio.run(run())
     assert frame["outcome"] == "completed" and frame["turn_id"] == "t1"
+
+
+def test_late_proof_survives_an_ownership_handover_and_never_touches_the_executing_turn(tmp_path, durable, server):
+    provider = UnprovenDoneProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        live.handle.emit({"type": "assistant_message", "content": "a"})
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["exec_state"] == "ended")
+        fake.request_stop(session.id, "t1", "u")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        fake.owners[session.id].update(owner_gateway="gw-b", generation=2)
+        live.handle.emit({"type": "done", "turn_id": "t1", "completion": "executor_end"})
+        await _wait_until(lambda: fake.turn(session.id, "t1")["stop_confirmed_at"] is not None)
+        snapshot = (list(live.turns_undone), dict(fake.turn(session.id, "t1")), dict(fake.turn(session.id, "t2")))
+        await _stop(mgr, provider)
+        return snapshot
+
+    queue, first, second = asyncio.run(run())
+    assert queue == ["t2"]
+    assert (first["exec_state"], first["evidence"], first["outcome"]) == ("ended", "verified", "completed")
+    assert (second["exec_state"], second["evidence"], second["outcome"]) == ("delivered", "unknown", None)

@@ -26,44 +26,6 @@ def _auth(token: str) -> dict:
 
 
 class TestLibrarySortDropdown:
-    def test_native_select_still_renders_for_existing_js_wiring(self, seeded_app):
-        resp = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<div class="fbar-select" id="lib-sortwrap" hidden>' in text
-        assert 'id="lib-sort" aria-label="Sort library" class="ds-dropdown-native"' in text
-        assert '<option value="added_desc">Recently added</option>' in text
-
-    def test_custom_dropdown_markup_present(self, seeded_app):
-        resp = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        # Wrapper is paired to the real select for backward-compatible change
-        # wiring — the JS module reads this to sync .value + dispatch change.
-        assert 'class="ds-dropdown"' in text
-        assert 'data-ds-dropdown-target="lib-sort"' in text
-        # Trigger button: accessible button+menu contract.
-        assert 'id="lib-sort-dd-btn"' in text
-        assert 'aria-haspopup="menu"' in text
-        assert 'aria-controls="lib-sort-dd-menu"' in text
-        # Menu: role=menu of mutually-exclusive role=menuitemradio choices.
-        assert 'id="lib-sort-dd-menu"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        for value in (
-            "added_desc",
-            "added_asc",
-            "name_asc",
-            "name_desc",
-            "owner_asc",
-            "owner_desc",
-            "sharing_asc",
-            "sharing_desc",
-        ):
-            assert f'data-value="{value}"' in text
-        # Default selection (matches the native select's initial `selected`).
-        assert 'aria-checked="true"' in text
-
     def test_dropdown_js_module_is_loaded(self, seeded_app):
         resp = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200

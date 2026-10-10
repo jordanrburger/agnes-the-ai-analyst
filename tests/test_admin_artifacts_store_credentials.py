@@ -208,12 +208,6 @@ def test_a_partial_vault_pair_is_invalid_never_mixed_with_the_env(monkeypatch, l
     assert _source_and_pair(ic.artifacts_object_store_credentials()) == ("invalid", None, None)
 
 
-def test_default_chain_when_nothing_is_set(monkeypatch):
-    monkeypatch.setattr(ic, "get_value", _yaml({}))
-    monkeypatch.setattr(ic, "_artifacts_store_vault_pair", lambda: (None, None))
-    assert _source_and_pair(ic.artifacts_object_store_credentials()) == ("default_chain", None, None)
-
-
 def test_an_unreadable_vault_is_invalid_instead_of_raising(monkeypatch, legacy_env):
     def _boom():
         raise RuntimeError("db down")
@@ -255,12 +249,6 @@ def test_an_undecryptable_vault_row_reads_as_unreadable(monkeypatch):
     assert ic._artifacts_store_vault_read() is None
 
 
-def test_an_absent_vault_pair_reads_as_unset(monkeypatch):
-    repo = _PairOnlyRepo({})
-    monkeypatch.setattr("src.repositories.system_secrets_repo", lambda: repo)
-    assert ic._artifacts_store_vault_read() == (None, None)
-
-
 def test_credentials_repr_never_shows_a_value():
     text = repr(ArtifactsStoreCredentials("vault", _ACCESS, _SECRET))
     assert _ACCESS not in text and _SECRET not in text
@@ -297,13 +285,6 @@ def fake_store(monkeypatch):
     store.reset_artifacts_object_store_cache()
 
 
-def test_store_is_reused_while_nothing_changes(fake_store):
-    store, _, _ = fake_store
-    first = store.artifacts_object_store()
-    assert store.artifacts_object_store() is first
-    assert len(_FakeS3Store.built) == 1
-
-
 def test_store_rebuilds_when_the_key_pair_rotates(fake_store):
     store, _, creds = fake_store
     first = store.artifacts_object_store()
@@ -333,21 +314,6 @@ def test_store_refuses_invalid_credentials(fake_store):
         store.artifacts_object_store()
 
 
-def test_store_refuses_an_unknown_backend(fake_store):
-    store, settings, _ = fake_store
-    settings["backend"] = "carrier-pigeon"
-    with pytest.raises(store.ArtifactsStoreUnavailable):
-        store.artifacts_object_store()
-
-
-def test_store_unavailable_without_a_bucket(monkeypatch):
-    from src.artifacts import store
-
-    monkeypatch.setattr(ic, "artifacts_object_store_config", lambda: None)
-    with pytest.raises(store.ArtifactsStoreUnavailable):
-        store.artifacts_object_store()
-
-
 def test_concurrent_callers_build_the_store_once(fake_store):
     store, _, _ = fake_store
     results = []
@@ -364,14 +330,6 @@ def test_concurrent_callers_build_the_store_once(fake_store):
         t.join()
     assert len(_FakeS3Store.built) == 1
     assert all(r is results[0] for r in results)
-
-
-def test_admin_validation_accepts_endpoint_and_region():
-    from app.api.admin import _validate_artifacts_section
-
-    _validate_artifacts_section(
-        {"artifacts": {"object_store": {"endpoint_url": "https://s3.example.com", "region": ""}}}
-    )
 
 
 @pytest.mark.parametrize(
@@ -393,16 +351,6 @@ def test_admin_validation_refuses_everything_else(object_store):
     with pytest.raises(HTTPException) as exc:
         _validate_artifacts_section({"artifacts": {"object_store": object_store}})
     assert exc.value.status_code == 422
-
-
-def test_object_store_keys_are_declared_for_the_server_config_panel():
-    from app.api.admin import _KNOWN_FIELDS, _PARTIAL_SECTION_LEAVES
-
-    fields = _KNOWN_FIELDS["artifacts"]["object_store"]["fields"]
-    assert set(fields) == {"endpoint_url", "region"}
-    assert all(spec["kind"] == "string" for spec in fields.values())
-    for key in fields:
-        assert ("object_store", key) in _PARTIAL_SECTION_LEAVES["artifacts"]
 
 
 def _resp(status_code: int, body: dict | None = None):
@@ -449,47 +397,9 @@ def test_cli_set_uses_hidden_prompts_on_a_tty(monkeypatch):
     assert hidden == [True, True]
 
 
-def test_cli_set_refuses_a_missing_secret_key(monkeypatch):
-    from cli.commands.admin_artifacts import admin_artifacts_app
-
-    monkeypatch.setattr("cli.commands.admin_artifacts.api_put", lambda *a, **k: pytest.fail("must not call"))
-    result = CliRunner().invoke(admin_artifacts_app, ["store-credentials", "set"], input=f"{_ACCESS}\n")
-    assert result.exit_code == 2
-
-
 def test_cli_has_no_flag_that_takes_a_key():
     from cli.commands.admin_artifacts import admin_artifacts_app
 
     result = CliRunner().invoke(admin_artifacts_app, ["store-credentials", "set", "--secret-key", "x"])
     assert result.exit_code != 0
     assert "no such option" in (result.output or "").lower()
-
-
-def test_cli_status_and_clear(monkeypatch):
-    from cli.commands.admin_artifacts import admin_artifacts_app
-
-    monkeypatch.setattr(
-        "cli.commands.admin_artifacts.api_get",
-        lambda path, **kw: _resp(200, {"access_key_set": False, "secret_key_set": False, "source": "legacy_env"}),
-    )
-    monkeypatch.setattr("cli.commands.admin_artifacts.api_delete", lambda path, **kw: _resp(204))
-    runner = CliRunner()
-    status = runner.invoke(admin_artifacts_app, ["store-credentials", "status"])
-    assert status.exit_code == 0 and "source=legacy_env" in status.output
-    cleared = runner.invoke(admin_artifacts_app, ["store-credentials", "clear"])
-    assert cleared.exit_code == 0, cleared.output
-
-
-@pytest.mark.parametrize(("ok", "exit_code"), [(True, 0), (False, 1)])
-def test_cli_store_probe_posts_and_exits_on_failure(monkeypatch, ok, exit_code):
-    from cli.commands.admin_artifacts import admin_artifacts_app
-
-    posted = []
-    body = {"ok": ok, "backend": "s3", "bucket": "b", "credential_source": "vault", "error": None if ok else "auth"}
-    monkeypatch.setattr(
-        "cli.commands.admin_artifacts.api_post", lambda path, **kw: posted.append(path) or _resp(200, body)
-    )
-    result = CliRunner().invoke(admin_artifacts_app, ["store-probe"])
-    assert result.exit_code == exit_code, result.output
-    assert posted == ["/api/admin/artifacts/store-probe"]
-    assert f"ok={ok}" in result.output

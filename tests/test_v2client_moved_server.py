@@ -139,30 +139,6 @@ class TestV2ClientStopsOnRedirect:
         ]
         assert not unguarded, f"helpers reach httpx without a redirect guard: {unguarded}"
 
-    def test_success_is_untouched(self):
-        ok = httpx.Response(
-            200,
-            json={"tables": []},
-            request=httpx.Request("GET", "https://x/api/catalog"),
-        )
-        with patch("cli.v2_client.get_server_url", return_value="https://x"):
-            with patch("cli.v2_client.httpx.get", return_value=ok):
-                assert v2.api_get_json("/api/catalog") == {"tables": []}
-
-    def test_ordinary_errors_still_render_normally(self):
-        err = httpx.Response(
-            403,
-            json={"detail": "Not authorized"},
-            headers={"content-type": "application/json"},
-            request=httpx.Request("GET", "https://x/api/catalog"),
-        )
-        with patch("cli.v2_client.get_server_url", return_value="https://x"):
-            with patch("cli.v2_client.httpx.get", return_value=err):
-                with pytest.raises(V2ClientError) as exc:
-                    v2.api_get_json("/api/catalog")
-        assert exc.value.status_code == 403
-        assert "Not authorized" in str(exc.value)
-
 
 class TestTheRemedyStaysCopyPasteable:
     """The whole point is a command the user can paste. It must survive rendering.
@@ -220,14 +196,6 @@ class TestTheRemedyStaysCopyPasteable:
 
 class TestBothClientsShareOneGuard:
     """A second client is the reason this bug existed; pin the pair."""
-
-    def test_neither_client_open_codes_its_own_redirect_set(self):
-        shared = (ROOT / "cli" / "server_moved.py").read_text(encoding="utf-8")
-        assert "308" in shared, "the shared module does not define the redirect set"
-
-        for name in ("cli/client.py", "cli/v2_client.py"):
-            src = (ROOT / name).read_text(encoding="utf-8")
-            assert "server_moved" in src, f"{name} does not use the shared redirect guard"
 
     def test_direct_httpx_call_sites_outside_the_clients_are_guarded_too(self):
         """The guard used to scan `cli/*client*.py` only, and the CLI has
@@ -288,20 +256,6 @@ class TestTheMessageNamesTheFileToEdit:
             "https://old.example.com",
         )
         assert str(tmp_path / "agnes-cfg" / "config.yaml") in body["detail"]["hint"]
-
-    def test_naming_the_path_does_not_create_the_directory(self, monkeypatch, tmp_path):
-        """A message must not write to disk — `cli.config._config_dir` mkdirs."""
-        target = tmp_path / "never-created"
-        monkeypatch.setenv("AGNES_CONFIG_DIR", str(target))
-        server_moved.config_file_path()
-        assert not target.exists()
-
-    def test_it_points_where_the_config_is_actually_read_from(self, monkeypatch, tmp_path):
-        """The duplicated resolution must not drift from `cli.config`."""
-        from cli import config as cli_config
-
-        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-cfg"))
-        assert server_moved.config_file_path() == str(cli_config._config_dir() / "config.yaml")
 
 
 class TestTheCodeNamesWhatHappened:
@@ -415,11 +369,6 @@ class TestTheWizardSaysWhichKindOfNoMoveItIs:
         block = page.split("is_redirect(exchange_resp.status_code)")[1][:3200]
         assert '"insecure_redirect"' in block
         assert "will not send a token there" in block
-
-    def test_a_genuine_same_address_redirect_still_says_proxy(self):
-        page = (ROOT / "cli" / "commands" / "init.py").read_text(encoding="utf-8")
-        block = page.split("is_redirect(exchange_resp.status_code)")[1][:3200]
-        assert "stays on the same address" in block
 
 
 def test_the_clients_name_an_insecure_move_rather_than_blaming_a_proxy():

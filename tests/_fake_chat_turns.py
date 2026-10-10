@@ -199,6 +199,15 @@ class FakeTurnsRepo:
             self._raise(turn, evidence, evidence_source)
             return True
 
+    def record_late_evidence(self, chat_id, turn_id, *, evidence, evidence_source):
+        self.calls.append("record_late_evidence")
+        with self.lock:
+            turn = self.turns.get((chat_id, turn_id))
+            if turn is None or turn["exec_state"] not in ("ended", "quiesced"):
+                return False
+            self._raise(turn, evidence, evidence_source)
+            return True
+
     def finalize_outcome(self, chat_id, turn_id, owner, generation, *, outcome, reason, message):
         self.calls.append("finalize_outcome")
         with self.lock:

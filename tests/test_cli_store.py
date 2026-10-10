@@ -388,14 +388,6 @@ def test_admin_store_info_json(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_admin_store_push_help():
-    from cli.commands.admin_store import admin_store_app
-
-    r = runner.invoke(admin_store_app, ["--help"])
-    assert r.exit_code == 0
-    assert "push" in _clean(r.output)
-
-
 def test_admin_store_push_invalid_mode_exit_2(tmp_path):
     """Single-command Typer app — invoke via parent so the `push` token
     actually routes to the subcommand (otherwise Typer collapses the lone

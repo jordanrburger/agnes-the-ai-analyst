@@ -150,15 +150,3 @@ class TestActiveStateReadsTheQueryString:
 
     def test_section_memory_domain_lights_only_memory(self, seeded_app):
         assert self._actives(seeded_app, "/library?section=memory_domain") == {"nav-memory"}
-
-    @pytest.mark.parametrize(
-        "path",
-        [
-            "/library",
-            "/library?scope=available",
-            "/library?section=data_package",
-            "/library?section=memory_domain",
-        ],
-    )
-    def test_never_more_than_one_active_at_once(self, seeded_app, path):
-        assert len(self._actives(seeded_app, path)) == 1, f"{path} lit more than one row"

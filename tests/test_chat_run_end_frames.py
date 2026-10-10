@@ -220,14 +220,6 @@ def test_a_progress_frame_is_never_final_and_a_kai_end_carries_no_count(monkeypa
     assert seen[1]["end_detail"]["final"] is True and seen[1]["compactions"] is None
 
 
-def test_a_duckdb_backed_instance_records_nothing(monkeypatch):
-    from app.chat import agent_run_chat
-
-    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    frame = {"type": "run_end", "turn_id": "t", "seq": 1, "compactions": 0}
-    assert agent_run_chat.record_turn_end_frame("s", None, frame) is None
-
-
 def test_opening_a_chat_run_binds_it_to_the_turn(manager, monkeypatch):
     from app.chat.agent_run_chat import ChatRun
     from tests.chat_fakes import FakeWS

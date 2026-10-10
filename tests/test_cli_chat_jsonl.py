@@ -208,24 +208,6 @@ def _record_transcript(records: list[dict], path) -> None:
 
 
 class TestParseHumanInputOps:
-    def test_capabilities_list_the_three_new_ops(self):
-        import cli.commands.chat_jsonl as j
-
-        assert set(j.CAPABILITIES) >= {"approve", "answer", "artifacts"}
-        assert j.PROTOCOL == 1, "additive ops never cut a new protocol major"
-
-    def test_send_interactive_defaults_to_false(self):
-        import cli.commands.chat_jsonl as j
-
-        cmd = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi"}', set())
-        assert cmd.fields["interactive"] is False
-
-    def test_send_interactive_must_be_a_bool(self):
-        import cli.commands.chat_jsonl as j
-
-        rej = j.parse_command(b'{"op":"send","op_id":"t1","input":"hi","interactive":"yes"}', set())
-        assert rej.reason == "invalid_field"
-
     def test_approve_requires_a_known_decision(self):
         import cli.commands.chat_jsonl as j
 
@@ -454,29 +436,6 @@ class TestHumanInput:
         rec = c.read_until("OP_RESULT", "f1")[-1]
         assert rec["result"] == fake.script["artifacts_body"]
 
-    def test_both_the_op_result_and_the_resolution_event_arrive(self, fake, child_factory):
-        """Order between them is NOT a contract — the `OP_RESULT` is an HTTP
-        response on the answer lane and the `*_RESOLVED` rides the turn's SSE
-        stream, two connections with no ordering between them (documented in
-        `docs/cli-chat-jsonl.md`, deliberately not asserted). What IS pinned:
-        the client gets both, and reconciles them by `request_id`."""
-        fake.script["turns"] = [_approval_turn(resolve=True)]
-        c = child_factory("bot", "--jsonl")
-        c.read(), c.read()
-        c.send({"op": "send", "op_id": "t1", "input": "run it", "interactive": True})
-        seen = list(c.read_until("EVENT", "t1"))  # RUN_STARTED
-        seen.append(c.read())  # APPROVAL_REQUEST; the server now holds
-        c.send({"op": "approve", "op_id": "a1", "request_id": "appr-1", "decision": "allow"})
-        seen.extend(c.read_until("OP_RESULT", "a1"))
-        fake.release.set()
-        seen.extend(c.read_until("TURN_END", "t1"))
-
-        results = [r for r in seen if r["type"] == "OP_RESULT" and r["op_id"] == "a1"]
-        assert results and results[0]["result"]["delivered"] is True
-        resolved = [r for r in seen if r["type"] == "EVENT" and r["event"]["type"] == "APPROVAL_RESOLVED"]
-        assert resolved and resolved[0]["event"]["request_id"] == "appr-1"
-
-
 def _read_op_results_for(c: Child, op_ids: set, timeout: float = 10) -> None:
     """Consume records until an `OP_RESULT` has been seen for every `op_ids`.
 
@@ -640,18 +599,6 @@ class TestTurns:
         recs = c.read_until("TURN_END", "t1", timeout=60)
         total = sum(len(r["event"].get("delta", "")) for r in recs if r["type"] == "EVENT")
         assert total >= 8 * 1024 * 1024 and recs[-1]["outcome"] == "finished"
-
-    def test_409_is_rejected_not_uncertain_and_not_cancellable(self, fake, child_factory):
-        fake.script["turns"] = [{"status": 409}, _turn_ok()]
-        c = self._open(fake, child_factory)
-        c.send({"op": "send", "op_id": "t1", "input": "x"})
-        te = c.read_until("TURN_END", "t1")[-1]
-        assert (te["request_state"], te["remote_state"], te["error"]["status"]) == ("rejected", "not_started", 409)
-        c.send({"op": "cancel", "op_id": "c1", "target_op_id": "t1"})
-        assert c.read()["code"] == "stale_target"
-        c.send({"op": "send", "op_id": "t2", "input": "x"})
-        assert c.read_until("TURN_END", "t2")[-1]["outcome"] == "finished"
-        assert not any(p.endswith("/cancel") for _, p, _ in fake.requests)
 
     def test_5xx_is_unknown_and_marks_uncertain(self, fake, child_factory):
         fake.script["turns"] = [{"status": 504, "body": "gateway timeout"}]

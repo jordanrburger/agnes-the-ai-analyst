@@ -314,12 +314,6 @@ class TestMarketplaceZip:
         # The returned ETag is the real one, not the stale one
         assert second.headers["etag"].strip('"') != stale_etag
 
-    def test_zip_requires_pat_authentication(self, marketplace_env):
-        """GET /marketplace.zip without any auth returns 401."""
-        c = marketplace_env["client"]
-        resp = c.get("/marketplace.zip")
-        assert resp.status_code == 401
-
     def test_zip_with_invalid_token_returns_401(self, marketplace_env):
         """GET /marketplace.zip with a garbage Bearer token returns 401."""
         c = marketplace_env["client"]

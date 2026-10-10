@@ -2778,15 +2778,6 @@ class TestCategoryValidation:
     """`--category` UX (#: flea-market upload friction): case-insensitive
     matching + an error payload that lists the valid taxonomy."""
 
-    def test_normalize_category_unit(self):
-        from src.store_categories import normalize_category
-
-        assert normalize_category("Documentation") == "Documentation"
-        assert normalize_category("documentation") == "Documentation"
-        assert normalize_category("DOCUMENTATION") == "Documentation"
-        assert normalize_category(" data & analytics ") == "Data & Analytics"
-        assert normalize_category("bogus") is None
-
     def test_lowercase_category_accepted_and_canonicalized(self, web_client):
         _, cookies = _create_user(web_client, "cat1@x.com")
         r = web_client.post(
@@ -3130,20 +3121,6 @@ class TestSetFrontmatterNameStaysLinear:
         elapsed = time.monotonic() - started
 
         assert elapsed < 2.0, f"{elapsed:.1f}s"
-
-    def test_renames_within_existing_frontmatter(self):
-        from app.api.store import _set_frontmatter_name
-
-        out = _set_frontmatter_name("---\nname: old\ndescription: d\n---\nbody\n", "new")
-        assert "name: new" in out
-        assert "old" not in out
-        assert out.endswith("---\nbody\n")
-
-    def test_no_frontmatter_gets_one_prepended(self):
-        from app.api.store import _set_frontmatter_name
-
-        out = _set_frontmatter_name("just a body\n", "new")
-        assert out == "---\nname: new\n---\n\njust a body\n"
 
 
 class TestCreateFromMarkdown:

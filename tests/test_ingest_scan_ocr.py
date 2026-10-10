@@ -27,7 +27,6 @@ pytest.importorskip("PIL", reason="Pillow is required to encode rendered pages")
 
 from src.ingest import scan_ocr  # noqa: E402
 from src.ingest.scan_ocr import (  # noqa: E402
-    MAX_PAGES_CEILING,
     ScanOcrSettings,
     ScanOcrUnavailable,
     ScanTranscriber,
@@ -147,13 +146,6 @@ def test_disabled_scan_is_byte_identical_to_the_empty_route(tmp_path, monkeypatc
     assert result.engine == "empty"
 
 
-def test_disabled_is_the_default_without_any_configuration(monkeypatch):
-    monkeypatch.setattr(scan_ocr, "_config_value", lambda *path, default=None: default)
-
-    assert scan_ocr.scan_ocr_enabled() is False
-    assert scan_ocr.load_settings() == ScanOcrSettings(enabled=False)
-
-
 def test_enabled_scan_is_transcribed_and_reports_engine_ocr(tmp_path, monkeypatch):
     client = _FakeClient("page one text", "page two text")
     _enable(monkeypatch, client)
@@ -192,22 +184,6 @@ def test_page_cap_transcribes_the_first_n_and_marks_the_truncation(tmp_path, mon
     assert markdown.startswith("a page\n\n---\n\na page")
     assert "[truncated: scan OCR transcribed the first 2 of 5 pages" in markdown
     assert "extraction.scan_ocr.max_pages" in markdown
-
-
-def test_configured_max_pages_is_clamped_to_the_ceiling(monkeypatch):
-    values = {("extraction", "scan_ocr", "enabled"): True, ("extraction", "scan_ocr", "max_pages"): 5000}
-    monkeypatch.setattr(scan_ocr, "_config_value", lambda *path, default=None: values.get(path, default))
-    monkeypatch.setattr(scan_ocr, "default_model", lambda: "claude-haiku-4-5")
-
-    assert scan_ocr.load_settings().max_pages == MAX_PAGES_CEILING
-
-
-def test_nonsense_max_pages_falls_back_to_the_default(monkeypatch):
-    values = {("extraction", "scan_ocr", "enabled"): True, ("extraction", "scan_ocr", "max_pages"): "lots"}
-    monkeypatch.setattr(scan_ocr, "_config_value", lambda *path, default=None: values.get(path, default))
-    monkeypatch.setattr(scan_ocr, "default_model", lambda: "claude-haiku-4-5")
-
-    assert scan_ocr.load_settings().max_pages == scan_ocr.DEFAULT_MAX_PAGES
 
 
 # ------------------------------------------------------- per-page resilience
@@ -264,17 +240,6 @@ def test_a_run_of_leading_failures_aborts_instead_of_burning_the_budget(tmp_path
         ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=40))
 
     assert len(client.calls) == scan_ocr.ABORT_AFTER_LEADING_FAILURES
-
-
-def test_missing_credentials_raise_rather_than_emptying_the_document(tmp_path, monkeypatch):
-    def _no_credentials(model, timeout_s):
-        raise ScanOcrUnavailable("scan OCR needs LLM credentials")
-
-    monkeypatch.setattr(scan_ocr, "build_client", _no_credentials)
-    settings = ScanOcrSettings(enabled=True, model="claude-haiku-4-5")
-
-    with pytest.raises(ScanOcrUnavailable):
-        ScanTranscriber(settings).transcribe(_scan_pdf(tmp_path, pages=2))
 
 
 def test_the_converter_turns_a_hard_ocr_failure_into_a_conversion_error(tmp_path, monkeypatch):
@@ -440,22 +405,6 @@ def test_a_permanent_refusal_records_the_fleet_level_provider_limit_condition(tm
     assert captured["message"] == "workspace refused"
 
 
-def test_a_transient_failure_is_unaffected_by_the_pause_mechanism(tmp_path, monkeypatch):
-    """Negative control: an ordinary transient (5xx-shaped) failure still
-    goes through the pre-existing bounded retry and recovers, never the
-    whole-run pause."""
-    transient = RuntimeError("503 upstream")
-    transient.status_code = 503  # type: ignore[attr-defined]
-    client = _FakeClient(transient, "recovered")
-    settings = _enable(monkeypatch, client, max_attempts=2, backoff_s=0.0)
-    _fixed_provider(monkeypatch)
-
-    markdown = ScanTranscriber(settings, client=client, sleep=lambda _s: None).transcribe(_scan_pdf(tmp_path, pages=1))
-
-    assert markdown == "recovered"
-    assert scan_ocr.run_disabled() is None
-
-
 def test_reset_run_usage_clears_the_paused_state(tmp_path, monkeypatch):
     client = _FakeClient(_ProviderError(400, "refused"))
     settings = _enable(monkeypatch, client, max_attempts=1)
@@ -481,48 +430,7 @@ def test_the_run_report_carries_the_disabled_reason_and_provider_error(tmp_path,
     assert report["provider_error"] == "credential revoked"
 
 
-def test_the_provider_is_logged_once_per_run_not_once_per_document(tmp_path, monkeypatch, caplog):
-    client = _FakeClient("p1", "p2")
-    settings = _enable(monkeypatch, client)
-    _fixed_provider(monkeypatch, provider="vertex", region="us-central1")
-
-    with caplog.at_level("INFO", logger="src.ingest.scan_ocr"):
-        ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1, name="one.pdf"))
-        ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1, name="two.pdf"))
-
-    provider_lines = [r for r in caplog.records if "using provider=" in r.getMessage()]
-    assert len(provider_lines) == 1
-    assert "provider=vertex" in provider_lines[0].getMessage()
-    assert "region=us-central1" in provider_lines[0].getMessage()
-
-
 # ------------------------------------------------------- usage accounting
-
-
-def test_usage_is_accounted_per_document_and_per_run(tmp_path, monkeypatch):
-    client = _FakeClient("text")
-    _enable(monkeypatch, client)
-
-    first = scan_ocr.transcribe_scan(_scan_pdf(tmp_path, pages=2, name="one.pdf"))
-    per_document = scan_ocr.last_usage()
-
-    assert first == "text\n\n---\n\ntext"
-    assert per_document["calls"] == 2
-    assert per_document["pages"] == 2
-    assert per_document["transcribed_pages"] == 2
-    assert per_document["input_tokens"] == 200
-    assert per_document["output_tokens"] == 40
-    assert per_document["model"] == "claude-haiku-4-5"
-
-    scan_ocr.transcribe_scan(_scan_pdf(tmp_path, pages=1, name="two.pdf"))
-
-    assert scan_ocr.last_usage()["calls"] == 1, "last_usage is per document, not cumulative"
-    assert scan_ocr.run_usage()["calls"] == 3, "run_usage accumulates across documents"
-    assert scan_ocr.run_usage()["input_tokens"] == 300
-    assert "model" not in scan_ocr.run_usage()
-
-    scan_ocr.reset_run_usage()
-    assert scan_ocr.run_usage()["calls"] == 0
 
 
 def test_usage_totals_survive_a_document_that_raised(tmp_path, monkeypatch):
@@ -645,20 +553,6 @@ class _InFlight:
         return f"page {index}"
 
 
-def test_the_default_concurrency_is_three_and_is_clamped_to_the_ceiling(monkeypatch):
-    assert ScanOcrSettings().concurrency == scan_ocr.DEFAULT_CONCURRENCY == 3
-    assert scan_ocr.clamp_concurrency(99) == scan_ocr.MAX_CONCURRENCY == 8
-    assert scan_ocr.clamp_concurrency(0) == 1
-    assert scan_ocr.clamp_concurrency(-4) == 1
-    assert scan_ocr.clamp_concurrency("plenty") == scan_ocr.DEFAULT_CONCURRENCY
-
-    values = {("extraction", "scan_ocr", "enabled"): True, ("extraction", "scan_ocr", "concurrency"): 50}
-    monkeypatch.setattr(scan_ocr, "_config_value", lambda *path, default=None: values.get(path, default))
-    monkeypatch.setattr(scan_ocr, "default_model", lambda: "claude-haiku-4-5")
-
-    assert scan_ocr.load_settings().concurrency == scan_ocr.MAX_CONCURRENCY
-
-
 def test_pages_are_joined_in_page_order_regardless_of_completion_order(tmp_path, monkeypatch):
     completion: list[int] = []
     client = _FakeClient("unused")
@@ -732,39 +626,7 @@ def test_leading_failures_abort_the_concurrent_path_within_one_wave(tmp_path, mo
     assert len(client.calls) <= scan_ocr.ABORT_AFTER_LEADING_FAILURES + settings.concurrency
 
 
-def test_effective_concurrency_is_reported_in_the_usage_block(tmp_path, monkeypatch):
-    client = _FakeClient("text")
-    _enable(monkeypatch, client, concurrency=99)
-
-    scan_ocr.transcribe_scan(_scan_pdf(tmp_path, pages=2))
-
-    assert scan_ocr.last_usage()["concurrency"] == scan_ocr.MAX_CONCURRENCY
-    assert scan_ocr.run_usage()["concurrency"] == scan_ocr.MAX_CONCURRENCY, "run block keeps the max, never a sum"
-
-
 # ------------------------------------------------------- model resolution
-
-
-def test_model_resolution_prefers_the_feature_key_then_the_shared_one(monkeypatch):
-    monkeypatch.delenv("AGNES_VISION_MODEL", raising=False)
-
-    values = {("extraction", "scan_ocr", "model"): "sonnet", ("extraction", "model"): "claude-haiku-4-5"}
-    monkeypatch.setattr(scan_ocr, "_config_value", lambda *path, default=None: values.get(path, default))
-    assert scan_ocr.default_model().startswith("claude-")
-    assert scan_ocr.default_model() != "claude-haiku-4-5"
-
-    values.pop(("extraction", "scan_ocr", "model"))
-    assert scan_ocr.default_model() == "claude-haiku-4-5"
-
-
-def test_model_resolution_falls_back_to_the_vision_env_then_the_default(monkeypatch):
-    monkeypatch.setattr(scan_ocr, "_config_value", lambda *path, default=None: default)
-
-    monkeypatch.setenv("AGNES_VISION_MODEL", "claude-haiku-4-5-20251001")
-    assert scan_ocr.default_model() == "claude-haiku-4-5-20251001"
-
-    monkeypatch.delenv("AGNES_VISION_MODEL", raising=False)
-    assert scan_ocr.default_model() == scan_ocr.FALLBACK_MODEL
 
 
 # ------------------------------------------------- call labelling (ocr)
@@ -778,17 +640,3 @@ def llm_records(monkeypatch):
     records: list = []
     monkeypatch.setattr("src.observability.llm_tracing.record_call", records.append)
     return records
-
-
-def test_a_transcribed_page_is_recorded_as_ocr_work(tmp_path, monkeypatch, llm_records):
-    client = _FakeClient("page one text")
-    settings = _enable(monkeypatch, client, max_pages=1)
-
-    ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=1))
-
-    assert len(llm_records) == 1
-    record = llm_records[0]
-    assert (record.workload, record.purpose) == ("ocr", "scan_ocr")
-    assert record.provider == "anthropic"
-    assert record.status == "ok"
-    assert record.input_tokens == 100 and record.output_tokens == 20

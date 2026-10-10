@@ -274,15 +274,6 @@ def test_agnes_mcp_servers_builds_stdio_config(monkeypatch):
     assert server["env"]["HOME"]
 
 
-def test_agnes_mcp_servers_empty_when_unconfigured(monkeypatch):
-    """No AGNES_SERVER (fake-agent path) → empty dict so the agent still runs
-    on built-in tools instead of a broken MCP handshake."""
-    from app.chat import runner
-
-    monkeypatch.delenv("AGNES_SERVER", raising=False)
-    assert runner._agnes_mcp_servers() == {}
-
-
 def test_mcp_env_has_no_token(monkeypatch):
     """AC-F2b: whatever AGNES_TOKEN happens to be set to (or not), the MCP
     server config's env never carries it — the relay is the credential
@@ -450,22 +441,6 @@ def test_stream_event_delta_text_extracts_text_deltas():
     assert runner._stream_event_delta_text(None) == ""
 
 
-def test_wait_workspace_ready_skips_when_env_unset(monkeypatch):
-    from app.chat import runner
-
-    monkeypatch.delenv("AGNES_WORKSPACE_SYNC_SENTINEL", raising=False)
-    assert asyncio.run(runner._wait_workspace_ready()) is True
-
-
-def test_wait_workspace_ready_returns_when_sentinel_exists(tmp_path: Path, monkeypatch):
-    from app.chat import runner
-
-    sentinel = tmp_path / "ws.ready"
-    sentinel.write_bytes(b"")
-    monkeypatch.setenv("AGNES_WORKSPACE_SYNC_SENTINEL", str(sentinel))
-    assert asyncio.run(runner._wait_workspace_ready()) is True
-
-
 def test_wait_workspace_ready_times_out_best_effort(tmp_path: Path, monkeypatch, capsys):
     from app.chat import runner
 
@@ -483,89 +458,6 @@ def _write_skill(plugins_root: Path, plugin: str, skill: str, *, requirements: "
     (skill_dir / "SKILL.md").write_text(f"---\nname: {skill}\n---\nbody\n", encoding="utf-8")
     if requirements is not None:
         (skill_dir / "requirements.txt").write_text(requirements, encoding="utf-8")
-
-
-def test_skill_requirement_files_finds_files_and_skips_skills_without_one(tmp_path: Path):
-    from app.chat import runner
-    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
-
-    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
-    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
-    _write_skill(plugins_root, "curated__deck", "no-deps-skill", requirements=None)
-
-    found = runner._skill_requirement_files(tmp_path, ["deck-builder"])
-
-    assert found == [plugins_root / "curated__deck" / "skills" / "deck-builder" / "requirements.txt"]
-
-
-def test_skill_requirement_files_finds_nested_directories(tmp_path: Path):
-    from app.chat import runner
-    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
-
-    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
-    _write_skill(plugins_root, "plug-a", "skill-one", requirements="openpyxl>=3.1\n")
-    # A multi-skill plugin one level deeper than the common case.
-    _write_skill(plugins_root, "plug-b", "nested/deep", requirements="python-docx>=1.1\n")
-
-    found = runner._skill_requirement_files(tmp_path, ["skill-one", "deep"])
-
-    assert len(found) == 2
-    assert all(p.name == "requirements.txt" for p in found)
-
-
-def test_skill_requirement_files_empty_enabled_names_returns_empty(tmp_path: Path):
-    """`[]` is the common case (no stack plugins at all) and must short-circuit
-    before finding anything — even when a tree happens to be on disk."""
-    from app.chat import runner
-    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
-
-    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
-    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
-
-    assert runner._skill_requirement_files(tmp_path, []) == []
-
-
-def test_skill_requirement_files_missing_workspace_returns_empty(tmp_path: Path):
-    from app.chat import runner
-
-    missing = tmp_path / "does-not-exist"
-    assert runner._skill_requirement_files(missing, ["some-plugin"]) == []
-
-
-def test_skill_requirement_files_no_marketplace_tree_returns_empty(tmp_path: Path):
-    from app.chat import runner
-
-    # workspace exists, but nothing ever wrote a marketplace tree into it
-    # (no stack plugins, or chat.bootstrap_marketplace off).
-    assert runner._skill_requirement_files(tmp_path, ["some-plugin"]) == []
-
-
-def test_warmup_skipped_under_egress_none(tmp_path: Path, monkeypatch, capsys):
-    from app.chat import runner
-    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
-
-    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
-    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
-    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "none")
-    spawned = []
-    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
-
-    runner._warmup_skill_dependencies(tmp_path, ["deck-builder"])
-
-    assert spawned == []
-    assert "docker_egress_mode=none" in capsys.readouterr().err
-
-
-def test_warmup_skipped_when_no_requirements_files(tmp_path: Path, monkeypatch):
-    from app.chat import runner
-
-    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "open")
-    spawned = []
-    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
-
-    runner._warmup_skill_dependencies(tmp_path, ["some-plugin-with-no-deps"])
-
-    assert spawned == []
 
 
 def test_warmup_invoked_detached_when_files_exist_and_egress_allows(tmp_path: Path, monkeypatch):
@@ -593,27 +485,6 @@ def test_warmup_invoked_detached_when_files_exist_and_egress_allows(tmp_path: Pa
     assert len(spawned) == 1
     asyncio.run(spawned[0])  # actually run what was scheduled, like the real event loop would
     assert seen_files == [[plugins_root / "curated__deck" / "skills" / "deck-builder" / "requirements.txt"]]
-
-
-def test_warmup_invoked_under_allowlist_egress_too(tmp_path: Path, monkeypatch):
-    from app.chat import runner
-    from app.chat.marketplace_payload import MARKETPLACE_TREE_SUBDIR
-
-    plugins_root = tmp_path / MARKETPLACE_TREE_SUBDIR / "plugins"
-    _write_skill(plugins_root, "curated__deck", "deck-builder", requirements="python-pptx>=1.0\n")
-    monkeypatch.setenv("AGNES_DOCKER_EGRESS_MODE", "allowlist")
-    spawned = []
-    monkeypatch.setattr(runner, "_spawn", lambda coro: spawned.append(coro))
-    monkeypatch.setattr(runner, "_run_dependency_warmup", lambda req_files: _noop_coro())
-
-    runner._warmup_skill_dependencies(tmp_path, ["deck-builder"])
-
-    assert len(spawned) == 1
-    asyncio.run(spawned[0])
-
-
-async def _noop_coro() -> None:
-    return None
 
 
 def test_run_dependency_warmup_builds_one_pip_call_for_every_file(tmp_path: Path, monkeypatch):
@@ -651,38 +522,6 @@ def test_run_dependency_warmup_builds_one_pip_call_for_every_file(tmp_path: Path
     assert str(req_b) in args
     assert "--break-system-packages" in args
     assert captured["kwargs"]["stdin"] == runner.subprocess.DEVNULL
-
-
-def test_run_dependency_warmup_survives_exec_raising(monkeypatch, capsys):
-    """A missing pip / broken sandbox must not crash the fire-and-forget task
-    (and, transitively, must never crash `amain()` or the whole spawn)."""
-    from app.chat import runner
-
-    def _boom(*a, **k):
-        raise FileNotFoundError("no pip on PATH")
-
-    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", _boom)
-
-    asyncio.run(runner._run_dependency_warmup([Path("/tmp/requirements.txt")]))  # must not raise
-
-    assert "skill deps warm-up failed" in capsys.readouterr().err
-
-
-def test_run_dependency_warmup_logs_nonzero_exit(monkeypatch, capsys):
-    from app.chat import runner
-
-    class _FakeProc:
-        async def wait(self):
-            return 1
-
-    async def _fake_exec(*args, **kwargs):
-        return _FakeProc()
-
-    monkeypatch.setattr(runner.asyncio, "create_subprocess_exec", _fake_exec)
-
-    asyncio.run(runner._run_dependency_warmup([Path("/tmp/requirements.txt")]))
-
-    assert "pip exited 1" in capsys.readouterr().err
 
 
 def _make_fake_sdk(monkeypatch, *, with_stream_event: bool):

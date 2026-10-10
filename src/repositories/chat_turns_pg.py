@@ -579,6 +579,24 @@ class ChatTurnsPgRepository:
                 _confirm_run_flag(conn, chat_id, turn_id)
         return row is not None
 
+    def record_late_evidence(
+        self, chat_id: str, turn_id: str, *, evidence: str, evidence_source: str
+    ) -> bool:
+        level = EVIDENCE_VERIFIED if evidence == EVIDENCE_VERIFIED else EVIDENCE_UNVERIFIED
+        with self._engine.begin() as conn:
+            _bound(conn)
+            row = conn.execute(
+                sa.text(
+                    f"UPDATE chat_turns SET {_raise_evidence(level, evidence_source)} "
+                    "WHERE chat_id = :chat_id AND turn_id = :turn_id AND exec_state IN ('ended', 'quiesced') "
+                    "RETURNING stop_requested_at IS NOT NULL AS stopping"
+                ),
+                {"chat_id": chat_id, "turn_id": turn_id},
+            ).first()
+            if row is not None and row.stopping and level == EVIDENCE_VERIFIED:
+                _confirm_run_flag(conn, chat_id, turn_id)
+        return row is not None
+
     def finalize_outcome(
         self,
         chat_id: str,

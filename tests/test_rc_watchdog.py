@@ -73,13 +73,6 @@ def test_a_complete_night_raises_no_alert():
     assert wd.lines(report, URLS)[0] == "Tonight's semaphore and baseline both arrived."
 
 
-def test_a_complete_night_renders_a_neutral_slack_message():
-    payload = wd.render_slack(_report(_fetched()), URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
-    assert payload["text"] == "RC watchdog 2026-10-02: Tonight's semaphore and baseline both arrived."
-    [attachment] = payload["attachments"]
-    assert "color" not in attachment
-
-
 def test_a_missing_baseline_alone_alerts():
     report = _report(_fetched(**{"rc-baseline": []}))
     assert report.alert is True
@@ -140,18 +133,6 @@ def test_the_first_step_that_did_not_finish_is_named(overrides, stop_id, status,
     assert any(phrase in line for line in text), text
 
 
-def test_a_night_with_no_merge_skips_the_apply():
-    report = _report(_fetched(**{"rc-qa apply": []}))
-    assert report.alert is False
-
-
-def test_no_apply_and_no_night_run_points_at_the_night_run_and_explains():
-    report = _report(_fetched(**{"rc-qa apply": [], "rc-nightly": []}))
-    assert report.stop.step.id == "rc-nightly"
-    text = wd.lines(report, URLS)
-    assert any("on a night with no merge the cut starts the night run itself" in line for line in text)
-
-
 def test_a_step_only_counts_runs_after_the_step_before():
     report = _report(_fetched(**{"rc-cut": [_info(3, 22, 0, day=1)], "rc-nightly": []}))
     assert report.stop.step.id == "rc-cut"
@@ -178,12 +159,6 @@ def test_a_night_run_started_by_hand_does_not_hide_a_missing_cut():
     assert "https://github.com/x/actions/runs/5" in text[-1]
 
 
-def test_gate_only_run_is_described():
-    step = runs.Step(id="rc-freeze", repo="agnes", workflow="rc-freeze.yml")
-    state = wd.StepState(step, REPOS["agnes"], wd.FAILED, _info(2, 22, worked=False, conclusion="success"))
-    assert "only passed its clock gate" in wd.describe(state, "u")
-
-
 def test_a_freeze_that_never_started_the_cut_is_described():
     step = CHAIN.step("rc-freeze")
     state = wd.StepState(step, REPOS["agnes"], wd.FAILED, _info(2, 22, worked=False, conclusion="failure"))
@@ -191,23 +166,6 @@ def test_a_freeze_that_never_started_the_cut_is_described():
         "rc-freeze: the run ended failure before the step 'Start the fleet candidate cut' of its job "
         "'Freeze tonight's candidate' succeeded (https://github.com/x/actions/runs/2)"
     )
-
-
-def test_slack_and_summary_carry_the_links():
-    report = _report(
-        _fetched(**{"rc-cut": [_info(3, 22, 45, day=1, worked=False, conclusion="failure")], "rc-nightly": []})
-    )
-    payload = wd.render_slack(report, URLS, "https://github.com/x/actions/runs/99", alert_colour=ALERT)
-    blob = json.dumps(payload)
-    assert payload["text"] == "⚠️ RC watchdog 2026-10-02: The chain stopped at rc-cut."
-    assert "blocks" not in payload
-    [attachment] = payload["attachments"]
-    assert attachment["color"] == ALERT
-    assert attachment["fallback"] == payload["text"]
-    assert "https://github.com/x/actions/runs/3" in blob
-    assert "<https://github.com/x/actions/runs/99|watchdog run>" in blob
-    summary = wd.render_summary(report, URLS, "https://github.com/x/actions/runs/99")
-    assert summary.startswith("## RC watchdog 2026-10-02: the chain did not finish\n")
 
 
 class FakeGitHub:

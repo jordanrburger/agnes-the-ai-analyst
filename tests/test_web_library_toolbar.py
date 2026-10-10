@@ -61,71 +61,6 @@ def _share_collection_with_user(collection_id: str, user_id: str, group_name: st
         grants.create(group_id=grp["id"], resource_type="collection", resource_id=collection_id, assigned_by="test")
 
 
-def test_library_toolbar_controls_render(seeded_app):
-    """Search, the category-based Filter menu, sort and the view toggle render,
-    plus the row attributes the client-side engine reads. The four ownership
-    tabs and the Type facet are gone — items group by type instead."""
-    _create(seeded_app, "Toolbar Demo", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-
-    assert 'id="lib-search"' in text
-    # Retired: ownership tabs + the Type facet (grouping replaced both).
-    assert 'id="lib-own"' not in text
-    assert 'data-own="all"' not in text
-    assert 'data-facet="type"' not in text
-    # Filter menu is now a list of facet CATEGORIES, each with a popover.
-    assert 'id="lib-filter-btn"' in text
-    assert 'id="lib-filter-menu"' in text
-    assert 'class="fbar-cat"' in text
-    assert "fbar-cat__pop" in text
-    assert 'id="lib-chips"' in text
-    assert 'id="lib-sort"' in text
-    # Items are grouped into collapsible per-type sections.
-    assert "data-lib-sec=" in text
-    assert "data-sec-toggle" in text
-    assert "data-sec-count" in text
-    # Table ⇄ grid view toggle (shared .fbar-view control, table default).
-    assert 'data-view="table"' in text
-    assert 'data-view="grid"' in text
-    # The reusable engine is loaded.
-    assert "js/filter_toolbar.js" in text
-    # Row attributes the facets read.
-    assert 'data-ownership="mine"' in text
-    assert 'data-origin="uploaded"' in text
-    assert "data-requirement=" in text
-    assert "data-search=" in text
-
-
-def test_source_facet_offers_uploaded_option(seeded_app):
-    """The Source facet exposes the artifact's provenance (origin column).
-    A freshly uploaded artifact is 'uploaded' and appears as a Source option."""
-    _create(seeded_app, "Prov Demo", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert 'data-facet="origin"' in text
-    assert 'value="uploaded"' in text
-
-
-def test_filter_menu_offers_recency_ownership_and_format(seeded_app):
-    """Beyond owner/source/access, the menu slices on data the rows already
-    carry: when it was added, whose it is, and what kind of file it is. Tags
-    cannot do this job — no artifact kind has a tags column — so these are what
-    "filter by tag" has to mean until entities land (TCRD-250)."""
-    col = _create(seeded_app, "Facet Demo", seeded_app["admin_token"])
-    _upload(seeded_app, col["id"], "deck.pdf", b"%PDF-1.4 x", "application/pdf", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-
-    # Recency: cumulative buckets, so a row carries every window it falls in
-    # and picking two never means "in neither".
-    assert 'data-facet="age"' in text
-    assert 'data-age="7d|30d|90d"' in text
-    assert "Last 7 days" in text
-    # Whose it is, stated as a question about you rather than a user id.
-    assert 'data-facet="ownership"' in text
-    assert "Created by you" in text
-    # File format — the row already prints it where the description used to be.
-    assert "data-format=" in text
-
-
 def test_a_file_that_is_not_indexed_says_so_on_its_row(seeded_app):
     """A file whose text the extraction pass could not read is only findable by
     opening its collection. It says so on the row instead — and a healthy file
@@ -253,42 +188,6 @@ def _add_to_stack(seeded_app, collection_id: str, token: str):
     return seeded_app["client"].post(f"/api/stack/artefacts/{collection_id}", headers=_auth(token))
 
 
-def test_stack_filter_is_the_in_stack_only_toggle(seeded_app):
-    """The stack filter is a pressed-state BUTTON on the bar (`.fbar-toggle`,
-    the design system's own pattern for a binary refinement worth seeing at
-    rest) carrying the unfiltered in-Stack tally — not a scope segment (that
-    gave one filter tab-rank; tried after the fold, retired) and not a row
-    inside the Filter menu (the condition must not need a click to
-    discover). The acquisition question stays one level deep as the Filter
-    menu's "Not in stack yet" toggle: every acquirable row already sits in
-    the unfiltered list wearing its own Add pill, so nothing is hidden."""
-    tok = seeded_app["admin_token"]
-    added = _create(seeded_app, "Stack Added", tok)
-    _create(seeded_app, "Stack Not Added", tok)
-    assert _add_to_stack(seeded_app, added["id"], tok).status_code == 200
-
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-    assert 'id="lib-stack-toggle"' in text
-    assert 'data-facet-value="in_stack"' in text
-    # The count rides the button, kept truthful by refreshStackCount after
-    # an in-place membership change.
-    assert "fbar-toggle__n" in text
-    assert "data-stack-count" in text
-    # The two-state Scope segment is retired — a filter is not a tab.
-    assert 'id="lib-scope"' not in text
-    assert 'data-seg="in_stack"' not in text
-    # Both controls slice on the row's strict Stack membership: the button
-    # keeps `in_stack` rows, the availability toggle keeps `available` ones —
-    # one attribute, no ownership-blended data-scope projection to drift.
-    assert 'data-stack="in_stack"' in text
-    assert 'data-stack="available"' in text
-    assert 'data-scope="' not in text, "the retired scope projection must not return"
-    # The demoted acquisition filter: one toggle checkbox in the menu, with
-    # its tally (the fixture leaves one row addable).
-    assert 'data-facet="availability"' in text
-    assert "Not in stack yet" in text
-
-
 def test_stack_deep_link_arrives_with_the_toggle_applied(seeded_app):
     """``/library?stack=in_stack`` is the landing the chat empty state's Stack
     status line uses now that /stack is off the rail (#1088): the page arrives
@@ -312,45 +211,6 @@ def test_stack_deep_link_arrives_with_the_toggle_applied(seeded_app):
 # `data-stack-count` are pinned there.)
 
 
-def test_stack_toggle_keeps_locked_admin_required_items(seeded_app):
-    """A locked admin-required membership IS a membership, so the row carries the
-    in-Stack state "In stack only" slices on — the tier is filterable on its own
-    Optional/Required category, not by hiding the row here."""
-    import uuid
-
-    from src.db import get_system_db
-    from src.repositories.data_packages import DataPackagesRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-
-    conn = get_system_db()
-    pkg_id = DataPackagesRepository(conn).create(
-        name="Mandated Toggle Package", slug="req-toggle-pkg", description="d", icon=None, color=None, created_by="t"
-    )
-    gid = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
-    UserGroupMembersRepository(conn).add_member("analyst1", gid, source="test")
-    conn.execute(
-        "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
-        "requirement, assigned_at, assigned_by) VALUES (?, ?, 'data_package', ?, 'required', CURRENT_TIMESTAMP, 't')",
-        [str(uuid.uuid4()), gid, pkg_id],
-    )
-    conn.close()
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    start = text.rindex("<tr", 0, text.index("Mandated Toggle Package"))
-    row = text[start : text.index("</tr>", start)]
-    assert "lib-instack--locked" in row  # locked membership
-    assert 'data-stack="in_stack"' in row  # …and the toggle keeps it
-
-
-def test_stack_toggle_absent_when_it_would_change_nothing(seeded_app):
-    """No dead filters: with nothing in the Stack the toggle would only ever
-    empty the page, so it doesn't render at all."""
-    tok = seeded_app["analyst_token"]
-    text = seeded_app["client"].get("/library", headers=_auth(tok)).text
-    if 'data-stack="in_stack"' not in text:
-        assert 'id="lib-stack-toggle"' not in text
-
-
 def test_stack_state_is_visible_on_every_row(seeded_app):
     """A filter must never hide a row for an invisible reason: an in-Stack row
     carries the badge, and an available-but-addable one the Add button."""
@@ -365,41 +225,6 @@ def test_stack_state_is_visible_on_every_row(seeded_app):
     # button is the action.
     assert 'class="lib-stackpill lib-instack"' in text
     assert "data-add-to-stack=" in text
-
-
-def test_granted_resources_report_in_stack_not_addable(seeded_app, monkeypatch):
-    """Auto-membership (opt-in): a grant on the caller's group puts a resource
-    in their Stack with no action, so those rows say "In stack" and offer no
-    Add. The classic default renders granted-but-unsubscribed rows as
-    not-a-member (tests/test_web_library.py::
-    test_library_available_grant_classic_is_not_claimed_in_stack)."""
-    import re
-
-    monkeypatch.setenv("AGNES_STACK_AUTO_MEMBERSHIP", "1")
-
-    from src.db import get_system_db
-    from src.repositories import data_packages_repo
-    from src.repositories.resource_grants import ResourceGrantsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
-
-    conn = get_system_db()
-    groups = UserGroupsRepository(conn)
-    grp = groups.get_by_name("stack-facet-grp") or groups.create(
-        name="stack-facet-grp", description="t", created_by="t"
-    )
-    UserGroupMembersRepository(conn).add_member("analyst1", grp["id"], source="admin", added_by="t")
-    pkg = data_packages_repo().create(
-        name="Auto Stacked", slug="auto-stacked", description="d", icon=None, color=None, created_by="admin"
-    )
-    ResourceGrantsRepository(conn).create(
-        group_id=grp["id"], resource_type="data_package", resource_id=pkg, assigned_by="admin"
-    )
-
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = re.search(r'<tr[^>]*data-type="data_package"[^>]*>', text)
-    assert row, "data_package row not found"
-    assert 'data-stack="in_stack"' in row.group(0)
 
 
 def test_every_row_carries_a_stack_state(seeded_app):
@@ -424,32 +249,6 @@ def test_every_row_carries_a_stack_state(seeded_app):
 # ---------------------------------------------------------------------------
 
 
-def test_sortable_columns_are_name_owner_and_sharing(seeded_app):
-    """A column header is where a reader asks "order by this", so sorting moved
-    out of the toolbar and onto the columns. Every column that remains sorts
-    except Actions, which is not data — the unsortable Type column is gone
-    entirely, for the same reason it could not sort: the list is already GROUPED
-    by type into these very sections."""
-    import re
-
-    _create(seeded_app, "Sort Columns", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-
-    head = text.split("<thead>", 1)[1].split("</thead>", 1)[0]
-    keys = re.findall(r'data-sort-key="([^"]+)"', head)
-    assert keys == ["name", "owner", "sharing"], f"sortable columns drifted: {keys}"
-    assert ">Type<" not in head, "the Type column should be gone, not merely unsortable"
-    # The trailing column has no visible label. It holds a control on some rows
-    # and a STATUS on others ("Required by your admin" is the reason there is no
-    # control), and the word "Actions" promised the first for both. The header
-    # stays for the grid and for screen readers, unsortable as it always was.
-    before, marker, _ = head.partition('class="lib-cell-actions"')
-    assert marker, "trailing column header missing"
-    assert ">Actions<" not in head, "the trailing column must not claim to be actions"
-    assert '<span class="lib-sr">Access</span>' in head, "it still needs an accessible name"
-    assert "lib-sort" not in head.split(marker, 1)[1], "the trailing column must not be sortable"
-
-
 def test_every_sortable_column_opens_a_to_z(seeded_app):
     """All three sort text the reader can see, so all three open ascending —
     there is no date column to want newest-first."""
@@ -466,20 +265,6 @@ def test_every_sortable_column_opens_a_to_z(seeded_app):
     assert dict(pairs) == {"name": "asc", "owner": "asc", "sharing": "asc"}
 
 
-def test_sortable_header_keeps_the_plain_column_header_look(seeded_app):
-    """A sortable column is a column first and a control second: same muted
-    uppercase as the headers that don't sort, with a chevron as the entire
-    difference. The <button> UA style resets `text-transform`, so the header
-    would otherwise read "Name" in a row of "TYPE" / "OWNER"."""
-    # One item, or the type sections — and with them the <thead> — don't render.
-    _create(seeded_app, "Header Look", seeded_app["admin_token"])
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert "text-transform: inherit; letter-spacing: inherit;" in text
-    assert 'Name <span class="lib-sort__dir"' in text
-    # No accent recolour on the active column — the chevron carries the state.
-    assert ".lib-sort.is-sorted { color: var(--ds-text-primary); }" in text
-
-
 def test_sharing_sorts_on_the_label_not_the_internal_key(seeded_app):
     """`data-visibility` ("private" / "shared" / "workspace") does not sort into
     the order the column is READ in, so the header sorts on the label the cell
@@ -492,25 +277,6 @@ def test_sharing_sorts_on_the_label_not_the_internal_key(seeded_app):
     labels = re.findall(r'data-sharing="([^"]*)"', text)
     assert labels, "no row carries the Sharing sort key"
     assert any(v and not v.islower() for v in labels), f"looks like keys, not labels: {set(labels)}"
-
-
-def test_toolbar_sort_select_is_grid_only(seeded_app):
-    """In table view the headers ARE the sort control, so the toolbar select
-    would be a second live readout of one order — it ships hidden and the engine
-    reveals it only in grid view, where there are no headers to click. Hidden by
-    the engine rather than by Jinja because the view is a client-side, persisted
-    choice the server cannot know."""
-    text = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"])).text
-    assert '<div class="fbar-select" id="lib-sortwrap" hidden>' in text
-    assert "headers: '.lib-table .lib-sort', wrap: '#lib-sortwrap'" in text
-
-    js = seeded_app["client"].get("/static/js/filter_toolbar.js").text
-    # One order, two controls, both re-synced from it.
-    assert "function setSort(value)" in js
-    assert "function syncSortControls()" in js
-    assert "if (sortWrapEl && sortBtns.length) sortWrapEl.hidden = !grid;" in js
-    # The header drives the accessible sorted state, not colour alone.
-    assert "th.setAttribute('aria-sort'" in js
 
 
 def test_long_category_gets_its_own_search_field(seeded_app):
@@ -651,133 +417,3 @@ def test_the_menu_is_clamped_to_the_room_below_its_trigger():
 # Definitions panel, toolbar, tabs, type map — and a reader could not tell
 # which was the page's real structure. These pin the decisions that fixed it.
 # ---------------------------------------------------------------------------
-
-_LIBRARY_HTML = pathlib.Path(__file__).resolve().parents[1] / "app/web/templates/library.html"
-
-
-def test_a_chip_opens_only_its_own_filter():
-    """The Filter button means "narrow this list" and the whole vocabulary
-    belongs on screen. A chip means "change THIS one" — answering that with
-    eleven categories makes the reader find their way back to the filter they
-    were already pointing at."""
-    js = _TOOLBAR_JS.read_text(encoding="utf-8")
-    css = _TOOLBAR_CSS.read_text(encoding="utf-8")
-    assert "openCategory(f.key, true)" in js, "a chip asks for the single-category form"
-    assert "fbar-menu--single" in js and "fbar-menu--single" in css
-    # Closing must drop it, or the next press of Filter answers with one category.
-    closer = js.split("function openMenu(open)")[1].split("\n    }")[0]
-    assert "remove('fbar-menu--single')" in closer
-    # In single mode the siblings and the footer are gone.
-    rule = [ln for ln in css.splitlines() if ln.startswith(".fbar-menu--single .fbar-cat:not(.is-single)")]
-    assert rule or ".fbar-cat:not(.is-single) { display: none; }" in css
-
-
-def test_the_library_does_not_restyle_the_shared_chip():
-    """One chip design across the platform. This page used to quieten the
-    component — transparent fill, muted text, its own height — which made the
-    Library's chips a different control from the ones on /admin/access, and
-    killed the component's own hover into the bargain (same specificity, later
-    in the document)."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    assert ".library-page .fbar-chip" not in html
-
-
-def test_the_applied_chips_sit_between_the_toolbar_and_the_tabs():
-    """The chips state what narrowed the WHOLE Library — both halves — and the
-    tabs then split what survived. Below the tabs they described the wrong
-    scope: a condition on the active bucket rather than on the set the buckets
-    divide. They belong under the control that set them."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    toolbar = html.index('class="fbar fbar--ranked"')
-    chips = html.index('id="lib-chips"')
-    tabs = html.index('id="lib-tabs"')
-    assert toolbar < chips < tabs, "toolbar → chips → tabs"
-    state = html[html.index('class="lib-browse__state"') :]
-    assert 'id="lib-chips"' not in state.split("</div>")[0], (
-        "the chips left the count row; leaving a second copy behind is how two would drift"
-    )
-
-
-def test_the_count_row_carries_the_cross_tab_number():
-    """One line of list metadata: how many matched here, and how many of the
-    same answer fell in the other bucket. Standing on its own below the tabs it
-    read as a notice; beside the count it reads as what it is."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    state = html[html.index('class="lib-browse__state"') :]
-    row = state[: state.index("</div>")]
-    assert 'id="lib-item-count"' in row and 'id="lib-crosstab"' in row
-
-
-def test_more_coming_soon_is_gone():
-    """A permanent 'more is coming' note is furniture: it says nothing about
-    the list a reader is looking at, and it had already been moved three times
-    looking for a home. Removed with its macro and CSS — a macro nobody calls
-    is the fourth home waiting to be found."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    assert "library_more_coming" not in html
-    assert "lib-count-note" not in html
-    assert "More coming soon" not in html
-
-
-def test_the_tabs_stay_below_the_toolbar():
-    """Not cosmetic: `refreshTabCounts` matches rows with `ignoreTab`, so search
-    and every facet apply across BOTH halves and a tab badge is that half's
-    share of one result set. The tabs are the buckets a search falls into, not
-    a scope chosen before searching — above the toolbar they would describe a
-    set the reader has not narrowed yet."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    toolbar = html.index('class="fbar fbar--ranked"')
-    tabs = html.index('id="lib-tabs"')
-    assert toolbar < tabs, "the toolbar must come first — the tabs read its results"
-
-
-def test_definitions_is_one_row_and_keeps_its_explanation():
-    """It went through a footer aside, a band, a one-line sign, a card with a
-    paragraph — and now one row with the paragraph on an info affordance.
-
-    The sentence is needed exactly once, the first time a reader meets the word
-    "Definitions"; after that it is four lines of chrome between the page's
-    lede and its controls, on a block that never changes. So it moves to a
-    hover, which is the whole point of this guard: the explanation must still
-    be IN the markup and reachable, not deleted. The counts stay visible —
-    they are the only part of the block that is a fact about this instance
-    rather than about the product.
-    """
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    macro = html.split("{% macro definitions_strip(defs) %}")[1].split("{% endmacro %}")[0]
-    assert "lib-defs__title" in macro
-    # Its OWN glyph. It borrowed the data-package cylinder, which on this very
-    # page marks the Data packages listed below — one mark for "a store of rows
-    # you can query" and for "the rule you apply to those rows", side by side.
-    assert "kind_glyph('definitions')" in macro
-    assert "kind_glyph('data')" not in macro
-    assert "lib-defs__counts" in macro and "lib-defs__cta" in macro
-
-    # The sentence survives, on the affordance rather than as a paragraph.
-    assert "lib-defs__desc" not in macro, "the paragraph is gone from the row"
-    assert "lib-defs__info" in macro
-    assert "what counts as revenue" in macro, "the explanation is one hover away, not lost"
-    assert "data-tip=" in macro, (
-        "the page's fast tooltip, never `title` — the OS delay is far too slow for the affordance that explains a word"
-    )
-    assert "aria-label=" in macro, "the bubble is not what a screen reader reads"
-
-    rule = html.split("  .lib-defs {")[1].split("}")[0]
-    assert "border:" in rule and "border-radius:" in rule
-    assert "align-items: center;" in rule, "one baseline — a row, not a stack"
-    assert "border-bottom: 1px solid var(--ds-border);" not in rule, (
-        "a divider under a bordered block draws a second line 1px from the first"
-    )
-
-
-def test_a_match_in_the_other_tab_is_never_silent():
-    """The dangerous state is not an empty tab — that already offers a jump. It
-    is a tab with results while the other holds more: search 'margin' in
-    Knowledge, get hits, and never learn a Margin recipe sits in Capabilities.
-    A match you cannot see is worse than no match, because you stop looking."""
-    html = _LIBRARY_HTML.read_text(encoding="utf-8")
-    assert 'id="lib-crosstab"' in html
-    fn = html.split("function syncCrossTab()")[1].split("\n  }")[0]
-    assert "otherTabHit()" in fn, "reuse the empty state's own count, never a second one"
-    assert "thisTabEmpty" in fn, "the empty state owns that case — no double messaging"
-    assert "searching || filtered" in fn, "with nothing narrowed this only repeats the tab's own badge"

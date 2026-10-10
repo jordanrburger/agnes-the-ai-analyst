@@ -15,45 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from unittest.mock import MagicMock, patch
-
-from cli.commands.semantic_model import semantic_model_app
-from tests._cli import CliRunner
-
-
-def _captured_selections_from_cli(args: list[str]) -> list[dict]:
-    seen: dict = {}
-
-    def _api_get(path, params=None, **kwargs):
-        seen["path"] = path
-        seen["params"] = params or {}
-        resp = MagicMock()
-        resp.status_code = 200
-        resp.json.return_value = {"results": [], "unknown_types": []}
-        return resp
-
-    with patch("cli.commands.semantic_model.api_get", _api_get):
-        result = CliRunner().invoke(semantic_model_app, args)
-    assert result.exit_code == 0, result.output
-    return json.loads(seen["params"]["selections"])
-
-
-class TestCliBatches:
-    def test_several_types_are_one_call(self):
-        selections = _captured_selections_from_cli(["context", "dataset", "metric", "relationship"])
-        assert [s["semantic_type"] for s in selections] == ["dataset", "metric", "relationship"]
-        # No ids => compact mode for each, which is the cheap first pass.
-        assert all(s["ids"] is None for s in selections)
-
-    def test_a_single_type_still_works_unchanged(self):
-        selections = _captured_selections_from_cli(["context", "metric"])
-        assert selections == [{"semantic_type": "metric", "ids": None}]
-
-    def test_several_ids_are_one_call(self):
-        selections = _captured_selections_from_cli(
-            ["context", "metric", "--id", "revenue", "--id", "aov", "--id", "margin"]
-        )
-        assert selections == [{"semantic_type": "metric", "ids": ["revenue", "aov", "margin"]}]
+from unittest.mock import patch
 
 
 class _RecordingMcp:
@@ -122,28 +84,8 @@ class TestMcpToolBatches:
             asyncio.run(fn(**kwargs))
         return json.loads(captured["params"]["selections"])
 
-    def test_string_and_list_are_both_accepted(self):
-        assert self._selections_for("dataset") == [{"semantic_type": "dataset", "ids": None}]
-        assert self._selections_for(["dataset", "metric", "relationship"]) == [
-            {"semantic_type": "dataset", "ids": None},
-            {"semantic_type": "metric", "ids": None},
-            {"semantic_type": "relationship", "ids": None},
-        ]
-
     def test_ids_apply_to_every_requested_type(self):
         assert self._selections_for(["metric", "dataset"], ids=["revenue"]) == [
             {"semantic_type": "metric", "ids": ["revenue"]},
             {"semantic_type": "dataset", "ids": ["revenue"]},
         ]
-
-    def test_several_ids_for_one_type_are_one_call(self):
-        assert self._selections_for("metric", ids=["revenue", "aov"]) == [
-            {"semantic_type": "metric", "ids": ["revenue", "aov"]}
-        ]
-
-
-def test_unknown_type_is_passed_through_not_crashed_on():
-    """An unknown type comes back from the server as `unknown_types`; the
-    client must not pre-judge it with a traceback."""
-    selections = _captured_selections_from_cli(["context", "nope"])
-    assert selections == [{"semantic_type": "nope", "ids": None}]

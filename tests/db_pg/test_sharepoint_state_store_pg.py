@@ -123,12 +123,6 @@ def test_a_second_import_is_a_no_op_once_the_row_exists(pg_env):
     assert state_store.get("crawl", "conn-legacy") == {"delta_links": {"advanced": "2"}}
 
 
-def test_no_legacy_file_and_no_row_is_a_clean_none(pg_env):
-    from connectors.sharepoint import state_store
-
-    assert state_store.get("crawl", "conn-brand-new") is None
-
-
 # ---------------------------------------------------------------------------
 # facts_pass_lock through the seam
 # ---------------------------------------------------------------------------

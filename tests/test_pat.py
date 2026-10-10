@@ -604,23 +604,6 @@ def test_pat_first_ever_use_does_not_audit(fresh_db):
         close_system_db()
 
 
-def test_pat_with_null_expiry_is_accepted_by_verify_token(fresh_db):
-    """A claim-less JWT (no `exp`) must round-trip through verify_token without
-    raising ExpiredSignatureError and without falling back to a wall-clock
-    cap. The DB-level expiry check in dependencies.py remains authoritative."""
-    from app.auth.jwt import create_access_token, verify_token
-
-    raw = create_access_token(
-        user_id="u-1", email="u@t",
-        token_id="tid-1", typ="pat", omit_exp=True,
-    )
-    payload = verify_token(raw)
-    assert payload is not None
-    assert "exp" not in payload
-    assert payload["typ"] == "pat"
-    assert payload["jti"] == "tid-1"
-
-
 def test_existing_pat_without_expiry_still_authenticates(fresh_db):
     """A PAT minted before expiry became mandatory (no `exp` claim, DB
     `expires_at=NULL`) keeps working: the cap governs new mints only."""

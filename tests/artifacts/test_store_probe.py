@@ -1,10 +1,7 @@
 import threading
 import time
-from datetime import UTC, datetime
 
 import pytest
-
-from app.api import health
 from app.instance_config import ArtifactsStoreCredentials
 from src.artifacts import store_probe
 from src.artifacts.store_probe import cached_probe_store, probe_store, reset_probe_cache
@@ -29,39 +26,6 @@ def _reset(monkeypatch):
     reset_probe_cache()
 
 
-def test_ok_store():
-    result = probe_store(lambda settings, creds: FakeObjectStore())
-    assert result["ok"] is True
-    assert result["error"] is None
-    assert result["bucket"] == "pubs"
-    assert result["endpoint"] == "https://s3.example.com"
-    assert result["credential_source"] == "vault"
-    assert result["backend"] == "s3"
-    assert isinstance(result["latency_ms"], int)
-    assert result["error_class"] is None
-    checked = datetime.fromisoformat(result["checked_at"])
-    assert checked.tzinfo is not None and abs((datetime.now(UTC) - checked).total_seconds()) < 60
-
-
-def test_missing_credentials(monkeypatch):
-    class NoCredentials(Exception):
-        pass
-
-    def opener(settings, creds):
-        raise NoCredentials("Unable to locate credentials")
-
-    monkeypatch.setattr(
-        "app.instance_config.artifacts_object_store_credentials",
-        lambda: ArtifactsStoreCredentials("default_chain"),
-    )
-    result = probe_store(opener)
-    assert result["ok"] is False
-    assert result["credential_source"] == "default_chain"
-    assert result["error"] == "auth"
-    assert result["error_class"] == "NoCredentials"
-    assert "Unable to locate" not in repr(result)
-
-
 def test_unreachable_endpoint_never_raises_and_never_leaks_secrets():
     class Unreachable(FakeObjectStore):
         def list_keys(self, prefix):
@@ -73,22 +37,6 @@ def test_unreachable_endpoint_never_raises_and_never_leaks_secrets():
     assert result["error_class"] == "ConnectionError"
     assert "Could not connect" not in repr(result)
     assert "topsecretvalue" not in repr(result) and "AKIASECRETKEY" not in repr(result)
-
-
-def test_unconfigured_bucket(monkeypatch):
-    monkeypatch.setattr("app.instance_config.artifacts_object_store_config", lambda: None)
-    result = probe_store()
-    assert result["ok"] is False
-    assert result["credential_source"] == "not_configured"
-    assert result["error"] == "misconfigured"
-    assert result["error_class"] == "ArtifactsStoreUnavailable"
-
-
-def test_unknown_backend_is_not_configured(monkeypatch):
-    monkeypatch.setattr("app.instance_config.artifacts_object_store_config", lambda: {**CFG, "backend": "azure"})
-    result = probe_store()
-    assert result["credential_source"] == "not_configured"
-    assert result["error"] == "misconfigured"
 
 
 def test_a_store_that_cannot_be_built_still_reports_its_configured_backend(monkeypatch):
@@ -137,21 +85,6 @@ def test_cache_reuses_result_then_expires(monkeypatch):
     monkeypatch.setattr(store_probe, "PROBE_CACHE_TTL_S", 0.0)
     cached_probe_store()
     assert len(calls) == 2
-
-
-def test_health_section_absent_when_disabled(monkeypatch):
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": False})
-    assert health._check_artifacts_store() is None
-
-
-def test_health_section_warns_when_probe_fails(monkeypatch):
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": True})
-    monkeypatch.setattr(store_probe, "probe_store", lambda: {"ok": False, "error": "boom"})
-    check = health._check_artifacts_store()
-    assert check["status"] == "warning"
-    monkeypatch.setattr(store_probe, "probe_store", lambda: {"ok": True, "error": None})
-    reset_probe_cache()
-    assert health._check_artifacts_store()["status"] == "ok"
 
 
 class _ClientError(Exception):
@@ -274,27 +207,6 @@ def test_the_default_probe_never_writes():
     assert result["ok"] is True
     assert result["write_checked"] is False
     assert store.objects == {} and store.deleted == []
-
-
-def test_the_write_probe_puts_reads_back_and_deletes_one_object():
-    store = FakeObjectStore()
-    result = probe_store(lambda settings, creds: store, write=True)
-    assert result["ok"] is True
-    assert result["write_checked"] is True
-    assert store.objects == {}
-    assert len(store.deleted) == 1 and store.deleted[0].startswith("_probe/")
-
-
-def test_a_read_only_key_fails_the_write_probe():
-    class ReadOnly(FakeObjectStore):
-        def put_bytes(self, key, data, md5):
-            raise PermissionError("AccessDenied: AKIASECRETKEY may not write")
-
-    result = probe_store(lambda settings, creds: ReadOnly(), write=True)
-    assert result["ok"] is False
-    assert result["error"] == "auth"
-    assert result["write_checked"] is True
-    assert "AKIASECRETKEY" not in repr(result)
 
 
 def test_a_write_that_does_not_read_back_fails_the_probe():

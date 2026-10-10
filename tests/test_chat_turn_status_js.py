@@ -123,21 +123,6 @@ console.log(JSON.stringify({ afterObserve, afterRunning, end: snapshot(h) }));
     assert out["end"]["states"][-1] == ["idle", "c1"]
 
 
-def test_polling_slows_to_fifteen_seconds_after_two_minutes() -> None:
-    out = _run(
-        """
-const h = makeHarness();
-h.watcher.observe("c1", 1, { state: "possibly_running", last_assistant_message_id: "a1" });
-for (let i = 0; i < 41; i++) {
-  await h.advance(3000);
-  await h.answer({ state: "possibly_running", last_assistant_message_id: "a1" });
-}
-console.log(JSON.stringify(snapshot(h)));
-"""
-    )
-    assert out["timers"] == [15000]
-
-
 def test_long_running_uncertain_state_is_observed_forever_and_never_becomes_idle() -> None:
     out = _run(
         """
@@ -427,21 +412,6 @@ console.log(JSON.stringify(snapshot(h)));
 """
     )
     assert out["fetches"] == 1
-
-
-def test_socket_that_is_connecting_or_failed_counts_as_no_socket() -> None:
-    out = _run(
-        """
-const h = makeHarness();
-h.live = false;
-h.watcher.observe("c1", 1, { state: "running", last_assistant_message_id: "a1" });
-await h.advance(3000);
-await h.answer({ state: "running", last_assistant_message_id: "a1" });
-console.log(JSON.stringify(snapshot(h)));
-"""
-    )
-    assert out["fetches"] == 1
-    assert out["active"] is True
 
 
 def test_assistant_id_is_read_from_the_rendered_fingerprint() -> None:

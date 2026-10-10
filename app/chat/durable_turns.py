@@ -484,14 +484,11 @@ class DurableTurns:
             try:
                 recorded = await asyncio.wait_for(
                     asyncio.to_thread(
-                        self._repo().record_done,
+                        self._repo().record_late_evidence,
                         live.chat_id,
                         turn_id,
-                        _gateway(),
-                        live.owner_generation,
                         evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
                         evidence_source=completion if verified else "done_unverified",
-                        failure_reason=None,
                     ),
                     timeout=OPERATION_TIMEOUT_SECONDS,
                 )

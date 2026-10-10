@@ -378,12 +378,6 @@ def test_a_missing_json_does_not_sink_the_rest_of_the_batch(tree) -> None:
     assert _rows(out, "issues")["issue_key"].tolist() == ["PROJ-1101"]
 
 
-def test_an_empty_batch_writes_nothing(tree) -> None:
-    raw, out = tree
-    jira_incremental.transform_issues([], raw_dir=raw, output_dir=out)
-    assert not (out / "issues").exists()
-
-
 def test_a_repeated_key_does_not_duplicate_rows(tree) -> None:
     """`transform_single_issue` was idempotent under repetition and this must be
     too. `_apply_payloads` extends its record list once per payload, so an

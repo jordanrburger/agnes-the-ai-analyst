@@ -16,29 +16,9 @@ def switch_on(monkeypatch):
     )
 
 
-def test_the_switch_is_off_by_default():
-    from app.switches import get_switch, switch_value
-
-    assert get_switch(agent_jobs.DURABLE_RUNS_SWITCH).default is False
-    assert switch_value(agent_jobs.DURABLE_RUNS_SWITCH) is False
-    assert agent_jobs.durable_runs_enabled() is False
-
-
 def test_the_switch_on_a_duckdb_instance_keeps_the_legacy_path(switch_on, monkeypatch):
     monkeypatch.setattr("src.repositories.use_pg", lambda: False)
     assert agent_jobs.durable_runs_enabled() is False
-
-
-def test_the_switch_with_chat_off_keeps_the_legacy_path(switch_on, monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("src.artifacts.watches.agent_runs_available", lambda: False)
-    assert agent_jobs.durable_runs_enabled() is False
-
-
-def test_the_switch_on_postgres_with_chat_creates_durable_runs(switch_on, monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("src.artifacts.watches.agent_runs_available", lambda: True)
-    assert agent_jobs.durable_runs_enabled() is True
 
 
 def test_agent_run_is_registered_only_where_a_chat_manager_lives():

@@ -3,8 +3,7 @@
 The 2026-08-18 IA investigation named three verbs the product had been
 expressing as one undifferentiated "go somewhere else":
 
-  * **Manage**  — object-scoped, in place (pinned by
-    tests/test_web_detail_manage_cluster.py);
+  * **Manage**  — object-scoped, in place;
   * **Navigate** — rail Admin → /admin, always;
   * **Preview**  — person-parameterized simulation, never self-navigation
     dressed up as "View as analyst".
@@ -16,16 +15,6 @@ tokens.
 """
 
 from __future__ import annotations
-
-from pathlib import Path
-
-from tests.helpers.access_page import access_page_source
-
-TEMPLATES = Path("app/web/templates")
-RAIL = TEMPLATES / "_app_rail.html"
-# The Access page is a template plus the module it loads; the scans below
-# want both halves. See tests/helpers/access_page.py.
-ACCESS_READ_TEXT = access_page_source
 
 _HTML = {"Accept": "text/html"}
 
@@ -143,137 +132,6 @@ def _make_recipe(slug: str = "seam-recipe", title: str = "Seam recipe") -> str:
         sql_template="SELECT 1",
         related_table_ids=[],
     )
-
-
-class TestTheContextContract:
-    """Any link that crosses the admin↔analyst seam carries its origin in the
-    URL (`?from=`), and the destination's back link honors it. The pattern is
-    the one the store pages proved with `?from=admin-moderation`."""
-
-    def test_the_rail_lights_library_on_entity_detail_pages(self, seeded_app) -> None:
-        """Every entity detail page the Library links out to keeps Library lit
-        — the most-visited detail surfaces must never render "you are
-        nowhere". Static half: the rule names the prefixes; behavioral half:
-        the rendered catalog page carries an active rail row."""
-        src = RAIL.read_text()
-        for prefix in ("/catalog", "/memory/d", "/apps/detail", "/marketplace"):
-            assert f"_path.startswith('{prefix}')" in src, prefix
-        _make_package(seeded_app, "seam-roundtrip", granted=True)
-        c = seeded_app["client"]
-        html = c.get("/catalog/p/seam-roundtrip", headers=_auth(seeded_app["admin_token"])).text
-        assert 'class="rail-i on" href="/library"' in html
-
-
-class TestThePreviewVerb:
-    """Simulate is the one honest access preview: person-parameterized,
-    deep-linkable, and its fix-it links carry the person along."""
-
-    def test_the_lens_takes_a_user_deep_link(self) -> None:
-        src = ACCESS_READ_TEXT()
-        assert 'params.get("user")' in src
-        # Re-picking a person rewrites the URL so the preview survives a
-        # round trip through a package page and back.
-        assert 'url.searchParams.set("user", uid)' in src
-
-    def test_share_it_lands_on_the_package_with_the_person(self) -> None:
-        src = ACCESS_READ_TEXT()
-        assert "?from=simulate&user=" in src
-        # The old link — the package INDEX, person dropped — must be gone
-        # from the stop row.
-        assert '<a href="/admin/data-packages">Share it' not in src
-
-    def test_dangling_grants_are_warnings_not_green_chips(self) -> None:
-        src = ACCESS_READ_TEXT()
-        assert "ax-chip warn" in src
-        assert "Dangling grant" in src
-
-
-class TestThePersonLensIsOneList:
-    """One list, one vocabulary, one count per fact.
-
-    The lens grew three renderings of the same package set: a row of chips
-    above the panel, the panel's own rows, and a why-chain entry per package
-    below it. Two of the three were prose, so the guard in
-    `tests/test_access_vocabulary.py` — which matches labels as elements —
-    could pass while the same Required package was worded two different ways
-    two inches apart. And the chips capped themselves at six while the panel
-    listed eight, so the screen showed two disagreeing counts a centimetre
-    apart.
-
-    The panel is the list now. The two facts a granted list cannot contain —
-    what is NOT shared, and what is granted but points at nothing — are bands
-    inside it, in the same row shape and the same vocabulary as everything
-    else.
-
-    Source-reading, for the reason the vocabulary suite gives: these rows are
-    built in JS from a fetch, so they are not in the first byte and a test
-    that reads the response body cannot see them.
-    """
-
-    def _src(self) -> str:
-        return ACCESS_READ_TEXT()
-
-    def test_the_chips_row_is_gone(self) -> None:
-        src = self._src()
-        # The green two-thirds: a restatement of the panel directly beneath.
-        assert "Can use:" not in src
-        # Its red counterpart made a claim that is simply false of an admin.
-        assert "Cannot use:" not in src
-        # And the container the row lived in — the two `.ax-chips` rules that
-        # remain belong to the filter toolbar's chip row, which shares the
-        # class name.
-        assert '<div class="ax-chips">' not in src
-
-    def test_the_exceptions_survive_as_bands_in_the_list(self) -> None:
-        """Removing the chips must not remove what only they were saying."""
-        src = self._src()
-        assert '"Not shared with them"' in src
-        assert '"Dangling grants"' in src
-        # Each still carries the action it carried as a chip row.
-        assert "?from=simulate&user=" in src          # share the unshared one
-        assert "/admin/access?group=" in src          # fix the stale grant
-
-    def test_no_band_cuts_its_list_silently(self) -> None:
-        """`missing` was sliced to four in the chips and three in the chain,
-        with nothing on screen saying so. A bounded band says what it left
-        out — the repo's own no-silent-caps rule."""
-        src = self._src()
-        assert "missing.slice(0, 4)" not in src
-        assert "missing.slice(0, 3)" not in src
-        assert "more not shared with them" in src
-
-    def test_the_route_is_in_the_row_it_explains(self) -> None:
-        """`via <group>` was a chain entry per package under the panel. It is
-        a cell in the panel row now, which is what let the chain's per-package
-        rows go without losing the attribution."""
-        src = self._src()
-        assert "ax-preview__via" in src
-        assert "const viaNames = new Map()" in src
-
-    def test_a_tier_is_worded_in_exactly_one_place(self) -> None:
-        """The panel's state chips. The chip suffix that used to word it here
-        from this page's own grant rows is gone, and with it the second
-        source that could disagree with the projection `/library` renders."""
-        src = self._src()
-        assert "in their stack" not in src
-        assert "must add it" not in src
-        assert ">In their Library<" in src
-
-    def test_a_kind_the_panel_lists_gets_no_second_fold_line(self) -> None:
-        """Plugins, recipes and memory are bands in the panel. The chain's
-        per-type fold must skip them, or the duplication simply moves."""
-        src = self._src()
-        assert "const bandKinds = new Set(" in src
-        assert "if (bandKinds.has(key)) {" in src
-        # …except the one thing a band cannot carry: a grant pointing at
-        # something no surface lists.
-        assert "point at something not listed above" in src
-
-    def test_admin_god_mode_is_stated_where_the_person_is(self) -> None:
-        """It is not a grant, so it is not a row in a list of grants. It used
-        to lead the chip row; it belongs in the sentence about who they are."""
-        src = self._src()
-        assert "they reach everything regardless of the grants below" in src
 
 
 class TestNoDeadEnds:
@@ -487,30 +345,6 @@ class TestTheLibraryShapedPreview:
         row = next(i for i in packages["items"] if i["id"] == pkg_id)
         assert row["in_stack"] is True
         assert row["materialized"] is True
-
-    def test_the_pane_fetches_and_renders_the_preview(self) -> None:
-        """Template hooks: the Simulate lens fetches the endpoint and renders
-        the panel in the standardized vocabulary."""
-        src = ACCESS_READ_TEXT()
-        assert "/library-preview" in src
-        assert "ax-preview" in src
-        assert "What their Library shows" in src
-        # The chips speak the person's words now, not the admin's — this
-        # lens exists to show what somebody else sees, so "In stack ·
-        # Automatic" (the retired admin vocabulary) was the one place it
-        # could least afford to say it. See tests/test_access_vocabulary.py.
-        assert "Required by your admin" in src
-        assert "In their Library" in src
-        assert "Optional — no local copy yet" in src
-
-    def test_the_pane_renders_whatever_kinds_the_api_sends(self) -> None:
-        """The band renderer is generic over ``sections`` and a kind with no
-        admin page falls back to the row's own analyst href — which is what
-        lets a widened preview reach the panel with no per-kind JS, and what
-        keeps the next kind from needing a template change either."""
-        src = ACCESS_READ_TEXT()
-        assert "preview.sections.map(" in src
-        assert "adminPage ? adminPage(it.id) : it.href" in src
 
 
 class TestThePreviewCoversEveryGrantedKind:

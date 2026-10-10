@@ -54,48 +54,51 @@ def _check(cases: list[str]) -> list[bool]:
     return json.loads(_node_run(script))
 
 
-def test_plain_prose_is_not_a_trailer():
-    (r,) = _check(["Here is the answer, and it is complete."])
-    assert r is False
+_TRAILER_CASES = [
+    pytest.param("Here is the answer, and it is complete.", False, id="plain_prose_is_not_a_trailer"),
+    pytest.param(
+        "The revenue was 4.2M.\n\n```next_actions\n- Break it down by region\n",
+        True,
+        id="an_open_next_actions_fence_is_the_withheld_window",
+    ),
+    pytest.param(
+        "The revenue was 4.2M.\n\n```next_actions\n- Break it down by region\n```\n",
+        False,
+        id="a_closed_next_actions_fence_is_not",
+    ),
+    pytest.param("The revenue was 4.2M.\n\n```sources\n- q3.csv\n", True, id="an_open_sources_fence_also_counts"),
+    pytest.param(
+        "Answer.\n\n```sources\n- q3.csv\n```\n\n```next_actions\n- Compare to Q2\n",
+        True,
+        id="a_closed_sources_fence_followed_by_an_open_next_actions_is_judged_on_the_open_one",
+    ),
+    pytest.param(
+        "Answer.\n\n```sources\n- q3.csv\n```\n\n```next_actions\n- Compare to Q2\n```",
+        False,
+        id="both_trailers_closed_is_not_a_withheld_window",
+    ),
+    pytest.param(
+        "Here:\n\n```python\nprint(1)\n", False, id="an_open_ordinary_code_fence_is_never_mistaken_for_a_trailer"
+    ),
+    pytest.param(
+        "Here:\n\n```python\nprint(1)\n```\n",
+        False,
+        id="a_closed_ordinary_code_fence_is_never_mistaken_for_a_trailer",
+    ),
+    pytest.param("", False, id="empty_text_is_safe"),
+    pytest.param(" ", False, id="whitespace_text_is_safe"),
+]
 
 
-def test_an_open_next_actions_fence_is_the_withheld_window():
-    """Exactly the reported case: prose looks done, the model is still
-    emitting the trailer, nothing on screen can change."""
-    (r,) = _check(["The revenue was 4.2M.\n\n```next_actions\n- Break it down by region\n"])
-    assert r is True
+@pytest.fixture(scope="module")
+def trailer_verdicts() -> dict[str, bool]:
+    texts = [case.values[0] for case in _TRAILER_CASES]
+    return dict(zip(texts, _check(texts), strict=True))
 
 
-def test_a_closed_next_actions_fence_is_not():
-    (r,) = _check(["The revenue was 4.2M.\n\n```next_actions\n- Break it down by region\n```\n"])
-    assert r is False
-
-
-def test_an_open_sources_fence_also_counts():
-    (r,) = _check(["The revenue was 4.2M.\n\n```sources\n- q3.csv\n"])
-    assert r is True
-
-
-def test_a_closed_sources_fence_followed_by_an_open_next_actions_is_judged_on_the_open_one():
-    """The common real shape — both trailers, the first already finished."""
-    (r,) = _check(["Answer.\n\n```sources\n- q3.csv\n```\n\n```next_actions\n- Compare to Q2\n"])
-    assert r is True
-
-
-def test_both_trailers_closed_is_not_a_withheld_window():
-    (r,) = _check(["Answer.\n\n```sources\n- q3.csv\n```\n\n```next_actions\n- Compare to Q2\n```"])
-    assert r is False
-
-
-def test_an_ordinary_code_fence_is_never_mistaken_for_a_trailer():
-    """A streaming ```python block is withheld by the painter too, but it is
-    NOT this ticket's case and must not claim the turn is 'finishing'."""
-    results = _check(["Here:\n\n```python\nprint(1)\n", "Here:\n\n```python\nprint(1)\n```\n"])
-    assert results == [False, False]
-
-
-def test_empty_and_missing_text_are_safe():
-    assert _check(["", " "]) == [False, False]
+@pytest.mark.parametrize(("text", "expected"), _TRAILER_CASES)
+def test_in_withheld_trailer(trailer_verdicts: dict[str, bool], text: str, expected: bool):
+    assert trailer_verdicts[text] is expected
 
 
 # ── the rendered consequence ───────────────────────────────────────────────

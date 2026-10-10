@@ -20,6 +20,7 @@ extend ``_COHORT`` below and the test fails until the CLI/MCP entries land.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 # Endpoints that must have all three surfaces. Forward-only — add new
@@ -534,16 +535,10 @@ _COHORT: dict[str, tuple[str, str]] = {
 }
 
 
-def test_rest_endpoints_callable():
-    """REST surface — every cohort entry resolves to a router handler."""
-    # documentation_api is the handler name; importing the module is enough
-    # to register the route on the router. Spot-check the new one explicitly.
-    from app.web.router import (
-        documentation_api,  # type: ignore[attr-defined]
-        router,  # noqa: F401  (import surface registration)
-    )
-
-    assert callable(documentation_api)
+def test_rest_endpoints_callable(shared_app):
+    paths = {re.sub(r":\w+}", "}", route.path) for route in shared_app.routes if hasattr(route, "path")}
+    missing = [path for path in _COHORT if path not in paths]
+    assert not missing, f"cohort paths with no REST route: {missing}"
 
 
 def test_cli_subcommands_registered():

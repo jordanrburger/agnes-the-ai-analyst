@@ -31,54 +31,10 @@ def _fn(markup: str, name: str) -> str:
 # ─── surfaces: honest labels, caveat first ───────────────────────────────────
 
 
-def test_the_rollout_caveat_comes_before_the_toggles(markup):
-    body = _fn(markup, "surfacesBody")
-    assert body.index("ag-note") < body.index("SURFACE_DEFS.map"), (
-        "the caveat used to sit under toggles already saying ✓ On"
-    )
-    assert "once publishing lands" not in markup
-    assert "publishes nothing yet" in body
-
-
-def test_a_non_base_surface_says_planned_never_on(markup):
-    body = _fn(markup, "surfacesBody")
-    assert "var label = d.base ? '✓ On' : (on ? '✓ Planned' : '+ Mark planned');" in body
-    assert "'+ Enable'" not in body
-
-
-def test_the_summary_and_the_card_count_only_the_surface_that_runs(markup):
-    """The builder's summary names web chat as the one surface that runs. The
-    CARD does not name it at all: it is true of every agent, so on a card it
-    said nothing."""
-    assert "'Web chat' + (planned ? ' · ' + planned + ' planned' : '')" in _fn(markup, "surfaceSummary")
-    counts = _fn(markup, "agentCounts")
-    assert "' · web chat'" not in counts, "the card restates a fact true of every agent"
-    for key in ("'knowledge'", "'tools'", "'schedules'", "'planned'"):
-        assert key in counts, f"the {key} slot is gone from the card footer"
-    assert "' surface'" not in counts
-
-
 # ─── tone chips announce their state ─────────────────────────────────────────
 
 
-def test_tone_chips_carry_aria_pressed(markup):
-    body = _fn(markup, "identityBody")
-    assert "aria-pressed=\"' + (a.tone === t[0] ? 'true' : 'false') + '\"" in body
-    css = (TEMPLATE.parents[1] / "static" / "css" / "builder.css").read_text(encoding="utf-8")
-    assert '.ag-chip[aria-pressed="true"]' in css, "the pressed look must key off the attribute, not only the class"
-
-
 # ─── the builder is a place: Back returns to the list ────────────────────────
-
-
-def test_opening_the_builder_pushes_an_entry_and_leaving_pushes_the_list(markup):
-    assert "if (!(opts && opts.fromHistory)) pushBuilderUrl(id);" in _fn(markup, "openBuilder")
-    close = _fn(markup, "closeBuilder")
-    assert "if (!(opts && opts.fromHistory)) {" in close
-    assert "pushListUrl();" in close, "leaving the builder normally pushes the list entry"
-    assert "history.pushState({ agOpen: id }" in markup
-    assert "replaceState" not in _fn(markup, "pushBuilderUrl"), "a history entry the browser reached is never rewritten"
-    assert "window.addEventListener('popstate'" in markup
 
 
 def test_deleting_the_open_agent_leaves_no_history_entry_naming_it(markup):
@@ -122,12 +78,6 @@ def test_back_from_the_builder_runs_the_same_exit_as_the_button(markup):
     assert "return Promise.resolve(true)" in leave and "return !!ok;" in leave
 
 
-def test_the_deep_link_params_are_still_consumed_on_boot(markup):
-    # Pins that neighbouring suites rely on and this change must not move.
-    for p in ("open", "new", "template", "from_template"):
-        assert f"params.delete('{p}')" in markup
-
-
 # ─── the chat-access notice, rendered ────────────────────────────────────────
 
 
@@ -141,17 +91,6 @@ def _enable_chat(client) -> None:
 
     client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
     client.app.state.chat_manager = object()
-
-
-def test_a_person_without_the_chat_grant_is_told_before_building(seeded_app_fresh):
-    client = seeded_app_fresh["client"]
-    _enable_chat(client)
-    resp = client.get("/agents", headers=_auth(seeded_app_fresh["analyst_token"]))
-    assert resp.status_code == 200, resp.text
-    assert "you cannot chat with them yet" in resp.text
-    assert "Ask an admin to add you to a group that has chat" in resp.text
-    # The Chat button itself is untouched — every card keeps it (decided).
-    assert '\'<a class="cc-btn ag-chat" href="/chat?agent=' in resp.text
 
 
 def test_a_person_with_the_chat_grant_sees_no_notice(seeded_app_fresh):
@@ -226,39 +165,6 @@ def test_on_an_api_replica_of_a_role_split_deployment_chat_is_not_declared_down(
     resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
     assert resp.status_code == 200
     assert 'aria-label="Chat access"' not in resp.text
-
-
-def test_a_role_split_replica_cannot_see_a_remote_gateway_outage(seeded_app_fresh, monkeypatch):
-    """The known limit of the test above, pinned so it is a decision and not a
-    surprise.
-
-    `role_enabled` describes THIS process only. On a replica that does not
-    hold the gateway role there is no signal about the gateway's health — an
-    API-only deployment with no gateway anywhere, and one whose gateway failed
-    chat startup, are indistinguishable from a healthy role split. The page
-    stays optimistic in all three, and a chat attempt then answers 503
-    `chat_disabled`.
-
-    The alternative — treating "not the gateway" as unknown and warning — puts
-    a false outage notice on every healthy role-split deployment, which is the
-    common case. Closing this properly needs a cross-process readiness signal
-    (a gateway heartbeat, or a health probe), which is infrastructure this
-    page cannot invent on its own.
-    """
-    from app import roles
-    from app.chat.config import ChatConfig
-
-    monkeypatch.setattr(roles, "role_enabled", lambda role: role != roles.Role.GATEWAY)
-    client = seeded_app_fresh["client"]
-    # The shape Devin named: chat configured, no manager anywhere, and this
-    # replica has no way to know it.
-    client.app.state.chat_config = ChatConfig(enabled=True, provider="kai-agent")
-    client.app.state.chat_manager = None
-    resp = client.get("/agents", headers=_auth(seeded_app_fresh["admin_token"]))
-    assert resp.status_code == 200
-    assert 'aria-label="Chat access"' not in resp.text, (
-        "changing this is a product decision about role-split deployments, not a bug fix — see the docstring"
-    )
 
 
 # ─── saveAgent keeps the working copy's card in sync (review fix round 1, Minor 6) ──

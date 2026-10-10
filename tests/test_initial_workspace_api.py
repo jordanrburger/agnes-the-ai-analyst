@@ -900,35 +900,18 @@ def test_analyst_zip_browser_unauthenticated_redirects_to_login(web_client):
     assert r.headers["location"] == "/login?next=/api/initial-workspace.zip"
 
 
-def test_analyst_zip_api_unauthenticated_returns_401(web_client):
-    """Unauthenticated API client (no text/html in Accept) still gets a JSON 401."""
+@pytest.mark.parametrize(
+    "accept",
+    [
+        pytest.param("application/json", id="api_unauthenticated"),
+        pytest.param("*/*", id="curl_default_accept"),
+        pytest.param("", id="empty_accept"),
+    ],
+)
+def test_analyst_zip_non_browser_unauthenticated_returns_401(web_client, accept):
     r = web_client.get(
         "/api/initial-workspace.zip",
-        headers={"Accept": "application/json"},
-    )
-    assert r.status_code == 401
-
-
-def test_analyst_zip_curl_default_accept_returns_401(web_client):
-    """`Accept: */*` (curl's default with no `-H`) lands in the 401 branch.
-
-    Mirrors the `_wants_html()` contract in `app/main.py`: `*/*` must NOT
-    silently flip a curl/tooling client to an HTML response — they expect
-    `{"detail": "..."}` and a real 401.
-    """
-    r = web_client.get(
-        "/api/initial-workspace.zip",
-        headers={"Accept": "*/*"},
-    )
-    assert r.status_code == 401
-
-
-def test_analyst_zip_empty_accept_returns_401(web_client):
-    """Empty `Accept` header lands in the 401 branch — same shape as the `*/*`
-    case (no `text/html` substring means: not a browser, give the raw 401)."""
-    r = web_client.get(
-        "/api/initial-workspace.zip",
-        headers={"Accept": ""},
+        headers={"Accept": accept},
     )
     assert r.status_code == 401
 

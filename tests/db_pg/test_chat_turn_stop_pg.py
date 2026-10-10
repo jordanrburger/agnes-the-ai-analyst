@@ -449,3 +449,25 @@ def test_a_claim_alone_does_not_spend_an_attempt(repo, engine, chat_id):
     assert repo.stop_state(chat_id, "t1") == "requested"
     repo.record_stop_attempt(chat_id, "t1")
     assert repo.get_turn(chat_id, "t1")["stop_signal_attempts"] == 1
+
+
+def test_late_evidence_is_by_turn_identity_not_by_owner_and_only_for_ended_turns(repo, engine, chat_id):
+    first = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", first)
+    _deliver(repo, chat_id, "t2", first)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert _done(repo, chat_id, "t1", first, verified=False)
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_owner SET lease_expires_at = now() - interval '1 second' WHERE chat_id = :c"),
+            {"c": chat_id},
+        )
+    assert repo.acquire_owner(chat_id, B, LEASE) == first + 1
+    assert not repo.record_late_evidence(chat_id, "t2", evidence="verified", evidence_source="executor_end")
+    assert repo.get_turn(chat_id, "t2")["evidence"] == "unknown"
+    assert repo.record_late_evidence(chat_id, "t1", evidence="verified", evidence_source="executor_end")
+    turn = repo.get_turn(chat_id, "t1")
+    assert (turn["exec_state"], turn["evidence"], turn["outcome"]) == ("ended", "verified", "stopped")
+    assert turn["stop_confirmed_at"] is not None
+    assert repo.record_late_evidence(chat_id, "t1", evidence="unverified", evidence_source="done_unverified")
+    assert repo.get_turn(chat_id, "t1")["evidence"] == "verified"
