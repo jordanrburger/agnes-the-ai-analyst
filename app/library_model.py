@@ -2236,18 +2236,13 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
         dom_slugs = {}
-    # Per-domain item/required counts — the same numbers the standalone
-    # /corporate-memory cards carry (that page 302s here under rail, so the
-    # band inherits its duties). One grouped COUNT query, not a per-domain
-    # item load: pulling every knowledge item's full body to display two
-    # numbers made the Library's render cost scale with the knowledge base
-    # (Devin review on this PR). ``None`` means the counts are UNKNOWN (the
-    # read failed) — the rows below then render without counts and, crucially,
-    # without the empty-domain hiding rule, because "we could not count" must
-    # not read as "there is nothing here" and silently drop granted knowledge.
-    dom_counts: dict[str, tuple[int, int]] | None
+    # ``None`` means the counts are UNKNOWN (the read failed) — the rows below
+    # then render without counts and without the empty-domain hiding rule.
+    dom_counts: dict[str, int] | None
     try:
-        dom_counts = memory_domains_repo().count_items_by_domain()
+        from src.corporate_memory.domain_items import counts_by_domain
+
+        dom_counts = counts_by_domain()
     except Exception as e:
         logger.warning("/library: could not count memory-domain items: %s", e)
         dom_counts = None
@@ -2284,7 +2279,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         # knowledge the caller is granted.
                         row_meta = e.category or ""
                     else:
-                        n_items, n_required = dom_counts.get(e.id, (0, 0))
+                        n_items = dom_counts.get(e.id, 0)
                         # A domain with KNOWN-zero content has nothing to opt
                         # into — same rule as the standalone page
                         # (_has_content): hidden unless the mandate itself is
@@ -2293,8 +2288,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         if n_items == 0 and e.requirement != "required":
                             continue
                         row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"
-                        if n_required:
-                            row_meta += f" · {n_required} required"
                 _add_shared_row(
                     item_id=e.id,
                     title=e.name,

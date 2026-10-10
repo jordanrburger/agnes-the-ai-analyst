@@ -36,26 +36,10 @@ def hidden_label(types: list[str]) -> str | None:
 
 
 def _readable_memory_domains(caller_id: str, domain_ids: list[str]) -> frozenset[str]:
-    from src.repositories import (
-        knowledge_repo,
-        memory_domains_repo,
-        resource_grants_repo,
-        user_group_members_repo,
-    )
+    from src.repositories import resource_grants_repo
 
     granted = set(resource_grants_repo().list_resource_ids_for_user(caller_id, "memory_domain"))
-    visible = {d for d in domain_ids if d in granted}
-    rest = [d for d in domain_ids if d not in visible]
-    if rest:
-        slugs = memory_domains_repo().resolve_ids_to_slugs(rest)
-        groups = [f"group:{n}" for n in user_group_members_repo().list_group_names_for_user(caller_id)]
-        for domain_id in rest:
-            slug = slugs.get(domain_id)
-            if slug and knowledge_repo().list_items(
-                domain=slug, exclude_personal=True, user_groups=groups, granted_domains=None, limit=1
-            ):
-                visible.add(domain_id)
-    return frozenset(visible)
+    return frozenset(d for d in domain_ids if d in granted)
 
 
 def _visibility(items: list[dict[str, Any]], caller_id: str, sees_all: bool):
