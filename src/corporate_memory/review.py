@@ -10,8 +10,14 @@ from app.instance_config import get_memory_config
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
-from src.repositories.improvement_proposals_pg import OPEN_STATUSES, STATUS_APPLIED, STATUS_REJECTED
+from src.repositories.improvement_proposals_pg import (
+    OPEN_STATUSES,
+    STATUS_APPLIED,
+    STATUS_REJECTED,
+    TARGET_KIND_MEMORY,
+)
 from src.repositories.memory_items_pg import ITEM_ACTIVE, new_item_id
+from src.semantic import annotation_review
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +145,8 @@ def decide(
         raise ReviewError("invalid_policy_decision", 422)
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
+    item = None
+    semantic = None
     with items.transaction() as conn:
         proposal = proposals.lock(proposal_id, conn=conn)
         if proposal is None:
@@ -147,29 +155,84 @@ def decide(
         _require_curated(curated, original.get("domain_ids") or [])
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
-        payload = _merged_payload(original, edits) if decision == "approve" else original
-        if decision == "approve":
-            _require_curated(curated, payload["domain_ids"])
-        findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
-        if policy_decision == "auto":
-            rechecked = {**proposal, "payload": payload, "directive_findings": findings}
-            if decide_policy(rechecked, get_memory_config()) != "auto":
-                raise ReviewError("policy_declined", 409)
-        item = None
-        if decision == "approve":
-            _validate(proposal["action"], payload)
-            item = _apply(conn, proposal, payload, actor_id, curated)
-        proposals.mark_decided(
-            proposal_id,
-            status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
-            decided_by=actor_id,
-            note=note,
-            policy_decision=policy_decision,
-            payload=payload,
-            directive_findings=findings,
-            conn=conn,
+        kind = proposal.get("target_kind") or TARGET_KIND_MEMORY
+        if kind == annotation_review.TARGET_KIND:
+            semantic = _decide_semantic(
+                conn,
+                proposal,
+                decision=decision,
+                actor_id=actor_id,
+                note=note,
+                edits=edits,
+                policy_decision=policy_decision,
+                curated=curated,
+            )
+        elif kind != TARGET_KIND_MEMORY:
+            raise ReviewError("unsupported_target_kind", 422)
+        else:
+            if decision == "approve" and edits and "new_text" in edits:
+                raise ReviewError("fields_not_editable", 422)
+            payload = _merged_payload(original, edits) if decision == "approve" else original
+            if decision == "approve":
+                _require_curated(curated, payload["domain_ids"])
+            findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
+            if policy_decision == "auto":
+                rechecked = {**proposal, "payload": payload, "directive_findings": findings}
+                if decide_policy(rechecked, get_memory_config()) != "auto":
+                    raise ReviewError("policy_declined", 409)
+            if decision == "approve":
+                _validate(proposal["action"], payload)
+                item = _apply(conn, proposal, payload, actor_id, curated)
+            proposals.mark_decided(
+                proposal_id,
+                status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
+                decided_by=actor_id,
+                note=note,
+                policy_decision=policy_decision,
+                payload=payload,
+                directive_findings=findings,
+                conn=conn,
+            )
+    if semantic is not None:
+        annotation_review.after_decision(semantic, actor_id=actor_id)
+    return {
+        "proposal": proposals.get(proposal_id),
+        "item": item,
+        "annotation": semantic.annotation if semantic is not None else None,
+    }
+
+
+def _decide_semantic(
+    conn: Connection,
+    proposal: dict[str, Any],
+    *,
+    decision: str,
+    actor_id: str | None,
+    note: str | None,
+    edits: dict[str, Any] | None,
+    policy_decision: str,
+    curated: set[str] | None,
+) -> annotation_review.SemanticOutcome:
+    _require_curated(curated, [])
+    if policy_decision == "auto":
+        raise ReviewError("policy_declined", 409)
+    try:
+        outcome = annotation_review.decide_locked(
+            conn, proposal, decision=decision, actor_id=actor_id, note=note, edits=edits
         )
-    return {"proposal": proposals.get(proposal_id), "item": item}
+    except annotation_review.AnnotationReviewError as exc:
+        raise ReviewError(exc.code, exc.status) from exc
+    improvement_proposals_repo().mark_decided(
+        proposal["id"],
+        status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,
+        decided_by=actor_id,
+        note=note,
+        policy_decision=policy_decision,
+        payload=outcome.payload,
+        directive_findings=outcome.findings,
+        conn=conn,
+    )
+    return outcome
 
 
 def auto_apply_if_allowed(proposal_id: str) -> dict | None:

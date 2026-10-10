@@ -417,6 +417,9 @@ class _NoRefresh:
     def passthrough_query_names(self, artifact: dict) -> set[str]:
         return self._live.passthrough_query_names(artifact)
 
+    def verification_detail(self, artifact: dict, name: str, user: dict | None, result_id: str | None) -> Any:
+        return self._live.verification_detail(artifact, name, user, result_id)
+
     def refresh_viewer(self, artifact: dict, *, viewer: dict, http_request: Any = None) -> dict:
         return {"results": {}}
 

@@ -194,7 +194,10 @@ class MetricPgRepository(MetricYamlMixin):
         existing = self.get(metric_id)
         if existing is None:
             return False
+        from src.repositories.metric_approvals_pg import lock_metrics
+
         with self._engine.begin() as conn:
+            lock_metrics(conn, [metric_id])
             conn.execute(
                 sa.text("DELETE FROM metric_definitions WHERE id = :id"),
                 {"id": metric_id},

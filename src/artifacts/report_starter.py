@@ -30,13 +30,13 @@ def _html_body() -> str:
     for title, prompt in _SECTIONS:
         parts.append(f"<h2>{title}</h2>")
         if title == "Key numbers":
-            parts.append(f'<agnes-kpi label="Key number 1">{NOT_CONFIGURED}</agnes-kpi>')
-            parts.append(f'<agnes-kpi label="Key number 2">{NOT_CONFIGURED}</agnes-kpi>')
+            parts.append(f'<agnes-kpi query="key_number_1" value="value" label="Key number 1" format="number">{NOT_CONFIGURED}</agnes-kpi>')
+            parts.append(f'<agnes-kpi query="key_number_2" value="value" label="Key number 2" format="number">{NOT_CONFIGURED}</agnes-kpi>')
         elif title == "Evidence":
-            parts.append(f'<agnes-chart title="Trend">{NOT_CONFIGURED}</agnes-chart>')
-            parts.append(f'<agnes-table title="Detail">{NOT_CONFIGURED}</agnes-table>')
+            parts.append(f'<agnes-chart query="trend" type="line" x="period" y="value">{NOT_CONFIGURED}</agnes-chart>')
+            parts.append(f'<agnes-table query="detail">{NOT_CONFIGURED}</agnes-table>')
         elif title == "Provenance":
-            parts.append(f"<agnes-provenance>{NOT_CONFIGURED}</agnes-provenance>")
+            parts.append(f'<agnes-provenance query="key_number_1">{NOT_CONFIGURED}</agnes-provenance>')
         else:
             parts.append(f"<p>{prompt}</p>")
     return "\n".join(parts)
@@ -46,7 +46,8 @@ def skeleton_html() -> str:
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         "<title>Decision report</title>\n"
-        '<script type="module" src="/_static/agnes-components.js"></script>\n'
+        '<script src="/_static/chart.umd.min.js"></script>\n'
+        '<script src="/_static/agnes-components.js"></script>\n'
         f"</head>\n<body>\n{_html_body()}\n</body>\n</html>\n"
     )
 

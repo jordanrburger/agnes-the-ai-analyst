@@ -21,7 +21,6 @@ class _FakeDesignSystems:
 def _settings(monkeypatch, design: str = "", content: str = "") -> None:
     values = {"recommended_design_system": design, "recommended_content_system": content}
     monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: values.get(keys[-1], default))
-    monkeypatch.setattr(report_starter, "FALLBACK_CONTENT_SYSTEM", "agnes/data-report@2")
 
 
 def test_recommendation_is_applied_and_pinned_to_a_version(monkeypatch):
@@ -39,7 +38,7 @@ def test_unavailable_recommendation_falls_back_with_a_note_and_never_blocks(monk
     _settings(monkeypatch, "gone@1", "agnes/plain-language@1")
     out = report_starter.resolve_artifact_starter("report", {"id": "u1"}, design_systems=_FakeDesignSystems({}))
     assert out["design_system"] is None
-    assert out["content_system"] == "agnes/data-report@2"
+    assert out["content_system"] == "agnes/decision-report@1"
     assert len(out["notes"]) == 2
 
 
