@@ -6432,6 +6432,7 @@ async def logout_submit(
 _SLACK_BIND_CSRF_COOKIE = "slack_bind_csrf"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/slack/bind", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/slack/bind", response_class=HTMLResponse)
 async def slack_bind(
     request: Request,
@@ -6453,7 +6454,7 @@ async def slack_bind(
     An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
     """
     if user is None:
-        nxt = quote(f"/slack/bind?code={code}", safe="")
+        nxt = quote(f"/slack/bind?code={code}" if code else "/slack/bind", safe="")
         return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
 
     if not code:
