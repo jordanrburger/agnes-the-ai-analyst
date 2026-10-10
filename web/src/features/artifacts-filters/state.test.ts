@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { applyFacets } from '../../patterns/facets'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
 import { editedBuckets, rowFacets } from './rowFacets'
 import {
   clearFilters,
-  currentPageLink,
   isFiltered,
   isSentToMe,
   listQuery,
@@ -204,15 +203,9 @@ describe('filters', () => {
 })
 
 describe('links', () => {
-  it('links back to the current page and builds shareable addresses', () => {
-    expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
-      '/artifacts?view=mine&keyword=pricing&watching=1',
-    )
-    expect(currentPageLink({ topic: 'a,b', tags: 'x', data: 'Live data' })).toBe(
-      '/artifacts?tag=x&live=1',
-    )
-    expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
-    expect(searchHref({})).toBe('/artifacts-filters')
+  it('builds shareable addresses', () => {
+    expect(searchHref({ watching: true })).toBe('/artifacts?watching=true')
+    expect(searchHref({})).toBe('/artifacts')
   })
 })
 

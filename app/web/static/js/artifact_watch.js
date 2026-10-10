@@ -891,7 +891,7 @@
         rows.forEach(function (w) { wList.appendChild(watchItem(w)); });
         if (!rows.length) {
           var empty = el("li", "aw-note", "You are not watching any artifact. Use Watch on ");
-          var a = el("a", "", "Shared with me");
+          var a = el("a", "", "Sent to me");
           a.href = "/artifacts?view=shared";
           empty.appendChild(a);
           empty.appendChild(document.createTextNode("."));

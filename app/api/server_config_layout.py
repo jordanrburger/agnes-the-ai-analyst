@@ -1347,16 +1347,6 @@ FIELDS: dict[str, _Field] = {
         "help": "Lets the MCP server start faster on Windows by skipping some "
         "console setup. Off by default until verified on Windows.",
     },
-    "features.artifacts_list_preview": {
-        "label": "Offer new artifacts list preview",
-        "area": "integrations",
-        "group": "Artifacts",
-        "tier": "basic",
-        "help": "Invites every user to try the new artifacts list, with a "
-        "banner, a preview page and a thumbs vote with optional "
-        "comment. Off hides all of it.",
-        "hidden": "internal",
-    },
     "features.issue_reports_enabled": {
         "label": "Show Report a problem",
         "area": "integrations",

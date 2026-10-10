@@ -42,7 +42,6 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
-from app.api.ui_previews import preview_enabled
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
 
 from app.auth.dependencies import get_current_user, is_local_dev_mode
@@ -111,8 +110,6 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "agent_profiles": get_agent_profiles_enabled,
     "artifacts": _artifacts_enabled,
     "store_moderation": get_store_moderation_enabled,
-    "artifacts_list_preview": lambda: preview_enabled("artifacts-list"),
-    "artifacts_filters_preview": lambda: preview_enabled("artifacts-filters"),
     "chat_user_memory": _chat_user_memory_available,
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
@@ -894,12 +891,9 @@ def build_bootstrap(
     }
     if chat_return:
         bootstrap["chat_return"] = {"href": chat_return["href"], "label": chat_return["label"]}
-    if route.guard in ARTIFACT_GUARDS:
+    if route.guard == "artifacts":
         bootstrap["artifacts"] = _artifact_settings()
     return bootstrap
-
-
-ARTIFACT_GUARDS = frozenset({"artifacts", "artifacts_list_preview", "artifacts_filters_preview"})
 
 
 def _artifact_settings() -> dict[str, Any]:

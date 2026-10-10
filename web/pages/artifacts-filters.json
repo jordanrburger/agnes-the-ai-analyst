@@ -1,24 +1,9 @@
 {
   "path": "/artifacts-filters",
-  "status": {
-    "state": "flipped"
-  },
-  "route": {
-    "spa": true,
-    "title": "Artifacts (search and filters)",
-    "chrome": "app",
-    "guard": "artifacts_filters_preview",
-    "admin": false,
-    "legacy": false,
-    "stylesheets": [
-      "css/filter_toolbar.css"
-    ],
-    "sheet": true,
-    "full_width": true
-  },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": [],
-    "skip": "Behind the artifacts_list_preview switch, which also needs artifacts enabled and the Postgres app-state backend; the DuckDB-backed gate server cannot satisfy either (see /artifacts above), so the route redirects away. Unblocked together with /artifacts-preview by a gate server on Postgres with a reader host and an object-store bucket."
+    "skip": "Permanent (308) alias for /artifacts; no page of its own. /artifacts is gated directly.",
+    "redirectOnly": true
   }
 }

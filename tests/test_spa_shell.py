@@ -127,68 +127,17 @@ def test_switch_guard_runs_before_the_access_check(tmp_path: Path, monkeypatch: 
     assert r.status_code == 302 and r.headers["location"] == "/"
 
 
-def _preview_route() -> SpaRoute:
-    route = next(r for r in load_spa_routes() if r.path == "/artifacts-preview")
-    return route
+def test_artifacts_is_a_guarded_app_page_served_by_the_bundle(shared_app) -> None:
+    route = next(r for r in load_spa_routes() if r.path == "/artifacts")
+    assert (route.spa, route.chrome, route.admin, route.legacy, route.guard) == (True, "app", False, False, "artifacts")
+    assert _first_full_match(shared_app, "/artifacts").name.startswith("spa:")
 
 
-def test_artifacts_preview_route_is_a_guarded_app_page_without_a_twin() -> None:
-    route = _preview_route()
-    assert route.spa is True
-    assert route.chrome == "app"
-    assert route.admin is False
-    assert route.legacy is False
-    assert route.guard == "artifacts_list_preview"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_artifacts_preview_guard_follows_the_preview_switch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
-) -> None:
-    seen: list[str] = []
-
-    def fake(key: str) -> bool:
-        seen.append(key)
-        return enabled
-
-    client = _shell_client(tmp_path, monkeypatch, [_preview_route()])
-    monkeypatch.setattr(spa, "preview_enabled", fake)
-    r = client.get("/artifacts-preview", follow_redirects=False)
-    assert seen == ["artifacts-list"]
-    if enabled:
-        assert r.status_code == 200 and r.text.startswith("APP|")
-    else:
-        assert r.status_code == 302 and r.headers["location"] == "/"
-
-
-def _filters_route() -> SpaRoute:
-    return next(r for r in load_spa_routes() if r.path == "/artifacts-filters")
-
-
-def test_artifacts_filters_route_is_a_guarded_app_page_without_a_twin() -> None:
-    route = _filters_route()
-    assert (route.spa, route.chrome, route.admin, route.legacy) == (True, "app", False, False)
-    assert route.guard == "artifacts_filters_preview"
-
-
-@pytest.mark.parametrize("enabled", [True, False])
-def test_artifacts_filters_guard_follows_its_own_preview_key(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, enabled: bool
-) -> None:
-    seen: list[str] = []
-
-    def fake(key: str) -> bool:
-        seen.append(key)
-        return enabled
-
-    client = _shell_client(tmp_path, monkeypatch, [_filters_route()])
-    monkeypatch.setattr(spa, "preview_enabled", fake)
-    r = client.get("/artifacts-filters", follow_redirects=False)
-    assert seen == ["artifacts-filters"]
-    if enabled:
-        assert r.status_code == 200 and r.text.startswith("APP|")
-    else:
-        assert r.status_code == 302 and r.headers["location"] == "/"
+@pytest.mark.parametrize("old", ["/artifacts-preview", "/artifacts-filters"])
+def test_the_retired_artifacts_addresses_redirect_with_their_query(shared_app, old: str) -> None:
+    r = TestClient(shared_app).get(f"{old}?view=mine&keyword=pricing", follow_redirects=False)
+    assert r.status_code == 308
+    assert r.headers["location"] == "/artifacts?view=mine&keyword=pricing"
 
 
 def test_legacy_defaults_to_true_and_accepts_false(tmp_path: Path) -> None:
@@ -800,14 +749,14 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_build_bootstrap_carries_artifact_settings_only_on_artifact_pages(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import app.instance_config as instance_config
+    from app import instance_config
 
     monkeypatch.setattr(
         instance_config,
         "artifacts_config",
         lambda: {"external_access": "deny", "default_visibility": "public", "host": "hub.example.com"},
     )
-    artifacts = spa.SpaRoute(path="/artifacts-filters", spa=True, title="Artifacts", guard="artifacts_filters_preview")
+    artifacts = spa.SpaRoute(path="/artifacts", spa=True, title="Artifacts", guard="artifacts")
     data = spa.build_bootstrap(PLAIN_USER, "tok", artifacts, [artifacts])
     assert data["artifacts"] == {"public_links": False, "default_visibility": "public", "host": "hub.example.com"}
     assert "artifacts" not in spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
@@ -1415,7 +1364,10 @@ class TestDocumentationPageShell:
         ({"path": "/p", "spa": True, "chrome": "bare", "public": True, "admin": True}, "public route"),
         ({"path": "/p", "spa": True, "chrome": "app", "admin": False, "public": True}, "go together"),
         ({"path": "/p", "spa": True, "chrome": "bare", "admin": False}, "go together"),
-        ({"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"}, "unknown redirect"),
+        (
+            {"path": "/p", "spa": True, "chrome": "bare", "admin": False, "public": True, "redirect": "nope"},
+            "unknown redirect",
+        ),
     ],
 )
 def test_public_route_rules(entry: dict, needle: str) -> None:
@@ -1433,9 +1385,7 @@ def _public_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClien
     return client
 
 
-def test_public_route_serves_the_bare_shell_without_a_session(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_public_route_serves_the_bare_shell_without_a_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(spa.REDIRECTS, "probe", lambda: None)
     monkeypatch.setattr(spa, "get_instance_support", lambda: 'Mail <a href="mailto:a@example.com">us</a>')
     r = _public_client(tmp_path, monkeypatch).get("/public")
@@ -1469,7 +1419,14 @@ def test_support_parts_separate_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.parametrize(
     "href",
-    ["https://", "https:///evil", "https://a b.example", "https://a.example\\@evil", "http:evil.example", "ftp://a.example"],
+    [
+        "https://",
+        "https:///evil",
+        "https://a b.example",
+        "https://a.example\\@evil",
+        "http:evil.example",
+        "ftp://a.example",
+    ],
 )
 def test_support_parts_drop_malformed_links(monkeypatch: pytest.MonkeyPatch, href: str) -> None:
     monkeypatch.setattr(spa, "get_instance_support", lambda: f'<a href="{href}">x</a>')
