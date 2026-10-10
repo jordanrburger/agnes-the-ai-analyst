@@ -77,7 +77,7 @@ def test_an_errored_regression_check_blocks_verification():
 
 
 def test_the_runner_only_reasons_are_part_of_the_vocabulary():
-    assert {"budget_exhausted", "decided", "stale", "audience_not_checkable"} <= set(REASONS)
+    assert {"budget_exhausted", "decided", "stale", "audience_not_checkable", "directive_flagged"} <= set(REASONS)
 
 
 @pytest.mark.parametrize(

@@ -29,6 +29,7 @@ from src.corporate_memory.check_scoring import (
 )
 from src.corporate_memory.check_sessions import check_audience, runner_domain_ids
 from src.corporate_memory.delivery import memory_items_rows_for, select_items
+from src.corporate_memory.improvement_decision import ACCOUNT_LEVEL_LLM_ERRORS
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.corporate_memory.search import rank_items
 from src.repositories import improvement_proposals_repo, llm_calls_repo, memory_checks_repo, memory_items_repo
@@ -47,6 +48,8 @@ MAX_PROPOSALS_PER_TICK = 3
 STALE_AFTER = timedelta(hours=2)
 MAX_EVALUATIONS_PER_PROPOSAL = 2
 CHECK_RUNNER_ACTOR = "memory-check-runner"
+CHECK_RUN_LOCK = "corporate-memory-check"
+RUN_IN_PROGRESS = {"status": "skipped", "reason": "another check run is in progress"}
 
 NEAREST_ITEMS = 3
 MAX_ERRORS_PER_POSITION = 2
@@ -57,6 +60,9 @@ EVALUATION_ABANDONED = "abandoned"
 REASON_DECIDED = "decided"
 FINISHED = "finished"
 PAUSED = "paused"
+EXHAUSTED = "exhausted"
+FAILED = "failed"
+REASON_DIRECTIVE = "directive_flagged"
 _LOST = "lost"
 _ERROR = "error"
 _UNRECORDED = "unrecorded"
@@ -137,6 +143,11 @@ def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
     return FINISHED
 
 
+def _exhaust(evaluation: Mapping, proposal_id: str) -> str:
+    _finish(evaluation, proposal_id, _BUDGET)
+    return EXHAUSTED
+
+
 def _abandon(evaluation: Mapping) -> str:
     memory_checks_repo().close_evaluation(
         evaluation["id"],
@@ -152,7 +163,7 @@ def _abandon(evaluation: Mapping) -> str:
 def _sweep_stale(now: datetime, owner: str) -> int:
     checks = memory_checks_repo()
     swept = 0
-    for evaluation in checks.stale_evaluations(started_before=now - STALE_AFTER):
+    for evaluation in checks.stale_evaluations(idle_before=now - STALE_AFTER):
         if not checks.lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS):
             continue
         checks.abandon_running_attempts(evaluation["id"])
@@ -180,8 +191,12 @@ def _leasable_for(proposal_ids: Sequence[str] | None) -> list[dict]:
     return checks.leasable_evaluations(limit=len(proposal_ids), proposal_ids=proposal_ids)
 
 
+def _chat_cap_reached(executor) -> bool:
+    return bool(executor.chat_cap_reached())
+
+
 def _open_or_resume(
-    config: Mapping, owner: str, stats: dict, proposal_ids: Sequence[str] | None = None
+    config: Mapping, owner: str, stats: dict, executor, proposal_ids: Sequence[str] | None = None
 ) -> list[tuple[dict, dict]]:
     checks, proposals = memory_checks_repo(), improvement_proposals_repo()
     work: list[tuple[dict, dict]] = []
@@ -195,13 +210,10 @@ def _open_or_resume(
             continue
         work.append((proposal, checks.get_evaluation(evaluation["id"]) or evaluation))
         stats["resumed"] += 1
-    if proposal_ids is None:
-        room = MAX_PROPOSALS_PER_TICK - len(work)
-        if room <= 0:
-            return work
-    else:
-        room = len(proposal_ids)
-    if budget_left(config) <= 0:
+    if work:
+        return work
+    room = MAX_PROPOSALS_PER_TICK if proposal_ids is None else len(proposal_ids)
+    if budget_left(config) <= 0 or _chat_cap_reached(executor):
         return work
     for proposal in proposals.claim_for_evaluation(limit=room, proposal_ids=proposal_ids):
         try:
@@ -228,7 +240,7 @@ def _draft_timeout(deadline: float) -> float:
 
 def _ensure_checks(
     proposal: Mapping, extractor, catalog: Catalog, *, runs_per_check: int, deadline: float
-) -> list[dict]:
+) -> list[dict] | None:
     repo = memory_checks_repo()
     existing = repo.list_checks(proposal_id=proposal["id"])
     if existing:
@@ -243,17 +255,22 @@ def _ensure_checks(
         known_metrics=catalog.metrics,
         timeout_s=_draft_timeout(deadline),
     )
-    return [
-        repo.create_check(
-            question=draft.question,
-            expectations=draft.expectations,
-            runs_per_check=runs_per_check,
-            created_by=CHECK_RUNNER_ACTOR,
-            proposal_id=proposal["id"],
-            title=draft.title,
-        )
-        for draft in drafted
-    ]
+    with memory_items_repo().transaction() as conn:
+        locked = improvement_proposals_repo().lock(proposal["id"], conn=conn)
+        if locked is None or locked["status"] != STATUS_EVALUATING:
+            return None
+        return [
+            repo.create_check(
+                question=draft.question,
+                expectations=draft.expectations,
+                runs_per_check=runs_per_check,
+                created_by=CHECK_RUNNER_ACTOR,
+                proposal_id=proposal["id"],
+                title=draft.title,
+                conn=conn,
+            )
+            for draft in drafted
+        ]
 
 
 def _unique(checks: Sequence[dict]) -> list[dict]:
@@ -334,7 +351,7 @@ def _before_attempt(evaluation: Mapping, proposal_id: str, config: Mapping, dead
     if not _room_for_an_attempt(deadline):
         return PAUSED
     if budget_left(config) <= 0:
-        return _finish(evaluation, proposal_id, "budget_exhausted")
+        return _exhaust(evaluation, proposal_id)
     proposal = improvement_proposals_repo().get(proposal_id)
     if proposal is None or proposal["status"] != STATUS_EVALUATING:
         return _abandon(evaluation)
@@ -486,7 +503,7 @@ def _execute(
             if result == _LOST:
                 return PAUSED
             if result == _BUDGET:
-                return _finish(evaluation, proposal_id, "budget_exhausted")
+                return _exhaust(evaluation, proposal_id)
             if result == _UNRECORDED:
                 unrecorded[position] = unrecorded.get(position, 0) + 1
     return _close(evaluation, proposal_id, plan, runs)
@@ -506,10 +523,15 @@ def evaluate_proposal(
     proposal_id = proposal["id"]
     if not _hold_lease(evaluation, owner):
         return PAUSED
+    current = improvement_proposals_repo().get(proposal_id)
+    if current is None or current["status"] != STATUS_EVALUATING:
+        return _abandon(evaluation)
+    if current.get("directive_findings"):
+        return _finish(evaluation, proposal_id, REASON_DIRECTIVE)
     if check_audience(proposal.get("payload") or {}, domain_ids=runner_domain_ids()) is None:
         return _finish(evaluation, proposal_id, "audience_not_checkable")
     if budget_left(config) <= 0:
-        return _finish(evaluation, proposal_id, "budget_exhausted")
+        return _exhaust(evaluation, proposal_id)
     if _time_left(deadline) < ATTEMPT_MARGIN_S:
         return PAUSED
     try:
@@ -519,6 +541,8 @@ def evaluate_proposal(
     except (LLMRateLimitError, LLMTimeoutError) as exc:
         logger.info("memory checks: drafting for %s paused by a transient model error: %s", proposal_id, exc)
         return PAUSED
+    if checks is None:
+        return _abandon(evaluation)
     if not checks:
         return _finish(evaluation, proposal_id, "no_checks")
     if not _hold_lease(evaluation, owner):
@@ -528,6 +552,59 @@ def evaluate_proposal(
     return _execute(
         evaluation, proposal_id, plan, runs, executor=executor, config=config, deadline=deadline, owner=owner
     )
+
+
+def _evaluate_safely(proposal: dict, evaluation: dict, **kwargs) -> str:
+    try:
+        return evaluate_proposal(proposal, evaluation, **kwargs)
+    except ACCOUNT_LEVEL_LLM_ERRORS:
+        raise
+    except Exception:
+        logger.exception("memory checks: evaluating proposal %s failed; it resumes on a later tick", proposal["id"])
+        return FAILED
+
+
+def _tick(
+    config: Mapping,
+    *,
+    executor,
+    extractor,
+    deadline: float,
+    catalog: Catalog,
+    owner: str,
+    moment: datetime,
+    proposal_ids: Sequence[str] | None,
+) -> dict:
+    stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0, "failed": 0}
+    stats["stale"] = _sweep_stale(moment, owner)
+    stats["orphaned"] = _requeue_orphans(moment)
+    if not _room_for_an_attempt(deadline):
+        return stats
+    work = _open_or_resume(config, owner, stats, executor, proposal_ids)
+    checks = memory_checks_repo()
+    try:
+        for proposal, evaluation in work:
+            outcome = _evaluate_safely(
+                proposal,
+                evaluation,
+                executor=executor,
+                extractor=extractor,
+                config=config,
+                deadline=deadline,
+                catalog=catalog,
+                owner=owner,
+            )
+            settled = outcome if outcome in (PAUSED, FAILED) else FINISHED
+            if settled != FINISHED:
+                checks.release_evaluation(evaluation["id"], owner=owner, progressed=settled == PAUSED)
+            stats[settled] += 1
+            if outcome == EXHAUSTED:
+                break
+    finally:
+        for _, evaluation in work:
+            checks.release_evaluation(evaluation["id"], owner=owner)
+    logger.info("memory checks: %s", stats)
+    return stats
 
 
 def run_checks(
@@ -544,35 +621,19 @@ def run_checks(
     if config is None:
         return {"status": "skipped", "reason": "corporate_memory_v2 disabled"}
     try:
-        memory_checks_repo()
+        checks = memory_checks_repo()
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
-    tick_owner = owner or uuid.uuid4().hex
-    stats = {"stale": 0, "orphaned": 0, "resumed": 0, "claimed": 0, "finished": 0, "paused": 0}
-    moment = now or datetime.now(UTC)
-    stats["stale"] = _sweep_stale(moment, tick_owner)
-    stats["orphaned"] = _requeue_orphans(moment)
-    if not _room_for_an_attempt(deadline):
-        return stats
-    work = _open_or_resume(config, tick_owner, stats, proposal_ids)
-    checks = memory_checks_repo()
-    try:
-        for proposal, evaluation in work:
-            outcome = evaluate_proposal(
-                proposal,
-                evaluation,
-                executor=executor,
-                extractor=extractor,
-                config=config,
-                deadline=deadline,
-                catalog=catalog,
-                owner=tick_owner,
-            )
-            if outcome == PAUSED:
-                checks.release_evaluation(evaluation["id"], owner=tick_owner)
-            stats["paused" if outcome == PAUSED else "finished"] += 1
-    finally:
-        for _, evaluation in work:
-            checks.release_evaluation(evaluation["id"], owner=tick_owner)
-    logger.info("memory checks: %s", stats)
-    return stats
+    with checks.exclusive(CHECK_RUN_LOCK) as held:
+        if not held:
+            return dict(RUN_IN_PROGRESS)
+        return _tick(
+            config,
+            executor=executor,
+            extractor=extractor,
+            deadline=deadline,
+            catalog=catalog,
+            owner=owner or uuid.uuid4().hex,
+            moment=now or datetime.now(UTC),
+            proposal_ids=proposal_ids,
+        )

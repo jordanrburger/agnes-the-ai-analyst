@@ -183,3 +183,19 @@ def test_the_error_codes_are_the_closed_vocabulary():
     from app.chat.check_executor import EXECUTOR_ERRORS
 
     assert EXECUTOR_ERRORS == ("budget_exhausted", "concurrency_cap", "turn_failed", "timeout")
+
+
+@pytest.mark.parametrize(("cap", "spent", "reached"), [(1.0, 1.0, True), (1.0, 0.99, False), (0.0, 50.0, False)])
+def test_the_chat_cap_is_read_for_the_runner(executor, fake_manager, monkeypatch, cap, spent, reached):
+    from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
+
+    senders = []
+    fake_manager.config = SimpleNamespace(daily_anthropic_spend_usd=cap)
+
+    def spend(repo, sender):
+        senders.append((repo, sender))
+        return spent
+
+    monkeypatch.setattr("app.chat.manager.daily_spend_usd", spend)
+    assert executor.chat_cap_reached() is reached
+    assert senders == ([] if cap == 0 else [(fake_manager._repo, MEMORY_CHECK_RUNNER_USER_EMAIL)])

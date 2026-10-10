@@ -48,6 +48,15 @@ def test_contact_details_never_reach_a_question():
     assert "ana@example.com" not in check.question
 
 
+def test_a_contact_detail_cut_at_a_cap_is_still_redacted():
+    question = "q " * 140 + "ana.novakova@example.com on bench?"
+    literal = "x " * 50 + "ana.novakova@example.com"
+    [check] = _parse(_payload(question=question, must_not_contain=[literal], title=literal))
+    assert "ana.novakova" not in check.question
+    assert "ana.novakova" not in check.expectations["must_not_contain"][0]
+    assert "ana.novakova" not in check.title
+
+
 def test_a_retire_check_names_no_source():
     retire = {**PROPOSAL, "action": "retire", "target_id": "mi_1"}
     [check] = _parse(_payload(), retire)

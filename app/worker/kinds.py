@@ -3003,7 +3003,7 @@ def register_all_kinds() -> None:
             JobKind(
                 name="corporate-memory-check",
                 handler=_run_corporate_memory_checks,
-                lane=LIGHT_LANE,
+                lane=AGENT_LANE,
                 lease_seconds=900,
                 retry_in_seconds=600,
             )

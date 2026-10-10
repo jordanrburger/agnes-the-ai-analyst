@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -37,7 +38,11 @@ def _row(row: Any) -> dict:
 
 
 def _lease_is_free(evaluations: Any) -> sa.ColumnElement:
-    return sa.or_(evaluations.c.lease_expires_at.is_(None), evaluations.c.lease_expires_at < sa.func.now())
+    return sa.or_(evaluations.c.lease_expires_at.is_(None), evaluations.c.lease_expires_at <= sa.func.now())
+
+
+def _advisory_key(name: str) -> int:
+    return int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big", signed=True)
 
 
 def _lease_expiry(seconds: int) -> sa.ColumnElement:
@@ -251,14 +256,34 @@ class MemoryChecksPgRepository:
             )
             return result.rowcount == 1
 
-    def release_evaluation(self, evaluation_id: str, *, owner: str) -> None:
+    def release_evaluation(self, evaluation_id: str, *, owner: str, progressed: bool = True) -> None:
         evaluations = self._evaluations
         with self._engine.begin() as conn:
             conn.execute(
                 sa.update(evaluations)
                 .where(evaluations.c.id == evaluation_id, evaluations.c.leased_by == owner)
-                .values(leased_by=None, lease_expires_at=None)
+                .values(leased_by=None, lease_expires_at=sa.func.now() if progressed else None)
             )
+
+    @contextmanager
+    def exclusive(self, name: str) -> Iterator[bool]:
+        key = _advisory_key(name)
+        conn = self._engine.connect()
+        acquired = False
+        try:
+            acquired = bool(conn.execute(sa.select(sa.func.pg_try_advisory_lock(key))).scalar())
+            conn.commit()
+            yield acquired
+        finally:
+            try:
+                if acquired:
+                    conn.execute(sa.select(sa.func.pg_advisory_unlock(key)))
+                    conn.commit()
+            except Exception:
+                conn.invalidate()
+                raise
+            finally:
+                conn.close()
 
     def abandon_running_attempts(self, evaluation_id: str) -> int:
         attempts = self._attempts
@@ -266,7 +291,11 @@ class MemoryChecksPgRepository:
             return conn.execute(
                 sa.update(attempts)
                 .where(attempts.c.evaluation_id == evaluation_id, attempts.c.status == ATTEMPT_RUNNING)
-                .values(status=ATTEMPT_ERROR, detail=LEASE_LOST, finished_at=sa.func.now())
+                .values(
+                    status=ATTEMPT_ERROR,
+                    detail=attempts.c.detail.op("||")(sa.cast(LEASE_LOST, attempts.c.detail.type)),
+                    finished_at=sa.func.now(),
+                )
             ).rowcount
 
     def running_evaluation(self, proposal_id: str) -> dict | None:
@@ -328,14 +357,14 @@ class MemoryChecksPgRepository:
             )
             return result.rowcount == 1
 
-    def stale_evaluations(self, *, started_before: datetime) -> list[dict]:
+    def stale_evaluations(self, *, idle_before: datetime) -> list[dict]:
         evaluations = self._evaluations
         stmt = (
             sa.select(evaluations)
             .where(
                 evaluations.c.status == EVALUATION_RUNNING,
-                evaluations.c.started_at < started_before,
                 _lease_is_free(evaluations),
+                sa.func.coalesce(evaluations.c.lease_expires_at, evaluations.c.started_at) < idle_before,
             )
             .order_by(evaluations.c.started_at, evaluations.c.id)
         )

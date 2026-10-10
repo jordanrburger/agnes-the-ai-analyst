@@ -393,11 +393,12 @@ def test_finish_attempt_keeps_what_materialisation_recorded(checks, run):
 
 def test_finish_attempt_never_overwrites_a_takeovers_lease_lost_row(checks, run):
     _add(checks, run, "sess_late")
+    checks.mark_materialised("sess_late", rules_fingerprint="rf1", overlay_fingerprint="of1", delivered_ids=["mem_1"])
     checks.abandon_running_attempts(run["evaluation_id"])
     checks.finish_attempt("sess_late", status="passed", detail={"matched": {}}, cost_usd=0.5)
     late = checks.attempt_for_session("sess_late")
     assert late["status"] == "error"
-    assert late["detail"] == {"reason": "lease_lost"}
+    assert late["detail"] == {"delivered_ids": ["mem_1"], "reason": "lease_lost"}
     assert late["cost_usd"] == 0
 
 
@@ -431,29 +432,60 @@ def test_requeue_orphaned_evaluations_takes_only_old_evaluating_proposals_withou
     assert proposals.requeue_orphaned_evaluations(updated_before=cutoff) == []
 
 
-def test_stale_evaluations_lists_only_old_running_ones(checks, proposal_id, stores, pg_engine_with_schema):
+def test_stale_evaluations_lists_only_running_ones_idle_since_the_cutoff(
+    checks, proposal_id, stores, pg_engine_with_schema
+):
     proposals, _, _ = stores
     other = proposals.create(action="create", subject="other", payload={"statement": "Other.", "domain_ids": []})["id"]
-    old = _open(checks, proposal_id)
-    fresh = _open(checks, other)
-    _backdate(pg_engine_with_schema, old["id"], hours=5)
-    _set_lease(pg_engine_with_schema, old["id"], owner="worker-a", expires_in_seconds=-60)
-    _set_lease(pg_engine_with_schema, fresh["id"], owner="worker-a", expires_in_seconds=-60)
+    idle = _open(checks, proposal_id)
+    progressing = _open(checks, other)
+    for evaluation in (idle, progressing):
+        _backdate(pg_engine_with_schema, evaluation["id"], hours=5)
+    _set_lease(pg_engine_with_schema, idle["id"], owner="worker-a", expires_in_seconds=-2 * 3600)
+    _set_lease(pg_engine_with_schema, progressing["id"], owner="worker-a", expires_in_seconds=-300)
     cutoff = datetime.now(UTC) - timedelta(hours=1)
-    assert [e["id"] for e in checks.stale_evaluations(started_before=cutoff)] == [old["id"]]
+    assert [e["id"] for e in checks.stale_evaluations(idle_before=cutoff)] == [idle["id"]]
     checks.close_evaluation(
-        old["id"], status="abandoned", reason="x", baseline_rate=None, candidate_rate=None, cost_usd=0
+        idle["id"], status="abandoned", reason="x", baseline_rate=None, candidate_rate=None, cost_usd=0
     )
-    assert checks.stale_evaluations(started_before=cutoff) == []
+    assert checks.stale_evaluations(idle_before=cutoff) == []
+
+
+def test_a_released_evaluation_records_when_it_last_progressed(checks, proposal_id, pg_engine_with_schema):
+    evaluation = _open(checks, proposal_id)
+    _backdate(pg_engine_with_schema, evaluation["id"], hours=5)
+    checks.release_evaluation(evaluation["id"], owner="worker-a")
+    released = checks.get_evaluation(evaluation["id"])
+    assert released["leased_by"] is None
+    assert released["lease_expires_at"] > datetime.now(UTC) - timedelta(minutes=1)
+    assert checks.stale_evaluations(idle_before=datetime.now(UTC) - timedelta(hours=1)) == []
+    assert [e["id"] for e in checks.leasable_evaluations(limit=5)] == [evaluation["id"]]
+    assert checks.lease_evaluation(evaluation["id"], owner="worker-b", seconds=60) is True
+    checks.release_evaluation(evaluation["id"], owner="worker-b", progressed=False)
+    assert checks.get_evaluation(evaluation["id"])["lease_expires_at"] is None
+    assert [e["id"] for e in checks.stale_evaluations(idle_before=datetime.now(UTC) - timedelta(hours=1))] == [
+        evaluation["id"]
+    ]
+
+
+def test_only_one_holder_of_an_exclusive_lock_at_a_time(checks):
+    with checks.exclusive("memory-check-test") as first:
+        with checks.exclusive("memory-check-test") as second:
+            assert (first, second) == (True, False)
+        with checks.exclusive("another-lock") as other:
+            assert other is True
+    with checks.exclusive("memory-check-test") as again:
+        assert again is True
 
 
 def test_a_running_but_leased_evaluation_is_never_stale(checks, proposal_id, pg_engine_with_schema):
     evaluation = _open(checks, proposal_id)
     _backdate(pg_engine_with_schema, evaluation["id"], hours=5)
     cutoff = datetime.now(UTC) - timedelta(hours=1)
-    assert checks.stale_evaluations(started_before=cutoff) == []
-    _set_lease(pg_engine_with_schema, evaluation["id"], owner="worker-a", expires_in_seconds=-1)
-    assert [e["id"] for e in checks.stale_evaluations(started_before=cutoff)] == [evaluation["id"]]
+    _set_lease(pg_engine_with_schema, evaluation["id"], owner="worker-a", expires_in_seconds=600)
+    assert checks.stale_evaluations(idle_before=cutoff) == []
+    _set_lease(pg_engine_with_schema, evaluation["id"], owner="worker-a", expires_in_seconds=-2 * 3600)
+    assert [e["id"] for e in checks.stale_evaluations(idle_before=cutoff)] == [evaluation["id"]]
 
 
 def test_a_held_lease_cannot_be_taken_and_an_expired_one_can(checks, proposal_id, pg_engine_with_schema):
@@ -482,7 +514,7 @@ def test_release_clears_the_lease_only_for_its_owner(checks, proposal_id):
     assert checks.running_evaluation(proposal_id)["leased_by"] == "worker-a"
     checks.release_evaluation(evaluation["id"], owner="worker-a")
     released = checks.running_evaluation(proposal_id)
-    assert released["leased_by"] is None and released["lease_expires_at"] is None
+    assert released["leased_by"] is None and released["lease_expires_at"] <= datetime.now(UTC)
     assert checks.lease_evaluation(evaluation["id"], owner="worker-b", seconds=60) is True
 
 

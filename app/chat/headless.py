@@ -305,11 +305,6 @@ async def run_one_shot(
     and ``Surface.API`` is what makes ``ChatManager._resolve_if_unattended``
     resolve a question/approval instantly instead of waiting out the full
     approval timeout.
-
-    ``memory_off=True`` creates the session with Memory Notes off, and
-    ``on_session_created(chat_id)`` runs once the session exists and before
-    anything is sent (a raise kills and archives the session, then
-    propagates); callers that pass neither get the behaviour above unchanged.
     """
     if start_guard is not None:
         start_guard(None)

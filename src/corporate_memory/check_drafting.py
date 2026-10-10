@@ -13,6 +13,7 @@ from src.observability import llm_context
 
 MAX_CHECKS_PER_PROPOSAL = 2
 MAX_QUESTION_CHARS = 300
+MAX_LITERAL_CHARS = 120
 MAX_DRAFT_TOKENS = 1200
 
 TRUST_PREAMBLE = """You write memory checks for an organisation's memory: short questions an AI data assistant is asked, each with literal phrases the correct answer must and must not contain. A check is run with and without a proposed change to the memory, to measure whether the change improves the answer. You receive one proposed change and the current statements it replaces or removes.
@@ -91,10 +92,14 @@ def _source(proposal: Mapping) -> dict | None:
     return None
 
 
+def _redacted(value: Any, limit: int) -> str:
+    return redact_contact_details(collapse(value))[:limit]
+
+
 def _clean(values: Any) -> list[str]:
     if not isinstance(values, (list, tuple)):
         return []
-    return [redact_contact_details(collapse(v, 120)) for v in values if isinstance(v, str) and collapse(v)]
+    return [_redacted(v, MAX_LITERAL_CHARS) for v in values if isinstance(v, str) and collapse(v)]
 
 
 def parse_drafts(
@@ -107,7 +112,7 @@ def parse_drafts(
     for raw in raw_checks[:MAX_CHECKS_PER_PROPOSAL]:
         if not isinstance(raw, Mapping):
             continue
-        question = redact_contact_details(collapse(raw.get("question"), MAX_QUESTION_CHARS))
+        question = _redacted(raw.get("question"), MAX_QUESTION_CHARS)
         if not question:
             continue
         asked = normalise_text(question)
@@ -122,7 +127,7 @@ def parse_drafts(
             expect = parse_expect(candidate)
         except ExpectError:
             continue
-        title = redact_contact_details(collapse(raw.get("title"), 120)) or question[:120]
+        title = _redacted(raw.get("title"), MAX_LITERAL_CHARS) or question[:MAX_LITERAL_CHARS]
         drafted.append(DraftedCheck(title=title, question=question, expectations=expect_to_json(expect)))
     return drafted
 

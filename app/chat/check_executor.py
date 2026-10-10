@@ -31,6 +31,8 @@ class TurnOutcome:
 class TurnExecutor(Protocol):
     def run(self, *, question: str, on_session_created: Callable[[str], None], timeout_s: int) -> TurnOutcome: ...
 
+    def chat_cap_reached(self) -> bool: ...
+
 
 def _as_dict(message: Any) -> dict:
     if isinstance(message, dict):
@@ -118,6 +120,14 @@ class ChatTurnExecutor:
             error=error,
             cost_usd=_session_cost(created[0]) if created else 0.0,
         )
+
+    def chat_cap_reached(self) -> bool:
+        from app.chat.manager import daily_spend_usd
+
+        cap = float(self._manager.config.daily_anthropic_spend_usd)
+        if cap <= 0:
+            return False
+        return daily_spend_usd(self._manager._repo, MEMORY_CHECK_RUNNER_USER_EMAIL) >= cap
 
     def run(self, *, question: str, on_session_created: Callable[[str], None], timeout_s: int) -> TurnOutcome:
         created: list[str] = []

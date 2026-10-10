@@ -14,6 +14,7 @@ REASONS = (
     "decided",
     "stale",
     "audience_not_checkable",
+    "directive_flagged",
 )
 
 ROLE_PROPOSAL = "proposal"

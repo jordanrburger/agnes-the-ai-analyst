@@ -3,7 +3,7 @@
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b and M3 ship. Nothing is imported from the legacy
+page covers what M2a, M2b, M3 and M4 ship. Nothing is imported from the legacy
 corporate-memory store (knowledge items, duplicate candidates, the
 `/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
 new store starts empty and fills only through reviewed proposals. Turning
@@ -321,8 +321,12 @@ the change and the same number with it, then scores the result. It is
 `check_margin` and no proposal check and no regression check does worse with
 the change. Otherwise it is `unverified`, with a reason: `no_checks`,
 `incomplete`, `error`, `regression`, `no_lift`, `budget_exhausted`, `stale`
-(the proposal changed or was decided while its evaluation ran) or
-`audience_not_checkable`.
+(the evaluation's run stopped making progress: its lease expired and nothing
+renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
+proposal carries directive findings, so its text is not run as an agent turn;
+it ends before anything is drafted or spent). An evaluation whose proposal was
+decided while it ran is `abandoned` with reason `decided`, and the proposal
+keeps the decision a person made.
 
 Only proposals addressed to everyone are checked. The runner cannot hold a
 group's data access, so a proposal addressed to a group ends `unverified`
@@ -346,12 +350,13 @@ workload `corporate_memory` with purpose `memory_check_draft` or
 `memory_check_run`. The day's budget counts those rows and also any `llm_calls`
 row whose session is a check attempt's session, so a missing label can only
 over-count, never under-count. The runner is also bound by the chat per-sender
-cap (`chat.daily_anthropic_spend_usd`), so raising the check budget above that
-cap has no effect until the chat cap is raised too.
+cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
+check budget above that cap has no effect until the chat cap is raised too.
 
-While the day's budget is spent the job claims no new proposals; they stay
-`drafted` for the next day. An evaluation already running when the budget
-runs out ends `unverified` with `budget_exhausted`.
+When either cap is reached the job claims no new proposals; they stay
+`drafted` for the next day. The evaluation running when a cap is reached ends
+`unverified` with `budget_exhausted`, and the run stops there rather than
+moving on to the next proposal.
 
 ### The runner
 
@@ -365,7 +370,10 @@ runner's sandbox is closed after every attempt.
 ### The job and re-queues
 
 `corporate-memory-check` runs every 10 minutes on processes that run chat
-(`all` and the gateway role). `POST /api/jobs` accepts it on role-split
+(`all` and the gateway role), on the agent lane, one run at a time: a run that
+starts while another holds the instance-wide lock ends at once with
+`another check run is in progress`. A run first resumes any evaluation left
+running and claims new proposals only when there is none. `POST /api/jobs` accepts it on role-split
 processes too; the job then waits until a chat-capable process claims it.
 M5's `request_memory_checks` (explicit capture and Kai-note withdrawal) queues
 a prioritised run for named proposals ahead of that batch.
@@ -373,7 +381,7 @@ a prioritised run for named proposals ahead of that batch.
 Re-queues are bounded so a proposal is not re-run on the same evidence: a
 `budget_exhausted` proposal is re-queued only while budget is left; `error`,
 `stale` and `no_checks` at most twice; `no_lift`, `regression`,
-`audience_not_checkable` and `verified` never. A person can always re-queue
+`audience_not_checkable`, `directive_flagged` and `verified` never. A person can always re-queue
 with `POST /api/memory/proposals/{id}/evaluations` or
 `agnes admin memory checks run --proposal ID`.
 

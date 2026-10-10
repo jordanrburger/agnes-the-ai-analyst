@@ -3875,12 +3875,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "review",
             "hint": (
                 "Who applies a memory proposal. review (default): a person decides every one. "
-                "auto: a create or update proposal is applied without a person when enough "
-                "distinct users support it, its memory check passed, it names one domain and "
-                "nothing conflicts. Retirements and conflicts always wait for a person. Under "
-                "auto, a create or update proposal is applied without a person only when its "
-                "memory check verified it, at least min_distinct_users people support it, it "
-                "names one domain and its audience is not narrower than everyone."
+                "Under auto, a create or update proposal is applied without a person only when "
+                "its memory check verified it, at least min_distinct_users people support it, it "
+                "names one domain and its audience is not narrower than everyone. Retirements and "
+                "conflicts always wait for a person."
             ),
         },
         "min_distinct_users": {

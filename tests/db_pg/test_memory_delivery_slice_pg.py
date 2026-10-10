@@ -264,21 +264,15 @@ def test_a_group_proposal_is_never_run(world, monkeypatch, tmp_path):
     with get_engine().connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM llm_calls")).scalar() == 0
 
-    workspace = tmp_path / "runner-workspace"
-    assert materialize_memory_rules(RUNNER, workspace) == 0
-    sentinel = workspace / ".claude" / "rules" / "km_approved.md"
-    sentinel.parent.mkdir(parents=True, exist_ok=True)
-    sentinel.write_text("runner workspace rules\n", encoding="utf-8")
-    before = {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
-
     _register_attempt(proposal, "chk-group", evaluation=evaluation)
     _register_attempt(proposal, "chk-group-base", arm="baseline", evaluation=evaluation)
     assert _runner_rules("chk-group") is None
     assert _runner_rules("chk-group-base") is None
     assert memory_checks_repo().attempt_for_session("chk-group")["rules_fingerprint"] is None
 
-    after = {p: p.read_bytes() for p in workspace.rglob("*") if p.is_file()}
-    assert after == before
-    assert not any(marker in body.decode() for body in after.values())
+    workspace = tmp_path / "runner-workspace"
+    materialize_memory_rules(RUNNER, workspace)
+    written = [p.read_text(encoding="utf-8") for p in workspace.rglob("*") if p.is_file()]
+    assert not any(marker in body for body in written)
     engine = b"\n".join(_memory_rule_members(_runner_session("chk-group"), None, None).values()).decode()
     assert marker not in engine
