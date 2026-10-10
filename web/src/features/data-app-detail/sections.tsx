@@ -96,6 +96,7 @@ function IdentityForm({
     hint: string
     resolve: (confirmed: boolean) => void
   } | null>(null)
+  const [generation, setGeneration] = useState(0)
   const toast = useAppToast()
 
   const patch = useMutation({
@@ -140,6 +141,7 @@ function IdentityForm({
       )
       if (!confirmed) {
         setConfirmation(null)
+        setGeneration((g) => g + 1)
         throw new Error('Not saved: the change was not confirmed.', { cause: error })
       }
       try {
@@ -170,7 +172,7 @@ function IdentityForm({
           submitDisabled: patch.isPending,
           onSubmit: (values) => save(values.data_identity === 'viewer' ? 'viewer' : 'owner'),
         },
-        app.slug,
+        `${app.slug}:${generation}`,
       )}
       <ConfirmAction
         open={confirmation !== null}
