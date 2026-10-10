@@ -1913,6 +1913,16 @@ FIELDS: dict[str, _Field] = {
         "control": "toggle",
         "essential": 28,
     },
+    "semantic_layer.annotations_enabled": {
+        "label": "Turn on semantic annotations",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "basic",
+        "help": "Lets admins approve reviewed caveats and corrections to semantic "
+        "models a source owns; every reader of the model then receives them. "
+        "Turning it off hides them without deleting them.",
+        "control": "toggle",
+    },
     "materialize.lock_ttl_seconds": {
         "label": "Reclaim stale lock after",
         "area": "server",

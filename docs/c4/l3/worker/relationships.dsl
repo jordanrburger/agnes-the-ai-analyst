@@ -140,6 +140,7 @@ wkMemoryCapture -> wkLlmClient "Signal extraction and improvement proposals" "in
 wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal references" "in-process"
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
 wkMemoryCapture -> appState "memory_signals, improvement proposals, memory_items and detection runs" "SQL"
+wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkSessionAnalysis -> wkLlmClient "Facet extraction" "in-process"
 wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to an allowlisted endpoint" "HTTPS"

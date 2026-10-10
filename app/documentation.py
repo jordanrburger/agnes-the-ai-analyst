@@ -156,6 +156,12 @@ def _gate_news() -> bool:
     return bool(get_news_enabled())
 
 
+def _gate_semantic_annotations() -> bool:
+    from src.semantic.effective import annotations_enabled
+
+    return annotations_enabled()
+
+
 #: ``requires:`` values → the predicate that draws that feature's nav entry
 #: (``app/web/router.py::_chrome_ctx``). A closed set: an unknown value in a
 #: page's front matter fails the load test rather than hiding the page.
@@ -174,6 +180,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
     "voice_calls": _gate_voice_calls,
+    "semantic_annotations": _gate_semantic_annotations,
 }
 
 

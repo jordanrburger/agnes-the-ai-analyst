@@ -220,6 +220,7 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "semantic_annotations_repo",
     "memory_items_repo",
     "memory_item_usage_repo",
     "improvement_proposals_repo",
@@ -865,6 +866,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
+    "semantic_annotations": {
+        PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
@@ -1619,6 +1623,10 @@ def memory_detection_runs_repo() -> Any:
 
 def memory_signals_repo() -> Any:
     return _build("memory_signals")
+
+
+def semantic_annotations_repo() -> Any:
+    return _build("semantic_annotations")
 
 
 def memory_items_repo() -> Any:

@@ -3762,14 +3762,16 @@ def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict
     resolver's own fallback still waits on.
     """
     from app.api.semantic_models import _can_read_model
+    from src.semantic.effective import effective_row
 
     wanted = (model_id or "").strip()
     if not wanted:
-        return _readable_model_by_slug(slug, user, conn)
-    row = semantic_model_repo().get(wanted)
-    if row is None or str(row.get("slug") or "") != slug:
-        return None
-    return row if _can_read_model(user, row, conn) else None
+        row = _readable_model_by_slug(slug, user, conn)
+    else:
+        row = semantic_model_repo().get(wanted)
+        if row is None or str(row.get("slug") or "") != slug or not _can_read_model(user, row, conn):
+            row = None
+    return effective_row(row) if row is not None else None
 
 
 def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:

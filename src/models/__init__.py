@@ -139,6 +139,7 @@ from src.models.rbac import (
 )
 from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
+from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
 from src.models.semantic_feedback import SemanticFeedback
 from src.models.semantic_health_mutes import SemanticHealthMute
@@ -356,6 +357,7 @@ __all__ = [
     "ResourceGrant",
     "ResourceSourceTag",
     "ScriptRegistry",
+    "SemanticAnnotation",
     "SemanticFeedback",
     "MetricApproval",
     "MetricOwner",

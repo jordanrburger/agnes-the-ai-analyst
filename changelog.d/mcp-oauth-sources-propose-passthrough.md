@@ -1,0 +1,3 @@
+### Fixed
+- Discovering the tools of an MCP source where each person signs in with their own account (OAuth) no longer pre-selects "materialize" for every tool without required parameters. Saving that selection failed with "Schedule is required for materialize mode", and a scheduled run could never have worked anyway, since it has nobody's token. Such tools are now proposed as passthrough, and registering a materialized tool on an OAuth source is refused with `materialize_needs_shared_credential`.
+- The chat agent no longer reads a missing entry in `source_credentials_status` as "this MCP connection does not exist". The tool's description now says that it lists data-source credentials only, and that a connected MCP source shows up as its own tools.

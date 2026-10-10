@@ -659,6 +659,7 @@ from app.api.metrics import router as metrics_router
 from app.api.glossary import router as glossary_router
 from app.api.documentation import router as documentation_router
 from app.api.setup_advanced import router as setup_advanced_router
+from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
@@ -3345,6 +3346,7 @@ def create_app() -> FastAPI:
     app.include_router(glossary_router)
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
+    app.include_router(semantic_annotations_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)

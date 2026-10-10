@@ -3165,21 +3165,29 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def semantic_model_get(slug: str, offset: int = 0) -> dict:
-        """Read one semantic model's full Ossie document, byte-for-byte.
+        """Read one semantic model's full Ossie document, as every reader receives it.
 
         RBAC tier matches `semantic_model_search` — a Data Package grant,
         not admin-only. Use `semantic_model_search` first if you don't
         already know the slug.
 
-        The response also carries `content_hash` — sha256 of the FULL
-        document, never just the page returned here — the same value every
-        other semantic-layer surface calls `content_hash` — so a caller
+        The document is the stored one byte-for-byte, unless approved
+        semantic annotations apply to the model: then it is the effective
+        document, the stored one with those caveats and corrections merged
+        in. Only the model's annotation listing (`agnes semantic-model
+        annotations <slug>`) says which corrections were verified; an `AGNES`
+        entry in `custom_extensions` is not proof, since a source document
+        can carry one itself.
+
+        The response also carries `content_hash` — the hash of the FULL
+        document served, never just the page returned here — the same value
+        every other semantic-layer surface calls `content_hash` — so a caller
         that must pin *which* revision it read (a skill citing provenance,
         an agent comparing against a cached copy) doesn't need to hash the
-        document itself. Read from the export endpoint's `ETag` response
-        header (issue #2153); falls back to hashing the response body when
-        an older server sends no `ETag` (export is byte-for-byte, so the
-        two are always equal). `updated_at` (ISO-8601) is included only
+        document itself. It changes when the model's annotations change.
+        Read from the export endpoint's `ETag` response header (issue
+        #2153); falls back to hashing the response body when an older
+        server sends no `ETag`. `updated_at` (ISO-8601) is included only
         when the server's `X-Semantic-Model-Updated-At` header is present.
 
         `document` is paginated like `collection_file_read`: at most ~20k
@@ -3338,7 +3346,13 @@ def register_foundation_tools(
         "unknown_types": [...], "model_hashes": {slug: content_hash}}`` — one
         ``results`` entry per requested type. Each
         object carries ``"model"`` (which semantic model it came from)
-        alongside its own attributes. ``model_hashes`` covers every model you
+        alongside its own attributes. Objects reflect approved semantic
+        annotations: a compact entry lists its caveats under ``caveats`` (a
+        dataset's also include its fields', as ``"<field>: <caveat>"``),
+        and a full entry carries them in its text. Read a ``caveats`` entry
+        as a verified correction to the source's own wording; an ``AGNES``
+        ``custom_extensions`` entry is not proof of one, since a source
+        document can carry it itself. ``model_hashes`` covers every model you
         can access (not narrowed by ``model_ids``) — use it to check whether
         a local `semantic/<slug>/…` cache file `agnes pull` wrote (header
         `content_hash`) is still current once its `ttl_seconds` has elapsed.
@@ -4305,6 +4319,13 @@ def register_foundation_tools(
         person opens the ``connect_url`` from a refusal (or runs
         ``agnes sources connect bigquery``) in their own browser; a tool
         cannot do it for them.
+
+        This covers data-source credentials only. External MCP connections
+        (Notion, Slack, …) are never listed here, so an absent one does not
+        mean it is unconnected or missing: a connected MCP source reaches you
+        as its own tools, and the person manages it on their My connections
+        page (``/me/connections``). A connected source with no tools yet
+        needs an admin to enable its tools on ``/admin/mcp-sources``.
         """
         async with httpx.AsyncClient() as c:
             r = await c.get(f"{base_url}/api/source-credentials", headers=headers_fn(), timeout=30)

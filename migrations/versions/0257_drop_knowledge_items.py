@@ -1,7 +1,7 @@
 """Drop the legacy corporate memory tables
 
-Revision ID: 0256_drop_knowledge_items
-Revises: 0255_chat_turn_stop
+Revision ID: 0257_drop_knowledge_items
+Revises: 0256_semantic_annotations
 Create Date: 2026-10-10
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0256_drop_knowledge_items"
-down_revision: str | Sequence[str] | None = "0255_chat_turn_stop"
+revision: str = "0257_drop_knowledge_items"
+down_revision: str | Sequence[str] | None = "0256_semantic_annotations"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
