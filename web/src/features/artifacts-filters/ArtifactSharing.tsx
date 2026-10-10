@@ -14,8 +14,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ApiError } from '../../api/errors'
 import { ConfirmAction, StateView } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import {
   KEYS,
   type FiltersApi,

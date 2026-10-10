@@ -38,3 +38,6 @@ smoke:
     abstentions: false
   e2e_questions_per_item:
     longmemeval: 1
+
+dev:
+  manifest: dev_manifest.yaml

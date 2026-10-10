@@ -89,6 +89,7 @@ from app.cursor import (
     raise_invalid_cursor,
 )
 from app.resource_types import ResourceType
+from app.services.chats_list import ChatsList, build_chats_list
 from src.audit_helpers import log_safe
 from src.chat_cost import build_payload as build_chat_cost_payload
 from src.chat_cost import window_since
@@ -968,6 +969,21 @@ def _session_boundary(key: tuple[str, ...]) -> tuple:
             raise_invalid_cursor()
 
     return (_ts(pinned, required=False), _ts(last, required=False), _ts(started, required=True), row_id)
+
+
+@router.get("/overview", response_model=ChatsList)
+async def get_chats_overview(
+    request: Request,
+    user: dict = Depends(require_chat_access),
+):
+    """The caller's conversations as the `/chats` page lists them.
+
+    Own conversations (archived included) plus co-drive conversations shared with the
+    caller, each with its agent, surface and lifecycle state, and the tallies the
+    page's filters offer.
+    """
+    _reject_restricted_principal(user, "list conversations")
+    return await asyncio.to_thread(build_chats_list, request.app, user)
 
 
 @router.get("/sessions")

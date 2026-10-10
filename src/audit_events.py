@@ -1042,6 +1042,51 @@ CATALOG: dict[str, AuditEvent] = {
         "The headless semantic-model auto-draft sweep ran (one row per sweep, "
         "params carry queued/skipped/errored counts).",
     ),
+    "semantic_annotation.suspend": AuditEvent(
+        "semantic_annotation.suspend",
+        "system",
+        "A semantic annotation stopped being served because the source's text under it changed.",
+    ),
+    "semantic_annotation.orphan": AuditEvent(
+        "semantic_annotation.orphan",
+        "system",
+        "A semantic annotation stopped being served because its object no longer exists.",
+    ),
+    "semantic_annotation.apply": AuditEvent(
+        "semantic_annotation.apply",
+        "mutation",
+        "An approved proposal added a semantic annotation.",
+    ),
+    "semantic_annotation.supersede": AuditEvent(
+        "semantic_annotation.supersede",
+        "mutation",
+        "An approved proposal replaced a semantic annotation.",
+    ),
+    "semantic_annotation.retire": AuditEvent(
+        "semantic_annotation.retire",
+        "mutation",
+        "An approved proposal retired a semantic annotation.",
+    ),
+    "semantic_finding.submit": AuditEvent(
+        "semantic_finding.submit",
+        "mutation",
+        "An admin submitted a semantic-layer finding as an improvement proposal.",
+    ),
+    "semantic_finding.reject": AuditEvent(
+        "semantic_finding.reject",
+        "mutation",
+        "A reviewer rejected a semantic-layer finding; no annotation changed.",
+    ),
+    "semantic_annotations.browse": AuditEvent(
+        "semantic_annotations.browse",
+        "read",
+        "An admin listed or opened semantic annotations, with the source text each was drafted against.",
+    ),
+    "semantic_model.annotations_read": AuditEvent(
+        "semantic_model.annotations_read",
+        "read",
+        "Someone listed the approved caveats and corrections served with a semantic model.",
+    ),
     "semantic_model.detach": AuditEvent(
         "semantic_model.detach",
         "mutation",
@@ -1566,6 +1611,37 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
+    ),
+    "metric.policy_update": AuditEvent(
+        "metric.policy_update",
+        "mutation",
+        "A metric owner or admin changed whether reports may refresh the metric's numbers when a reader opens them.",
+    ),
+    "certified_query.create": AuditEvent(
+        "certified_query.create", "mutation", "A certified query (a parameterised SELECT answering a question) was created."
+    ),
+    "certified_query.update": AuditEvent(
+        "certified_query.update", "mutation", "A certified query's text, parameters or metric link was changed."
+    ),
+    "certified_query.delete": AuditEvent(
+        "certified_query.delete", "mutation", "A certified query was deleted and its certifications were revoked."
+    ),
+    "certified_query.certify": AuditEvent(
+        "certified_query.certify",
+        "mutation",
+        "A certified query was certified against a reference result by its owner or an admin.",
+    ),
+    "certified_query.revoke": AuditEvent(
+        "certified_query.revoke", "mutation", "The certifications of a certified query were revoked."
+    ),
+    "certified_query.owner_assign": AuditEvent(
+        "certified_query.owner_assign", "mutation", "An admin assigned or replaced the owner of a certified query."
+    ),
+    "certified_query.owner_remove": AuditEvent(
+        "certified_query.owner_remove", "mutation", "An admin removed the owner of a certified query."
+    ),
+    "certified_query.check_request": AuditEvent(
+        "certified_query.check_request", "mutation", "An admin queued an immediate check of a certified query."
     ),
     "metric_definition.delete": AuditEvent(
         "metric_definition.delete", "mutation", "A business metric definition was deleted."
@@ -2520,6 +2596,11 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.data.refresh",
         "mutation",
         "An artifact's live data was refreshed (a shared refresh job was queued, or a viewer's own run).",
+    ),
+    "artifact.data.filtered_run": AuditEvent(
+        "artifact.data.filtered_run",
+        "mutation",
+        "A reader ran a verified-metric entry of an artifact with their own filters (served from cache or queued/run).",
     ),
     "artifact.code_review.complete": AuditEvent(
         "artifact.code_review.complete",

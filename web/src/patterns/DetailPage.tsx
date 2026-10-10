@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { ApiError } from '../api/errors'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 
 export interface DetailSection {
@@ -94,7 +95,7 @@ export function DetailPage<T>({
   variant = 'default',
   children,
 }: DetailPageProps<T>) {
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="detail" label={loading} />
   if (query.isError) {
     if (isNotFound(query.error)) return <>{notFound}</>
     return failed !== undefined ? <>{failed}</> : null
@@ -108,7 +109,10 @@ export function DetailPage<T>({
       <div className="detail-page" data-variant={variant}>
         <PageHeader {...header(entity)} />
         {notes?.(entity)}
-        <div className={`detail-page__cols${single || wide ? ' detail-page__cols--single' : ''}`}>
+        <div
+          className={`detail-page__cols${single || wide ? ' detail-page__cols--single' : ''}`}
+          data-aside={asideSections.some((s) => s.frame) ? 'framed' : undefined}
+        >
           <div className="detail-page__main">
             {(single ? asideSections : mainSections).map((s) => (
               <Section key={s.id} section={s} />
@@ -117,7 +121,7 @@ export function DetailPage<T>({
           {!single && asideSections.length > 0 && (
             <div className="detail-page__aside">
               {asideSections.map((s) => (
-                <Section key={s.id} section={{ ...s, frame: false }} />
+                <Section key={s.id} section={{ ...s, frame: s.frame ?? false }} />
               ))}
             </div>
           )}

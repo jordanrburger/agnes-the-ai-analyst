@@ -201,3 +201,21 @@ def test_handled_statements_use_the_python_normalisation_for_non_ascii_text(repo
     statement = "Η ΟΔΟΣ means a\x1fb street."
     repo.create(action="create", subject="a", payload=_payload(), evidence=[_signal("u1", "c1", statement)])
     assert repo.handled_statements(source="chat", thread_id="c1") == {normalise_statement(statement)}
+
+
+def test_a_confirmed_capture_is_kept_beside_session_analysis_evidence_of_the_same_thread(repo):
+    proposal = repo.create(
+        action="create",
+        subject="definition of bench",
+        payload=_payload(),
+        created_by="improvement-agent",
+        evidence=[_signal("u1", "c1")],
+    )
+    confirmed = {**_signal("u1", "c1"), "confirmed_by_user": True}
+    assert repo.add_evidence(proposal["id"], [confirmed]) == 1
+    assert repo.add_evidence(proposal["id"], [confirmed]) == 0
+    assert repo.add_evidence(proposal["id"], [_signal("u1", "c1")]) == 0
+    stored = repo.get(proposal["id"])
+    rows = sorted(stored["evidence"], key=lambda e: e["confirmed_by_user"] is True)
+    assert [(e["thread_id"], e["confirmed_by_user"]) for e in rows] == [("c1", None), ("c1", True)]
+    assert stored["support_distinct_users"] == 1

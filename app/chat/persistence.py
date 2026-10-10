@@ -20,7 +20,7 @@ import secrets
 import threading
 from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 
@@ -169,6 +169,21 @@ class ChatRepository:
             self._messages_pg = None
             self._workdirs_pg = None
             self._participants_pg = None
+
+    @property
+    def _conn(self) -> Any:
+        if self._shared_conn is None:
+            return None
+        cursor = getattr(self._thread_cursors, "cursor", None)
+        if cursor is None:
+            cursor = self._shared_conn.cursor()
+            self._thread_cursors.cursor = cursor
+        return cursor
+
+    @_conn.setter
+    def _conn(self, conn: duckdb.DuckDBPyConnection | None) -> None:
+        self._shared_conn = conn
+        self._thread_cursors = threading.local()
 
     # --- sessions ----------------------------------------------------------
 

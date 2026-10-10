@@ -7,6 +7,7 @@ from src.content_systems import starters
 
 EXPECTED = {
     "data-report",
+    "decision-report",
     "design-proposal",
     "findings-report",
     "living-register",

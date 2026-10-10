@@ -504,7 +504,18 @@ jobs:
       needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
       needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
+      - name: Pull Docker Hub images while logged in
+        if: env.DOCKERHUB_USER != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          trap 'docker logout' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          docker pull python:3.13-slim
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -583,8 +594,23 @@ jobs:
       needs.decide.outputs.scope == 'full' || needs.decide.outputs.scope == 'impacted' ||
       needs.decide.outputs.scope == 'sample'
     runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pull Docker Hub images while logged in
+        if: env.DOCKERHUB_USER != ''
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          trap 'docker logout' EXIT
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+          compose_files=(-f docker-compose.yml -f docker-compose.postgres.yml -f docker-compose.prod.yml -f docker-compose.ci.yml)
+          touch .env
+          { awk 'toupper($1)=="FROM"{print $2}' Dockerfile; docker compose "${compose_files[@]}" config --images; } \
+            | grep -E '^([a-z0-9_-]+/)?[a-z0-9._-]+[:@]' | sort -u \
+            | xargs -n1 docker pull
 
       - name: Build Docker image
         run: docker build -t data-analyst:test .

@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { applyFacets } from '../../patterns/facets'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import type { ArtifactRowData } from './types'
 import { dateText } from './columns'
 import { editedBuckets, rowFacets } from './rowFacets'
 import {
   clearFilters,
-  currentPageLink,
   isFiltered,
   isSentToMe,
   listQuery,
   nextSearch,
+  ownerIdsToNames,
   placeOf,
   searchHref,
   selectionOf,
@@ -157,6 +157,13 @@ describe('filters', () => {
     expect(selectionOf(comma)).toEqual({ owner: ['Raman, Priya', 'You'] })
   })
 
+  it('turns an owner id from an old bookmark into the owner filter people see', () => {
+    const rows = [{ owner_user_id: 'u-7', owner_name: 'Priya Raman' }] as ArtifactRowData[]
+    const name = (row: ArtifactRowData) => row.owner_name ?? ''
+    expect(ownerIdsToNames('u-7', rows, name)).toBe('Priya Raman')
+    expect(ownerIdsToNames('Priya Raman', rows, name)).toBeUndefined()
+  })
+
   it('clearing every filter keeps the place and the sort', () => {
     expect(clearFilters({ view: 'mine', topic: 't', sort: 'title' })).toEqual({
       view: 'mine',
@@ -204,15 +211,9 @@ describe('filters', () => {
 })
 
 describe('links', () => {
-  it('links back to the current page and builds shareable addresses', () => {
-    expect(currentPageLink({ view: 'mine', topic: 'pricing', watching: true })).toBe(
-      '/artifacts?view=mine&keyword=pricing&watching=1',
-    )
-    expect(currentPageLink({ topic: 'a,b', tags: 'x', data: 'Live data' })).toBe(
-      '/artifacts?tag=x&live=1',
-    )
-    expect(searchHref({ watching: true })).toBe('/artifacts-filters?watching=true')
-    expect(searchHref({})).toBe('/artifacts-filters')
+  it('builds shareable addresses', () => {
+    expect(searchHref({ watching: true })).toBe('/artifacts?watching=true')
+    expect(searchHref({})).toBe('/artifacts')
   })
 })
 

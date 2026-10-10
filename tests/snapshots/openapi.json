@@ -4013,6 +4013,20 @@
             ],
             "title": "Definition Hash"
           },
+          "filterable_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filterable Dimensions"
+          },
           "max_age_s": {
             "anyOf": [
               {
@@ -4034,6 +4048,17 @@
               }
             ]
           },
+          "reader_time_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Time Range"
+          },
           "reason": {
             "anyOf": [
               {
@@ -4044,6 +4069,17 @@
               }
             ],
             "title": "Reason"
+          },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
           },
           "scope": {
             "anyOf": [
@@ -5455,6 +5491,19 @@
             ],
             "title": "Reader Menu Hidden"
           },
+          "starter": {
+            "anyOf": [
+              {
+                "const": "report",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start from an Artifact starter ('report'). Fills the design system and content system the instance recommends (when the caller can use them) and a skeleton document when no html or markdown is sent. Anything sent explicitly wins; design_system: null starts without a design system.",
+            "title": "Starter"
+          },
           "summary": {
             "anyOf": [
               {
@@ -5820,6 +5869,27 @@
               }
             ],
             "title": "Truncated"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compiled SQL and the tables read; only for a caller who may read every one of those tables."
           }
         },
         "title": "ArtifactDataSnapshot",
@@ -6753,6 +6823,247 @@
           "total"
         ],
         "title": "ArtifactFacetsResponse",
+        "type": "object"
+      },
+      "ArtifactFilteredRun": {
+        "properties": {
+          "columns": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Columns"
+          },
+          "computed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The effective filters and resolved time range.",
+            "title": "Filters"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "result_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Url"
+          },
+          "row_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row Count"
+          },
+          "rows": {
+            "anyOf": [
+              {
+                "items": {},
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rows"
+          },
+          "run_key": {
+            "title": "Run Key",
+            "type": "string"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "status": {
+            "description": "running, ready or failed.",
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
+          "truncated": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Truncated"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "run_key",
+          "status"
+        ],
+        "title": "ArtifactFilteredRun",
+        "type": "object"
+      },
+      "ArtifactFilteredRunRequest": {
+        "properties": {
+          "filters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Dimension -> value or list of values: strings, numbers, booleans or {\"date\": \"YYYY-MM-DD\"}. One type per key, no nulls, no duplicates, at most 8 keys and 100 values per key. Reader filters intersect the entry's own filters, never replace them.",
+            "title": "Filters"
+          },
+          "time_range": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "{from, to} ISO dates (UTC, half-open) or {last_days}; must lie within the entry's own range.",
+            "title": "Time Range"
+          }
+        },
+        "title": "ArtifactFilteredRunRequest",
         "type": "object"
       },
       "ArtifactLinkItem": {
@@ -8676,6 +8987,27 @@
             ],
             "description": "Reader link; null when no reader host is configured.",
             "title": "Url"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerification"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verification_detail": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArtifactVerificationDetail"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Compiled SQL and the tables read; only for a caller who may read every one of those tables."
           }
         },
         "required": [
@@ -8994,6 +9326,68 @@
         "title": "ArtifactRelatedCreated",
         "type": "object"
       },
+      "ArtifactStarter": {
+        "properties": {
+          "content_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content System"
+          },
+          "design_system": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Design System"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "queries": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "skeleton_html": {
+            "title": "Skeleton Html",
+            "type": "string"
+          },
+          "skeleton_markdown": {
+            "title": "Skeleton Markdown",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "notes",
+          "skeleton_html",
+          "skeleton_markdown",
+          "queries"
+        ],
+        "title": "ArtifactStarter",
+        "type": "object"
+      },
       "ArtifactStoreStatus": {
         "properties": {
           "backend": {
@@ -9246,6 +9640,255 @@
           "bytes"
         ],
         "title": "ArtifactUsageTotals",
+        "type": "object"
+      },
+      "ArtifactVerification": {
+        "properties": {
+          "approved_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By Email"
+          },
+          "certified_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By Email"
+          },
+          "certified_query_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Slug"
+          },
+          "certified_query_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Title"
+          },
+          "check_health": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check Health"
+          },
+          "checked_at": {
+            "title": "Checked At",
+            "type": "string"
+          },
+          "data_as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data As Of"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "metric_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Name"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "status": {
+            "description": "verified, unverified or lapsed.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "kind",
+          "checked_at"
+        ],
+        "title": "ArtifactVerification",
+        "type": "object"
+      },
+      "ArtifactVerificationDetail": {
+        "properties": {
+          "approval_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Id"
+          },
+          "certification_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certification Id"
+          },
+          "compiled_sql": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiled Sql"
+          },
+          "compiler_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Compiler Version"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "dependencies": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Dependencies",
+            "type": "array"
+          },
+          "params_echo": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Params Echo"
+          },
+          "resolved": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved"
+          }
+        },
+        "title": "ArtifactVerificationDetail",
         "type": "object"
       },
       "ArtifactVersion": {
@@ -11290,6 +11933,19 @@
         "title": "BindGitRequest",
         "type": "object"
       },
+      "BindResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "BindResult",
+        "type": "object"
+      },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
           "chat_id": {
@@ -12846,6 +13502,694 @@
         "title": "CategoryEntry",
         "type": "object"
       },
+      "CertifiedQueryCapabilities": {
+        "properties": {
+          "can_manage": {
+            "title": "Can Manage",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "can_manage"
+        ],
+        "title": "CertifiedQueryCapabilities",
+        "type": "object"
+      },
+      "CertifiedQueryCertification": {
+        "properties": {
+          "admin_override": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Admin Override"
+          },
+          "certification_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certification Id"
+          },
+          "certified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified At"
+          },
+          "certified_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By"
+          },
+          "certified_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified By Email"
+          },
+          "definition_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Definition Hash"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "reference_owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "certified",
+              "stale",
+              "uncertified"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "CertifiedQueryCertification",
+        "type": "object"
+      },
+      "CertifiedQueryCertifyBody": {
+        "properties": {
+          "expected_definition_hash": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Definition Hash",
+            "type": "string"
+          },
+          "expected_result": {
+            "additionalProperties": true,
+            "title": "Expected Result",
+            "type": "object"
+          },
+          "reference_params": {
+            "additionalProperties": true,
+            "title": "Reference Params",
+            "type": "object"
+          },
+          "tolerance": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tolerance"
+          }
+        },
+        "required": [
+          "expected_result",
+          "expected_definition_hash"
+        ],
+        "title": "CertifiedQueryCertifyBody",
+        "type": "object"
+      },
+      "CertifiedQueryCheckHealth": {
+        "properties": {
+          "health": {
+            "enum": [
+              "healthy",
+              "missing",
+              "lapsed"
+            ],
+            "title": "Health",
+            "type": "string"
+          },
+          "last_check_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Check At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "mismatch",
+                  "error"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "health"
+        ],
+        "title": "CertifiedQueryCheckHealth",
+        "type": "object"
+      },
+      "CertifiedQueryCheckQueued": {
+        "properties": {
+          "certification_id": {
+            "title": "Certification Id",
+            "type": "string"
+          },
+          "job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "status": {
+            "const": "queued",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "certification_id"
+        ],
+        "title": "CertifiedQueryCheckQueued",
+        "type": "object"
+      },
+      "CertifiedQueryCreateBody": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "slug": {
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql": {
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Sql",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "question",
+          "sql"
+        ],
+        "title": "CertifiedQueryCreateBody",
+        "type": "object"
+      },
+      "CertifiedQueryDetail": {
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/CertifiedQueryCapabilities"
+          },
+          "certification": {
+            "$ref": "#/components/schemas/CertifiedQueryCertification"
+          },
+          "check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CertifiedQueryCheckHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CertifiedQueryReference"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "question",
+          "parameters",
+          "definition_hash",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "certification",
+          "capabilities",
+          "sql"
+        ],
+        "title": "CertifiedQueryDetail",
+        "type": "object"
+      },
+      "CertifiedQueryList": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/CertifiedQuerySummary"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "data",
+          "has_more"
+        ],
+        "title": "CertifiedQueryList",
+        "type": "object"
+      },
+      "CertifiedQueryOwnerBody": {
+        "properties": {
+          "owner": {
+            "maxLength": 320,
+            "minLength": 1,
+            "title": "Owner",
+            "type": "string"
+          }
+        },
+        "required": [
+          "owner"
+        ],
+        "title": "CertifiedQueryOwnerBody",
+        "type": "object"
+      },
+      "CertifiedQueryReference": {
+        "properties": {
+          "certification_id": {
+            "title": "Certification Id",
+            "type": "string"
+          },
+          "expected_result": {
+            "additionalProperties": true,
+            "title": "Expected Result",
+            "type": "object"
+          },
+          "params": {
+            "additionalProperties": true,
+            "title": "Params",
+            "type": "object"
+          },
+          "tolerance": {
+            "additionalProperties": true,
+            "title": "Tolerance",
+            "type": "object"
+          }
+        },
+        "required": [
+          "certification_id",
+          "params",
+          "expected_result",
+          "tolerance"
+        ],
+        "title": "CertifiedQueryReference",
+        "type": "object"
+      },
+      "CertifiedQueryRevokeBody": {
+        "properties": {
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "CertifiedQueryRevokeBody",
+        "type": "object"
+      },
+      "CertifiedQuerySummary": {
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/CertifiedQueryCapabilities"
+          },
+          "certification": {
+            "$ref": "#/components/schemas/CertifiedQueryCertification"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "title": "Created By",
+            "type": "string"
+          },
+          "created_by_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By Email"
+          },
+          "definition_hash": {
+            "title": "Definition Hash",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnerRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Parameters",
+            "type": "array"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "question",
+          "parameters",
+          "definition_hash",
+          "created_by",
+          "created_at",
+          "updated_at",
+          "certification",
+          "capabilities"
+        ],
+        "title": "CertifiedQuerySummary",
+        "type": "object"
+      },
+      "CertifiedQueryUpdateBody": {
+        "properties": {
+          "metric_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "sql": {
+            "anyOf": [
+              {
+                "maxLength": 20000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sql"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "CertifiedQueryUpdateBody",
+        "type": "object"
+      },
       "ChainObservation": {
         "properties": {
           "balance_usd": {
@@ -12894,6 +14238,60 @@
           "observed_at"
         ],
         "title": "ChainObservation",
+        "type": "object"
+      },
+      "ChatCounts": {
+        "properties": {
+          "active": {
+            "default": 0,
+            "title": "Active",
+            "type": "integer"
+          },
+          "all": {
+            "default": 0,
+            "title": "All",
+            "type": "integer"
+          },
+          "archived": {
+            "default": 0,
+            "title": "Archived",
+            "type": "integer"
+          },
+          "pinned": {
+            "default": 0,
+            "title": "Pinned",
+            "type": "integer"
+          },
+          "shared": {
+            "default": 0,
+            "title": "Shared",
+            "type": "integer"
+          }
+        },
+        "title": "ChatCounts",
+        "type": "object"
+      },
+      "ChatFacetOption": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "n": {
+            "title": "N",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "n"
+        ],
+        "title": "ChatFacetOption",
         "type": "object"
       },
       "ChatLlmRuntime": {
@@ -13031,6 +14429,105 @@
           "ready"
         ],
         "title": "ChatReadinessResponse",
+        "type": "object"
+      },
+      "ChatRow": {
+        "properties": {
+          "agent_initials": {
+            "title": "Agent Initials",
+            "type": "string"
+          },
+          "agent_key": {
+            "title": "Agent Key",
+            "type": "string"
+          },
+          "agent_kind": {
+            "enum": [
+              "default",
+              "named",
+              "gone",
+              "none"
+            ],
+            "title": "Agent Kind",
+            "type": "string"
+          },
+          "agent_label": {
+            "title": "Agent Label",
+            "type": "string"
+          },
+          "archived": {
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "href": {
+            "title": "Href",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owned": {
+            "title": "Owned",
+            "type": "boolean"
+          },
+          "pinned": {
+            "title": "Pinned",
+            "type": "boolean"
+          },
+          "search": {
+            "title": "Search",
+            "type": "string"
+          },
+          "shared": {
+            "title": "Shared",
+            "type": "boolean"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "surface": {
+            "title": "Surface",
+            "type": "string"
+          },
+          "surface_label": {
+            "title": "Surface Label",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unattended": {
+            "title": "Unattended",
+            "type": "boolean"
+          },
+          "updated_iso": {
+            "title": "Updated Iso",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "href",
+          "agent_label",
+          "agent_key",
+          "agent_initials",
+          "agent_kind",
+          "surface",
+          "surface_label",
+          "unattended",
+          "updated_iso",
+          "pinned",
+          "archived",
+          "shared",
+          "owned",
+          "status",
+          "search"
+        ],
+        "title": "ChatRow",
         "type": "object"
       },
       "ChatSecretState": {
@@ -13261,6 +14758,42 @@
           "hint"
         ],
         "title": "ChatUploadResponse",
+        "type": "object"
+      },
+      "ChatsList": {
+        "properties": {
+          "agent_options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFacetOption"
+            },
+            "title": "Agent Options",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/ChatCounts"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ChatRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "surface_options": {
+            "items": {
+              "$ref": "#/components/schemas/ChatFacetOption"
+            },
+            "title": "Surface Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows",
+          "counts",
+          "agent_options",
+          "surface_options"
+        ],
+        "title": "ChatsList",
         "type": "object"
       },
       "CheckFinding": {
@@ -16151,6 +17684,22 @@
               }
             ],
             "title": "Env"
+          },
+          "member_access_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Give these groups Member Access from the moment the source exists, with write tools off. Omitted on an OAuth source, Everyone gets it.",
+            "title": "Member Access Group Ids"
           },
           "name": {
             "title": "Name",
@@ -31392,6 +32941,16 @@
       },
       "MemoryDecisionOut": {
         "properties": {
+          "annotation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticAnnotationAdminOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "item": {
             "anyOf": [
               {
@@ -31632,6 +33191,17 @@
       },
       "MemoryEvidenceOut": {
         "properties": {
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32208,6 +33778,18 @@
             ],
             "title": "Entities"
           },
+          "new_text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Text"
+          },
           "note": {
             "anyOf": [
               {
@@ -32376,6 +33958,16 @@
             ],
             "title": "Policy Decision"
           },
+          "semantic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticEditOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -32537,6 +34129,16 @@
               }
             ],
             "title": "Policy Decision"
+          },
+          "semantic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticEditOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "statement": {
             "title": "Statement",
@@ -32818,6 +34420,28 @@
             ],
             "title": "Audience Hint"
           },
+          "confirmed_by_user": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed By User"
+          },
+          "consumed_by_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Consumed By Proposal Id"
+          },
           "conversation_end": {
             "anyOf": [
               {
@@ -32873,6 +34497,10 @@
             ],
             "title": "Model"
           },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
           "pii_findings": {
             "items": {
               "type": "string"
@@ -32908,6 +34536,17 @@
             "title": "Thread Id",
             "type": "string"
           },
+          "turn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          },
           "user_id": {
             "anyOf": [
               {
@@ -32937,7 +34576,8 @@
           "entities",
           "pii_findings",
           "model",
-          "created_at"
+          "created_at",
+          "origin"
         ],
         "title": "MemorySignalOut",
         "type": "object"
@@ -37718,6 +39358,49 @@
         "title": "PluginResponse",
         "type": "object"
       },
+      "PolicyBody": {
+        "properties": {
+          "filterable_dimensions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 8,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filterable Dimensions"
+          },
+          "reader_time_range": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Time Range"
+          },
+          "refresh_on_open": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh On Open"
+          }
+        },
+        "title": "PolicyBody",
+        "type": "object"
+      },
       "PolicyCompileRequest": {
         "description": "Body for ``POST /registry/{table_id}/policy/compile`` (plan Task 3)\n-- the structured spec the builder UI assembles from Task 2's column\nlist plus its own mask/row-rule pickers. Deliberately has NO ``table``\nfield: the compiled SQL always names the REGISTRY row's own ``name``,\nresolved server-side, so a stale or tampered client can never smuggle\na different table into the generated SQL.",
         "properties": {
@@ -42338,6 +44021,176 @@
         "title": "SemanticAiContext",
         "type": "object"
       },
+      "SemanticAnnotationAdminListOut": {
+        "properties": {
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticAnnotationAdminOut"
+            },
+            "title": "Annotations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "annotations"
+        ],
+        "title": "SemanticAnnotationAdminListOut",
+        "type": "object"
+      },
+      "SemanticAnnotationAdminOut": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "base_text": {
+            "title": "Base Text",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "status_changed_at": {
+            "format": "date-time",
+            "title": "Status Changed At",
+            "type": "string"
+          },
+          "status_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Reason"
+          },
+          "supersedes_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes Id"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "model_id",
+          "address",
+          "op",
+          "text",
+          "base_text",
+          "status",
+          "status_reason",
+          "proposal_id",
+          "supersedes_id",
+          "created_by",
+          "created_at",
+          "status_changed_at"
+        ],
+        "title": "SemanticAnnotationAdminOut",
+        "type": "object"
+      },
+      "SemanticAnnotationListOut": {
+        "properties": {
+          "annotations": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticAnnotationOut"
+            },
+            "title": "Annotations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "annotations"
+        ],
+        "title": "SemanticAnnotationListOut",
+        "type": "object"
+      },
+      "SemanticAnnotationOut": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "address",
+          "op",
+          "text",
+          "proposal_id"
+        ],
+        "title": "SemanticAnnotationOut",
+        "type": "object"
+      },
       "SemanticConstraintDetail": {
         "properties": {
           "constraint_type": {
@@ -42402,6 +44255,69 @@
         "title": "SemanticDatasetDetail",
         "type": "object"
       },
+      "SemanticEditOut": {
+        "properties": {
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "base_text": {
+            "title": "Base Text",
+            "type": "string"
+          },
+          "current_text": {
+            "title": "Current Text",
+            "type": "string"
+          },
+          "model_id": {
+            "title": "Model Id",
+            "type": "string"
+          },
+          "new_text": {
+            "title": "New Text",
+            "type": "string"
+          },
+          "op": {
+            "title": "Op",
+            "type": "string"
+          },
+          "probe_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Probe Reason"
+          },
+          "probe_verdict": {
+            "title": "Probe Verdict",
+            "type": "string"
+          },
+          "supersedes_memory_item_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supersedes Memory Item Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model_id",
+          "address",
+          "op",
+          "base_text",
+          "current_text",
+          "new_text",
+          "probe_verdict",
+          "probe_reason",
+          "supersedes_memory_item_ids"
+        ],
+        "title": "SemanticEditOut",
+        "type": "object"
+      },
       "SemanticFieldRow": {
         "properties": {
           "datatype": {
@@ -42430,6 +44346,124 @@
         "title": "SemanticFieldRow",
         "type": "object"
       },
+      "SemanticFindingIn": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "default": "create",
+            "enum": [
+              "create",
+              "update",
+              "retire"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "address": {
+            "maxLength": 1000,
+            "minLength": 3,
+            "title": "Address",
+            "type": "string"
+          },
+          "annotation_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Annotation Id"
+          },
+          "new_text": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Text"
+          },
+          "op": {
+            "anyOf": [
+              {
+                "enum": [
+                  "append_caveat",
+                  "replace_text"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Op"
+          },
+          "statement": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Statement",
+            "type": "string"
+          },
+          "supersedes_memory_item_ids": {
+            "items": {
+              "maxLength": 100,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Supersedes Memory Item Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "address",
+          "statement"
+        ],
+        "title": "SemanticFindingIn",
+        "type": "object"
+      },
+      "SemanticFindingOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "address": {
+            "title": "Address",
+            "type": "string"
+          },
+          "directive_findings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Directive Findings",
+            "type": "array"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "status",
+          "action",
+          "address",
+          "directive_findings"
+        ],
+        "title": "SemanticFindingOut",
+        "type": "object"
+      },
       "SemanticGlossaryDetail": {
         "properties": {
           "definition": {
@@ -42449,6 +44483,610 @@
           "see_also"
         ],
         "title": "SemanticGlossaryDetail",
+        "type": "object"
+      },
+      "SemanticLayerFacet": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerFacetOption"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "options"
+        ],
+        "title": "SemanticLayerFacet",
+        "type": "object"
+      },
+      "SemanticLayerFacetOption": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "label",
+          "count"
+        ],
+        "title": "SemanticLayerFacetOption",
+        "type": "object"
+      },
+      "SemanticLayerGlossaryTerm": {
+        "properties": {
+          "defined_in_label": {
+            "title": "Defined In Label",
+            "type": "string"
+          },
+          "definition": {
+            "title": "Definition",
+            "type": "string"
+          },
+          "definition_text": {
+            "title": "Definition Text",
+            "type": "string"
+          },
+          "facet_model": {
+            "title": "Facet Model",
+            "type": "string"
+          },
+          "facet_source": {
+            "title": "Facet Source",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "see_also": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerSeeAlso"
+            },
+            "title": "See Also",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "term": {
+            "title": "Term",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "term",
+          "definition",
+          "definition_text",
+          "source",
+          "see_also",
+          "defined_in_label",
+          "facet_model",
+          "facet_source"
+        ],
+        "title": "SemanticLayerGlossaryTerm",
+        "type": "object"
+      },
+      "SemanticLayerList": {
+        "properties": {
+          "can_author_model": {
+            "title": "Can Author Model",
+            "type": "boolean"
+          },
+          "facets": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerFacet"
+            },
+            "title": "Facets",
+            "type": "array"
+          },
+          "glossary": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerGlossaryTerm"
+            },
+            "title": "Glossary",
+            "type": "array"
+          },
+          "glossary_count_label": {
+            "title": "Glossary Count Label",
+            "type": "string"
+          },
+          "metric_governance": {
+            "title": "Metric Governance",
+            "type": "boolean"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerModel"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "source_filter": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SemanticLayerSourceFilter"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/SemanticLayerTab"
+            },
+            "title": "Tabs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tabs",
+          "models",
+          "metrics",
+          "glossary",
+          "glossary_count_label",
+          "facets",
+          "can_author_model",
+          "metric_governance"
+        ],
+        "title": "SemanticLayerList",
+        "type": "object"
+      },
+      "SemanticLayerMetric": {
+        "properties": {
+          "catalog_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Href"
+          },
+          "defined_in_label": {
+            "title": "Defined In Label",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "description_is_html": {
+            "title": "Description Is Html",
+            "type": "boolean"
+          },
+          "description_markdown": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Markdown"
+          },
+          "description_text": {
+            "title": "Description Text",
+            "type": "string"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dimensions",
+            "type": "array"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expression"
+          },
+          "facet_domain": {
+            "title": "Facet Domain",
+            "type": "string"
+          },
+          "facet_model": {
+            "title": "Facet Model",
+            "type": "string"
+          },
+          "facet_source": {
+            "title": "Facet Source",
+            "type": "string"
+          },
+          "filters": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Filters",
+            "type": "array"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model_href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Href"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "sql": {
+            "title": "Sql",
+            "type": "string"
+          },
+          "sql_variants": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Sql Variants",
+            "type": "object"
+          },
+          "synonyms": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Synonyms",
+            "type": "array"
+          },
+          "table_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Name"
+          },
+          "tables": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tables",
+            "type": "array"
+          },
+          "time_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Column"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "validation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Validation"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description_text",
+          "description_is_html",
+          "tables",
+          "dimensions",
+          "synonyms",
+          "sql",
+          "sql_variants",
+          "filters",
+          "notes",
+          "source",
+          "defined_in_label",
+          "facet_model",
+          "facet_domain",
+          "facet_source"
+        ],
+        "title": "SemanticLayerMetric",
+        "type": "object"
+      },
+      "SemanticLayerModel": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/SemanticLayerModelCounts"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "dialects": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dialects",
+            "type": "array"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "is_imported": {
+            "title": "Is Imported",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "source_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Label"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "validation_errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Validation Errors",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "dialects",
+          "is_imported",
+          "validation_errors",
+          "counts"
+        ],
+        "title": "SemanticLayerModel",
+        "type": "object"
+      },
+      "SemanticLayerModelCounts": {
+        "properties": {
+          "constraints": {
+            "default": 0,
+            "title": "Constraints",
+            "type": "integer"
+          },
+          "datasets": {
+            "default": 0,
+            "title": "Datasets",
+            "type": "integer"
+          },
+          "glossary": {
+            "default": 0,
+            "title": "Glossary",
+            "type": "integer"
+          },
+          "metrics": {
+            "default": 0,
+            "title": "Metrics",
+            "type": "integer"
+          },
+          "relationships": {
+            "default": 0,
+            "title": "Relationships",
+            "type": "integer"
+          }
+        },
+        "title": "SemanticLayerModelCounts",
+        "type": "object"
+      },
+      "SemanticLayerSeeAlso": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "kind"
+        ],
+        "title": "SemanticLayerSeeAlso",
+        "type": "object"
+      },
+      "SemanticLayerSourceFilter": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "ref": {
+            "title": "Ref",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ref",
+          "name"
+        ],
+        "title": "SemanticLayerSourceFilter",
+        "type": "object"
+      },
+      "SemanticLayerTab": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count"
+        ],
+        "title": "SemanticLayerTab",
         "type": "object"
       },
       "SemanticMetricDetail": {
@@ -62886,6 +65524,202 @@
         "summary": "Warmup Stream"
       }
     },
+    "/api/admin/certified-queries/{query_id}/check": {
+      "post": {
+        "description": "Queue an immediate check of a certified query's current certification (admin only).\n\nThe worker runs the reference parameters as the certification's owner and compares the\nresult with the stored expected result; read the outcome in `check` on the query detail.",
+        "operationId": "request_certified_query_check_api_admin_certified_queries__query_id__check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryCheckQueued"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Certified Query Check",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/admin/certified-query-owners/{query_id}": {
+      "delete": {
+        "description": "Remove the owner of a certified query (admin only). The current certification becomes stale.",
+        "operationId": "remove_certified_query_owner_api_admin_certified_query_owners__query_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Certified Query Owner",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "put": {
+        "description": "Assign (or replace) the owner of a certified query (admin only).\n\nThe query runs as its owner when it is certified, so a new owner makes the\nexisting certification stale until it is repeated.",
+        "operationId": "assign_certified_query_owner_api_admin_certified_query_owners__query_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryOwnerBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQuerySummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Assign Certified Query Owner",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
     "/api/admin/config-surface": {
       "get": {
         "description": "Returns the complete per-instance configuration surface: every knob resolved with its current value and which tier supplied it (env/yaml/default), the registered Initial Workspace Template (if any), every registered marketplace, and the infra_repo_url knob. Admin only. No new state is written \u2014 pure read.",
@@ -69534,7 +72368,7 @@
     },
     "/api/admin/mcp-sources/{source_id}/test": {
       "post": {
-        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``) records no observation.",
+        "description": "Connectivity probe. Returns ``{ok, tool_count, error, checked,\nblocked_reason, last_check}``; HTTP 200 even on connect failure so the UI\ncan render the diagnostic. A test blocked before dialing (``url_policy``,\n``disabled``, ``missing_credential``, ``credential_unreadable``) records no\nobservation.",
         "operationId": "test_mcp_source_api_admin_mcp_sources__source_id__test_post",
         "parameters": [
           {
@@ -76298,6 +79132,180 @@
         ]
       }
     },
+    "/api/admin/semantic-annotations": {
+      "get": {
+        "description": "Semantic annotations, newest first, with the source text each was drafted against.",
+        "operationId": "list_semantic_annotations_api_admin_semantic_annotations_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "model_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 500,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "active",
+                    "suspended",
+                    "orphaned",
+                    "retired",
+                    "superseded",
+                    "landed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 200,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticAnnotationAdminListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Semantic Annotations",
+        "tags": [
+          "semantic"
+        ]
+      }
+    },
+    "/api/admin/semantic-annotations/{annotation_id}": {
+      "get": {
+        "description": "One semantic annotation, with the source text it was drafted against.",
+        "operationId": "get_semantic_annotation_api_admin_semantic_annotations__annotation_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "annotation_id",
+            "required": true,
+            "schema": {
+              "title": "Annotation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticAnnotationAdminOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Annotation",
+        "tags": [
+          "semantic"
+        ]
+      }
+    },
     "/api/admin/semantic-auto-draft-sweep": {
       "post": {
         "description": "Draft a semantic model for tables with zero semantic-layer coverage.\n\nScheduler-triggered every 55 minutes (``services/scheduler/__main__.py``)\n\u2014 admins can also fire it on demand. For up to ``_SWEEP_BATCH_SIZE``\nuncovered, eligible tables (``tables_without_semantic_coverage`` narrowed\nand ordered by :func:`_sweep_candidates`), runs a headless\n``semantic-model-builder`` chat session (``app.chat.headless.\nrun_one_shot``) authenticated as the non-admin ``semantic-drafter``\nsystem identity (``app.auth.system_users``) \u2014 so every draft it\nproduces lands in the ``authoring_suggestions`` moderation queue\nexactly like a human-submitted proposal, never applied directly.\n\nDedup: each selected table's ``semantic_draft_pending_at`` is stamped\nBEFORE its session is invoked, not after \u2014 a concurrent or overlapping\nsweep tick can then never pick up the same table twice. The flag\nclears when an admin resolves the resulting suggestion, approve or\nreject alike (``app/api/authoring_suggestions.py``).\n\nRe-eligibility is by stamp AGE, not by clearing the stamp on the way\nout of a tick that filed nothing: a stamp older than\n``_SWEEP_STAMP_RETRY_AFTER_S`` (7 days) makes the table a candidate\nagain, and never-stamped tables sort ahead of stale-stamped ones. That\nis what keeps two things true at once \u2014 a slow session's table is not\nre-drafted while its sandbox is still working on the turn, and a table\nthe drafter keeps declining does not sit at the head of every batch\nforever. See the constant's own comment for the two bugs an immediate\nclear caused.\n\nA session hitting the chat manager's per-user concurrency cap\n(``ConcurrencyCapHit``) is counted and skipped, never raised as a\n500 \u2014 and its dedup flag IS cleared again on the way out, so the\ntable is eligible on the very next tick rather than in a week. That\nun-stamping is safe here and nowhere else: the cap is enforced inside\n``ChatManager.create_session``, before the prompt is ever sent, so a\ncapped table's session provably never started and cannot file anything\nin the background.\n\nANY other failure from a table's session is treated the same way\n(counted in ``errored``): the table is un-stamped, logged, and the\nsweep moves on rather than letting one transient broker/LLM/spawn\nerror 500 the whole tick and abandon the rest of the batch. Un-stamping\non an error the session may have survived can at worst cost a duplicate\ndraft \u2014 one extra queued suggestion an admin rejects \u2014 and unlike the\ntimeout case it is not the routine outcome, so paying for a fast retry\nis the right trade.\n\nReturns ``{\"triggered\": N, \"applied\": A, \"no_apply_call\": X,\n\"timed_out\": T, \"skipped_cap\": M, \"errored\": E, \"remaining\": R}``.\n``applied`` counts a table whose session produced a NEW\n``authoring_suggestions`` row before this call's wait ended, detected\nby diffing the semantic-drafter's pending suggestion count immediately\nbefore and after each session (sessions run strictly in order, one at a\ntime, so the diff cannot be confused by another table's suggestion).\n``timed_out`` counts a session whose wait hit ``_SWEEP_SESSION_TIMEOUT_S``\nwith nothing filed yet \u2014 ``run_one_shot`` reports that by RETURNING\n``timed_out=True`` rather than raising, and the sandbox keeps\nprocessing the turn after it returns, so the table keeps its stamp and\na suggestion may still arrive. ``no_apply_call`` is a session that\ngenuinely finished and chose to file nothing; it keeps its stamp too\nand comes back via the TTL. ``remaining`` is how many eligible tables\nwere left over after this tick's batch.\n\nA3 PG-first ratchet: the dedup flag this sweep relies on\n(``table_registry.mark_semantic_draft_pending`` /\n``clear_semantic_draft_pending``) is a Postgres-only capability \u2014 the\nDuckDB app-state ladder is frozen at v124 and never gained the backing\ncolumn. On a DuckDB-backend instance this raises\n:class:`~src.repositories.RequiresPostgresBackend`, translated by the\napp-wide handler in ``app/main.py`` into a clean ``501`` naming the\nfeature, before any real work (no chat session, no table scan) runs.",
@@ -76546,6 +79554,72 @@
         "summary": "Resolve Semantic Feedback",
         "tags": [
           "semantic-feedback"
+        ]
+      }
+    },
+    "/api/admin/semantic-findings": {
+      "post": {
+        "description": "Submit a finding about one attribute of a source-owned semantic model.\n\nIt opens a proposal in the memory review queue (`target_kind=semantic_model`); approving it there writes a\nsemantic annotation that every reader of the model receives.",
+        "operationId": "submit_semantic_finding_api_admin_semantic_findings_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SemanticFindingIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticFindingOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Submit Semantic Finding",
+        "tags": [
+          "semantic"
         ]
       }
     },
@@ -91264,6 +94338,71 @@
         ]
       }
     },
+    "/api/artifact-starters/{kind}": {
+      "get": {
+        "description": "The starting point for a new artifact of this kind: the design system and content system an instance recommends (only ones the caller can use), and a skeleton with no queries.\n\nToday the only kind is `report`. A starter fills `POST /api/artifacts` when `starter` is sent; whatever the caller sends explicitly wins.",
+        "operationId": "get_artifact_starter_api_artifact_starters__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactStarter"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Artifact Starter",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts": {
       "get": {
         "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags, the head version's summary and keywords and the text of the head\ndocument, ranked by relevance unless ``sort`` says otherwise (each row\nthen carries ``search_snippet``); ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``,\n``head_topics`` (up to two normalized topics), ``all_topics`` (every one), ``access_label`` and\n``created_by_agent_name``. ``keyword`` matches the normalized topic;\n``agent`` is an exact creating-agent id, ``made_by_agents`` keeps the\ncaller's own artifacts made by an agent, ``watching`` the ones the\ncaller watches. ``id`` is an exact artifact id, still subject to the\ncaller's visibility. A restricted principal gets ``400 person_only_filter``\nfor ``tag``, ``watching`` and ``made_by_agents``.",
@@ -93849,6 +96988,193 @@
           }
         },
         "summary": "Get Data Query",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/data/{name}/runs": {
+      "post": {
+        "description": "Run a verified-metric entry with the caller's own filters.\n\n`200` with the result when an identical run is cached; `202` with the\n`run_key` and `result_url` to poll when it was queued (`shared` mode) or is\nalready in flight; `viewer` mode runs inline as the caller. Filters must be\nones the entry (`reader_filters`), the approved contract and the metric\nowner's live policy all allow (`403 filter_not_allowed`); values are typed\nand never coerced (`422 invalid_filters`). Counts against the artifact's and\nthe data identity's hourly filtered-run budgets and the daily refresh cap\n(`429`); a cache hit or a wait on an in-flight run costs nothing.",
+        "operationId": "create_filtered_run_api_artifacts__artifact_id__data__name__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactFilteredRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "The run was queued or is already in flight."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Filtered Run",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": {
+      "get": {
+        "description": "One filtered run's state: `202` while it runs, `200` with rows and the\nverification projection when ready (or failed, with `error`). Only the\nprincipal that started the run can read it; an expired run is\n`404 run_not_found`. Every serve re-checks the artifact's access, the\napproval, the owner's live policy and the identity's table grants.",
+        "operationId": "get_filtered_run_api_artifacts__artifact_id__data__name__runs__run_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_key",
+            "required": true,
+            "schema": {
+              "title": "Run Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactFilteredRun"
+                }
+              }
+            },
+            "description": "The run is still in flight."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Filtered Run",
         "tags": [
           "artifacts"
         ]
@@ -96973,6 +100299,529 @@
         ]
       }
     },
+    "/api/certified-queries": {
+      "get": {
+        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
+        "operationId": "list_certified_queries_api_certified_queries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "mine"
+              ],
+              "title": "Owner",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "enum": [
+                "all",
+                "certified",
+                "stale",
+                "uncertified"
+              ],
+              "title": "State",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Certified Queries",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "post": {
+        "description": "Create a certified query: a parameterised SELECT with a question it answers.\n\nThe query starts uncertified and without an owner. Placeholders are `$name`\nand are accepted only where a value stands; every one must be declared in\n`parameters` and every declared parameter must be used.",
+        "operationId": "create_certified_query_api_certified_queries_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryCreateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}": {
+      "delete": {
+        "description": "Delete a certified query (owner or admin). Its certifications are revoked and kept as history.",
+        "operationId": "delete_certified_query_api_certified_queries__query_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "get": {
+        "description": "One certified query: SQL, parameters and, for a caller allowed to see it, the reference result.",
+        "operationId": "get_certified_query_api_certified_queries__query_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      },
+      "patch": {
+        "description": "Edit a certified query (owner or admin).\n\nA change to the SQL, the parameters or the metric changes the definition hash,\nso the current certification stops being current until the query is certified again.",
+        "operationId": "update_certified_query_api_certified_queries__query_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryUpdateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}/certification": {
+      "put": {
+        "description": "Certify a query against a reference result (owner or admin).\n\nThe query is run as its assigned owner with `reference_params` and compared with\n`expected_result` under `tolerance`. A mismatch answers 422 `reference_mismatch` with a\nbounded diff, a run that fails answers 422 `reference_execution_failed`, and 409\n`definition_changed` means the definition or the owner moved since the review.",
+        "operationId": "certify_certified_query_api_certified_queries__query_id__certification_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryCertifyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certify Certified Query",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
+    "/api/certified-queries/{query_id}/certification/revoke": {
+      "post": {
+        "description": "Revoke the query's certifications (owner or admin). The rows stay as history.",
+        "operationId": "revoke_certification_api_certified_queries__query_id__certification_revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "query_id",
+            "required": true,
+            "schema": {
+              "title": "Query Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertifiedQueryRevokeBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertifiedQueryDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Revoke Certification",
+        "tags": [
+          "certified-queries"
+        ]
+      }
+    },
     "/api/chat/citation": {
       "get": {
         "description": "What the chat's citation panel should show for one `sources` claim.\n\nSee the module docstring for why the four kinds are resolved here rather\nthan by four fetches from the browser.",
@@ -97160,6 +101009,62 @@
           }
         },
         "summary": "Update Journey",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/overview": {
+      "get": {
+        "description": "The caller's conversations as the `/chats` page lists them.\n\nOwn conversations (archived included) plus co-drive conversations shared with the\ncaller, each with its agent, surface and lifecycle state, and the tallies the\npage's filters offer.",
+        "operationId": "get_chats_overview_api_chat_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Chats Overview",
         "tags": [
           "chat"
         ]
@@ -114459,7 +118364,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Memory proposals waiting for or past review. Admins see all; a domain curator sees proposals in their domains.",
+        "description": "Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.\n\n`target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -114494,6 +118399,20 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "target_kind",
+            "required": false,
+            "schema": {
+              "default": "memory",
+              "enum": [
+                "memory",
+                "semantic_model"
+              ],
+              "title": "Target Kind",
+              "type": "string"
             }
           },
           {
@@ -114612,7 +118531,7 @@
         ]
       },
       "patch": {
-        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.",
+        "description": "Approve (optionally with edits) or reject a memory proposal. Approval applies it to the item store.\n\nA curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they\nalso curate every domain the approval touches: the domains after any edit, and the current domains of the\nitem it updates or retires and of every item a conflict resolution retires. A reject ignores edits.\n\nA semantic-layer finding (`target_kind=semantic_model`) is decided by an admin only: approving it writes a\nsemantic annotation, returned as `annotation`, and `new_text` is the one field an approval may edit.",
         "operationId": "decide_memory_proposal_api_memory_proposals__proposal_id__patch",
         "parameters": [
           {
@@ -114687,7 +118606,7 @@
     },
     "/api/memory/signals": {
       "get": {
-        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing. Admin only.",
+        "description": "Memory signals from the current version of session analysis: what users taught or corrected, where the documented data sources are wrong or silent, and what knowledge was missing, and facts users chose to suggest for everyone. Admin only.",
         "operationId": "list_memory_signals_api_memory_signals_get",
         "parameters": [
           {
@@ -115415,6 +119334,81 @@
         ]
       }
     },
+    "/api/metric-approvals/{metric_id}/policy": {
+      "put": {
+        "description": "Set the live execution policy of a metric (owner or admin): whether reports refresh its numbers when a reader opens them, which approved dimensions readers may filter by, and whether readers may narrow the time range.\n\nSend only the fields to change. `filterable_dimensions` must be a subset\nof the dimensions of the metric's approved contract. The policy sits\noutside the definition hash: changing it never invalidates an approval or\na verified number, and it is checked again at admission and by the worker\nwhen a refresh or a filtered run executes.",
+        "operationId": "set_metric_policy_api_metric_approvals__metric_id__policy_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Metric Policy",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
     "/api/metric-approvals/{metric_id}/preview": {
       "get": {
         "description": "Prefill an approval contract from the metric row so the approver can review and edit it.\n\n``definition_hash`` is the hash of the prefilled contract; ``metric_definition_hash``\ncovers the metric row alone and is accepted as ``expected_definition_hash`` when the\ncontract is edited before approving. Prefilled predicates come from the metric's\n``filters`` and must be compared with ``canonical_sql`` before approving.",
@@ -115557,7 +119551,7 @@
     },
     "/api/metrics": {
       "get": {
-        "description": "List all metric definitions, optionally filtered by category.\n\nRBAC-gated (#953): a metric whose ``table_name``/``tables`` reference a\ntable the caller can't access via their Data Package stack is silently\nomitted \u2014 same fail-closed filtering convention as the table catalog\n(see ``app/api/knowledge_search.py``). Admin sees everything.\n\nOpt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus\nfacet counts over the readable set; ``include=approval`` adds each row's\n``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,\n``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow\nthe rows. Governance filters are ignored on the DuckDB backend, where rows\ncarry ``approval.state`` ``unavailable``.",
+        "description": "List all metric definitions, optionally filtered by category.\n\nRBAC-gated (#953): a metric whose ``table_name``/``tables`` reference a\ntable the caller can't access via their Data Package stack is silently\nomitted \u2014 same fail-closed filtering convention as the table catalog\n(see ``app/api/knowledge_search.py``). Admin sees everything.\n\nOpt-in catalog mode: ``view=summary`` returns rows without SQL or contract plus\nfacet counts over the readable set; ``include=approval`` adds each row's\n``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,\n``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow\nthe rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows\ncarry ``approval.state`` ``unavailable``.",
         "operationId": "list_metrics_api_metrics_get",
         "parameters": [
           {
@@ -115629,7 +119623,10 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -115645,13 +119642,45 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
                 }
               ],
               "title": "Source"
+            }
+          },
+          {
+            "in": "query",
+            "name": "model",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Model"
+            }
+          },
+          {
+            "in": "query",
+            "name": "no_model",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "No Model",
+              "type": "boolean"
             }
           },
           {
@@ -117328,6 +121357,78 @@
         ]
       }
     },
+    "/api/semantic-layer/overview": {
+      "get": {
+        "description": "The semantic layer's browse view as JSON \u2014 the read model of the `/semantic-layer` page.\n\nLists the semantic models, metrics and glossary terms the caller can read, with the\nfacets their filters offer. ``source_ref`` narrows the models to one semantic source.",
+        "operationId": "get_semantic_layer_overview_api_semantic_layer_overview_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source_ref",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source Ref"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticLayerList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Semantic Layer Overview",
+        "tags": [
+          "semantic-models"
+        ]
+      }
+    },
     "/api/semantic-models/apply": {
       "post": {
         "description": "Apply a hand-authored Ossie document \u2014 the one semantic-layer write\nsurface for chat, CLI, and the studio builder.\n\nWhat \"apply\" means depends on the caller's authority, and the response\nlabels the outcome so callers (human or agent) never have to guess:\n\n- **admin** \u2192 the document is validated, stored as a ``source='manual'``\n  model (create-or-replace by slug), and projected into the flat tables.\n  Response: ``{\"outcome\": \"applied\", \"model\": {...}}``.\n- **non-admin** \u2192 the document is validated, then queued as an\n  ``authoring_suggestions`` row (domain ``semantic-layer``) for admin\n  moderation \u2014 it never touches ``semantic_models`` before approval.\n  Response: ``{\"outcome\": \"submitted_for_review\", \"suggestion_id\": ...}``.\n\nShared guards, both roles: schema-invalid documents 422; a slug owned by\nan imported source 409 ``source_owned``; a supplied\n``expected_content_hash`` that no longer matches 409 ``stale_document``.\nThe non-admin branch additionally 409s ``duplicate_pending`` while an\nearlier proposal for the same slug awaits review, and 403s\n``studio_disabled`` when the instance-level Studio toggle is off (the\nadmin branch is a plain admin write, not Studio-gated).",
@@ -117808,7 +121909,7 @@
     },
     "/api/semantic-models/{slug}.yaml": {
       "get": {
-        "description": "Export the stored document byte-for-byte \u2014 never re-serialized, so\ncomments and key order survive.\n\nProvenance rides response HEADERS, never the body (issue #2153): ``ETag``\nis the row's own ``content_hash`` (sha256 of the document), quoted per\nRFC 7232, and ``X-Semantic-Model-Updated-At`` is ``updated_at`` in\nISO-8601 \u2014 the only two fields the row actually carries that identify\n*which* revision this is. A caller that must pin provenance (a skill,\nan agent) reads these instead of re-hashing the body itself; the MCP\ntool `semantic_model_get` folds both into its response. No\nIf-None-Match / conditional GET \u2014 the ETag is informational only, not\na caching contract.",
+        "description": "Export the model's document: the stored bytes, byte-for-byte, unless\napproved semantic annotations apply, in which case the effective document\nre-serialised as YAML. ``layer=source`` returns the stored bytes to an\nadmin even when annotations apply.\n\nProvenance rides response HEADERS, never the body (issue #2153): ``ETag``\nis the served document's ``content_hash`` (the row's own sha256, or the\neffective hash when annotations apply), quoted per RFC 7232, and\n``X-Semantic-Model-Updated-At`` is ``updated_at`` in ISO-8601 \u2014 the\nonly two fields the row actually carries that identify *which* revision\nthis is. A caller that must pin provenance (a skill,\nan agent) reads these instead of re-hashing the body itself; the MCP\ntool `semantic_model_get` folds both into its response. No\nIf-None-Match / conditional GET \u2014 the ETag is informational only, not\na caching contract.",
         "operationId": "export_semantic_model_api_semantic_models__slug__yaml_get",
         "parameters": [
           {
@@ -117817,6 +121918,22 @@
             "required": true,
             "schema": {
               "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "description": "effective: with approved annotations; source: the stored document, reviewers only",
+            "in": "query",
+            "name": "layer",
+            "required": false,
+            "schema": {
+              "default": "effective",
+              "description": "effective: with approved annotations; source: the stored document, reviewers only",
+              "enum": [
+                "effective",
+                "source"
+              ],
+              "title": "Layer",
               "type": "string"
             }
           },
@@ -117866,6 +121983,71 @@
         "summary": "Export Semantic Model",
         "tags": [
           "semantic-models"
+        ]
+      }
+    },
+    "/api/semantic-models/{slug}/annotations": {
+      "get": {
+        "description": "The approved caveats and corrections every reader of this semantic model currently receives.\n\nReadable by the same callers as the model's YAML export. Empty while semantic annotations are switched off.",
+        "operationId": "list_model_annotations_api_semantic_models__slug__annotations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SemanticAnnotationListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Model Annotations",
+        "tags": [
+          "semantic"
         ]
       }
     },
@@ -118564,7 +122746,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BindResult"
+                }
               }
             },
             "description": "Successful Response"
@@ -128853,6 +133037,7 @@
     },
     "/api/v1/sessions/{session_id}/memories": {
       "post": {
+        "description": "Write a note into the calling session's memory notebook.\n\nReturns `{\"id\", \"status\"}`. With the default personal scope `status` is\n`pending` or `active`, following the notebook's write mode. With\n`scope: organization` the fact is recorded as an unconfirmed signal for a\nreviewer and `status` is `queued_for_review`; it answers `501\norganization_scope_unavailable` while corporate memory or session analysis\nis off, or the instance runs on the DuckDB backend.",
         "operationId": "remember_api_v1_sessions__session_id__memories_post",
         "parameters": [
           {
@@ -135070,51 +139255,39 @@
         ]
       }
     },
-    "/artifacts": {
+    "/artifacts-filters": {
       "get": {
-        "description": "`/artifacts` \u2014 the caller's artifacts list: views (Mine / Shared with\nme / All I can see, plus All on instance for admins), server-side search,\nstatus / live-data / personal-tag filters, sorting and paging, with open\ncounts, age and the caller's private tags on every row.\n\nEvery filter is a query-string parameter read here by hand (not as typed\nFastAPI parameters): a stale bookmark with an unknown value must fall back\nto the default and still render, never answer a 422 page. The page asks\nthe repository for ONE decorated page of rows (`list_view`), so there is\nno per-row query for comments, opens or tags.",
-        "operationId": "artifacts_list_page_artifacts_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
+        "operationId": "artifacts_index_alias_artifacts_filters_get",
         "responses": {
           "200": {
             "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Artifacts List Page",
+        "summary": "Artifacts Index Alias",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts-preview": {
+      "get": {
+        "operationId": "artifacts_index_alias_artifacts_preview_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artifacts Index Alias",
         "tags": [
           "web"
         ]
@@ -135122,25 +139295,7 @@
     },
     "/artifacts/content-systems": {
       "get": {
-        "operationId": "artifacts_content_systems_page_artifacts_content_systems_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
+        "operationId": "artifacts_content_systems_alias_artifacts_content_systems_get",
         "responses": {
           "200": {
             "content": {
@@ -135151,19 +139306,9 @@
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
-        "summary": "Artifacts Content Systems Page",
+        "summary": "Artifacts Content Systems Alias",
         "tags": [
           "web"
         ]
@@ -135222,6 +139367,27 @@
           }
         },
         "summary": "Artifacts Content System Detail Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/artifacts/design-systems": {
+      "get": {
+        "operationId": "artifacts_design_systems_alias_artifacts_design_systems_get",
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Artifacts Design Systems Alias",
         "tags": [
           "web"
         ]
@@ -139930,7 +144096,7 @@
     },
     "/profile/sessions/{filename}": {
       "get": {
-        "description": "Download a single jsonl session file owned by the caller.\n\nPath safety: filename is single-component (no separators, no `..`,\nmust end in `.jsonl`); the served path is built under\n`${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into\nthat directory. Any deviation yields 404 \u2014 never 403, so we don't\nleak the existence of files belonging to other users.",
+        "description": "Download one of the caller's own sessions as JSONL.\n\nAn uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.\nA session received over telemetry has no file; with the\n`telemetry_session_download` switch on it is rebuilt from its stored events,\nbut only when the caller owns it. The filename is a single path\ncomponent ending in `.jsonl`; only a name without a leading `.` or a `..`\nis looked up on disk. Anything else, including another person's\nsession, answers 404, never 403, so the existence of other people's\nsessions does not leak.",
         "operationId": "profile_session_download_profile_sessions__filename__get",
         "parameters": [
           {
@@ -140006,7 +144172,6 @@
     },
     "/semantic-layer": {
       "get": {
-        "description": "Level 1 \u2014 the semantic layer's front door, in three tabs.\n\n**Models** (default) \u2014 every semantic model the caller can read, with its\nobject counts, SQL dialect(s) and validation status. A ``status='invalid'``\nrow still lists (an invalid import must be visible, not silent) and renders\nits stored ``validation_errors`` instead of object counts, since an invalid\ndocument's ``document_json`` may be stale or absent.\n\n**All metrics** / **All glossary** \u2014 the flat ``metric_definitions`` and\n``glossary_terms`` projections, folded in from ``/catalog/semantics``\n(#1707 N5, which is now a 308 onto this page). They are the SAME two\ntables that page read, filtered by the SAME row predicate, and they hold\nrows no model card can show.\n\n``q`` is the deep link's filter term, carried in the query string because\nthe fragment the old links used (``#metrics``) never reaches the server.\nIt is applied client-side over the rendered rows, exactly as it was on the\nflat page \u2014 the scale is tens-to-low-hundreds and there is no search\nendpoint to add.\n\nONE ``_can_read_model`` sweep serves all three tabs (the #1850 memo): the\nmodel cards, the per-metric \"Open in the model\" links and the browse gate\nare three answers off one list. The check resolves a model's Data Packages\nper row, so a second sweep doubles the page's cost for an answer it has.",
         "operationId": "semantic_layer_list_semantic_layer_get",
         "parameters": [
           {

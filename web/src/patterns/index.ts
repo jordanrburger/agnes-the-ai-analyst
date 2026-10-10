@@ -56,6 +56,14 @@ export {
   type FacetSelection,
 } from './facets'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
+export {
+  PageSkeleton,
+  SkeletonBlock,
+  SkeletonCards,
+  SkeletonRows,
+  type PageSkeletonKind,
+  type PageSkeletonProps,
+} from './PageSkeleton'
 export { FactList, type Fact, type FactListProps } from './FactList'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'
@@ -66,6 +74,7 @@ export {
   type IndexBodyProps,
   type IndexGroup,
   type IndexView,
+  type RowSelection,
 } from './IndexBody'
 export {
   IndexPage,
@@ -83,6 +92,7 @@ export { KindGlyph, type KindGlyphProps } from './KindGlyph'
 export { KindTile, type KindTileProps } from './KindTile'
 export { ListSearch, LongList, type ListSearchProps, type LongListProps } from './LongList'
 export { LogoOrMonogram, type LogoOrMonogramProps } from './LogoOrMonogram'
+export { BulkBar, type BulkAction, type BulkBarProps } from './BulkBar'
 export { ChoiceList, type ChoiceListItem, type ChoiceListProps } from './ChoiceList'
 export { Note, type NoteProps } from './Note'
 export { OverflowMenu, type OverflowMenuItem, type OverflowMenuProps } from './OverflowMenu'

@@ -9,6 +9,7 @@ import { StateBadge, metricTitle } from '../../features/metrics/columns'
 import { DefinitionSection } from '../../features/metrics/DefinitionSection'
 import { LeaveGuard } from '../../features/metrics/LeaveGuard'
 import type { MetricRow } from '../../features/metrics/types'
+import { chatSessionId } from '../../features/semantic-model-overview/links'
 import { METRICS_PATH, metricIdFromHref } from '../../features/metrics/url'
 
 export const Route = createFileRoute('/metric-catalog/$')({
@@ -21,6 +22,9 @@ function MetricDetailRoute() {
   const toast = useAppToast()
   const href = useRouterState({ select: (state) => state.location.href })
   const metricId = metricIdFromHref(href)
+  const fromChat = chatSessionId(
+    new URLSearchParams(href.split('?', 2)[1]?.split('#', 1)[0]).get('from_chat'),
+  )
   const [dirty, setDirty] = useState(false)
 
   const query = useQuery({
@@ -55,10 +59,12 @@ function MetricDetailRoute() {
         eyebrow: 'Metric',
         title: metricTitle(row),
         subtitle: row.id,
-        back: { href: METRICS_PATH, label: 'Metrics' },
+        back: fromChat
+          ? { href: `/chat?session=${encodeURIComponent(fromChat)}`, label: 'Conversation' }
+          : { href: METRICS_PATH, label: 'Metrics' },
       })}
       sections={sections}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={<StateView state="failed" message="Failed to load this metric." />}
       notFound={
         <StateView state="not_found" message="This metric does not exist or you cannot read it." />

@@ -318,6 +318,10 @@ EXEMPT_WITH_REASON: dict[str, str] = {
         "refuses a metric approval action when the caller cannot reach the metric's registered tables; it "
         "compares registry table names against the caller's grants and reads or returns no row, column or value"
     ),
+    "app/api/certified_queries.py::__init__": (
+        "resolves the caller's accessible table ids to decide which certified queries are visible; it returns "
+        "ids only and reads or returns no row, column or value"
+    ),
     "app/api/metric_catalog.py::_allowed_tables": (
         "turns the caller's accessible table ids into the set that gates which metrics the catalog lists; it "
         "returns ids only and reads or returns no row, column or value"
@@ -589,7 +593,7 @@ EXEMPT: frozenset[str] = frozenset(
         # into /semantic-layer; that route is a 308 and reads nothing).
         # The gate resolves table IDS and filters metric DEFINITIONS by them;
         # it never reads a table's rows.
-        "app/web/router.py::semantic_layer_list",
+        "app/services/semantic_layer_list.py::build_semantic_layer_context",
         # #1707's metric deep link -- returns a URL STRING and nothing else
         # (`/semantic-layer?tab=all_metrics&q=<metric name>`), never a row, a
         # column list or even the metric's SQL. Its `get_accessible_tables`

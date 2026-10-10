@@ -17,6 +17,15 @@ in tests/test_web_semantic_layer_browse.py::TestFlatProjectionTabsFold.
 
 from __future__ import annotations
 
+import pytest
+
+from tests.metric_governance_helpers import enable_metric_governance
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
+
 
 def _direct_key() -> str:
     """The route's own key for "declared by no document", so a test asserting
@@ -27,9 +36,9 @@ def _direct_key() -> str:
     `seeded_app` fixture builds, and the half-initialised FastAPI/pydantic
     models that leaves behind fail the fixture's own build with a
     `TypeAdapter` error on an unrelated header parameter."""
-    from app.web.router import _DIRECT_KEY
+    from app.services.semantic_layer_list import DIRECT_KEY
 
-    return _DIRECT_KEY
+    return DIRECT_KEY
 
 
 def _auth(token: str) -> dict:
@@ -205,9 +214,9 @@ class TestCatalogSemanticsContent:
         token = seeded_app["analyst_token"]
         body = c.get("/semantic-layer?tab=all_glossary", headers=_auth(token)).text
         assert "/api/glossary?limit=" not in body
-        from app.web.router import _GLOSSARY_COUNT_LIMIT
+        from app.services.semantic_layer_list import GLOSSARY_COUNT_LIMIT
 
-        assert _GLOSSARY_COUNT_LIMIT == 500
+        assert GLOSSARY_COUNT_LIMIT == 500
 
 
 class TestCatalogSemanticsRBAC:
@@ -742,16 +751,8 @@ class TestCatalogSemanticsDeepLinkIntoTheDocument:
         self._body(seeded_app)
         assert len(seen) == 2, f"expected one sweep over the two models, got {len(seen)} checks: {seen}"
 
-    def test_the_back_links_q_value_matches_what_this_page_filters_on(self, seeded_app):
-        """The round trip's data agreement, end to end.
-
-        The object page PRODUCES `?q=<term>`; this page's filter CONSUMES it
-        against each row's `data-ft` index (lowercased on both sides). Asserted
-        as one dataflow rather than by grepping for the JS: a `q` the index
-        does not contain lands the reader on an empty list, and neither half
-        can see that on its own."""
-        import re
-        from urllib.parse import unquote
+    def test_the_object_page_back_link_points_at_the_metric_catalog(self, seeded_app):
+        from src.metric_urls import metric_path
 
         self._seed_model()
         _make_metric(
@@ -762,23 +763,11 @@ class TestCatalogSemanticsDeepLinkIntoTheDocument:
             source="manual",
             source_ref=None,
         )
-        c = seeded_app["client"]
-        headers = _auth(seeded_app["admin_token"])
-
-        obj = c.get("/api/semantic-models/retail/objects/metric:revenue", headers=headers)
-        assert obj.status_code == 200, obj.text
-        produced = re.fullmatch(r"/semantic-layer\?tab=all_metrics&q=(.*)", obj.json()["registry_href"] or "")
-        assert produced, "the metric object page emitted no registry back link"
-        term = unquote(produced.group(1)).lower()
-
-        body = self._body(seeded_app)
-        rows = re.findall(r'data-ft="([^"]*)"', body)
-        assert any(term in row for row in rows), (
-            f"no metric row indexes {term!r} — the back link would land on an empty filter"
+        obj = seeded_app["client"].get(
+            "/api/semantic-models/retail/objects/metric:revenue", headers=_auth(seeded_app["admin_token"])
         )
-        # ...and the consumer end is wired at all: without this read the term
-        # arrives in the URL and the list renders unfiltered.
-        assert "URLSearchParams(window.location.search).get('q')" in body
+        assert obj.status_code == 200, obj.text
+        assert obj.json()["registry_href"] == metric_path("manual/_/retail/revenue")
 
 
 class TestSemanticPagesAreWhiteSheets:
@@ -979,7 +968,7 @@ class TestOneToolbarOverThreeBuckets:
         from src.repositories import glossary_repo
 
         glossary_repo().create(id="gl_b", term="Bench", definition="Unassigned.")
-        for tab in ("", "all_metrics", "all_glossary"):
+        for tab in ("", "all_glossary"):
             body = self._body(seeded_app, tab)
             for bucket in ("models", "all_metrics", "all_glossary"):
                 assert f'data-bucket="{bucket}"' in body, (tab, bucket)

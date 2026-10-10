@@ -58,7 +58,7 @@ function CliAuthStartRoute() {
         </Note>
       )}
       sections={(loopback) => [authorize(loopback)]}
-      loading={<StateView state="loading" message="Loading…" />}
+      loading="Loading…"
       failed={
         <StateView
           state="failed"

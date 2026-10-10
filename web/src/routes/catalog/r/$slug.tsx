@@ -57,7 +57,7 @@ function CatalogRecipeDetailRoute() {
       sections={(recipe) => mainSections(recipe, brand, canChat, api)}
       wide
       variant="showcase"
-      loading={<StateView state="loading" message="Loading recipe…" />}
+      loading="Loading recipe…"
       failed={<StateView state="failed" message="Failed to load this recipe." />}
       notFound={<StateView state="not_found" message="This recipe no longer exists." />}
     />

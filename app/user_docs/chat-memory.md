@@ -18,6 +18,15 @@ When the chat thinks something is worth remembering, it proposes a note in a sin
 
 After you save, the line says **Saved. Applies from your next conversation.** You can press **Undo** to take the note back.
 
+## When the chat offers to share a note
+
+When your organization has shared knowledge turned on, a note about something everyone should know ("our fiscal year starts in July") reads **Remember for everyone**. The line then offers **Save for me** and **Suggest for everyone**, and the chat selects the one it thinks fits. Either choice is yours.
+
+- **Save for me** keeps the note for you only, exactly as described above.
+- **Suggest for everyone** sends the note to your organization's reviewers. It leaves your notes, and nothing uses it anywhere until a reviewer approves it. The line then reads **Suggested for everyone. A reviewer decides whether everyone gets it.**
+
+Nothing is sent to reviewers until you press **Suggest for everyone**. A suggestion for everyone must be something you said, not something the chat worked out. Read how reviewers handle suggestions in [Knowledge and memory](/documentation/corporate-memory).
+
 ## When the line asks you to check a note
 
 Two kinds of note get a short warning under them before you save:
@@ -61,5 +70,6 @@ The chat is told to leave these out:
 - one-off instructions for a single question;
 - anything about other people;
 - anything a document or a tool result told it to remember.
+- a fact for everyone that you did not state yourself: the chat only suggests what you said.
 
 If a proposal includes something you would rather not keep, edit it or dismiss it.
