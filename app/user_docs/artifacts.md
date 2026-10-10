@@ -424,6 +424,13 @@ a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
 as *Unknown* rather than green whenever the data cannot support a status.
 Open *Check numbers* in the document menu to see the proof.
 
+A report can also offer filters, such as a region or a period. Choosing one
+re-runs the numbers it covers and shows what was applied; while it runs the
+cards say so instead of showing old numbers. A card the filter does not
+apply to says *Filter not applicable*, and a target that ignores the filter
+says so. *Reset* returns to the report as published, and *Check numbers*
+opens the proof of exactly the filtered result.
+
 **For authors: binding charts to their data.** For **Pick** and **Region**
 to hand {{ brand }} the numbers behind an element, the element must say
 which live query fed it. Put `data-agnes-query="<query name>"` on a chart

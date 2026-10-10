@@ -255,7 +255,9 @@
       }
       if (data.type === "ask-ready") { sendMode(); return; }
       if (data.type === "open-numbers") {
-        if (onReaderHost(current.url) && !window.open(current.url + "/numbers", "_blank", "noopener")) {
+        var resultId = typeof data.result === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(data.result) ? data.result : "";
+        var numbersUrl = current.url + "/numbers" + (resultId ? "?result=" + encodeURIComponent(resultId) : "");
+        if (onReaderHost(current.url) && !window.open(numbersUrl, "_blank", "noopener")) {
           setStatus("Your browser blocked the new tab. Open Check numbers from the artifact's own menu instead.");
         }
         return;

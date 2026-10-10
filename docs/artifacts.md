@@ -1023,16 +1023,34 @@ allowlist with no author callbacks.
   `<agnes-provenance>` links to (`target="_top"`).
 - **Docked frame.** In the chat pane's `sandbox="allow-scripts"` frame a
   `_top` link is blocked, so the *Check numbers* link posts `{type:
-  "open-numbers"}` to the parent instead. The dock ignores any payload,
-  checks the sender frame and origin like every other message, and opens
-  the current target's own `/numbers` URL in a new tab with `noopener`; the
+  "open-numbers"}` to the parent instead. The dock ignores any payload
+  except a well-formed `result` id, checks the sender frame and origin like
+  every other message, and opens the current target's own `/numbers` URL in a new tab with `noopener`; the
   sandbox is unchanged. A standalone reader follows the plain link.
 - **Metric column names.** A `metric` query's aggregate is always the column
   `value` and its time grain the column `period`.
 - **`<agnes-table>`** renders text cells, right-aligns numeric columns,
   shows the first 200 rows and says when the result is truncated.
-- **Not in v1.** Filters, tabs, a previous-period comparison. Cause and
-  action stay static author markup.
+- **Filters.** `<agnes-filter for="id,id" dimension=...>` (options from
+  `options` or from an `options-query` entry, at most 200 distinct values,
+  `multiple` for several) and `<agnes-time-filter for=...>` set a selection
+  on the listed components; each re-requests through `Agnes.run(name,
+  {filters, time_range})`, which admits a filtered run and follows it
+  (`POST /data/{name}/runs`, then `GET .../runs/{run_key}`) and resolves
+  with `{rows, columns, verification, result_id, filters_echo}`. The
+  contract stays version 1 (additive elements). A component keys its request
+  by query plus canonical selection, ignores a response for an older
+  selection, shows a pending card while the run is out (never new selection
+  over old rows), and prints the selection echoed by the result. A query
+  that does not allow the dimension shows *Filter not applicable*; a KPI
+  target that does not follow the selection says so. The chip and the
+  *Check numbers* link bind to the filtered result's `result_id`
+  (`/numbers?result=<id>`; the docked frame passes the id in the
+  `open-numbers` message and the dock validates it). An options entry is an
+  ordinary entry under the same data identity; there is no unrestricted
+  dimension enumeration.
+- **Not in v1.** Tabs, a previous-period comparison. Cause and action stay
+  static author markup.
 
 The artifact-publisher skill documents the contract in
 `references/components.md` and a complete worked report in
