@@ -20,7 +20,7 @@ import secrets
 import threading
 from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 
@@ -124,6 +124,17 @@ _SESSION_GROUP = (
 )
 
 
+class _Rows:
+    def __init__(self, rows: list[tuple]) -> None:
+        self._rows = rows
+
+    def fetchone(self) -> Any:
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self) -> list[tuple]:
+        return self._rows
+
+
 class ChatRepository:
     """Dual-backend chat repository.
 
@@ -140,6 +151,7 @@ class ChatRepository:
 
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self._conn = conn
+        self._conn_lock = threading.Lock()
         # Postgres delegates — populated only when the active backend is PG.
         self._sessions_pg = None
         self._messages_pg = None
@@ -169,6 +181,10 @@ class ChatRepository:
             self._messages_pg = None
             self._workdirs_pg = None
             self._participants_pg = None
+
+    def _execute(self, *args: Any) -> _Rows:
+        with self._conn_lock:
+            return _Rows(self._conn.execute(*args).fetchall())
 
     # --- sessions ----------------------------------------------------------
 
@@ -246,7 +262,7 @@ class ChatRepository:
         # session", which is this backend's behaviour before 0145.
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
-        self._conn.execute(
+        self._execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
             "started_at, last_message_at, message_count, archived, agent_id) "
@@ -270,7 +286,7 @@ class ChatRepository:
     def get_session(self, chat_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_session(chat_id)
-        row = self._conn.execute(
+        row = self._execute(
             _SESSION_SELECT + " WHERE s.id = ?" + _SESSION_GROUP,
             [chat_id],
         ).fetchone()
@@ -346,14 +362,14 @@ class ChatRepository:
         if limit is not None:
             q += " LIMIT ?"
             params.append(int(limit))
-        rows = self._conn.execute(q, params).fetchall()
+        rows = self._execute(q, params).fetchall()
         return [_row_to_session(r) for r in rows]
 
     def get_slack_dm_session(self, slack_channel_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_slack_dm_session(slack_channel_id)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
-        row = self._conn.execute(
+        row = self._execute(
             _SESSION_SELECT
             + " WHERE s.surface = 'slack_dm' AND s.slack_channel_id = ? AND s.archived = FALSE"
             + _SESSION_GROUP,
@@ -369,7 +385,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
-        row = self._conn.execute(
+        row = self._execute(
             _SESSION_SELECT
             + " WHERE s.surface = 'slack_thread'"
             + " AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE"
@@ -399,7 +415,7 @@ class ChatRepository:
             self._sessions_pg.archive_session(chat_id)
             return
         with _SESSION_LIFECYCLE_LOCK:
-            self._conn.execute(
+            self._execute(
                 "UPDATE chat_sessions SET archived = TRUE, pinned_at = NULL WHERE id = ?",
                 [chat_id],
             )
@@ -421,7 +437,7 @@ class ChatRepository:
             self._sessions_pg.restore_session(chat_id)
             return
         with _SESSION_LIFECYCLE_LOCK:
-            self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+            self._execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
 
     def restore_session_if_archived(self, chat_id: str) -> bool:
         """Un-archive ``chat_id`` only if it IS archived. Returns whether this
@@ -444,10 +460,10 @@ class ChatRepository:
         if self._sessions_pg is not None:
             return self._sessions_pg.restore_session_if_archived(chat_id)
         with _SESSION_LIFECYCLE_LOCK:
-            row = self._conn.execute("SELECT archived FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
+            row = self._execute("SELECT archived FROM chat_sessions WHERE id = ?", [chat_id]).fetchone()
             if row is None or not row[0]:
                 return False
-            self._conn.execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
+            self._execute("UPDATE chat_sessions SET archived = FALSE WHERE id = ?", [chat_id])
             return True
 
     def hard_delete_session(self, chat_id: str, *, require_archived: bool = False) -> bool:
@@ -494,10 +510,10 @@ class ChatRepository:
             parent_sql += " AND archived = TRUE"
         parent_sql += " RETURNING id"
         with _SESSION_LIFECYCLE_LOCK:
-            if self._conn.execute(probe, [chat_id]).fetchone() is None:
+            if self._execute(probe, [chat_id]).fetchone() is None:
                 return False
-            self._conn.execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
-            self._conn.execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
+            self._execute("DELETE FROM chat_session_participants WHERE session_id = ?", [chat_id])
+            self._execute("DELETE FROM chat_messages WHERE session_id = ?", [chat_id])
             # `chat_message_feedback` is Postgres-only today (migration 0117;
             # the feedback endpoint answers a typed 501 on this backend), and
             # on Postgres the FK added in 0130 cascades. Cleared here anyway,
@@ -506,10 +522,10 @@ class ChatRepository:
             # free-text comment about a conversation must not outlive it
             # (Devin Review on #2529, round 20).
             try:
-                self._conn.execute("DELETE FROM chat_message_feedback WHERE session_id = ?", [chat_id])
+                self._execute("DELETE FROM chat_message_feedback WHERE session_id = ?", [chat_id])
             except duckdb.Error:
                 pass  # no such table on this backend
-            return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
+            return bool(self._execute(parent_sql, [chat_id]).fetchall())
 
     def escalate_origin(
         self, chat_id: str, origin: str, *, keep: tuple[str, ...], unless_private: bool = False
@@ -557,7 +573,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.set_title(chat_id, title)
             return
-        self._conn.execute("UPDATE chat_sessions SET title = ? WHERE id = ?", [title, chat_id])
+        self._execute("UPDATE chat_sessions SET title = ? WHERE id = ?", [title, chat_id])
 
     def set_title_if_unset(self, chat_id: str, title: str) -> bool:
         """Set ``title`` only while the session still has none. Returns
@@ -577,7 +593,7 @@ class ChatRepository:
         # docstring of set_title describes (the plain UPDATE does not). DuckDB
         # answers a bare UPDATE with one row holding the affected-row count.
         try:
-            row = self._conn.execute(
+            row = self._execute(
                 "UPDATE chat_sessions SET title = ? WHERE id = ? AND (title IS NULL OR title = '')",
                 [title, chat_id],
             ).fetchone()
@@ -606,7 +622,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.set_pinned(chat_id, pinned)
             return
-        self._conn.execute(
+        self._execute(
             "UPDATE chat_sessions SET pinned_at = ? WHERE id = ?",
             [datetime.now(timezone.utc) if pinned else None, chat_id],
         )
@@ -635,7 +651,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.set_sandbox_ref(session_id, sandbox_id=sandbox_id, runner_pid=runner_pid)
             return
-        self._conn.execute(
+        self._execute(
             "UPDATE chat_sessions SET sandbox_id = ?, runner_pid = ?, sandbox_paused_at = NULL, "
             "relay_protocol_version = ? WHERE id = ?",
             [sandbox_id, runner_pid, RELAY_PROTOCOL_VERSION, session_id],
@@ -647,7 +663,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.clear_sandbox_ref(session_id)
             return
-        self._conn.execute(
+        self._execute(
             "UPDATE chat_sessions SET sandbox_id = NULL, runner_pid = NULL, sandbox_paused_at = NULL, "
             "relay_protocol_version = NULL WHERE id = ?",
             [session_id],
@@ -658,7 +674,7 @@ class ChatRepository:
         if self._sessions_pg is not None:
             self._sessions_pg.set_sandbox_paused_at(session_id, paused_at)
             return
-        self._conn.execute(
+        self._execute(
             "UPDATE chat_sessions SET sandbox_paused_at = ? WHERE id = ?",
             [paused_at, session_id],
         )
@@ -667,7 +683,7 @@ class ChatRepository:
         """Return sessions whose sandbox_paused_at is set and older than paused_before."""
         if self._sessions_pg is not None:
             return self._sessions_pg.list_paused_sessions(paused_before=paused_before)
-        rows = self._conn.execute(
+        rows = self._execute(
             _SESSION_SELECT + " WHERE s.sandbox_paused_at IS NOT NULL AND s.sandbox_paused_at < ?" + _SESSION_GROUP,
             [paused_before],
         ).fetchall()
@@ -694,7 +710,7 @@ class ChatRepository:
         from src.service_accounts import SYSTEM_IDENTITY_EMAILS
 
         placeholders = ",".join("?" for _ in SYSTEM_IDENTITY_EMAILS)
-        rows = self._conn.execute(
+        rows = self._execute(
             _SESSION_SELECT
             + f" WHERE lower(s.user_email) NOT IN ({placeholders})"
             + _SESSION_GROUP
@@ -765,7 +781,7 @@ class ChatRepository:
             + " ORDER BY last_message_at ASC, id ASC LIMIT ?"
         )
         params.append(limit)
-        rows = self._conn.execute(query, params).fetchall()
+        rows = self._execute(query, params).fetchall()
         return [
             {"id": r[0], "surface": r[1], "agent_id": r[2], "user_email": r[3], "last_message_at": r[4]} for r in rows
         ]
@@ -788,7 +804,7 @@ class ChatRepository:
         follow-up / refinement)."""
         if self._messages_pg is not None:
             return self._messages_pg.get_first_user_message(chat_id)
-        row = self._conn.execute(
+        row = self._execute(
             "SELECT content FROM chat_messages WHERE session_id = ? AND role = 'user' ORDER BY created_at ASC LIMIT 1",
             [chat_id],
         ).fetchone()
@@ -854,12 +870,12 @@ class ChatRepository:
         if keep:
             sql += " AND id NOT IN (" + ", ".join("?" for _ in keep) + ")"
             params.extend(keep)
-        before = self._conn.execute(
+        before = self._execute(
             "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ? AND archived = FALSE",
             [user_email],
         ).fetchone()[0]
-        self._conn.execute(sql, params)
-        after = self._conn.execute(
+        self._execute(sql, params)
+        after = self._execute(
             "SELECT COUNT(*) FROM chat_sessions WHERE user_email = ? AND archived = FALSE",
             [user_email],
         ).fetchone()[0]
@@ -868,10 +884,10 @@ class ChatRepository:
     def hard_delete_user_sessions(self, user_email: str) -> int:
         if self._sessions_pg is not None:
             return self._sessions_pg.hard_delete_user_sessions(user_email)
-        n = self._conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [user_email]).fetchone()[0]
+        n = self._execute("SELECT COUNT(*) FROM chat_sessions WHERE user_email = ?", [user_email]).fetchone()[0]
         # DuckDB has no ON DELETE CASCADE. Delete participant rows first so
         # the chat_session_participants FK can't block the parent delete.
-        self._conn.execute(
+        self._execute(
             "DELETE FROM chat_session_participants WHERE session_id IN ("
             " SELECT id FROM chat_sessions WHERE user_email = ?)",
             [user_email],
@@ -879,11 +895,11 @@ class ChatRepository:
         # FK on chat_messages.session_id blocks parent delete while
         # children exist (DuckDB has no ON DELETE CASCADE — Task 1.1
         # documented this). Delete messages first.
-        self._conn.execute(
+        self._execute(
             "DELETE FROM chat_messages WHERE session_id IN ( SELECT id FROM chat_sessions WHERE user_email = ?)",
             [user_email],
         )
-        self._conn.execute("DELETE FROM chat_sessions WHERE user_email = ?", [user_email])
+        self._execute("DELETE FROM chat_sessions WHERE user_email = ?", [user_email])
         return n
 
     # --- messages ----------------------------------------------------------
@@ -949,7 +965,7 @@ class ChatRepository:
         # LEFT JOIN (see _SESSION_SELECT). message_count and archived are
         # not indexed and could be UPDATEd safely, but we keep the same
         # read-time-derivation approach for both columns for consistency.
-        self._conn.execute(
+        self._execute(
             "INSERT INTO chat_messages "
             "(id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, model, sender_email, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -999,7 +1015,7 @@ class ChatRepository:
             # bound, so a foreign cursor silently skipped every message
             # older than it. Out of scope now means "no cutoff", the same
             # answer an unknown id has always produced.
-            row = self._conn.execute(
+            row = self._execute(
                 "SELECT created_at FROM chat_messages WHERE id = ? AND session_id = ?",
                 [after_id, session_id],
             ).fetchone()
@@ -1026,7 +1042,7 @@ class ChatRepository:
         q += " ORDER BY created_at ASC, id ASC LIMIT ?"
         params.append(limit)
 
-        rows = self._conn.execute(q, params).fetchall()
+        rows = self._execute(q, params).fetchall()
         return [
             ChatMessage(
                 id=r[0],
@@ -1051,7 +1067,7 @@ class ChatRepository:
             return self._sessions_pg.last_message_at_for(session_ids)
         if not session_ids:
             return {}
-        rows = self._conn.execute(
+        rows = self._execute(
             "SELECT id, last_message_at FROM chat_sessions WHERE id = ANY(?) AND last_message_at IS NOT NULL",
             [list(session_ids)],
         ).fetchall()
@@ -1062,7 +1078,7 @@ class ChatRepository:
             return self._sessions_pg.openable_session_ids(session_ids, user_email)
         if not session_ids:
             return set()
-        rows = self._conn.execute(
+        rows = self._execute(
             "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(?) AND (s.user_email = ?"
             " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
             " AND p.user_email = ? AND p.left_at IS NULL))",
@@ -1112,7 +1128,7 @@ class ChatRepository:
             return self._messages_pg.has_message(session_id, message_id)
         if not session_id or not message_id:
             return False
-        row = self._conn.execute(
+        row = self._execute(
             "SELECT 1 FROM chat_messages WHERE id = ? AND session_id = ?",
             [message_id, session_id],
         ).fetchone()
@@ -1169,7 +1185,7 @@ class ChatRepository:
             return self._messages_pg.list_for_sessions(session_ids)
         if not session_ids:
             return {}
-        rows = self._conn.execute(
+        rows = self._execute(
             "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
             "model, sender_email, created_at FROM chat_messages WHERE session_id = ANY(?) "
             "ORDER BY session_id ASC, created_at ASC",
@@ -1204,7 +1220,7 @@ class ChatRepository:
         messages its last element is nowhere near the actual latest turn."""
         if self._messages_pg is not None:
             return self._messages_pg.list_recent_messages(session_id, limit=limit)
-        rows = self._conn.execute(
+        rows = self._execute(
             "SELECT id, session_id, role, content, tool_calls, parts, tokens_in, tokens_out, "
             "model, sender_email, created_at FROM chat_messages WHERE session_id = ? "
             "ORDER BY created_at DESC LIMIT ?",
@@ -1246,7 +1262,7 @@ class ChatRepository:
             )
         pid = _gen_id("part")
         now = datetime.now(timezone.utc)
-        self._conn.execute(
+        self._execute(
             "INSERT INTO chat_session_participants "
             "(id, session_id, user_email, user_id, role, joined_at, left_at) "
             "VALUES (?, ?, ?, ?, ?, ?, NULL)",
@@ -1267,7 +1283,7 @@ class ChatRepository:
         membership set co-drive authorization reads as its source of truth."""
         if self._participants_pg is not None:
             return self._participants_pg.get_session_participants(session_id)
-        rows = self._conn.execute(
+        rows = self._execute(
             "SELECT id, session_id, user_email, user_id, role, joined_at, left_at "
             "FROM chat_session_participants "
             "WHERE session_id = ? AND left_at IS NULL "
@@ -1292,7 +1308,7 @@ class ChatRepository:
         if self._participants_pg is not None:
             self._participants_pg.remove_participant(session_id, user_email)
             return
-        self._conn.execute(
+        self._execute(
             "UPDATE chat_session_participants SET left_at = ? "
             "WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
             [datetime.now(timezone.utc), session_id, user_email],
@@ -1302,7 +1318,7 @@ class ChatRepository:
         if self._participants_pg is not None:
             self._participants_pg.update_participant_role(session_id, user_email, role)
             return
-        self._conn.execute(
+        self._execute(
             "UPDATE chat_session_participants SET role = ? WHERE session_id = ? AND user_email = ? AND left_at IS NULL",
             [role, session_id, user_email],
         )
@@ -1359,7 +1375,7 @@ class ChatRepository:
             return self._participants_pg.list_sessions_for_participant(user_email)
         ids = [
             r[0]
-            for r in self._conn.execute(
+            for r in self._execute(
                 "SELECT DISTINCT session_id FROM chat_session_participants WHERE user_email = ? AND left_at IS NULL",
                 [user_email],
             ).fetchall()
@@ -1405,7 +1421,7 @@ class ChatRepository:
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
-        self._conn.execute(
+        self._execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
             "started_at, last_message_at, message_count, archived, is_co_session, ephemeral) "
@@ -1460,7 +1476,7 @@ class ChatRepository:
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
-        self._conn.execute(
+        self._execute(
             "INSERT INTO chat_sessions "
             "(id, user_email, surface, slack_channel_id, slack_thread_ts, title, "
             "started_at, last_message_at, message_count, archived, is_co_session, ephemeral) "
@@ -1485,7 +1501,7 @@ class ChatRepository:
     def get_workdir(self, user_email: str) -> Optional[UserWorkdir]:
         if self._workdirs_pg is not None:
             return self._workdirs_pg.get_workdir(user_email)
-        row = self._conn.execute(
+        row = self._execute(
             "SELECT user_email, last_init_at, marketplace_sha, initial_workspace_sha, "
             "agnes_version_at_init FROM user_workdirs WHERE user_email = ?",
             [user_email],
@@ -1521,7 +1537,7 @@ class ChatRepository:
         # index assertion (see UsageRepository.upsert_summary). ON CONFLICT
         # DO UPDATE updates in place instead.
         now = datetime.now(timezone.utc)
-        self._conn.execute(
+        self._execute(
             "INSERT INTO user_workdirs "
             "(user_email, last_init_at, marketplace_sha, initial_workspace_sha, agnes_version_at_init) "
             "VALUES (?, ?, ?, ?, ?) "
@@ -1537,7 +1553,7 @@ class ChatRepository:
         if self._workdirs_pg is not None:
             self._workdirs_pg.delete_workdir_row(user_email)
             return
-        self._conn.execute("DELETE FROM user_workdirs WHERE user_email = ?", [user_email])
+        self._execute("DELETE FROM user_workdirs WHERE user_email = ?", [user_email])
 
     def session_total_tokens(self, session_id: str) -> int:
         """Tokens charged against ``max_session_tokens`` for this session.
@@ -1555,7 +1571,7 @@ class ChatRepository:
         """
         if self._messages_pg is not None:
             return self._messages_pg.session_total_tokens(session_id)
-        row = self._conn.execute(
+        row = self._execute(
             "SELECT COALESCE(SUM(COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)), 0) "
             "FROM chat_messages WHERE session_id = ?",
             [session_id],
@@ -1572,7 +1588,7 @@ class ChatRepository:
         """
         if self._messages_pg is not None:
             return self._messages_pg.daily_anthropic_tokens(user_email)
-        row = self._conn.execute(
+        row = self._execute(
             "SELECT COALESCE(SUM(m.tokens_in), 0), COALESCE(SUM(m.tokens_out), 0) "
             "FROM chat_messages m JOIN chat_sessions s ON m.session_id = s.id "
             "WHERE s.user_email = ? AND DATE_TRUNC('day', m.created_at) = DATE_TRUNC('day', CURRENT_TIMESTAMP)",
