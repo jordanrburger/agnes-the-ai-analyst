@@ -149,7 +149,18 @@ def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_i
     assert "if (p.selection) _resendSelections.set(id, p.selection);" in js
 
 
-@pytest.mark.parametrize("v", [None, 0, -1, 1.5, "2"])
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("?artifact=a&ask=1&v=2", 2),
+        ("?artifact=a&v=0", None),
+        ("?artifact=a&v=2x", None),
+        ("?artifact=a", None),
+        ("?artifact=a&v=2147483647", 2147483647),
+        ("?artifact=a&v=2147483648", None),
+        ("?artifact=a&v=12345678901", None),
+    ],
+)
 def test_the_version_is_read_as_a_positive_integer_and_stripped(query, expected):
     node = shutil.which("node")
     if not node:
