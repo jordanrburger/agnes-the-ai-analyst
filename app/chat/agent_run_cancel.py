@@ -227,6 +227,10 @@ def _retry_turn_stops(limit: int) -> dict[str, int]:
                 "chat turn stop sweep: retrying %s of %s failed", row.get("turn_id"), row.get("chat_id"), exc_info=True
             )
             counts["errors"] += 1
+            try:
+                repo.record_stop_attempt(str(row["chat_id"]), str(row["turn_id"]))
+            except Exception:
+                logger.warning("chat turn stop sweep: counting the failed attempt failed", exc_info=True)
     return counts
 
 

@@ -116,7 +116,7 @@ def stop_state_of(row: dict[str, Any]) -> str | None:
         return None
     if row.get("stop_confirmed_at") is not None:
         return STOP_STATE_CONFIRMED
-    if int(row.get("stop_signal_attempts") or 0) >= MAX_STOP_ATTEMPTS:
+    if int(row.get("stop_signal_attempts") or 0) >= MAX_STOP_ATTEMPTS or row.get("stop_expired"):
         return STOP_STATE_UNCONFIRMED
     return STOP_STATE_REQUESTED
 
@@ -783,8 +783,18 @@ class DurableTurns:
                     return False
         return True
 
+    async def teardown_settled(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return False
+        try:
+            return not await self.has_open_turns(live)
+        except Exception:
+            logger.warning("reading the open turns of %s failed", live.chat_id, exc_info=True)
+            return False
+
     async def _stop_runner_for_stop(self, live: LiveSession) -> LiveSession | None:
         live.cancel_teardown_pending = True
+        live.stop_teardown_pending = True
         return await self._stop_local_runner(live)
 
     async def stop_confirmed(self, chat_id: str, turn_id: str) -> bool:

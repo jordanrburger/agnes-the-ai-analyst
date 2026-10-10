@@ -789,12 +789,18 @@ def test_the_outputs_are_harvested_before_the_sandbox_is_destroyed(tmp_path, dur
     fake = durable(mgr._repo)
     order = []
     original = mgr.harvest_session_now
+    original_quiesce = mgr.quiesce_harvests
 
     async def harvesting(chat_id, **kwargs):
         order.append(("harvest", len(provider.destroyed)))
         return await original(chat_id, **kwargs)
 
+    async def quiescing(chat_id):
+        order.append(("quiesce", len(provider.destroyed)))
+        return await original_quiesce(chat_id)
+
     monkeypatch.setattr(mgr, "harvest_session_now", harvesting)
+    monkeypatch.setattr(mgr, "quiesce_harvests", quiescing)
 
     async def run():
         session, _ws, _live = await _open(mgr)
@@ -805,7 +811,7 @@ def test_the_outputs_are_harvested_before_the_sandbox_is_destroyed(tmp_path, dur
         return recovered
 
     assert asyncio.run(run()) is True
-    assert order == [("harvest", 0)]
+    assert order == [("quiesce", 0), ("harvest", 0)]
     assert provider.destroyed
 
 
@@ -908,3 +914,139 @@ def test_late_proof_survives_an_ownership_handover_and_never_touches_the_executi
     assert queue == ["t2"]
     assert (first["exec_state"], first["evidence"], first["outcome"]) == ("ended", "verified", "completed")
     assert (second["exec_state"], second["evidence"], second["outcome"]) == ("delivered", "unknown", None)
+
+
+def test_a_slow_harvest_does_not_delay_the_teardown_and_a_refused_stop_reopens_harvesting(
+    tmp_path, durable, monkeypatch
+):
+    from app.chat import agent_run_cancel
+
+    monkeypatch.setattr(agent_run_cancel, "teardown_deadline_seconds", lambda: 0.2)
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def hanging(chat_id, **kwargs):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(mgr, "harvest_session_now", hanging)
+
+    async def run():
+        session, _ws, _live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        await mgr.send_user_message(session.id, "q2", sender_email="u@x", turn_id="t2")
+        fake.request_stop(session.id, "t2", "u")
+        started = asyncio.get_running_loop().time()
+        refused = await mgr.stop_turn_teardown(session.id, "", turn_id="t2")
+        elapsed = asyncio.get_running_loop().time() - started
+        reopened = session.id not in mgr._harvest_closed
+        fake.request_stop(session.id, "t1", "u")
+        recovered = await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        snapshot = (refused, elapsed, reopened, recovered, list(provider.destroyed))
+        await _stop(mgr, provider)
+        return snapshot
+
+    refused, elapsed, reopened, recovered, destroyed = asyncio.run(run())
+    assert refused is False and reopened is True
+    assert elapsed < 5
+    assert recovered is True and destroyed
+
+
+def test_a_recovery_cancelled_after_it_committed_is_reconciled_and_the_cancellation_propagates(
+    tmp_path, durable, monkeypatch
+):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+    original = mgr._durable.quiesce_and_recover
+
+    async def committing_then_cancelled(*args, **kwargs):
+        await original(*args, **kwargs)
+        raise asyncio.CancelledError()
+
+    monkeypatch.setattr(mgr._durable, "quiesce_and_recover", committing_then_cancelled)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        propagated = False
+        try:
+            await mgr.stop_turn_teardown(session.id, "", turn_id="t1")
+        except asyncio.CancelledError:
+            propagated = True
+        snapshot = (
+            propagated,
+            dict(fake.turn(session.id, "t1")),
+            session.id in mgr._live,
+            live.cancel_teardown_pending,
+            live.stop_teardown_pending,
+        )
+        await _stop(mgr, provider)
+        return snapshot
+
+    propagated, turn, hosted, pending, stop_pending = asyncio.run(run())
+    assert propagated is True
+    assert turn["stop_confirmed_at"] is True
+    assert hosted is False and pending is False and stop_pending is False
+
+
+def test_the_reaper_clears_a_stop_teardown_whose_durable_row_is_already_settled(tmp_path, durable):
+    provider = VerifyingProvider()
+    mgr = _manager(tmp_path, provider)
+    fake = durable(mgr._repo)
+
+    async def run():
+        session, _ws, live = await _open(mgr)
+        await mgr.send_user_message(session.id, "q1", sender_email="u@x", turn_id="t1")
+        fake.request_stop(session.id, "t1", "u")
+        live.state = SessionState.DEAD
+        live.cancel_teardown_pending = True
+        live.stop_teardown_pending = True
+        await mgr._reap_once()
+        still_open = session.id in mgr._live
+        fake.turn(session.id, "t1").update(exec_state="quiesced", outcome="stopped", evidence="verified")
+        fake.turn(session.id, "t1")["stop_confirmed_at"] = True
+        await mgr._reap_once()
+        snapshot = (still_open, session.id in mgr._live)
+        await _stop(mgr, provider)
+        return snapshot
+
+    assert asyncio.run(run()) == (True, False)
+
+
+def test_failed_deliveries_count_toward_the_bound_and_an_unresolved_owner_does_not(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.chat import agent_run_cancel, routing
+    from src.repositories.chat_turns_pg import MAX_STOP_ATTEMPTS
+
+    fake = FakeTurnsRepo(sessions=None)
+    fake.turns[("c1", "t1")] = {
+        "chat_id": "c1",
+        "turn_id": "t1",
+        "seq": 1,
+        "generation": 1,
+        "sandbox_id": "sbx",
+        "exec_state": "delivered",
+        "outcome": None,
+        "evidence": "unknown",
+        "evidence_source": None,
+        "stop_requested_at": True,
+        "stop_confirmed_at": None,
+        "stop_confirm_source": None,
+        "stop_signal_attempts": 0,
+    }
+    monkeypatch.setattr("src.repositories.chat_turns_repo", lambda: fake)
+
+    def broken(chat_id, turn_id):
+        raise BrokenPipeError("runner stdin is gone")
+
+    monkeypatch.setattr(agent_run_cancel, "signal_turn", broken)
+    monkeypatch.setattr(routing, "owner_state", lambda chat_id: SimpleNamespace(resolved=True, owner="gw-a"))
+    counts = agent_run_cancel._retry_turn_stops(10)
+    assert counts["errors"] == 1
+    assert fake.turn("c1", "t1")["stop_signal_attempts"] == 1
+    for _ in range(10):
+        agent_run_cancel._retry_turn_stops(10)
+    assert fake.turn("c1", "t1")["stop_signal_attempts"] == MAX_STOP_ATTEMPTS

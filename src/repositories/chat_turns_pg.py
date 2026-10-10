@@ -45,6 +45,7 @@ STOP_STATE_CONFIRMED = "confirmed"
 STOP_STATE_UNCONFIRMED = "unconfirmed"
 STOP_UNCONFIRMED = "unconfirmed"
 MAX_STOP_ATTEMPTS = 6
+STOP_EXPIRY_SECONDS = 3600
 
 OUTCOME_STOPPED = "stopped"
 REASON_STOPPED_BY_USER = "stopped_by_user"
@@ -81,11 +82,32 @@ def _rank(column: str) -> str:
     return f"(CASE {column} WHEN 'verified' THEN 2 WHEN 'unverified' THEN 1 ELSE 0 END)"
 
 
-def _raise_evidence(level: str, source: str) -> str:
+EVIDENCE_SOURCES = frozenset(
+    {
+        "executor_end",
+        "not_submitted",
+        "unverified",
+        "done_unverified",
+        "verified_termination",
+        "unverified_recovery",
+    }
+)
+UNKNOWN_EVIDENCE_SOURCE = "unknown"
+
+
+def _evidence_params(level: str, source: str) -> dict[str, str]:
+    return {
+        "ev_level": level,
+        "ev_source": source if source in EVIDENCE_SOURCES else UNKNOWN_EVIDENCE_SOURCE,
+    }
+
+
+def _raise_evidence(level: str) -> str:
     target = 2 if level == EVIDENCE_VERIFIED else 1
     clause = (
-        f"evidence = CASE WHEN {_rank('evidence')} < {target} THEN '{level}' ELSE evidence END, "
-        f"evidence_source = CASE WHEN {_rank('evidence')} < {target} THEN '{source}' ELSE evidence_source END, "
+        f"evidence = CASE WHEN {_rank('evidence')} < {target} THEN CAST(:ev_level AS text) ELSE evidence END, "
+        f"evidence_source = CASE WHEN {_rank('evidence')} < {target} THEN CAST(:ev_source AS text) "
+        "ELSE evidence_source END, "
         f"evidence_at = CASE WHEN {_rank('evidence')} < {target} THEN now() ELSE evidence_at END"
     )
     if level != EVIDENCE_VERIFIED:
@@ -94,7 +116,7 @@ def _raise_evidence(level: str, source: str) -> str:
     return (
         f"{clause}, "
         f"stop_confirmed_at = CASE WHEN {pending} THEN now() ELSE stop_confirmed_at END, "
-        f"stop_confirm_source = CASE WHEN {pending} THEN '{source}' ELSE stop_confirm_source END"
+        f"stop_confirm_source = CASE WHEN {pending} THEN CAST(:ev_source AS text) ELSE stop_confirm_source END"
     )
 
 
@@ -309,10 +331,11 @@ class ChatTurnsPgRepository:
                 conn.execute(
                     sa.text(
                         "SELECT outcome, evidence, evidence_source, stop_requested_at, stop_confirmed_at, "
-                        "stop_signal_attempts "
+                        "stop_signal_attempts, "
+                        "stop_requested_at < now() - make_interval(secs => :expiry) AS expired "
                         "FROM chat_turns WHERE chat_id = :chat_id AND turn_id = :turn_id FOR UPDATE"
                     ),
-                    {"chat_id": chat_id, "turn_id": turn_id},
+                    {"chat_id": chat_id, "turn_id": turn_id, "expiry": STOP_EXPIRY_SECONDS},
                 )
                 .mappings()
                 .first()
@@ -322,7 +345,7 @@ class ChatTurnsPgRepository:
             if turn["stop_requested_at"] is not None:
                 if turn["stop_confirmed_at"] is not None:
                     return StopRequest(STOP_STOPPED)
-                exhausted = int(turn["stop_signal_attempts"]) >= MAX_STOP_ATTEMPTS
+                exhausted = int(turn["stop_signal_attempts"]) >= MAX_STOP_ATTEMPTS or bool(turn["expired"])
                 return StopRequest(STOP_UNCONFIRMED if exhausted else STOP_REQUESTED)
             proven = turn["evidence"] == EVIDENCE_VERIFIED
             if proven and turn["outcome"] is not None:
@@ -354,16 +377,18 @@ class ChatTurnsPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    "SELECT stop_requested_at, stop_confirmed_at, stop_signal_attempts FROM chat_turns "
+                    "SELECT stop_requested_at, stop_confirmed_at, stop_signal_attempts, "
+                    "stop_requested_at < now() - make_interval(secs => :expiry) AS expired FROM chat_turns "
                     "WHERE chat_id = :chat_id AND turn_id = :turn_id"
                 ),
-                {"chat_id": chat_id, "turn_id": turn_id},
+                {"chat_id": chat_id, "turn_id": turn_id, "expiry": STOP_EXPIRY_SECONDS},
             ).first()
         if row is None or row.stop_requested_at is None:
             return None
         if row.stop_confirmed_at is not None:
             return STOP_STATE_CONFIRMED
-        return STOP_STATE_UNCONFIRMED if row.stop_signal_attempts >= MAX_STOP_ATTEMPTS else STOP_STATE_REQUESTED
+        exhausted = row.stop_signal_attempts >= MAX_STOP_ATTEMPTS or bool(row.expired)
+        return STOP_STATE_UNCONFIRMED if exhausted else STOP_STATE_REQUESTED
 
     def claim_unconfirmed_stops(self, limit: int) -> list[dict[str, Any]]:
         with self._engine.begin() as conn:
@@ -374,6 +399,7 @@ class ChatTurnsPgRepository:
                                SELECT chat_id, turn_id FROM chat_turns
                                WHERE stop_requested_at IS NOT NULL AND stop_confirmed_at IS NULL
                                  AND stop_signal_attempts < :max_attempts
+                                 AND stop_requested_at > now() - make_interval(secs => :expiry)
                                  AND (exec_state IN ('reserved', 'delivered', 'ambiguous')
                                       OR (exec_state IN ('ended', 'quiesced') AND evidence <> 'verified'))
                                  AND (stop_signalled_at IS NULL
@@ -393,6 +419,7 @@ class ChatTurnsPgRepository:
                         "base": CANCEL_RETRY_BASE_S,
                         "cap": CANCEL_RETRY_MAX_S,
                         "max_attempts": MAX_STOP_ATTEMPTS,
+                        "expiry": STOP_EXPIRY_SECONDS,
                         "limit": max(1, int(limit)),
                     },
                 )
@@ -518,12 +545,18 @@ class ChatTurnsPgRepository:
             row = conn.execute(
                 sa.text(
                     "UPDATE chat_turns SET outcome = 'not_answered', outcome_reason = 'delivery_failed', "
-                    f"outcome_at = now(), {_raise_evidence(EVIDENCE_VERIFIED, 'not_submitted')} "
+                    f"outcome_at = now(), {_raise_evidence(EVIDENCE_VERIFIED)} "
                     "WHERE chat_id = :chat_id AND turn_id = :turn_id AND generation = :generation "
                     f"AND exec_state = 'reserved' AND outcome IS NULL AND {_OWNED} "
                     "RETURNING stop_requested_at IS NOT NULL AS stopping"
                 ),
-                {"chat_id": chat_id, "turn_id": turn_id, "owner": owner, "generation": generation},
+                {
+                    "chat_id": chat_id,
+                    "turn_id": turn_id,
+                    "owner": owner,
+                    "generation": generation,
+                    **_evidence_params(EVIDENCE_VERIFIED, "not_submitted"),
+                },
             ).first()
             if row is not None and row.stopping:
                 _confirm_run_flag(conn, chat_id, turn_id)
@@ -562,7 +595,7 @@ class ChatTurnsPgRepository:
                     "THEN 'stopped_by_user' ELSE CAST(:failure AS text) END ELSE outcome_reason END, "
                     "outcome_at = CASE WHEN outcome IS NULL AND exec_state <> 'ended' "
                     "AND CAST(:failure AS text) IS NOT NULL THEN now() ELSE outcome_at END, "
-                    f"{_raise_evidence(level, evidence_source)} "
+                    f"{_raise_evidence(level)} "
                     "WHERE chat_id = :chat_id AND turn_id = :turn_id AND generation = :generation "
                     f"AND {_OWNED} "
                     "RETURNING stop_requested_at IS NOT NULL AS stopping"
@@ -573,6 +606,7 @@ class ChatTurnsPgRepository:
                     "owner": owner,
                     "generation": generation,
                     "failure": failure_reason,
+                    **_evidence_params(level, evidence_source),
                 },
             ).first()
             if row is not None and row.stopping and level == EVIDENCE_VERIFIED:
@@ -587,11 +621,11 @@ class ChatTurnsPgRepository:
             _bound(conn)
             row = conn.execute(
                 sa.text(
-                    f"UPDATE chat_turns SET {_raise_evidence(level, evidence_source)} "
+                    f"UPDATE chat_turns SET {_raise_evidence(level)} "
                     "WHERE chat_id = :chat_id AND turn_id = :turn_id AND exec_state IN ('ended', 'quiesced') "
                     "RETURNING stop_requested_at IS NOT NULL AS stopping"
                 ),
-                {"chat_id": chat_id, "turn_id": turn_id},
+                {"chat_id": chat_id, "turn_id": turn_id, **_evidence_params(level, evidence_source)},
             ).first()
             if row is not None and row.stopping and level == EVIDENCE_VERIFIED:
                 _confirm_run_flag(conn, chat_id, turn_id)
@@ -763,11 +797,11 @@ class ChatTurnsPgRepository:
                 touched = conn.execute(
                     sa.text(
                         "UPDATE chat_turns SET exec_state = CASE WHEN exec_state = 'ended' THEN 'ended' ELSE 'quiesced' END, exec_at = now(), "
-                        f"{_raise_evidence(level, turn_source)} "
+                        f"{_raise_evidence(level)} "
                         "WHERE chat_id = :chat_id AND turn_id = :turn_id "
                         "RETURNING stop_requested_at IS NOT NULL AS stopping"
                     ),
-                    {"chat_id": chat_id, "turn_id": turn["turn_id"]},
+                    {"chat_id": chat_id, "turn_id": turn["turn_id"], **_evidence_params(level, turn_source)},
                 ).first()
                 stop_confirmed = bool(verified and touched is not None and touched.stopping)
                 if stop_confirmed:
@@ -858,14 +892,15 @@ class ChatTurnsPgRepository:
                     sa.text(
                         "SELECT t.turn_id, t.seq, t.generation, t.sandbox_id, t.exec_state, t.outcome, "
                         "t.outcome_reason, t.evidence, t.assistant_message_id, t.stop_requested_at, "
-                        "t.stop_confirmed_at, t.stop_signal_attempts "
+                        "t.stop_confirmed_at, t.stop_signal_attempts, "
+                        "(t.stop_requested_at < now() - make_interval(secs => :expiry)) AS stop_expired "
                         "FROM chat_turns t WHERE t.chat_id = :chat_id AND "
                         "(t.turn_id = ANY(CAST(:turn_ids AS text[])) OR t.outcome IS NULL "
                         "OR t.exec_state IN ('reserved', 'delivered', 'ambiguous') "
                         "OR (t.stop_requested_at IS NOT NULL AND t.stop_confirmed_at IS NULL)) "
                         "ORDER BY (t.turn_id = ANY(CAST(:turn_ids AS text[]))) DESC, t.seq LIMIT :limit"
                     ),
-                    {"chat_id": chat_id, "turn_ids": list(turn_ids), "limit": limit},
+                    {"chat_id": chat_id, "turn_ids": list(turn_ids), "limit": limit, "expiry": STOP_EXPIRY_SECONDS},
                 )
                 .mappings()
                 .all()

@@ -32,6 +32,7 @@ function makeHarness(over = {}) {
     refused: [],
     outcomes: [],
     stops: [],
+    summaries: [],
     reconciles: [],
     fetchImpl: null,
     reconcileImpl: async () => ({ ok: true }),
@@ -58,6 +59,7 @@ function makeHarness(over = {}) {
     onRefused: (err, chatId) => h.refused.push([err.status, chatId]),
     onTurnOutcome: (turn, chatId) => h.outcomes.push([turn.turn_id, turn.state, chatId]),
     onStopRequested: (turn, chatId) => h.stops.push([turn.turn_id, chatId]),
+    onStopSummary: (copy, chatId) => h.summaries.push([copy, chatId]),
     ...over,
   });
   h.advance = async (ms) => {
@@ -784,3 +786,19 @@ console.log(JSON.stringify({
     assert out["allProven"] == copy["confirmed"]
     assert out["stillRequested"] == out["laterConfirmation"] == copy["requested"]
     assert out["outsideTargets"] is None
+
+
+def test_the_background_watcher_aggregates_every_stop_target_and_unconfirmed_outranks_stopped() -> None:
+    out = _run(
+        """
+const h = makeHarness();
+const turn = (id, stop) => ({ turn_id: id, seq: 1, state: "completed", exec_state: "ended", evidence: "unknown", stop });
+h.watcher.observe("c1", 1, { state: "idle", last_assistant_message_id: "a1", turns: [turn("a", "requested"), turn("b", "requested")] });
+await h.advance(3000);
+await h.answer({ state: "idle", last_assistant_message_id: "a1", turns: [turn("a", "unconfirmed"), turn("b", "confirmed")] });
+console.log(JSON.stringify({ summaries: h.summaries, copy: STOP_COPY, end: snapshot(h) }));
+"""
+    )
+    assert out["summaries"][-1] == [out["copy"]["unconfirmed"], "c1"]
+    assert out["summaries"][0][0] == out["copy"]["requested"]
+    assert out["end"]["active"] is False

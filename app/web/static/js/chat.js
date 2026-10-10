@@ -7373,11 +7373,12 @@ const _turnWatcher = createTurnStatusWatcher({
   reconcile: (chatId) => reconcileHistory(chatId),
   onState: _applyWatchedTurnState,
   onTurnOutcome: (turn, chatId) => {
-    const copy = stopCopy(turn) || TURN_OUTCOME_COPY[turn.state];
+    if (turn.stop) return;
+    const copy = TURN_OUTCOME_COPY[turn.state];
     if (copy && chatId === currentChatId) setStatus(copy, "info");
   },
-  onStopRequested: (turn, chatId) => {
-    if (chatId === currentChatId) setStatus(STOP_COPY.requested, "info");
+  onStopSummary: (copy, chatId) => {
+    if (chatId === currentChatId) setStatus(copy, "info");
   },
   onRefused: (err) => { handleExpiredSession(err); },
 });

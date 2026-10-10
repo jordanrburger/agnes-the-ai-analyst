@@ -155,6 +155,7 @@ export function createTurnStatusWatcher(deps) {
     onRefused,
     onTurnOutcome = () => {},
     onStopRequested = () => {},
+    onStopSummary = () => {},
     fastMs = 3000,
     slowMs = 15000,
     slowAfterMs = 120000,
@@ -246,6 +247,11 @@ export function createTurnStatusWatcher(deps) {
       } else if (s.tracked.delete(turn.turn_id)) {
         onTurnOutcome(turn, s.chatId);
       }
+    }
+    const stopTurns = turns.filter((t) => t && typeof t.turn_id === "string" && t.stop);
+    if (stopTurns.length) {
+      const copy = stopPollCopy(stopTurns, stopTurns.map((t) => t.turn_id));
+      if (copy) onStopSummary(copy, s.chatId);
     }
   }
 

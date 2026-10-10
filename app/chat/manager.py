@@ -1139,6 +1139,7 @@ class LiveSession:
     inbound_last_seq: int = 0
     run_for_turn: dict[str, str] = field(default_factory=dict)
     cancel_teardown_pending: bool = False
+    stop_teardown_pending: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -2350,26 +2351,45 @@ class ChatManager:
             await live.handle.stdin.drain()
         return CANCEL_DELIVERED
 
+    async def _harvest_before_stop(self, chat_id: str) -> None:
+        budget = max(0.05, agent_run_cancel.teardown_deadline_seconds() / 4)
+        try:
+            await asyncio.wait_for(self._quiesce_and_harvest(chat_id), timeout=budget)
+        except Exception:
+            logger.warning("stop teardown: harvesting %s did not finish; proceeding", chat_id, exc_info=True)
+
+    async def _quiesce_and_harvest(self, chat_id: str) -> None:
+        await self.quiesce_harvests(chat_id)
+        await self.harvest_session_now(chat_id)
+
     async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
         recovered = False
+        interrupted: BaseException | None = None
         try:
-            await self.harvest_session_now(chat_id)
+            await self._harvest_before_stop(chat_id)
             async with self._get_session_lock(chat_id):
                 live = self._live.get(chat_id)
                 barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
                 async with barrier:
                     try:
                         recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
-                    except Exception:
-                        logger.exception("stop escalation failed for %s; reconciling from the durable row", chat_id)
-                    if not recovered and live is not None and live.cancel_teardown_pending:
+                    except BaseException as exc:
+                        interrupted = exc
+                        logger.warning("stop escalation for %s was interrupted; reconciling", chat_id, exc_info=True)
+                    if not recovered and live is not None and live.stop_teardown_pending:
                         recovered = await self._durable.stop_confirmed(chat_id, turn_id)
                 if live is not None and self._live.get(chat_id) is live:
                     if recovered:
                         live.cancel_teardown_pending = False
+                        live.stop_teardown_pending = False
                         await self._kill_locked(chat_id, reason="stop_teardown")
                     elif live.state != SessionState.DEAD:
                         live.cancel_teardown_pending = False
+                        live.stop_teardown_pending = False
+            if not recovered:
+                self._harvest_closed.discard(chat_id)
+            if interrupted is not None and not isinstance(interrupted, Exception):
+                raise interrupted
             return recovered
         except Exception:
             logger.exception("stop teardown failed for %s", chat_id)
@@ -9990,7 +10010,10 @@ class ChatManager:
 
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
-                continue
+                if not (live.stop_teardown_pending and await self._durable.teardown_settled(live)):
+                    continue
+                live.cancel_teardown_pending = False
+                live.stop_teardown_pending = False
             if live.state == SessionState.DEAD:
                 # 3x-crash respawn marks a session DEAD without popping it
                 # from _live (only kill() pops). GC it here or dead entries

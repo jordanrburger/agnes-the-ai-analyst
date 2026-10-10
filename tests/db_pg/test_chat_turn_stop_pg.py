@@ -471,3 +471,36 @@ def test_late_evidence_is_by_turn_identity_not_by_owner_and_only_for_ended_turns
     assert turn["stop_confirmed_at"] is not None
     assert repo.record_late_evidence(chat_id, "t1", evidence="unverified", evidence_source="done_unverified")
     assert repo.get_turn(chat_id, "t1")["evidence"] == "verified"
+
+
+@pytest.mark.parametrize("source", ["x'); DROP TABLE chat_turns; --", "a" * 400, "executor_end"])
+def test_a_crafted_evidence_source_is_bound_not_interpolated_and_normalized(repo, engine, chat_id, source):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert repo.record_done(
+        chat_id, "t1", A, generation, evidence="verified", evidence_source=source, failure_reason=None
+    )
+    turn = repo.get_turn(chat_id, "t1")
+    expected = source if source in chat_turns_pg.EVIDENCE_SOURCES else chat_turns_pg.UNKNOWN_EVIDENCE_SOURCE
+    assert turn["evidence_source"] == expected and turn["stop_confirm_source"] == expected
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM chat_turns")).scalar_one() == 1
+
+
+def test_a_request_older_than_the_expiry_is_unconfirmed_and_no_longer_swept(repo, engine, chat_id):
+    generation = repo.acquire_owner(chat_id, A, LEASE)
+    _deliver(repo, chat_id, "t1", generation)
+    repo.request_stop(chat_id, "t1", "u_one")
+    assert repo.stop_state(chat_id, "t1") == "requested"
+    with engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_turns SET stop_requested_at = now() - interval '2 hours' WHERE chat_id = :c"),
+            {"c": chat_id},
+        )
+    assert repo.stop_state(chat_id, "t1") == "unconfirmed"
+    assert repo.claim_unconfirmed_stops(10) == []
+    assert repo.list_turns(chat_id, [])[0]["stop_expired"] is True
+    assert repo.request_stop(chat_id, "t1", "u_one").state == chat_turns_pg.STOP_UNCONFIRMED
+    assert _done(repo, chat_id, "t1", generation, verified=True)
+    assert repo.stop_state(chat_id, "t1") == "confirmed"
