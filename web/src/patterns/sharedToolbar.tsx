@@ -6,6 +6,9 @@ export interface SharedSection<T> {
   name: string
   noun: string
   rows: T[] | undefined
+  isPending?: boolean
+  isError?: boolean
+  toFlat?: (row: T) => unknown
   facets: Facet<T>[]
   matches: (row: T, term: string) => boolean
 }
@@ -18,6 +21,16 @@ export interface SharedState {
   term: string
   selection: FacetSelection
   sections: SharedSection<unknown>[]
+  compare?: (a: unknown, b: unknown) => number
+}
+
+export function filterSection(state: SharedState, section: SharedSection<unknown>, all: unknown[]) {
+  const term = state.term.trim()
+  const own = new Set(section.facets.map((f) => f.key))
+  const selection = Object.fromEntries(Object.entries(state.selection).filter(([k]) => own.has(k)))
+  const searched = term !== '' ? all.filter((r) => section.matches(r, term)) : all
+  const rows = applyFacets(searched, section.facets, selection)
+  return { rows, narrowed: term !== '' || appliedCount(selection) > 0 }
 }
 
 const SharedToolbarContext = createContext<SharedState | null>(null)
@@ -65,15 +78,16 @@ export function useSharedSection<T>(id: string | undefined) {
     throw new Error(
       `IndexSection "${id}" needs an IndexPage \`sharedToolbar\` section with that id`,
     )
-  const term = state.term.trim()
-  const own = new Set(section.facets.map((f) => f.key))
-  const selection = Object.fromEntries(Object.entries(state.selection).filter(([k]) => own.has(k)))
+  const own = filterSection(state, section as SharedSection<unknown>, [])
+  const { compare } = state
   return {
     section,
-    narrowed: term !== '' || appliedCount(selection) > 0,
+    narrowed: own.narrowed,
     filter: (all: T[]) => {
-      const searched = term !== '' ? all.filter((r) => section.matches(r, term)) : all
-      return applyFacets(searched, section.facets, selection)
+      const { rows } = filterSection(state, section as SharedSection<unknown>, all)
+      const toFlat = section.toFlat
+      if (!compare || !toFlat) return rows as T[]
+      return [...(rows as T[])].sort((a, b) => compare(toFlat(a), toFlat(b)))
     },
   }
 }

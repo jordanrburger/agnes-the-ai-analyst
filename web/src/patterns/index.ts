@@ -131,3 +131,11 @@ export {
 export { StateView, type StateViewProps, type ViewState } from './StateView'
 export { useNarrow } from './useNarrow'
 export { sharedSection, type SharedSection } from './sharedToolbar'
+export {
+  flatList,
+  GROUP_BY_KIND,
+  GROUP_BY_NONE,
+  type FlatGrouping,
+  type FlatList,
+  type FlatOrdering,
+} from './sharedFlat'

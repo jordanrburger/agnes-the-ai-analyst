@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import {
   DisplayMenu,
   IndexPage,
+  flatList,
   IndexSection,
   sharedSection,
   ViewTabs,
@@ -142,7 +143,26 @@ const DOMAIN_COLUMNS: Column<Domain>[] = [
 
 const DOMAIN_FACETS: Facet<Domain>[] = [{ key: 'owner', label: 'Owner', values: (d) => [d.owner] }]
 
-function MultiSectionExample() {
+interface Entry {
+  id: string
+  name: string
+  kind: string
+  owner: string
+}
+
+const ENTRY_COLUMNS: Column<Entry>[] = [
+  { id: 'name', header: 'Name', cell: (e) => e.name },
+  { id: 'kind', header: 'Kind', cell: (e) => e.kind },
+  { id: 'owner', header: 'Owner', cell: (e) => e.owner },
+]
+
+const toEntry =
+  (kind: string) =>
+  (r: { id: string; name: string; owner: string }): Entry => ({ ...r, kind })
+
+function MultiSectionExample({ initialGrouping = 'kind' }: { initialGrouping?: string }) {
+  const [grouping, setGrouping] = useState(initialGrouping)
+  const [ordering, setOrdering] = useState('name')
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
   return (
@@ -164,12 +184,31 @@ function MultiSectionExample() {
           onChange: setTerm,
         },
         facets: { label: 'Filter packages and memory domains', selection, onChange: setSelection },
+        flat: flatList<Entry>({
+          columns: ENTRY_COLUMNS,
+          rowKey: (e) => `${e.kind}:${e.id}`,
+          groupings: [{ id: 'owner', label: 'Owner', groupOf: (e) => e.owner }],
+          orderings: [
+            { id: 'name', label: 'Name', compare: (a, b) => a.name.localeCompare(b.name) },
+            { id: 'owner', label: 'Owner', compare: (a, b) => a.owner.localeCompare(b.owner) },
+          ],
+          messages: {
+            loading: 'Loading…',
+            empty: 'Nothing yet.',
+            nothingFound: 'Nothing matches.',
+          },
+          grouping,
+          onGroupingChange: setGrouping,
+          ordering,
+          onOrderingChange: setOrdering,
+        }),
         sections: [
           sharedSection({
             id: 'packages',
             name: 'Packages',
             noun: 'package',
             rows: PACKAGES,
+            toFlat: toEntry('Data package'),
             facets: FACETS,
             matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.toLowerCase()),
           }),
@@ -178,6 +217,7 @@ function MultiSectionExample() {
             name: 'Memory domains',
             noun: 'domain',
             rows: DOMAINS,
+            toFlat: toEntry('Memory domain'),
             facets: DOMAIN_FACETS,
             matches: (r, t) => `${r.name} ${r.owner}`.toLowerCase().includes(t.toLowerCase()),
           }),
@@ -240,6 +280,18 @@ const RULES = [
   [
     'The primary action is in the page header',
     'Top right, like a detail page. Never in the toolbar.',
+  ],
+  [
+    'One primary in the header; several things to create become New with a menu',
+    'A page that creates more than one kind of thing shows one New button with a menu of the options. Other actions are the secondary action beside it; more go in the menu.',
+  ],
+  [
+    'Several kinds on one page are groups',
+    'Grouping by kind is the default and shows one section per kind, each with its own columns, count and empty message. Display can regroup (a page-defined grouping, or None) into one table of the columns the kinds share, ordered within each group. Grouping and ordering live in the URL.',
+  ],
+  [
+    'Several sections, one toolbar',
+    'Search and Filter cover every section. A filter narrows only the sections that have its field, and its chip names them. Each section keeps its own count and its own empty message. A page with one section keeps that section’s own toolbar.',
   ],
   [
     'Phone',
@@ -319,6 +371,14 @@ export const Default: Story = {}
 
 export const SeveralSections: Story = {
   render: () => <MultiSectionExample />,
+}
+
+export const GroupedByOwner: Story = {
+  render: () => <MultiSectionExample initialGrouping="owner" />,
+}
+
+export const NoGrouping: Story = {
+  render: () => <MultiSectionExample initialGrouping="none" />,
 }
 
 export const Rules: Story = {

@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react'
-import { KindGlyph, type ActionsColumn, type Column, type Facet } from '../../patterns'
+import {
+  KindGlyph,
+  type ActionsColumn,
+  type Column,
+  type Facet,
+  type FlatGrouping,
+  type FlatOrdering,
+} from '../../patterns'
 import type { OverviewDomain, OverviewPackage, OverviewShare } from './types'
 
 function WarnGlyph() {
@@ -215,6 +222,104 @@ export const DOMAIN_COLUMNS: Column<OverviewDomain>[] = [
     headTitle: 'Groups this domain is granted to, and what it does in their workspace',
     col: { width: '34%' },
     cell: (d) => shareReadout(d.sharing),
+  },
+]
+
+export interface FlatEntry {
+  id: string
+  kind: 'Data package' | 'Memory domain'
+  name: string
+  description: string
+  href: string
+  contents: number
+  sharing: OverviewShare[]
+  package?: OverviewPackage
+}
+
+export const flatPackage = (p: OverviewPackage): FlatEntry => ({
+  id: `package:${p.id}`,
+  kind: 'Data package',
+  name: p.name,
+  description: p.description,
+  href: p.drilldown_url,
+  contents: p.table_count,
+  sharing: p.sharing,
+  package: p,
+})
+
+export const flatDomain = (d: OverviewDomain): FlatEntry => ({
+  id: `domain:${d.id}`,
+  kind: 'Memory domain',
+  name: d.name,
+  description: d.description,
+  href: d.drilldown_url,
+  contents: d.items_count,
+  sharing: d.sharing,
+})
+
+export const FLAT_COLUMNS: Column<FlatEntry>[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    col: { width: '40%' },
+    cell: (e) => (
+      <NameCell
+        href={e.href}
+        glyph={e.kind === 'Data package' ? 'data' : 'memory'}
+        name={e.name}
+        description={e.description}
+      />
+    ),
+  },
+  { id: 'kind', header: 'Kind', col: { width: '14%' }, cell: (e) => e.kind },
+  {
+    id: 'contents',
+    header: 'Contents',
+    col: { width: '14%' },
+    cell: (e) =>
+      e.contents === 0 ? (
+        <span className="adp-chip adp-chip--warn">
+          <span>None</span>
+        </span>
+      ) : (
+        <span className="adp-num">
+          {e.contents}{' '}
+          {e.kind === 'Data package'
+            ? e.contents === 1
+              ? 'table'
+              : 'tables'
+            : e.contents === 1
+              ? 'item'
+              : 'items'}
+        </span>
+      ),
+  },
+  {
+    id: 'shared',
+    header: 'Shared with',
+    col: { width: '32%' },
+    cell: (e) => shareReadout(e.sharing),
+  },
+]
+
+export const flatRowActions = (e: FlatEntry): ReactNode =>
+  e.package ? packageRowActions(e.package) : null
+
+export const FLAT_GROUPINGS: FlatGrouping<FlatEntry>[] = [
+  {
+    id: 'sharing',
+    label: 'Sharing',
+    groupOf: (e) => (e.sharing.length ? 'Shared' : 'Not shared'),
+    order: ['Not shared', 'Shared'],
+  },
+]
+
+export const FLAT_ORDERINGS: FlatOrdering<FlatEntry>[] = [
+  { id: 'name', label: 'Name', compare: (a, b) => a.name.localeCompare(b.name) },
+  {
+    id: 'contents',
+    label: 'Contents, most first',
+    compare: (a, b) => b.contents - a.contents || a.name.localeCompare(b.name),
   },
 ]
 

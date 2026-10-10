@@ -7,6 +7,7 @@ import {
   IndexSection,
   Note,
   SectionTabs,
+  flatList,
   sharedSection,
   type FacetSelection,
 } from '../../../patterns'
@@ -15,6 +16,13 @@ import {
   DOMAIN_COLUMNS,
   DOMAIN_FACETS,
   matchesDomain,
+  FLAT_COLUMNS,
+  FLAT_GROUPINGS,
+  FLAT_ORDERINGS,
+  flatDomain,
+  flatPackage,
+  flatRowActions,
+  type FlatEntry,
   matchesPackage,
   PACKAGE_ACTIONS_COLUMN,
   PACKAGE_COLUMNS,
@@ -22,12 +30,28 @@ import {
   packageRowActions,
 } from '../../../features/data-packages-index/columns'
 
-export const Route = createFileRoute('/admin/data-packages/')({ component: DataPackagesIndexRoute })
+type DataPackagesSearch = { group?: string; order?: string }
+
+function validateSearch(raw: Record<string, unknown>): DataPackagesSearch {
+  return {
+    ...(typeof raw.group === 'string' && raw.group !== '' ? { group: raw.group } : {}),
+    ...(typeof raw.order === 'string' && raw.order !== '' ? { order: raw.order } : {}),
+  }
+}
+
+export const Route = createFileRoute('/admin/data-packages/')({
+  validateSearch,
+  component: DataPackagesIndexRoute,
+})
 
 function DataPackagesIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => overviewApi(api), [api])
   const q = useQuery({ queryKey: ['data-packages-overview'], queryFn: () => client.get() })
+  const navigate = Route.useNavigate()
+  const { group, order } = Route.useSearch()
+  const setDisplay = (next: DataPackagesSearch) =>
+    void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true })
   const [term, setTerm] = useState('')
   const [selection, setSelection] = useState<FacetSelection>({})
 
@@ -96,12 +120,36 @@ function DataPackagesIndexRoute() {
           selection,
           onChange: setSelection,
         },
+        flat: flatList<FlatEntry>({
+          columns: FLAT_COLUMNS,
+          rowKey: (e) => e.id,
+          rowActions: flatRowActions,
+          pinnedActions: true,
+          actionsColumn: PACKAGE_ACTIONS_COLUMN,
+          tableExtraClassName: 'adp-table',
+          groupings: FLAT_GROUPINGS,
+          orderings: FLAT_ORDERINGS,
+          messages: {
+            loading: 'Loading data packages and memory domains…',
+            empty: 'No data packages or memory domains yet.',
+            nothingFound: 'Nothing matches these filters.',
+            failed,
+          },
+          grouping: group ?? 'kind',
+          onGroupingChange: (next) => setDisplay({ group: next === 'kind' ? undefined : next }),
+          ordering: order ?? FLAT_ORDERINGS[0]?.id,
+          onOrderingChange: (next) =>
+            setDisplay({ order: next === FLAT_ORDERINGS[0]?.id ? undefined : next }),
+        }),
         sections: [
           sharedSection({
             id: 'packages',
             name: 'Packages',
             noun: 'package',
             rows: q.data?.packages,
+            isPending: q.isPending,
+            isError: q.isError,
+            toFlat: flatPackage,
             facets: PACKAGE_FACETS,
             matches: matchesPackage,
           }),
@@ -110,6 +158,9 @@ function DataPackagesIndexRoute() {
             name: 'Memory domains',
             noun: 'domain',
             rows: q.data?.domains,
+            isPending: q.isPending,
+            isError: q.isError,
+            toFlat: flatDomain,
             facets: DOMAIN_FACETS,
             matches: matchesDomain,
           }),

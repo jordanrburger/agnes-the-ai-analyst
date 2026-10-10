@@ -14,6 +14,7 @@ import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
 import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import type { ViewState } from './StateView'
+import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
 import { useNarrow } from './useNarrow'
 
 export interface QueryLike<T> {
@@ -40,6 +41,7 @@ export interface SharedToolbar {
   facets?: { label: string; selection: FacetSelection; onChange: (s: FacetSelection) => void }
   sections: SharedSection<unknown>[]
   display?: ReactNode
+  flat?: FlatList<unknown>
 }
 
 interface IndexPageBase {
@@ -155,9 +157,9 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
 function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
   const menu = useFacetMenu()
   const narrow = useNarrow()
-  const { search, facets, sections, display } = toolbar
+  const { search, facets, sections, display, flat } = toolbar
   const merged = mergeFacets(sections)
-  if (!search && !facets && !display) return null
+  if (!search && !facets && !display && !flat) return null
   const selection = facets?.selection ?? {}
   const shared = facets && { ...facets, list: merged.list }
   return (
@@ -185,7 +187,12 @@ function SharedToolbarRow({ toolbar }: { toolbar: SharedToolbar }) {
             trigger={narrow ? 'icon' : 'filter'}
           />
         )}
-        {display && <div className="index-toolbar__end">{display}</div>}
+        {(flat || display) && (
+          <div className="index-toolbar__end">
+            {flat && <FlatDisplay flat={flat} />}
+            {display}
+          </div>
+        )}
       </div>
       {shared && appliedCount(selection) > 0 && <FacetChipRow facets={shared} menu={menu} />}
     </>
@@ -236,15 +243,19 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
 
 function SectionsBody({ sections, toolbar }: { sections: ReactNode; toolbar?: SharedToolbar }) {
   if (!toolbar) return <>{sections}</>
+  const { flat } = toolbar
+  const { picked, isDefault } = orderingCompare(flat)
   const state: SharedState = {
     term: toolbar.search?.value ?? '',
     selection: toolbar.facets?.selection ?? {},
     sections: toolbar.sections,
+    compare: !isDefault && picked ? (a, b) => picked.compare(a, b) : undefined,
   }
+  const byKind = isKindGrouping(flat, flat?.grouping)
   return (
     <SharedToolbarProvider value={state}>
       <SharedToolbarRow toolbar={toolbar} />
-      {sections}
+      {byKind || !flat ? sections : <FlatBody flat={flat} state={state} />}
     </SharedToolbarProvider>
   )
 }
