@@ -654,11 +654,13 @@ from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.attachments import router as attachments_router
 from app.api.jira_webhooks import router as jira_webhooks_router
+from app.api.certified_queries import router as certified_queries_router
 from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
 from app.api.glossary import router as glossary_router
 from app.api.documentation import router as documentation_router
 from app.api.setup_advanced import router as setup_advanced_router
+from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
@@ -667,6 +669,7 @@ from app.api.artifacts_access_requests import router as artifacts_access_request
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
 from app.api.artifact_watches import router as artifact_watches_router
+from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
@@ -3360,10 +3363,12 @@ def create_app() -> FastAPI:
     app.include_router(attachments_router)
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
+    app.include_router(certified_queries_router)
     app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
+    app.include_router(semantic_annotations_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
@@ -3554,6 +3559,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
+    app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(content_systems_router)

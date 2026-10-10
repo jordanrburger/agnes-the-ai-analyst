@@ -161,6 +161,7 @@
        order a screen reader follows too. Self-guarded: renders nothing unless
        this request is actually in a view-as session. #}
     {% include '_view_as_banner.html' %}
+    {% include '_identity_watch.html' %}
 
     {# Auto-import component macros for child templates. Children call
        directly: {{ ds.button(...) }}, {% call ds.panel(...) %}…{% endcall %} #}

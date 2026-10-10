@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.metric_governance_helpers import enable_metric_governance
+
 PANEL_JS = Path("app/web/static/js/chat_citation_panel.js").resolve()
 CHAT_JS = Path("app/web/static/js/chat.js")
 
@@ -58,6 +60,11 @@ def _spa_bootstrap(page: str) -> dict:
     match = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', page, re.DOTALL)
     assert match, "the page is not the SPA shell"
     return json.loads(html.unescape(match.group(1)))
+
+
+@pytest.fixture(autouse=True)
+def _metric_governance_on(e2e_env, monkeypatch):
+    enable_metric_governance(monkeypatch)
 
 
 def _auth(token):
@@ -213,7 +220,7 @@ def test_a_metric_outside_the_callers_stack_is_a_denial_not_a_definition(seeded_
 def test_a_metric_that_is_not_defined_says_so_rather_than_emptying(seeded_app):
     body = _cite(seeded_app["client"], seeded_app["admin_token"], "metric", "nope/nope").json()
     assert body["status"] == "missing"
-    assert body["href"] == "/semantic-layer?tab=all_metrics", (
+    assert body["href"] == "/metric-catalog", (
         "the registry stays reachable, but UNFILTERED — a `?q=` for a name nothing carries "
         "opens the page on 'Nothing matches that search', a control that looks like the way "
         "forward and is not"
@@ -696,12 +703,7 @@ _TABLE = {
 }
 
 
-def test_the_metric_door_uses_the_name_the_tab_actually_indexes(seeded_app):
-    """The All-metrics tab filters on what the ROW says — name, display name,
-    description, synonyms (`data-ft`) — never on the registry id. A `metric:`
-    line carries the id, so sending the id through `?q=` opened the page
-    filtered to nothing: the one door out of the panel landed on "Nothing
-    matches that search" for a metric that exists. (Review.)"""
+def test_the_metric_door_opens_the_metric_in_the_catalog(seeded_app):
     c, token = seeded_app["client"], seeded_app["admin_token"]
     from src.repositories import metric_repo
 
@@ -709,12 +711,7 @@ def test_the_metric_door_uses_the_name_the_tab_actually_indexes(seeded_app):
         id="finance/mrr", name="mrr", display_name="Monthly Recurring Revenue", category="finance", sql="SELECT 1"
     )
     body = _cite(c, token, "metric", "finance/mrr").json()
-    assert body["href"] == "/semantic-layer?tab=all_metrics&q=mrr", "the row's own name, not its id"
-
-    page = c.get("/semantic-layer", params={"tab": "all_metrics"}, headers=_auth(token)).text
-    ft = re.findall(r'data-ft="([^"]*)"', page)
-    assert any("mrr" in f for f in ft), "the name is what the tab indexes"
-    assert not any("finance/mrr" in f for f in ft), "…and the id is not, which is the whole bug"
+    assert body["href"] == "/metric-catalog/finance/mrr"
 
 
 _AMBIGUOUS_DOCUMENT = {

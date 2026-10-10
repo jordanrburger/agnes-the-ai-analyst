@@ -212,7 +212,9 @@ __all__ = [
     # Semantic-layer feedback queue (F4.5) — Postgres-only
     "semantic_feedback_repo",
     "metric_owners_repo",
+    "certified_queries_repo",
     "metric_approvals_repo",
+    "metric_execution_policies_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
@@ -222,6 +224,7 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "semantic_annotations_repo",
     "memory_items_repo",
     "memory_item_usage_repo",
     "improvement_proposals_repo",
@@ -823,8 +826,14 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "metric_owners": {
         PG: ("src.repositories.metric_owners_pg", "MetricOwnersPgRepository"),
     },
+    "certified_queries": {
+        PG: ("src.repositories.certified_queries_pg", "CertifiedQueriesPgRepository"),
+    },
     "metric_approvals": {
         PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
+    },
+    "metric_execution_policies": {
+        PG: ("src.repositories.metric_execution_policies_pg", "MetricExecutionPoliciesPgRepository"),
     },
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
@@ -880,6 +889,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
+    "semantic_annotations": {
+        PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
@@ -1186,6 +1198,14 @@ def metric_owners_repo() -> Any:
 
 def metric_approvals_repo() -> Any:
     return _build("metric_approvals")
+
+
+def metric_execution_policies_repo() -> Any:
+    return _build("metric_execution_policies")
+
+
+def certified_queries_repo() -> Any:
+    return _build("certified_queries")
 
 
 def glossary_repo() -> Any:
@@ -1649,6 +1669,10 @@ def memory_detection_runs_repo() -> Any:
 
 def memory_signals_repo() -> Any:
     return _build("memory_signals")
+
+
+def semantic_annotations_repo() -> Any:
+    return _build("semantic_annotations")
 
 
 def memory_items_repo() -> Any:

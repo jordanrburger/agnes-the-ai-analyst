@@ -56,6 +56,14 @@ export {
   type FacetSelection,
 } from './facets'
 export { ToolbarButton, type ToolbarButtonProps } from './ToolbarButton'
+export {
+  PageSkeleton,
+  SkeletonBlock,
+  SkeletonCards,
+  SkeletonRows,
+  type PageSkeletonKind,
+  type PageSkeletonProps,
+} from './PageSkeleton'
 export { FactList, type Fact, type FactListProps } from './FactList'
 export { FitGuide, type FitGuideProps } from './FitGuide'
 export { FactStrip, type FactStripProps, type StripFact } from './FactStrip'

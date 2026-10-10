@@ -58,7 +58,7 @@ function McpConnectRoute() {
         </>
       )}
       source={otherEditorsMarkdown}
-      loading={<StateView state="loading" message="Loading editor setup…" />}
+      loading="Loading editor setup…"
       failed={<StateView state="failed" message="Failed to load editor setup." />}
       notFound={
         <StateView

@@ -505,18 +505,21 @@ def _insert_raw_proposal(engine, proposal_id, *, target_kind="memory", action="c
         )
 
 
-def test_a_proposal_for_another_target_kind_is_invisible_and_cannot_be_decided(store, pg_engine_with_schema):
+def test_a_semantic_proposal_stays_out_of_the_memory_queue_and_is_decided_as_semantic(store, pg_engine_with_schema, monkeypatch):
     from src.corporate_memory.review import ReviewError, decide
 
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     proposals, items = store
     _insert_raw_proposal(pg_engine_with_schema, "prop_semantic", target_kind="semantic_model")
-    assert proposals.get("prop_semantic") is None
+    assert proposals.get("prop_semantic")["target_kind"] == "semantic_model"
     assert "prop_semantic" not in {p["id"] for p in proposals.list()}
     assert "prop_semantic" not in {p["id"] for p in proposals.list(domain_ids=["md_finance"])}
+    assert [p["id"] for p in proposals.list(target_kind="semantic_model")] == ["prop_semantic"]
     with pytest.raises(ReviewError) as excinfo:
         decide("prop_semantic", decision="approve", actor_id="admin1")
-    assert (excinfo.value.code, excinfo.value.status) == ("proposal_not_found", 404)
+    assert (excinfo.value.code, excinfo.value.status) == ("verification_note_required", 422)
     assert items.count() == 0
+    assert proposals.get("prop_semantic")["status"] == "unverified"
 
 
 def test_an_unexpected_action_is_refused_rather_than_applied_as_an_update(store, pg_engine_with_schema):

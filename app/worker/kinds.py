@@ -1670,6 +1670,8 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             artifact,
             actor_user_id=payload.get("requested_by"),
             by_principal=bool(payload.get("requested_by_principal")),
+            only=payload.get("only"),
+            auto=bool(payload.get("auto")),
         )
         log_safe(
             user_id=payload.get("requested_by"),
@@ -1686,6 +1688,12 @@ def _run_artifacts_refresh(payload: dict) -> dict:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+
+
+def _run_artifacts_filtered_run(payload: dict) -> dict:
+    from src.artifacts.filtered_runs import filtered_runs
+
+    return filtered_runs().run_job(payload)
 
 
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
@@ -2196,6 +2204,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_certified_queries_check(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_checks import run_certified_queries_check
+
+    return run_certified_queries_check(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -2549,6 +2563,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-filtered-run",
+            handler=_run_artifacts_filtered_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -2566,6 +2589,15 @@ def register_all_kinds() -> None:
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             # No retry: the next 15-minute tick picks up whatever is still
             # pending, and a notice is claimed once whatever happens here.
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="certified-queries-check",
+            handler=_run_certified_queries_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

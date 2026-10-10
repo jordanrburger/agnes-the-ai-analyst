@@ -16,6 +16,7 @@ import { ApiError } from '../api/errors'
 import { ConfirmAction } from './ConfirmAction'
 import type { QueryLike } from './IndexPage'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { PageSkeleton } from './PageSkeleton'
 import { SectionCard } from './SectionCard'
 import './patterns.css'
 
@@ -625,7 +626,7 @@ function SectionForm({
   const formId = `${section.id}-form`
   return (
     <>
-      {section.intro}
+      {section.intro && <div className="form-page__intro">{section.intro}</div>}
       <form.Subscribe selector={(state) => !state.isDefaultValue}>
         {(dirty) => <DirtyReporter id={section.id} dirty={dirty} onDirtyChange={onDirtyChange} />}
       </form.Subscribe>
@@ -814,7 +815,7 @@ export function FormPage<T>({
       return next
     })
   }, [])
-  if (query.isPending) return <>{loading}</>
+  if (query.isPending) return <PageSkeleton kind="form" label={loading} />
   if (query.isError) return failed !== undefined ? <>{failed}</> : null
   const data = query.data as T
   const dangerActions = danger?.(data) ?? []

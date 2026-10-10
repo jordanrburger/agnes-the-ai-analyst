@@ -11,8 +11,8 @@ import {
 } from '@keboola/design'
 import { LayoutGrid, Rows3, SlidersHorizontal } from '@keboola/design/icons'
 import { useState } from 'react'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import { accessShort, ownerName } from './columns'
 import { SORT_LABELS, YOU, defaultSort, sortOf, type FiltersSearch, type Sort } from './state'
 

@@ -35,7 +35,7 @@ function SetupAdvancedRoute() {
           Just getting started? The <a href="/setup">setup guide</a> covers the first hour.
         </>
       )}
-      loading={<StateView state="loading" message="Loading the advanced setup guide…" />}
+      loading="Loading the advanced setup guide…"
       failed={<StateView state="failed" message="Failed to load the advanced setup guide." />}
       notFound={
         <StateView state="not_found" message="The advanced setup guide is not available." />

@@ -10,8 +10,6 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as ArtifactsAccessRouteImport } from './routes/artifacts-access'
-import { Route as ArtifactsFiltersRouteImport } from './routes/artifacts-filters'
-import { Route as ArtifactsPreviewRouteImport } from './routes/artifacts-preview'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as McpConnectRouteImport } from './routes/mcp-connect'
 import { Route as PrivacyRouteImport } from './routes/privacy'
@@ -30,7 +28,7 @@ import { Route as AdminTokensRouteImport } from './routes/admin/tokens'
 import { Route as AdminUsersRouteImport } from './routes/admin/users'
 import { Route as AgentsSchedulesRouteImport } from './routes/agents/schedules'
 import { Route as AppsIndexRouteImport } from './routes/apps/index'
-import { Route as ArtifactsDesignSystemsRouteImport } from './routes/artifacts/design-systems'
+import { Route as ArtifactsIndexRouteImport } from './routes/artifacts/index'
 import { Route as ChatsIndexRouteImport } from './routes/chats/index'
 import { Route as ConnectionsSource_idRouteImport } from './routes/connections/$source_id'
 import { Route as DocumentationIndexRouteImport } from './routes/documentation/index'
@@ -83,16 +81,6 @@ import { Route as AdminStoreSubmissionsSubmission_idRouteImport } from './routes
 const ArtifactsAccessRoute = ArtifactsAccessRouteImport.update({
   id: '/artifacts-access',
   path: '/artifacts-access',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArtifactsFiltersRoute = ArtifactsFiltersRouteImport.update({
-  id: '/artifacts-filters',
-  path: '/artifacts-filters',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ArtifactsPreviewRoute = ArtifactsPreviewRouteImport.update({
-  id: '/artifacts-preview',
-  path: '/artifacts-preview',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InboxRoute = InboxRouteImport.update({
@@ -186,9 +174,9 @@ const AppsIndexRoute = AppsIndexRouteImport.update({
   path: '/apps/',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ArtifactsDesignSystemsRoute = ArtifactsDesignSystemsRouteImport.update({
-  id: '/artifacts/design-systems',
-  path: '/artifacts/design-systems',
+const ArtifactsIndexRoute = ArtifactsIndexRouteImport.update({
+  id: '/artifacts/',
+  path: '/artifacts/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChatsIndexRoute = ChatsIndexRouteImport.update({
@@ -443,8 +431,6 @@ const AdminStoreSubmissionsSubmission_idRoute =
 
 export interface FileRoutesByFullPath {
   '/artifacts-access': typeof ArtifactsAccessRoute
-  '/artifacts-filters': typeof ArtifactsFiltersRoute
-  '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
   '/privacy': typeof PrivacyRoute
@@ -462,7 +448,6 @@ export interface FileRoutesByFullPath {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -476,6 +461,7 @@ export interface FileRoutesByFullPath {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/artifacts/': typeof ArtifactsIndexRoute
   '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
@@ -515,8 +501,6 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/artifacts-access': typeof ArtifactsAccessRoute
-  '/artifacts-filters': typeof ArtifactsFiltersRoute
-  '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
   '/privacy': typeof PrivacyRoute
@@ -534,7 +518,6 @@ export interface FileRoutesByTo {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -548,6 +531,7 @@ export interface FileRoutesByTo {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps': typeof AppsIndexRoute
+  '/artifacts': typeof ArtifactsIndexRoute
   '/chats': typeof ChatsIndexRoute
   '/documentation': typeof DocumentationIndexRoute
   '/metric-catalog': typeof MetricCatalogIndexRoute
@@ -588,8 +572,6 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/artifacts-access': typeof ArtifactsAccessRoute
-  '/artifacts-filters': typeof ArtifactsFiltersRoute
-  '/artifacts-preview': typeof ArtifactsPreviewRoute
   '/inbox': typeof InboxRoute
   '/mcp-connect': typeof McpConnectRoute
   '/privacy': typeof PrivacyRoute
@@ -607,7 +589,6 @@ export interface FileRoutesById {
   '/admin/tokens': typeof AdminTokensRoute
   '/admin/users': typeof AdminUsersRoute
   '/agents/schedules': typeof AgentsSchedulesRoute
-  '/artifacts/design-systems': typeof ArtifactsDesignSystemsRoute
   '/connections/$source_id': typeof ConnectionsSource_idRoute
   '/documentation/$slug': typeof DocumentationSlugRoute
   '/marketplace/format-guide': typeof MarketplaceFormatGuideRoute
@@ -621,6 +602,7 @@ export interface FileRoutesById {
   '/wallet/reconciliation': typeof WalletReconciliationRoute
   '/wallet/settings': typeof WalletSettingsRoute
   '/apps/': typeof AppsIndexRoute
+  '/artifacts/': typeof ArtifactsIndexRoute
   '/chats/': typeof ChatsIndexRoute
   '/documentation/': typeof DocumentationIndexRoute
   '/metric-catalog/': typeof MetricCatalogIndexRoute
@@ -662,8 +644,6 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/artifacts-access'
-    | '/artifacts-filters'
-    | '/artifacts-preview'
     | '/inbox'
     | '/mcp-connect'
     | '/privacy'
@@ -681,7 +661,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -695,6 +674,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/artifacts/'
     | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
@@ -734,8 +714,6 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/artifacts-access'
-    | '/artifacts-filters'
-    | '/artifacts-preview'
     | '/inbox'
     | '/mcp-connect'
     | '/privacy'
@@ -753,7 +731,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -767,6 +744,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps'
+    | '/artifacts'
     | '/chats'
     | '/documentation'
     | '/metric-catalog'
@@ -806,8 +784,6 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/artifacts-access'
-    | '/artifacts-filters'
-    | '/artifacts-preview'
     | '/inbox'
     | '/mcp-connect'
     | '/privacy'
@@ -825,7 +801,6 @@ export interface FileRouteTypes {
     | '/admin/tokens'
     | '/admin/users'
     | '/agents/schedules'
-    | '/artifacts/design-systems'
     | '/connections/$source_id'
     | '/documentation/$slug'
     | '/marketplace/format-guide'
@@ -839,6 +814,7 @@ export interface FileRouteTypes {
     | '/wallet/reconciliation'
     | '/wallet/settings'
     | '/apps/'
+    | '/artifacts/'
     | '/chats/'
     | '/documentation/'
     | '/metric-catalog/'
@@ -879,8 +855,6 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   ArtifactsAccessRoute: typeof ArtifactsAccessRoute
-  ArtifactsFiltersRoute: typeof ArtifactsFiltersRoute
-  ArtifactsPreviewRoute: typeof ArtifactsPreviewRoute
   InboxRoute: typeof InboxRoute
   McpConnectRoute: typeof McpConnectRoute
   PrivacyRoute: typeof PrivacyRoute
@@ -898,7 +872,6 @@ export interface RootRouteChildren {
   AdminTokensRoute: typeof AdminTokensRoute
   AdminUsersRoute: typeof AdminUsersRoute
   AgentsSchedulesRoute: typeof AgentsSchedulesRoute
-  ArtifactsDesignSystemsRoute: typeof ArtifactsDesignSystemsRoute
   ConnectionsSource_idRoute: typeof ConnectionsSource_idRoute
   DocumentationSlugRoute: typeof DocumentationSlugRoute
   MarketplaceFormatGuideRoute: typeof MarketplaceFormatGuideRoute
@@ -912,6 +885,7 @@ export interface RootRouteChildren {
   WalletReconciliationRoute: typeof WalletReconciliationRoute
   WalletSettingsRoute: typeof WalletSettingsRoute
   AppsIndexRoute: typeof AppsIndexRoute
+  ArtifactsIndexRoute: typeof ArtifactsIndexRoute
   ChatsIndexRoute: typeof ChatsIndexRoute
   DocumentationIndexRoute: typeof DocumentationIndexRoute
   MetricCatalogIndexRoute: typeof MetricCatalogIndexRoute
@@ -957,20 +931,6 @@ declare module '@tanstack/react-router' {
       path: '/artifacts-access'
       fullPath: '/artifacts-access'
       preLoaderRoute: typeof ArtifactsAccessRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/artifacts-filters': {
-      id: '/artifacts-filters'
-      path: '/artifacts-filters'
-      fullPath: '/artifacts-filters'
-      preLoaderRoute: typeof ArtifactsFiltersRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/artifacts-preview': {
-      id: '/artifacts-preview'
-      path: '/artifacts-preview'
-      fullPath: '/artifacts-preview'
-      preLoaderRoute: typeof ArtifactsPreviewRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/inbox': {
@@ -1099,11 +1059,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/artifacts/design-systems': {
-      id: '/artifacts/design-systems'
-      path: '/artifacts/design-systems'
-      fullPath: '/artifacts/design-systems'
-      preLoaderRoute: typeof ArtifactsDesignSystemsRouteImport
+    '/artifacts/': {
+      id: '/artifacts/'
+      path: '/artifacts'
+      fullPath: '/artifacts/'
+      preLoaderRoute: typeof ArtifactsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/chats/': {
@@ -1447,8 +1407,6 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   ArtifactsAccessRoute: ArtifactsAccessRoute,
-  ArtifactsFiltersRoute: ArtifactsFiltersRoute,
-  ArtifactsPreviewRoute: ArtifactsPreviewRoute,
   InboxRoute: InboxRoute,
   McpConnectRoute: McpConnectRoute,
   PrivacyRoute: PrivacyRoute,
@@ -1466,7 +1424,6 @@ const rootRouteChildren: RootRouteChildren = {
   AdminTokensRoute: AdminTokensRoute,
   AdminUsersRoute: AdminUsersRoute,
   AgentsSchedulesRoute: AgentsSchedulesRoute,
-  ArtifactsDesignSystemsRoute: ArtifactsDesignSystemsRoute,
   ConnectionsSource_idRoute: ConnectionsSource_idRoute,
   DocumentationSlugRoute: DocumentationSlugRoute,
   MarketplaceFormatGuideRoute: MarketplaceFormatGuideRoute,
@@ -1480,6 +1437,7 @@ const rootRouteChildren: RootRouteChildren = {
   WalletReconciliationRoute: WalletReconciliationRoute,
   WalletSettingsRoute: WalletSettingsRoute,
   AppsIndexRoute: AppsIndexRoute,
+  ArtifactsIndexRoute: ArtifactsIndexRoute,
   ChatsIndexRoute: ChatsIndexRoute,
   DocumentationIndexRoute: DocumentationIndexRoute,
   MetricCatalogIndexRoute: MetricCatalogIndexRoute,

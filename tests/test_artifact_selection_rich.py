@@ -43,6 +43,8 @@ class _Query:
     def __init__(self, name):
         self.name = name
         self.description = f"desc of {name}"
+        self.metric = None
+        self.certified = None
 
 
 class _Manifest:
@@ -59,6 +61,9 @@ class _Live:
         self.refreshes = 0
         self.session_checks: list[str] = []
         self.passthrough_names: set[str] = set()
+
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
 
     def passthrough_query_names(self, artifact):
         return set(self.passthrough_names)

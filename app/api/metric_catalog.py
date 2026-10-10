@@ -7,8 +7,14 @@ from app.auth.access import is_admin_session
 from app.auth.dependencies import require_person_credential
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.rbac import get_accessible_tables
-from src.repositories import RequiresPostgresBackend, metric_approvals_repo, metric_owners_repo, metric_repo
-from src.semantic.metric_approval import STATE_UNAVAILABLE, approver_emails, evaluate_approval
+from src.repositories import (
+    RequiresPostgresBackend,
+    metric_approvals_repo,
+    metric_execution_policies_repo,
+    metric_owners_repo,
+    metric_repo,
+)
+from src.semantic.metric_approval import STATE_UNAVAILABLE, approver_emails, evaluate_approval, policy_fields
 
 SUMMARY_FIELDS = (
     "id",
@@ -128,10 +134,11 @@ def _load_governance():
         active: dict[str, list[dict[str, Any]]] = {}
         for approval in metric_approvals_repo().list_all_active():
             active.setdefault(approval["metric_id"], []).append(approval)
+        policies = metric_execution_policies_repo().list_all()
     except RequiresPostgresBackend:
         return None
     emails = approver_emails([approval for rows in active.values() for approval in rows])
-    return owners, active, emails
+    return owners, active, emails, policies
 
 
 def _tally(values) -> dict[str, int]:
@@ -151,8 +158,10 @@ def build_catalog(
     view: str,
     include: set[str],
     q: str | None,
-    domain: str | None,
-    source: str | None,
+    domain: list[str] | None,
+    source: list[str] | None,
+    model: list[str] | None = None,
+    no_model: bool = False,
     owner: str | None,
     state: str | None,
     preset: str | None,
@@ -164,6 +173,7 @@ def build_catalog(
         info = provenance.get(row["id"])
         row["model"] = info
         row["domain"] = "" if info else str(row.get("category") or "")
+        row["model_key"] = info["slug"] if info else ""
         row["source"] = str(row.get("source") or "manual")
         rows.append(row)
 
@@ -185,14 +195,18 @@ def build_catalog(
                 blocks[row["id"]] = dict(UNAVAILABLE_BLOCK)
                 caps[row["id"]] = dict(NO_CAPABILITIES)
                 continue
-            owners, active, emails = governance
+            owners, active, emails, policies = governance
             owner_row = owners.get(row["id"])
-            blocks[row["id"]] = evaluate_approval(row, active.get(row["id"], []), owner_row, emails)
+            blocks[row["id"]] = evaluate_approval(
+                row, active.get(row["id"], []), owner_row, emails, **policy_fields(policies.get(row["id"]))
+            )
             caps[row["id"]] = capabilities_for(person, user, owner_row["owner_user_id"] if owner_row else None)
 
     facets = {
         "domain": _tally(r["domain"] for r in rows),
         "source": _tally(r["source"] for r in rows),
+        "model": _tally(r["model_key"] for r in rows),
+        "no_model": {"count": sum(1 for r in rows if not r["model_key"])},
     }
     if governance is not None:
         facets["owner"] = {
@@ -204,9 +218,11 @@ def build_catalog(
         facets["attention"] = {"count": sum(1 for b in blocks.values() if _needs_attention(b, caller_id, admin))}
 
     def keep(row: dict[str, Any]) -> bool:
-        if domain and row["domain"] != domain:
+        if domain and row["domain"] not in domain:
             return False
-        if source and row["source"] != source:
+        if source and row["source"] not in source:
+            return False
+        if (model or no_model) and not (row["model_key"] in (model or []) if row["model_key"] else no_model):
             return False
         if governance is None:
             return True
@@ -226,7 +242,7 @@ def build_catalog(
         if view == "summary":
             out = {key: row.get(key) for key in (*SUMMARY_FIELDS, "domain", "model")}
         else:
-            out = dict(row)
+            out = {k: v for k, v in row.items() if k != "model_key"}
         if wants_governance:
             block = dict(blocks[row["id"]])
             if view == "summary":

@@ -95,6 +95,7 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/memory/admin/reject",
         "/api/memory/admin/revoke",
         "/api/metric-approvals/{metric_id}/revoke",
+        "/api/certified-queries/{query_id}/certification/revoke",
         "/api/memory/admin/bulk-update",
         # Memory-domain suggestion lifecycle — pending → approved/rejected
         # state-machine. Approve also creates the real memory_domains row as

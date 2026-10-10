@@ -12,13 +12,20 @@ from app.auth.dependencies import _get_db, get_current_user, require_person_cred
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.rbac import get_accessible_tables, table_not_in_stack_message
-from src.repositories import metric_approvals_repo, metric_owners_repo, metric_repo, users_repo
+from src.repositories import (
+    metric_approvals_repo,
+    metric_execution_policies_repo,
+    metric_owners_repo,
+    metric_repo,
+    users_repo,
+)
 from src.semantic.metric_approval import (
     approval_block,
     approver_emails,
     eligibility_findings,
     evaluate_approval,
     metric_table,
+    policy_fields,
     table_findings,
 )
 from src.semantic.metric_contract import (
@@ -30,7 +37,18 @@ from src.semantic.metric_contract import (
     prefill_contract,
 )
 
-router = APIRouter(tags=["metrics"])
+
+def require_metric_governance() -> None:
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "feature_disabled", "message": "metric governance is turned off on this instance"},
+        )
+
+
+router = APIRouter(tags=["metrics"], dependencies=[Depends(require_metric_governance)])
 
 MAX_AGE_CEILING_S = 5 * 365 * 24 * 3600
 
@@ -43,6 +61,12 @@ class ApprovalBody(BaseModel):
     contract: dict[str, Any]
     max_age_s: int = Field(ge=60, le=MAX_AGE_CEILING_S)
     expected_definition_hash: str = Field(min_length=1, max_length=128)
+
+
+class PolicyBody(BaseModel):
+    refresh_on_open: bool | None = None
+    filterable_dimensions: list[str] | None = Field(default=None, max_length=8)
+    reader_time_range: bool | None = None
 
 
 class RevokeBody(BaseModel):
@@ -219,6 +243,68 @@ def preview_metric_approval(
     }
 
 
+@router.put("/api/metric-approvals/{metric_id:path}/policy", response_model=ApprovalBlock)
+def set_metric_policy(
+    metric_id: str,
+    body: PolicyBody,
+    user: dict = Depends(require_person_credential),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Set the live execution policy of a metric (owner or admin): whether reports refresh its numbers when a reader opens them, which approved dimensions readers may filter by, and whether readers may narrow the time range.
+
+    Send only the fields to change. `filterable_dimensions` must be a subset
+    of the dimensions of the metric's approved contract. The policy sits
+    outside the definition hash: changing it never invalidates an approval or
+    a verified number, and it is checked again at admission and by the worker
+    when a refresh or a filtered run executes.
+    """
+    policies = metric_execution_policies_repo()
+    metric = _load_metric(metric_id)
+    owner = metric_owners_repo().get(metric_id)
+    _authorize(user, metric, owner, conn)
+    previous = policies.get(metric_id)
+    if body.refresh_on_open is None and body.filterable_dimensions is None and body.reader_time_range is None:
+        raise _coded(422, "policy_empty", "send at least one policy field")
+    if body.filterable_dimensions is not None:
+        approved = (approval_block(metric).get("contract") or {}).get("dimensions") or []
+        unknown = sorted(set(body.filterable_dimensions) - set(approved))
+        if unknown or len(set(body.filterable_dimensions)) != len(body.filterable_dimensions):
+            raise _coded(
+                422,
+                "dimension_not_approved",
+                "filterable_dimensions must be unique dimensions of the approved contract"
+                + (f"; not approved: {', '.join(unknown)}" if unknown else ""),
+            )
+    if body.refresh_on_open is not None:
+        policies.set_refresh_on_open(metric_id, body.refresh_on_open, user["id"])
+    if body.filterable_dimensions is not None or body.reader_time_range is not None:
+        current = policies.get(metric_id) or {}
+        policies.set_filter_policy(
+            metric_id,
+            sorted(body.filterable_dimensions)
+            if body.filterable_dimensions is not None
+            else list(current.get("filterable_dimensions") or []),
+            body.reader_time_range if body.reader_time_range is not None else bool(current.get("reader_time_range")),
+            user["id"],
+        )
+    after = policies.get(metric_id) or {}
+    log_safe(
+        user_id=user.get("id"),
+        action="metric.policy_update",
+        resource=f"metric:{metric_id}"[:256],
+        params={
+            "refresh_on_open": bool(after.get("refresh_on_open")),
+            "previous_refresh_on_open": bool(previous and previous["refresh_on_open"]),
+            "filterable_dimensions": list(after.get("filterable_dimensions") or []),
+            "previous_filterable_dimensions": list((previous or {}).get("filterable_dimensions") or []),
+            "reader_time_range": bool(after.get("reader_time_range")),
+        },
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
+    return approval_block(metric)
+
+
 @router.put("/api/metric-approvals/{metric_id:path}", response_model=ApprovalBlock)
 def approve_metric(
     metric_id: str,
@@ -283,7 +369,8 @@ def approve_metric(
     )
     fresh = metric_repo().get(metric_id) or metric
     active = approvals.list_active(metric_id)
-    return evaluate_approval(fresh, active, owner, approver_emails(active))
+    policy = metric_execution_policies_repo().get(metric_id)
+    return evaluate_approval(fresh, active, owner, approver_emails(active), **policy_fields(policy))
 
 
 @router.post("/api/metric-approvals/{metric_id:path}/revoke", response_model=ApprovalBlock)

@@ -278,6 +278,7 @@
 }
 .dl-link:hover { background: var(--ds-border-light); border-color: var(--ds-primary); color: var(--ds-primary); }
 .act-method { margin: 2px 0 0; font-size: 12px; color: var(--ds-text-muted); }
+.act-download-error { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--ds-accent-danger-line); border-radius: 6px; background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); font-size: 13px; }
 </style>
 <noscript>
   <style>
@@ -665,6 +666,7 @@
               <tbody data-rows></tbody>
             </table>
           </div>
+          <p class="act-download-error" data-download-error role="alert" hidden></p>
           <p class="act-legend"><strong>Waiting</strong> means the session is on the server but has not been read yet (it runs every 15 minutes). <strong>0 facts</strong> after processing is normal for sessions that were mostly tool calls or coding.</p>
           <div class="stats-paginate">
             {{ ds.button('‹ Newer', variant='secondary', size='sm', type='button', attrs='data-action="prev"') }}
@@ -945,6 +947,49 @@
     document.querySelector('#panel-sessions [data-action="next"]').addEventListener('click', () => {
         sessionsState.offset += sessionsState.limit;
         loadSessions();
+    });
+
+    function sessionDownloadError(status, change) {
+        if (change) {
+            const who = change.email || change.accountId;
+            return `You are now acting as ${who}, not as the account this page was opened for, so this session cannot be downloaded here. Reload the page, or exit view-as, to download your own sessions.`;
+        }
+        if (status === 404) return 'This session is no longer on the server, so there is nothing to download. Reload the page to refresh the list.';
+        if (status === 401) return 'Your sign-in has expired. Reload the page to sign in again.';
+        return `The download failed${status ? ` (HTTP ${status})` : ''}. Try again in a minute.`;
+    }
+
+    async function downloadSession(link) {
+        const errorEl = document.querySelector('#panel-sessions [data-download-error]');
+        errorEl.hidden = true;
+        errorEl.textContent = '';
+        const href = link.getAttribute('href');
+        let status = 0;
+        try {
+            const resp = await fetch(href, { credentials: 'same-origin', cache: 'no-store' });
+            status = resp.redirected ? 401 : resp.status;
+            if (resp.ok && !resp.redirected) {
+                const url = URL.createObjectURL(await resp.blob());
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = href.split('/').pop();
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 10000);
+                return;
+            }
+        } catch (_) {}
+        const change = window.AgnesIdentityWatch ? await window.AgnesIdentityWatch.check(true) : null;
+        errorEl.textContent = sessionDownloadError(status, change);
+        errorEl.hidden = false;
+    }
+
+    document.querySelector('#panel-sessions [data-rows]').addEventListener('click', (ev) => {
+        const link = ev.target.closest('a.dl-link');
+        if (!link) return;
+        ev.preventDefault();
+        downloadSession(link);
     });
 
     const rhythmMetrics = ['sessions', 'tokens', 'prompts'];

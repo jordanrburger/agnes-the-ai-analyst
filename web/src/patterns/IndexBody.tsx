@@ -6,6 +6,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
+import { SkeletonCards, SkeletonRows } from './PageSkeleton'
 import { StateView, type ViewState } from './StateView'
 
 /* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
@@ -346,7 +347,9 @@ export function IndexBody<T>({
     // state message or the rows, in every state.
     return (
       <>
-        {state !== 'ready' ? (
+        {state === 'loading' ? (
+          <SkeletonCards label={message} />
+        ) : state !== 'ready' ? (
           message !== undefined && <StateView state={state} message={message} />
         ) : groups ? (
           groups.map((group) => {
@@ -437,7 +440,8 @@ export function IndexBody<T>({
           </tr>
         </thead>
         <Table.Body>
-          {state !== 'ready' && message !== undefined && (
+          {state === 'loading' && <SkeletonRows columns={colSpan} label={message} />}
+          {state !== 'ready' && state !== 'loading' && message !== undefined && (
             <StateView state={state} message={message} asRow={{ colSpan }} />
           )}
           {state === 'ready' && !groups && (rows ?? []).map((row) => renderRow(row))}

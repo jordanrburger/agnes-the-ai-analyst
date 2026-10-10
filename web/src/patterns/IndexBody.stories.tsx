@@ -25,7 +25,7 @@ const DATASET_COLUMNS: Column<Dataset>[] = [
 function DatasetCard(d: Dataset) {
   return (
     <>
-      <strong>{d.name}</strong>
+      <strong data-card-title="">{d.name}</strong>
       <div>{d.owner}</div>
       <div>
         <Badge color={MODE_COLOR[d.mode]}>{d.mode}</Badge> {formatRows(d.rows)} rows
@@ -81,6 +81,16 @@ export const Cards: Story = {
         Open
       </Button>
     ),
+  },
+}
+
+export const ClickableCards: Story = {
+  parameters: { sheet: true },
+  args: {
+    view: 'cards',
+    card: DatasetCard,
+    onRowActivate: fn(),
+    selectedKey: DATASETS[1]?.id,
   },
 }
 
