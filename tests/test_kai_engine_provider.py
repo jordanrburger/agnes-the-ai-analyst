@@ -1344,7 +1344,8 @@ def test_engine_side_denial_resolves_the_card():
         frames = await _drain_until_done(handle)
         await handle.kill()
         resolved = [f for f in frames if f["type"] == "approval_resolved"]
-        assert [f["decision"] for f in resolved] == ["deny"]
+        assert [f["decision"] for f in resolved] == ["cancelled"]
+        assert resolved[0]["reason"] == "the engine resolved this approval before it was answered"
         result = [f for f in frames if f["type"] == "tool_result"]
         assert result and result[0]["result"] == "denied"
 
