@@ -252,7 +252,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   <Button
                     key={p.id}
                     size="small"
-                    variant={shown.preset === p.id ? 'primary' : 'outline'}
+                    variant={shown.preset === p.id ? 'primary' : 'secondary'}
                     aria-pressed={shown.preset === p.id}
                     disabled={busy}
                     onClick={() => void run(() => commit({ preset: p.id }))}
@@ -270,7 +270,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   {cfg.enabled ? (
                     <Button
                       size="small"
-                      variant="outline"
+                      variant="secondary"
                       disabled={busy}
                       onClick={() => setAsking('off')}
                     >
@@ -279,7 +279,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   ) : (
                     <Button
                       size="small"
-                      variant="outline"
+                      variant="secondary"
                       disabled={busy || !secretSet}
                       onClick={() => void setOffered(true)}
                     >
@@ -287,7 +287,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                     </Button>
                   )}
                   {ready && (
-                    <Button size="small" variant="outline" asChild>
+                    <Button size="small" variant="secondary" asChild>
                       <a href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
                         Try a real sign-in ↗
                       </a>
@@ -629,7 +629,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
               <Button
                 key={m.id}
                 size="small"
-                variant={s.membership_mode === m.id ? 'primary' : 'outline'}
+                variant={s.membership_mode === m.id ? 'primary' : 'secondary'}
                 aria-pressed={s.membership_mode === m.id}
                 disabled={busy || !s.domain}
                 onClick={() => {
@@ -650,7 +650,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           <Actions>
             <Button
               size="small"
-              variant="outline"
+              variant="secondary"
               disabled={busy || !s.domain || !s.vault_ready}
               onClick={() => (s.key_present ? setAsking('key') : void newKey())}
             >
@@ -658,7 +658,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             </Button>
             <Button
               size="small"
-              variant="outline"
+              variant="secondary"
               disabled={busy || !s.key_present}
               onClick={() => void copyRequest()}
             >
@@ -667,7 +667,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             {s.enabled ? (
               <Button
                 size="small"
-                variant="outline"
+                variant="secondary"
                 disabled={busy}
                 onClick={() => setAsking('off')}
               >
@@ -677,7 +677,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
               <>
                 <Button
                   size="small"
-                  variant="outline"
+                  variant="secondary"
                   disabled={busy || !ready}
                   onClick={() => void turnOn()}
                 >

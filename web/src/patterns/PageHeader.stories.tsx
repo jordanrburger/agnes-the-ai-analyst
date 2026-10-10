@@ -130,7 +130,7 @@ export const KindTileAndFacts: Story = {
       { label: 'Owner', value: 'Jane Doe', hint: 'Revenue Operations' },
     ],
     status: { label: 'Not downloaded', hint: 'Download it to query it on your laptop.' },
-    secondaryAction: <Button variant="outline">Ask Agnes</Button>,
+    secondaryAction: <Button variant="secondary">Ask Agnes</Button>,
     primaryAction: <Button>Download locally</Button>,
     menu: [
       { label: 'Manage in Admin', href: '#manage' },

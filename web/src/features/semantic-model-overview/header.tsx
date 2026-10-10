@@ -78,7 +78,7 @@ export function modelActions(
   if (overview.sync_mode === 'detached') {
     if (overview.source_missing_since) return undefined
     return (
-      <Button type="button" variant="outline" onClick={() => request('reattach')}>
+      <Button type="button" variant="secondary" onClick={() => request('reattach')}>
         Re-attach
       </Button>
     )

@@ -54,7 +54,7 @@ export function SharePanel({
         state="failed"
         message="The artifact couldn't be loaded."
         action={
-          <Button size="small" variant="outline" onClick={() => void artifact.refetch()}>
+          <Button size="small" variant="secondary" onClick={() => void artifact.refetch()}>
             Try again
           </Button>
         }
@@ -102,7 +102,7 @@ export function SharePanel({
             </a>
           </Button>
         )}
-        <Button variant={openUrl ? 'outline' : 'primary'} size="small" onClick={onViewDetails}>
+        <Button variant={openUrl ? 'secondary' : 'primary'} size="small" onClick={onViewDetails}>
           View details
         </Button>
       </div>

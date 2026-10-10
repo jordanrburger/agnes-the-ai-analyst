@@ -29,7 +29,7 @@ export function BulkBar({ count, label, actions, onClear, busy = false }: BulkBa
               key={action.label}
               type="button"
               size="small"
-              variant={action.tone === 'danger' ? 'danger' : 'outline'}
+              variant={action.tone === 'danger' ? 'danger' : 'secondary'}
               disabled={busy || action.disabled}
               onClick={action.onClick}
             >

@@ -63,7 +63,7 @@ export function useDataAppHeaderActions(
     <ClipboardButton
       text={handoffPrompt(app.slug, app.data_package_ids)}
       tooltip="Copied — paste into Claude Code"
-      variant="outline"
+      variant="secondary"
     >
       Copy local AI command
     </ClipboardButton>

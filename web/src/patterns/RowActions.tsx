@@ -17,7 +17,7 @@ export interface RowActionsProps {
   actions: RowAction[]
 }
 
-const VARIANT = { primary: 'primary', danger: 'danger', neutral: 'outline' } as const
+const VARIANT = { primary: 'primary', danger: 'danger', neutral: 'secondary' } as const
 
 export function RowActions({ actions }: RowActionsProps) {
   return (

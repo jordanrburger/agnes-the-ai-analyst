@@ -218,7 +218,7 @@ function ProcessList({
               </div>
               <Button
                 size="small"
-                variant="outline"
+                variant="secondary"
                 disabled={busy || !canRestart}
                 aria-label={`Restart ${nameOf(target).toLowerCase()}`}
                 onClick={() => {

@@ -128,7 +128,7 @@ export function NeedsYou({
       title={`${attention.length} ${attention.length === 1 ? 'schedule needs' : 'schedules need'} you`}
       meta="These ran while nobody was watching. Fix the cause and try again, or dismiss what you’ve already handled."
       actions={
-        <Button size="small" variant="outline" data-needs-dismiss-all onClick={onDismissAll}>
+        <Button size="small" variant="secondary" data-needs-dismiss-all onClick={onDismissAll}>
           Dismiss all
         </Button>
       }

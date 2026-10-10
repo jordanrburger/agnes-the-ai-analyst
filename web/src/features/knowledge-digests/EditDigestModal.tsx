@@ -114,7 +114,7 @@ export function EditDigestModal({ open, editing, collections, saving, onClose, o
         <div className="modal-actions">
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-ghost"
             data-close-modal="edit-modal"
             onClick={onClose}
           >

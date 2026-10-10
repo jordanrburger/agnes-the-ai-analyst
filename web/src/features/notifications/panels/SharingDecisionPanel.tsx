@@ -120,7 +120,7 @@ export function SharingDecisionPanel({
           {event.type === 'declined' && decline && (
             <Button
               size="small"
-              variant="outline"
+              variant="secondary"
               disabled={dismiss.isPending}
               onClick={() => dismiss.mutate()}
             >

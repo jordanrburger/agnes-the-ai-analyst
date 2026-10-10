@@ -18,7 +18,7 @@ export function headerActions({
   const ask = `Show me a sample of the ${tableName} table and what I can query from it.`
   return {
     secondaryAction: canChat ? (
-      <Button asChild variant="outline">
+      <Button asChild variant="secondary">
         <a className="page-header__action-button" href={chatHref(ask)}>
           <SparklesIcon className="tw:size-4" aria-hidden="true" />
           Ask {brand}

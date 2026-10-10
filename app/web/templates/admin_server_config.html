@@ -1152,7 +1152,7 @@
     <div class="diff-list" id="danger-diff"></div>
     <p class="sub"><strong>Save anyway?</strong> A typo here can lock you out or break OAuth callbacks. Whether this specific change needs a restart depends on which field it is — the confirmation after saving will say for sure.</p>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="danger-modal"') }}
       {{ ds.button('Yes, save', variant='danger', id='danger-confirm-btn') }}
     </div>
@@ -1165,7 +1165,7 @@
     <h3 id="restart-title">Restart</h3>
     <p class="sub" id="restart-sub"></p>
     <div class="modal-actions">
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    attrs='data-close-modal="restart-modal"') }}
       {{ ds.button('Restart', variant='danger', id='restart-confirm-btn') }}
     </div>

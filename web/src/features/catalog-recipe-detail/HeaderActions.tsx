@@ -19,7 +19,7 @@ export function headerActions({
   return {
     secondaryAction:
       canChat && sql ? (
-        <Button asChild variant="outline">
+        <Button asChild variant="secondary">
           <a className="page-header__action-button" href={chatHref(ask)}>
             <SparklesIcon className="tw:size-4" aria-hidden="true" />
             Adapt with {brand}

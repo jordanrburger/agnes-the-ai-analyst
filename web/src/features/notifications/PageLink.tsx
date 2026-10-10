@@ -40,7 +40,7 @@ export function PageLink({
       </Tooltip>
     )
   return (
-    <Button asChild variant={primary ? 'primary' : 'outline'} size="small">
+    <Button asChild variant={primary ? 'primary' : 'secondary'} size="small">
       <a href={href} onClick={onClick}>
         {children}
       </a>

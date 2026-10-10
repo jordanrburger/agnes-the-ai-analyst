@@ -15,7 +15,7 @@ const meta = {
     onDismiss: fn(),
     actions: (
       <>
-        <Button type="button" variant="outline">
+        <Button type="button" variant="invisible">
           Cancel
         </Button>
         <Button type="button" variant="primary">

@@ -3520,9 +3520,9 @@ a.slack-badge:hover {
 }
 
 .login-page .btn-secondary {
-    background-color: transparent;
-    color: var(--text-secondary);
-    border: 1px solid var(--border);
+    background-color: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    color: var(--ds-primary);
+    border: 1px solid transparent;
     padding: 14px 28px;
     font-size: var(--text-base);
     font-weight: var(--font-medium);
@@ -3536,8 +3536,7 @@ a.slack-badge:hover {
 }
 
 .login-page .btn-secondary:hover {
-    background-color: var(--background);
-    border-color: var(--text-secondary);
+    background-color: color-mix(in srgb, var(--ds-primary) 20%, transparent);
 }
 
 /* Login-card width constraints — provider buttons + inline error banner
@@ -4702,31 +4701,16 @@ a.news-cta:hover { background: #0056A3; }
 }
 
 .btn-secondary {
-    background-color: var(--surface);
-    color: var(--text-primary);
-    /* border split into longhands, not `border: 1px solid var(--border)` —
-       proven no-op for Jinja pages (same var(--border), same value, same
-       shorthand-vs-longhand rendering), but load this page's `.btn-secondary`
-       inside the React SPA mount (#agnes-spa) and `@keboola/design`'s own
-       compiled stylesheet re-scopes ITS OWN `--border` token to that same id
-       (an ID beats this file's `:root`), as a bare RGB triplet consumed
-       elsewhere as `rgb(var(--border) / <alpha>)` rather than this file's hex
-       colour. A shorthand referencing the shadowed name substitutes an
-       invalid <color> and drops the WHOLE shorthand — width and style too,
-       not just color (#3039). Longhands confine the fallout to
-       border-color alone, and the `#agnes-spa` rule below gives that one
-       longhand a token the design system does not shadow — an invalid
-       border-color would otherwise fall back to currentColor (a dark
-       outline). `--ds-border` is what `--border` resolves to on Jinja pages. */
+    background-color: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    color: var(--ds-primary);
     border-width: 1px;
     border-style: solid;
-    border-color: var(--border);
+    border-color: transparent;
 }
-#agnes-spa .btn-secondary { border-color: var(--ds-border); }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {
-    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--surface);
+    background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
 }
 
 .btn-ghost {
