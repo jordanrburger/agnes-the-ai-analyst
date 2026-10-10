@@ -117,8 +117,11 @@ change, since every consumer shares the one implementation.
 A list's filters go in `IndexPage`'s `filter` slot (or `IndexSection`'s
 `facets`) and are built only from the shared filter patterns: at most one
 `ExclusiveFacetFilter` for an always-on scope or status, every optional filter
-in one `FacetFilter` menu with its `FacetChips` (an on/off filter is a facet
-in that menu; `FacetToggle` has no page styles yet). A feature does not build its own filter bar, and a
+in one `FacetFilter` menu (an on/off filter is a facet in that menu;
+`FacetToggle` has no page styles yet). `IndexSection`'s `facets` lays out the
+menu, the applied `FacetChips` and the count; a single-list `IndexPage` has no
+chips row yet, so a list that needs one grows `IndexPage` as a pattern change
+instead of placing the chips itself. A feature does not build its own filter bar, and a
 design-system `Select` is not a list filter. The filter bars already in
 `web/src/features/` predate this rule; do not copy them.
 

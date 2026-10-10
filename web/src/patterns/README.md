@@ -62,12 +62,12 @@ view switch and the primary action on the right. Until the filter bar rules
 are written, fill the `filter` slot only with these, and never build a
 feature-specific filter bar or use a `Select` as a list filter:
 
-| Need                                                | Use                                                                   |
-| --------------------------------------------------- | --------------------------------------------------------------------- |
-| Search the list                                     | `IndexPage` `search`                                                  |
-| One always-on scope or status (All / Open / Closed) | `ExclusiveFacetFilter` (at most one per list)                         |
-| Any number of optional multi-select filters         | `FacetFilter` (one "Filter" menu) + `FacetChips` (the applied values) |
-| Table or cards                                      | `IndexPage` `cards` (built-in view switch)                            |
+| Need                                                | Use                                                                                                                                                                                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Search the list                                     | `IndexPage` `search`                                                                                                                                                                                                                                                     |
+| One always-on scope or status (All / Open / Closed) | `ExclusiveFacetFilter` (at most one per list)                                                                                                                                                                                                                            |
+| Any number of optional multi-select filters         | `FacetFilter` (one "Filter" menu) in the `filter` slot. In `IndexSection`, `facets` renders the menu, the applied `FacetChips` and the count together. A single-list `IndexPage` has no row for the chips yet: grow it in `patterns/` rather than placing chips yourself |
+| Table or cards                                      | `IndexPage` `cards` (built-in view switch)                                                                                                                                                                                                                               |
 
 ### Records and facts
 
