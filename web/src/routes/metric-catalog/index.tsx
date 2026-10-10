@@ -18,14 +18,22 @@ function text(raw: unknown): string | undefined {
   return typeof raw === 'string' && raw !== '' ? raw : undefined
 }
 
+function textList(raw: unknown): string[] | undefined {
+  const values = (Array.isArray(raw) ? raw : [raw])
+    .filter((value) => typeof value === 'string' || typeof value === 'number')
+    .map(String)
+    .filter((value) => value !== '')
+  return values.length > 0 ? values : undefined
+}
+
 function validateSearch(raw: Record<string, unknown>): CatalogSearch {
   const owner = OWNERS.find((value) => value === raw.owner)
   const approval = APPROVALS.find((value) => value === raw.approval)
   return {
     ...(text(raw.q) && { q: text(raw.q) }),
-    ...(text(raw.domain) && { domain: text(raw.domain) }),
-    ...(text(raw.source) && { source: text(raw.source) }),
-    ...(text(raw.model) && { model: text(raw.model) }),
+    ...(textList(raw.domain) && { domain: textList(raw.domain) }),
+    ...(textList(raw.source) && { source: textList(raw.source) }),
+    ...(textList(raw.model) && { model: textList(raw.model) }),
     ...(raw.no_model === true ||
     raw.no_model === 'true' ||
     raw.no_model === 1 ||
@@ -65,9 +73,10 @@ function MetricCatalogRoute() {
     return () => window.clearTimeout(timer)
   }, [term, search.q, navigate])
 
+  const listSearch = { ...search, from_chat: undefined }
   const list = useQuery({
-    queryKey: ['metrics', 'list', search],
-    queryFn: () => client.list(search),
+    queryKey: ['metrics', 'list', listSearch],
+    queryFn: () => client.list(listSearch),
   })
 
   const change = (patch: CatalogSearch) => {
@@ -98,6 +107,7 @@ function MetricCatalogRoute() {
         <CatalogFilters
           search={search}
           facets={list.data?.facets}
+          rows={list.data?.metrics ?? []}
           governance={governance}
           onChange={change}
         />
@@ -109,9 +119,13 @@ function MetricCatalogRoute() {
         error: list.error,
       }}
       body={{
-        columns: metricColumns(governance, (row: MetricRow) => {
-          void navigate({ to: metricPath(row.id), search: detailSearch })
-        }),
+        columns: metricColumns(
+          governance,
+          (row: MetricRow) => {
+            void navigate({ to: metricPath(row.id), search: detailSearch })
+          },
+          search.from_chat,
+        ),
         rowKey: (row: MetricRow) => row.id,
         onRowActivate: (row: MetricRow) => {
           void navigate({ to: metricPath(row.id), search: detailSearch })

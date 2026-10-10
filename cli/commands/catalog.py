@@ -31,10 +31,14 @@ def catalog(
     query: Optional[str] = typer.Option(
         None, "--query", help="With --metrics: search names, synonyms, descriptions and exact ids."
     ),
-    domain: Optional[str] = typer.Option(None, "--domain", help="With --metrics: only this domain."),
-    source: Optional[str] = typer.Option(None, "--source", help="With --metrics: only this source."),
-    model: Optional[str] = typer.Option(
-        None, "--model", help="With --metrics: only metrics declared by this model slug."
+    domain: Optional[list[str]] = typer.Option(
+        None, "--domain", help="With --metrics: only this domain; repeat to allow several."
+    ),
+    source: Optional[list[str]] = typer.Option(
+        None, "--source", help="With --metrics: only this source; repeat to allow several."
+    ),
+    model: Optional[list[str]] = typer.Option(
+        None, "--model", help="With --metrics: only metrics declared by this model slug; repeat to allow several."
     ),
     no_model: bool = typer.Option(False, "--no-model", help="With --metrics: only metrics no model declares."),
     owner: Optional[str] = typer.Option(None, "--owner", help="With --metrics: mine, unassigned or all."),

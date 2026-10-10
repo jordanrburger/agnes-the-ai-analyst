@@ -2136,9 +2136,9 @@ def register_foundation_tools(
         category: str = "",
         offset: int = 0,
         query: str = "",
-        domain: str = "",
-        source: str = "",
-        model: str = "",
+        domain: list[str] | None = None,
+        source: list[str] | None = None,
+        model: list[str] | None = None,
         no_model: bool = False,
         owner: str = "",
         state: str = "",
@@ -2177,9 +2177,9 @@ def register_foundation_tools(
                       ``metrics_next_offset``. Default 0, the first page.
             query:    Optional search over names, synonyms, descriptions and
                       exact ids.
-            domain:   Optional business domain filter.
-            source:   Optional source filter (e.g. ``manual``).
-            model:    Optional semantic model slug.
+            domain:   Optional business domains; several are OR-ed.
+            source:   Optional sources (e.g. ``manual``); several are OR-ed.
+            model:    Optional semantic model slugs; several are OR-ed.
             no_model: Only metrics no readable model declares.
             owner:    Optional ``mine``, ``unassigned`` or ``all``; adds each
                       metric's ``approval`` block.

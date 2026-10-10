@@ -25,9 +25,9 @@ export type ApprovalFacet = 'all' | 'attention' | 'approved' | 'lapsed' | 'none'
 
 export interface CatalogSearch {
   q?: string
-  domain?: string
-  source?: string
-  model?: string
+  domain?: string[]
+  source?: string[]
+  model?: string[]
   no_model?: boolean
   from_chat?: string
   owner?: Exclude<OwnerFacet, 'all'>

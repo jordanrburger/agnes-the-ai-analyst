@@ -151,9 +151,9 @@ def build_catalog(
     view: str,
     include: set[str],
     q: str | None,
-    domain: str | None,
-    source: str | None,
-    model: str | None = None,
+    domain: list[str] | None,
+    source: list[str] | None,
+    model: list[str] | None = None,
     no_model: bool = False,
     owner: str | None,
     state: str | None,
@@ -209,13 +209,11 @@ def build_catalog(
         facets["attention"] = {"count": sum(1 for b in blocks.values() if _needs_attention(b, caller_id, admin))}
 
     def keep(row: dict[str, Any]) -> bool:
-        if domain and row["domain"] != domain:
+        if domain and row["domain"] not in domain:
             return False
-        if source and row["source"] != source:
+        if source and row["source"] not in source:
             return False
-        if model and row["model_key"] != model:
-            return False
-        if no_model and row["model_key"]:
+        if (model or no_model) and not (row["model_key"] in (model or []) if row["model_key"] else no_model):
             return False
         if governance is None:
             return True

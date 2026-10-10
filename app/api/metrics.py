@@ -4,7 +4,7 @@ import json
 from typing import Any, List, Literal, Optional
 
 import duckdb
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from pydantic import BaseModel, model_validator
 
 from app.api.metric_catalog_models import MetricCatalog, MetricDetail
@@ -54,14 +54,17 @@ def with_description_text(metric: dict) -> dict:
 def decode_json_objects(metric: dict) -> dict:
     out = dict(metric)
     for key in ("sql_variants", "validation"):
-        value = out.get(key)
+        if key not in out:
+            continue
+        value = out[key]
         if isinstance(value, str):
             try:
                 value = json.loads(value)
             except ValueError:
                 value = None
-        if key in out or value is not None:
-            out[key] = value if isinstance(value, dict) else {}
+            if not isinstance(value, dict):
+                value = None
+        out[key] = value
     return out
 
 
@@ -138,9 +141,9 @@ async def list_metrics(
     view: Literal["full", "summary"] = "full",
     include: Optional[str] = None,
     q: Optional[str] = None,
-    domain: Optional[str] = None,
-    source: Optional[str] = None,
-    model: Optional[str] = None,
+    domain: Optional[List[str]] = Query(None),
+    source: Optional[List[str]] = Query(None),
+    model: Optional[List[str]] = Query(None),
     no_model: bool = False,
     owner: Optional[Literal["mine", "unassigned", "all"]] = None,
     state: Optional[Literal["approved", "lapsed", "none"]] = None,
@@ -159,7 +162,7 @@ async def list_metrics(
     facet counts over the readable set; ``include=approval`` adds each row's
     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
     ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
-    the rows. Governance filters are ignored on the DuckDB backend, where rows
+    the rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows
     carry ``approval.state`` ``unavailable``.
     """
     if view != "full" or include or any((q, domain, source, model, no_model, owner, state, preset)):

@@ -267,6 +267,7 @@ def test_catalog_summary_filters_and_attention_preset(approvals_env):
     assert payload["facets"]["no_model"] == {"count": 2}
     assert _ids(_catalog(client, admin_token, no_model="true")) == {METRIC_ID, "ops/tickets"}
     assert _ids(_catalog(client, admin_token, model="direct")) == set()
+    assert _ids(_catalog(client, admin_token, domain=["ops", "nope"])) == {"ops/tickets"}
     assert _ids(_catalog(client, admin_token, model="no-such-model")) == set()
     assert _ids(_catalog(client, admin_token, preset="attention")) == {METRIC_ID, "ops/tickets"}
     assert _approve(client, admin_token).status_code == 200

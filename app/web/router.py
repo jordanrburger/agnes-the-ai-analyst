@@ -3934,7 +3934,11 @@ async def semantic_layer_list(
     per row, so a second sweep doubles the page's cost for an answer it has.
     """
     if tab == "all_metrics":
-        carried = [(k, v) for k in ("q", "model", "no_model", "domain", "source", "from_chat") if (v := request.query_params.get(k))]
+        carried: list[tuple[str, str]] = []
+        for key, value in request.query_params.multi_items():
+            if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
+                continue
+            carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
         return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=308)
 
     from app.web.semantic_layer_view import is_imported, model_dialects, model_of, object_counts, source_label

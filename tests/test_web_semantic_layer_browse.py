@@ -997,9 +997,16 @@ class TestFlatProjectionTabsFold:
             assert 'data-seg-count="all_metrics"' in body, tab
 
     def test_the_metrics_tab_redirects_to_the_metric_catalog_keeping_q(self, seeded_app):
-        r = self._get(seeded_app, "/semantic-layer?tab=all_metrics&q=arr&model=finance&from_chat=chat_1", follow_redirects=False)
+        r = self._get(
+            seeded_app,
+            "/semantic-layer?tab=all_metrics&q=arr&model=finance&model=direct&domain=a&domain=b&from_chat=chat_1",
+            follow_redirects=False,
+        )
         assert r.status_code == 308
-        assert r.headers["location"] == "/metric-catalog?q=arr&model=finance&from_chat=chat_1"
+        assert (
+            r.headers["location"]
+            == "/metric-catalog?q=arr&model=finance&no_model=true&domain=a&domain=b&from_chat=chat_1"
+        )
 
     # ── RBAC — the SAME row predicate, never a wider one ──────────────────
     def test_the_metrics_tab_applies_the_flat_pages_own_row_filter(self, seeded_app):

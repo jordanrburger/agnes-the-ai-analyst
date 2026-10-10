@@ -20909,7 +20909,7 @@ export interface paths {
          *     facet counts over the readable set; ``include=approval`` adds each row's
          *     ``approval`` block and ``capabilities``; ``q``, ``domain``, ``source``,
          *     ``model`` (a readable model's slug), ``no_model`` (only metrics no readable model declares), ``owner`` (mine, unassigned, all), ``state`` and ``preset=attention`` narrow
-         *     the rows. Governance filters are ignored on the DuckDB backend, where rows
+         *     the rows; ``domain``, ``source`` and ``model`` may repeat, OR within one. Governance filters are ignored on the DuckDB backend, where rows
          *     carry ``approval.state`` ``unavailable``.
          */
         get: operations["list_metrics_api_metrics_get"];
@@ -88825,9 +88825,9 @@ export interface operations {
                 view?: "full" | "summary";
                 include?: string | null;
                 q?: string | null;
-                domain?: string | null;
-                source?: string | null;
-                model?: string | null;
+                domain?: string[] | null;
+                source?: string[] | null;
+                model?: string[] | null;
                 no_model?: boolean;
                 owner?: ("mine" | "unassigned" | "all") | null;
                 state?: ("approved" | "lapsed" | "none") | null;

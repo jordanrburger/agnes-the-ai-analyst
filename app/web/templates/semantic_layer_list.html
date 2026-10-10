@@ -976,6 +976,12 @@
         const carried = new URLSearchParams();
         ['q', 'from_chat'].forEach(k => { if (legacyQuery.get(k)) carried.set(k, legacyQuery.get(k)); });
         if (window.location.hash === '#glossary') carried.set('tab', 'all_glossary');
+        else {
+            ['model', 'domain', 'source'].forEach(k => legacyQuery.getAll(k).forEach(v => {
+                if (k === 'model' && v === 'direct') carried.set('no_model', 'true');
+                else carried.append(k, v);
+            }));
+        }
         const base = window.location.hash === '#glossary' ? '/semantic-layer' : '/metric-catalog';
         window.location.replace(carried.toString() ? base + '?' + carried : base);
         return;
@@ -1196,10 +1202,10 @@
         const q = ((document.getElementById('sl-search') || {}).value || '').trim();
         if (q) p.set('q', q);
         ['model', 'domain', 'source'].forEach(facet => {
-            const on = document.querySelector('#sl-filter-menu input[data-facet="' + facet + '"]:checked');
-            if (!on) return;
-            if (facet === 'model' && on.value === 'direct') p.set('no_model', '1');
-            else p.set(facet, on.value);
+            document.querySelectorAll('#sl-filter-menu input[data-facet="' + facet + '"]:checked').forEach(on => {
+                if (facet === 'model' && on.value === 'direct') p.set('no_model', 'true');
+                else p.append(facet, on.value);
+            });
         });
         const from = new URLSearchParams(location.search).get('from_chat');
         if (from) p.set('from_chat', from);
