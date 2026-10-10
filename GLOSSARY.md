@@ -333,6 +333,14 @@ _Avoid_: Moderator, knowledge admin
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
 _Avoid_: Curator (a person), memory bot, extractor
 
+**Memory Check**:
+A question with literal phrases its answer must and must not contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
+_Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
+
+**Candidate Overlay**:
+What a memory check's run sees instead of the delivered memory: the same bundle with the proposed change applied, as it would be after approval. Only check runs receive it.
+_Avoid_: Preview, sandbox memory; not the Effective Document (a semantic model with its annotations applied)
+
 **Memory Notebook**:
 An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base

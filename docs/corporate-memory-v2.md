@@ -1,4 +1,4 @@
-# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3)
+# Corporate memory v2 — item store, review queue, improvement agent, delivery and memory checks (M2a, M2b, M3, M4)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
@@ -62,18 +62,22 @@ corporate_memory_v2:
   or items. After switching memory off, admins and curators can still review
   proposals and retire items that exist.
 - **`approval_policy`** (default `review`) — `review` requires a person to
-  decide every proposal; `auto` is accepted as a value but has no code path
-  that reaches it in M2a. Applying a proposal without a person requires a
-  `verified` proposal, and nothing sets `verified` until the memory checks
-  ship in M4. A `retire`, a conflict, a directive finding, or a proposal
-  not naming exactly one domain is routed to `review` even once `auto`
-  eventually becomes reachable.
-- **`min_distinct_users`** — only consulted once `auto` is reachable; bounded
-  1-50, default 2.
+  decide every proposal; `auto` applies a `verified` `create` or `update`
+  proposal that meets the policy without a person (see
+  [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
+  so under `auto` a proposal no check has verified still waits for a person. A
+  `retire`, a conflict, a directive finding, or a proposal not naming exactly
+  one domain is routed to `review` under `auto` too.
+- **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
+  default 2.
 
 This is the fail-closed rule: with no configuration, `approval_policy` is
-`review`, and an unknown value falls back to `review` too. In M2a every
-proposal therefore waits for a person, because `auto` cannot be reached.
+`review`, and an unknown value falls back to `review` too, so every proposal
+waits for a person until an admin opts in to `auto`.
+
+Three more keys, `check_daily_budget_usd`, `check_runs_per_arm` and
+`check_margin`, tune the memory checks; they are described under
+[Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
 
 ## Who can decide a proposal
 
@@ -220,10 +224,10 @@ left unconsumed and moved to the back of the queue while the run moves on to
 the next one, so conversations that keep failing are retried on later runs
 without holding up the ones behind them.
 
-Nothing is applied by the agent. After each proposal it calls the same
+Nothing is applied by the agent itself. After each proposal it calls the same
 `auto_apply_if_allowed` check the review queue uses, but the policy applies
-only `verified` proposals and nothing is `verified` until memory checks exist
-(M4). With the default `review` policy a person decides every proposal.
+only `verified` proposals, which the memory checks set. With the default
+`review` policy a person decides every proposal.
 
 The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
@@ -232,8 +236,8 @@ profile to git. Cost lands in the `llm_calls` ledger under workload
 
 ## What is out of scope here
 
-- **M4** — memory checks, the only path that can ever mark a proposal
-  `verified`, and so the only way `approval_policy: auto` becomes reachable.
+- **M6** — the admin page for review (check results, run detail, loop
+  health) and scheduled re-checks of an item's checks.
 
 See [`session-analysis.md`](session-analysis.md) for the signal source the improvement
 agent builds memory proposals from.
@@ -280,3 +284,125 @@ sandbox). Analyst sessions on a laptop are not attributed yet.
 **Not in M3.** Dismissing an item (no dismissal store exists yet for memory
 items), the user-facing `/memory` view, Library and overview counts, and the
 analyst corpus's attribution arrive with M6.
+
+## Memory checks (M4)
+
+A memory check proves a proposed change makes an agent's answer better before
+anyone relies on it. It is a question plus literal phrases the answer must and
+must not contain, run against an agent twice over: once without the proposed
+change and once with it applied as a candidate overlay (the same memory bundle
+with the change in it, as it would be after approval). Only check runs
+receive the overlay; no real session ever does.
+
+### What a check holds
+
+A check has a question and an expectation block with these keys:
+
+| Key | Matched how |
+|---|---|
+| `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
+| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. |
+| `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
+| `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
+| `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
+
+At least one of `must_contain` and `must_not_contain` is required, at most five
+phrases each of at most 120 characters, and a `must_contain` phrase that
+already appears in the question is dropped. An attempt passes when every
+expectation in the block holds.
+
+### The lifecycle
+
+A proposal moves `drafted → evaluating → verified | unverified`. The check job
+drafts one or two checks for it (and finds up to two nearest items' checks to
+run as regression checks), runs each check `check_runs_per_arm` times without
+the change and the same number with it, then scores the result. It is
+`verified` when the candidate pass rate beats the baseline by at least
+`check_margin` and no proposal check and no regression check does worse with
+the change. Otherwise it is `unverified`, with a reason: `no_checks`,
+`incomplete`, `error`, `regression`, `no_lift`, `budget_exhausted`, `stale`
+(the proposal changed or was decided while its evaluation ran) or
+`audience_not_checkable`.
+
+Only proposals addressed to everyone are checked. The runner cannot hold a
+group's data access, so a proposal addressed to a group ends `unverified`
+with `audience_not_checkable`, without drafting a check or spending anything,
+and waits for a person. A check session sees only the memory domains the
+runner's everyone scope reaches, the same in both arms.
+
+### Settings
+
+Three keys under `corporate_memory_v2`, read on every call:
+
+- `check_daily_budget_usd` (default `5.0`, `0` to `1000`) — the day's spend cap, UTC.
+  `0` turns checks off, and every proposal then waits for a person.
+- `check_runs_per_arm` (default `3`, `1` to `10`) — attempts per arm.
+- `check_margin` (default `0.5`, `0.1` to `1.0`) — the pass-rate lift a proposal must show.
+
+### Cost
+
+Drafting and attempts record their calls in the `llm_calls` ledger under the
+workload `corporate_memory` with purpose `memory_check_draft` or
+`memory_check_run`. The day's budget counts those rows and also any `llm_calls`
+row whose session is a check attempt's session, so a missing label can only
+over-count, never under-count. The runner is also bound by the chat per-sender
+cap (`chat.daily_anthropic_spend_usd`), so raising the check budget above that
+cap has no effect until the chat cap is raised too.
+
+While the day's budget is spent the job claims no new proposals; they stay
+`drafted` for the next day. An evaluation already running when the budget
+runs out ends `unverified` with `budget_exhausted`.
+
+### The runner
+
+Checks run as `memory-check-runner@system.local`, a system identity with the
+everyone scope, the access every person has and never Admin. A question that
+needs a restricted table therefore fails in both arms and leaves the proposal
+to a person. The runner's sessions never appear in session analysis, memory
+signals, usage (`memory_item_usage`) or anyone's history, and a check
+runner's sandbox is closed after every attempt.
+
+### The job and re-queues
+
+`corporate-memory-check` runs every 10 minutes on processes that run chat
+(`all` and the gateway role). `POST /api/jobs` accepts it on role-split
+processes too; the job then waits until a chat-capable process claims it.
+M5's `request_memory_checks` (explicit capture and Kai-note withdrawal) queues
+a prioritised run for named proposals ahead of that batch.
+
+Re-queues are bounded so a proposal is not re-run on the same evidence: a
+`budget_exhausted` proposal is re-queued only while budget is left; `error`,
+`stale` and `no_checks` at most twice; `no_lift`, `regression`,
+`audience_not_checkable` and `verified` never. A person can always re-queue
+with `POST /api/memory/proposals/{id}/evaluations` or
+`agnes admin memory checks run --proposal ID`.
+
+### Applying and adopting
+
+Under `auto`, a `verified` `create` or `update` proposal that meets the policy
+is applied without a person. Applying a proposal, by anyone, makes its checks
+the item's checks; an `update` supersedes the item's old checks only when it
+brings checks of its own. Re-running an item's checks against later revisions
+is M6's scheduled re-check.
+
+### REST and CLI
+
+| Method | Path | What |
+|---|---|---|
+| `GET` | `/api/memory/checks` | List checks, filtered by `proposal_id`, `item_id` and `status` |
+| `GET` | `/api/memory/checks/{check_id}` | One check with its latest runs |
+| `POST` | `/api/memory/proposals/{proposal_id}/evaluations` | Re-queue the proposal's evaluation |
+
+Proposal detail carries a `verification` block. The CLI is
+`agnes admin memory checks list|show|run`. The read audit action is
+`memory_check.browse` and the mutation is `memory_check.evaluation_requested`.
+The routes are admin and curator routes under the same rules as the review
+queue.
+
+### Promoting a check into the company-brain benchmark
+
+`src/corporate_memory/check_expect.py::to_benchmark_expect` turns a check's
+expectation into a benchmark `expect` block: the keys carry over and a
+`{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
+key, taking a lesson id when the benchmark names the lesson by another id than
+the instance's item.
