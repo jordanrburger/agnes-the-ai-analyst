@@ -180,6 +180,8 @@ def compile_metric_request(
     if group_count:
         positions = ", ".join(str(i) for i in range(1, group_count + 1))
         sql += f" GROUP BY {positions} ORDER BY {positions}"
+    elif empty_filter_keys:
+        sql += " HAVING FALSE"
 
     echo = {
         "table": contract["table"],

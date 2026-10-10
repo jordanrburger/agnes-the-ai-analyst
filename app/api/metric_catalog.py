@@ -14,7 +14,7 @@ from src.repositories import (
     metric_owners_repo,
     metric_repo,
 )
-from src.semantic.metric_approval import STATE_UNAVAILABLE, approver_emails, evaluate_approval
+from src.semantic.metric_approval import STATE_UNAVAILABLE, approver_emails, evaluate_approval, policy_fields
 
 SUMMARY_FIELDS = (
     "id",
@@ -134,11 +134,11 @@ def _load_governance():
         active: dict[str, list[dict[str, Any]]] = {}
         for approval in metric_approvals_repo().list_all_active():
             active.setdefault(approval["metric_id"], []).append(approval)
-        refreshing = metric_execution_policies_repo().refresh_on_open_ids()
+        policies = metric_execution_policies_repo().list_all()
     except RequiresPostgresBackend:
         return None
     emails = approver_emails([approval for rows in active.values() for approval in rows])
-    return owners, active, emails, refreshing
+    return owners, active, emails, policies
 
 
 def _tally(values) -> dict[str, int]:
@@ -195,10 +195,10 @@ def build_catalog(
                 blocks[row["id"]] = dict(UNAVAILABLE_BLOCK)
                 caps[row["id"]] = dict(NO_CAPABILITIES)
                 continue
-            owners, active, emails, refreshing = governance
+            owners, active, emails, policies = governance
             owner_row = owners.get(row["id"])
             blocks[row["id"]] = evaluate_approval(
-                row, active.get(row["id"], []), owner_row, emails, refresh_on_open=row["id"] in refreshing
+                row, active.get(row["id"], []), owner_row, emails, **policy_fields(policies.get(row["id"]))
             )
             caps[row["id"]] = capabilities_for(person, user, owner_row["owner_user_id"] if owner_row else None)
 

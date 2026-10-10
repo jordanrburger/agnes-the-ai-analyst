@@ -320,7 +320,7 @@ class FilteredRuns:
             self._save(plan.run_key, self._running(artifact, plan), self._lease_ttl_s())
             if shared:
                 try:
-                    live.jobs.enqueue(
+                    job = live.jobs.enqueue(
                         JOB_KIND,
                         {
                             "artifact_id": artifact["id"],
@@ -338,6 +338,9 @@ class FilteredRuns:
                     self._refund(artifact["id"], plan.budget_user_id)
                     self.cache.kv_delete(_entry_key(plan.run_key))
                     raise
+                if isinstance(job, dict) and job.get("deduped"):
+                    self._refund(artifact["id"], plan.budget_user_id)
+                    return 202, {"run_key": plan.run_key, "status": "running", "name": name}, plan
                 handed_off = True
                 return 202, {"run_key": plan.run_key, "status": "running", "name": name}, plan
             entry = self._run_to_entry(artifact, plan, viewer, shared=False, http_request=http_request)
@@ -415,14 +418,22 @@ class FilteredRuns:
     def _ledger_key(self, artifact_id: str) -> str:
         return f"artfr-ledger:{artifact_id}"
 
-    def _ledger(self, artifact_id: str) -> dict[str, list[float]]:
+    def _ledger(self, artifact_id: str, *, evict: bool = False) -> dict[str, list]:
         raw = self.cache.kv_get(self._ledger_key(artifact_id))
         try:
             data = json.loads(raw) if raw else {}
         except ValueError:
             return {}
         now = _now().timestamp()
-        return {k: v for k, v in data.items() if isinstance(v, list) and len(v) == 2 and v[1] > now}
+        live: dict[str, list] = {}
+        for key, value in data.items():
+            if isinstance(value, list) and len(value) in (2, 3) and value[1] > now:
+                live[key] = value
+            elif evict:
+                self.cache.kv_delete(_entry_key(key))
+                if isinstance(value, list) and len(value) == 3 and value[2]:
+                    self.cache.kv_delete(_result_key(str(value[2])))
+        return live
 
     def _full_error(self) -> ArtifactError:
         return ArtifactError(
@@ -432,7 +443,7 @@ class FilteredRuns:
             hint="try again in a few minutes, or raise artifacts.limits.max_filtered_cache_bytes_per_artifact",
         )
 
-    def _reserve_bytes(self, artifact_id: str, run_key: str, size: int, ttl_s: int) -> None:
+    def _reserve_bytes(self, artifact_id: str, run_key: str, size: int, ttl_s: int, result_id: str | None = None) -> None:
         cap = self._limit("max_filtered_cache_bytes_per_artifact", 33554432)
         if not cap:
             return
@@ -445,12 +456,18 @@ class FilteredRuns:
         else:
             raise self._full_error()
         try:
-            ledger = self._ledger(artifact_id)
+            ledger = self._ledger(artifact_id, evict=True)
             ledger.pop(run_key, None)
             if sum(int(v[0]) for v in ledger.values()) + size > cap:
                 raise self._full_error()
-            ledger[run_key] = [size, _now().timestamp() + ttl_s]
-            self.cache.kv_set(self._ledger_key(artifact_id), json.dumps(ledger), ttl_s=max(1, ttl_s))
+            expires = _now().timestamp() + ttl_s
+            ledger[run_key] = [size, expires, result_id]
+            latest = max(float(v[1]) for v in ledger.values())
+            self.cache.kv_set(
+                self._ledger_key(artifact_id),
+                json.dumps(ledger),
+                ttl_s=max(1, int(latest - _now().timestamp()) + 1),
+            )
         finally:
             self.cache.lease_release(lock, holder)
 
@@ -473,7 +490,7 @@ class FilteredRuns:
             entry = self._execute(artifact, plan, user, shared=shared, http_request=http_request)
             raw = json.dumps(entry, allow_nan=False)
             self.live._assert_result_size(raw.encode("utf-8"))
-            self._reserve_bytes(artifact["id"], plan.run_key, len(raw), plan.ttl_s)
+            self._reserve_bytes(artifact["id"], plan.run_key, len(raw), plan.ttl_s, entry["result_id"])
             self._save(plan.run_key, entry, plan.ttl_s)
             self.cache.kv_set(_result_key(entry["result_id"]), plan.run_key, ttl_s=plan.ttl_s)
             return entry
@@ -613,10 +630,13 @@ class FilteredRuns:
                     self.live.manifest(artifact).get(str(entry["query"])), now
                 ),
             }
+        from app.api.artifacts_reader import NUMBERS_COLUMN_LIMIT, NUMBERS_ROW_LIMIT
+
+        columns = [c.get("name") if isinstance(c, dict) else c for c in body["columns"]]
         return {
             "name": str(entry["query"]),
-            "columns": [c.get("name") if isinstance(c, dict) else c for c in body["columns"]],
-            "rows": body["rows"],
+            "columns": columns[:NUMBERS_COLUMN_LIMIT],
+            "rows": [list(row)[:NUMBERS_COLUMN_LIMIT] for row in body["rows"][:NUMBERS_ROW_LIMIT]],
             "total_rows": len(body["rows"]),
             "error": body.get("error"),
             "verification": body["verification"],

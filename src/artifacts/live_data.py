@@ -419,14 +419,15 @@ class LiveDataService:
         if mode == "shared":
             manifest = self.manifest(artifact)
             rows = self._current_rows(artifact, manifest)
-            if any(
-                (row := rows.get(name)) is None or row.get("last_error") or row.get("refreshed_at") is None
-                for name in manifest.names
-            ):
+            if any(rows.get(name) is None for name in manifest.names):
                 return None
-            # From the last SUCCESSFUL refresh of the CURRENT query set.
-            stamps = [stamp for stamp in (_aware(r.get("refreshed_at")) for r in rows.values()) if stamp is not None]
-            last = min(stamps) if stamps else None
+            attempts = [
+                _aware(rows[name].get("last_attempt_at")) or _aware(rows[name].get("refreshed_at"))
+                for name in manifest.names
+            ]
+            if any(stamp is None for stamp in attempts):
+                return None
+            last = min(attempts) if attempts else None
         elif mode == "viewer" and viewer:
             cached = self._viewer_cached(artifact, viewer)
             manifest = self.manifest(artifact)

@@ -26,6 +26,20 @@ class MetricExecutionPoliciesPgRepository:
             )
         return dict(row) if row else None
 
+    def list_all(self) -> dict[str, dict[str, Any]]:
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        "SELECT metric_id, refresh_on_open, filterable_dimensions, reader_time_range "
+                        "FROM metric_execution_policies"
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return {r["metric_id"]: dict(r) for r in rows}
+
     def refresh_on_open_ids(self, metric_ids: list[str] | None = None) -> set[str]:
         if metric_ids is None:
             with self._engine.connect() as conn:

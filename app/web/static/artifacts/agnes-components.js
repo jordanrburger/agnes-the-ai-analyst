@@ -356,7 +356,8 @@
     if (!card) { return; }
     var text = describeSelection(el._shownSelection, results[0].echo);
     if (text) { card.appendChild(node("div", "agnes-note", "Filtered by " + text)); }
-    if (results.some(function (result, i) { return i > 0 && result.unaffected; })) {
+    var literalTarget = el._shownKey && el.tagName === "AGNES-KPI" && attr(el, "target") !== "";
+    if (literalTarget || results.some(function (result, i) { return i > 0 && result.unaffected; })) {
       card.appendChild(node("div", "agnes-note", "Target unaffected by filter"));
     }
   }
