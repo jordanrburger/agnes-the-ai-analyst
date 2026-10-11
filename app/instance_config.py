@@ -4031,3 +4031,10 @@ def chat_message_max_chars() -> int:
     if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
         return 100000
     return raw
+
+
+def local_md_max_bytes() -> int:
+    value = get_value("upload", "local_md_max_bytes", default=1_048_576)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 1_048_576

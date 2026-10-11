@@ -50,6 +50,14 @@ export const TOKEN_META: CSSProperties = {
   marginTop: 2,
 }
 
+export const NOWRAP: CSSProperties = { whiteSpace: 'nowrap' }
+
+export const TOKEN_META_WRAP: CSSProperties = {
+  ...TOKEN_META,
+  whiteSpace: 'normal',
+  overflow: 'visible',
+}
+
 export const CHIP_MONO: CSSProperties = {
   display: 'inline-block',
   padding: '1px 6px',

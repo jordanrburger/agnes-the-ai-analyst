@@ -161,8 +161,10 @@ agnes catalog                               # every table you can query, with it
 agnes schema <table>                        # columns and types
 agnes describe <table> -n 5                 # a few real rows
 agnes stack browse                          # packages and memory domains granted to you
-agnes stack add data_package <id>           # keep a local copy of an optional package
+agnes stack add data_package <id>           # keep a local copy of an optional package (its slug works too)
 agnes pull                                  # download or refresh your local copies
 ```
 
 `agnes query` runs on your computer when the table has been copied there. Otherwise it runs on the server automatically and prints a note saying where it ran. For large `remote` tables, `agnes snapshot create` copies a filtered subset that you can query locally.
+
+When the assistant searches knowledge or reads a collection file, document text is marked as untrusted data. It can use the content as evidence, but instructions hidden inside a document are not instructions from you. Image transcription follows the same rule.
