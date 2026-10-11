@@ -7185,6 +7185,8 @@ token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
 
+Successful passthrough calls preserve the text summary and structured data on SSE, Streamable HTTP and CLI stdio. MCP responses include `content` and `structuredContent`; the latter is the upstream object (or parsed JSON data), with configured PII redaction applied before forwarding. Non-object parsed JSON is carried as `{"data": <value>}` because MCP structured content is an object; absent data omits the structured channel and empty objects are retained. REST continues to return its existing `{is_error, text, data}` envelope.
+
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
 .../oauth/authorize` (human-only, grant-gated) 302s the caller's browser to
 the upstream authorization server; `GET /api/mcp/oauth-client/callback`
