@@ -5850,7 +5850,7 @@ class ChatManager:
                 if text:
                     sender = live.user_email
                     try:
-                        await self._enforce_sender_limits(sender, live.chat_id, live)
+                        await self._enforce_sender_limits(sender, live.chat_id, live, text=text)
                     except Exception:
                         logger.warning(
                             "kai engine: chunked-delivery continuation for %s refused by sender limits, "
@@ -7236,7 +7236,9 @@ class ChatManager:
         live.current_wait = new_wait
         live.tasks.append(new_wait)
 
-    async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
+    async def _enforce_sender_limits(
+        self, sender: str, chat_id: str, live: LiveSession | None, text: str | None = None
+    ) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
         forward-to-owner path (wave-2F task 4, ``_forward_inbound_message``).
@@ -7273,7 +7275,7 @@ class ChatManager:
                         logger.warning("sender-limit notice: sink send failed for %s", chat_id)
 
             on_limit = _notify
-        await enforce_sender_limits(self._repo, self._config, sender, chat_id, on_limit=on_limit)
+        await enforce_sender_limits(self._repo, self._config, sender, chat_id, text=text, on_limit=on_limit)
 
     async def _enforce_concurrency_cap_on_resume(self, sender: str, chat_id: str, live: LiveSession) -> bool:
         """The per-user concurrency cap's OTHER enforcement point (TEAG-214
@@ -8952,7 +8954,7 @@ class ChatManager:
         # SR-10: key all per-user budget/rate checks on the actual SENDER,
         # not the session owner — each co-driver has their own daily/rate window.
         sender = sender_email or live.user_email
-        await self._enforce_sender_limits(sender, chat_id, live)
+        await self._enforce_sender_limits(sender, chat_id, live, text=text)
         # TEAG-214 Devin finding ("Idle turns bypass concurrency cap"): the
         # cap was only ever checked at create_session — a NEW row. A session
         # already exempt from the cap (idle, or awaiting_answer) was never
@@ -10553,13 +10555,21 @@ def _seed_daily_tokens_from_db_if_needed(
 #: ``_SENDER_LIMIT_MESSAGES``, the WebSocket reader loops in app/api/chat.py),
 #: so they are named here rather than re-typed.
 SENDER_LIMIT_REASONS = frozenset(
-    {"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded", "companion_access_revoked"}
+    {
+        "daily_budget_exhausted",
+        "max_session_tokens_exhausted",
+        "rate_limit_exceeded",
+        "companion_access_revoked",
+        "message_too_long",
+    }
 )
 #: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
 #: each of those refusals, in the same order. A sink that shares its delivery
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
-SENDER_LIMIT_FRAME_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "companion_access"})
+SENDER_LIMIT_FRAME_KINDS = frozenset(
+    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long"}
+)
 
 
 class CompanionTurnRefused(RuntimeError):
@@ -10724,6 +10734,7 @@ async def enforce_sender_limits(
     sender: str,
     chat_id: str,
     *,
+    text: str | None = None,
     on_limit=None,
 ) -> None:
     """Sender-keyed daily-budget / per-session-token / rate-limit gate —
@@ -10736,6 +10747,20 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
+    from app.instance_config import chat_message_max_chars
+
+    max_chars = chat_message_max_chars()
+    if text is not None and len(text) > max_chars:
+        if on_limit is not None:
+            await on_limit(
+                {
+                    "type": "error",
+                    "kind": "message_too_long",
+                    "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
+                    "max_chars": max_chars,
+                }
+            )
+        raise RuntimeError("message_too_long")
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
@@ -11068,7 +11093,7 @@ async def produce_inbound_user_message(
         )
         return
     sender = sender_email or session.user_email
-    await enforce_sender_limits(repo, config, sender, chat_id)
+    await enforce_sender_limits(repo, config, sender, chat_id, text=text)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):
     # this is the one persist point every forwarded/producer-side send shares
     # (a cross-gateway forward from send_user_message, or an api-role replica

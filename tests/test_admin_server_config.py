@@ -502,9 +502,21 @@ class TestPostServerConfigAPI:
 
 
 class TestPostServerConfigChatSection:
-    """`chat.concurrency_per_user` — the one chat limit an admin can now set
-    from the panel, and the one whose out-of-range value the runtime discards
-    rather than honours."""
+    def test_message_limit_save_rejects_zero_and_applies_positive_boundary(self, seeded_app, tmp_path, monkeypatch):
+        from app.instance_config import chat_message_max_chars
+
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        client = seeded_app["client"]
+        headers = _auth(seeded_app["admin_token"])
+        refused = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 0}}}, headers=headers
+        )
+        assert refused.status_code == 422, refused.text
+        accepted = client.post(
+            "/api/admin/server-config", json={"sections": {"chat": {"max_message_chars": 1}}}, headers=headers
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert chat_message_max_chars() == 1
 
     def test_admin_can_raise_the_chat_concurrency_cap(self, seeded_app, tmp_path, monkeypatch):
         monkeypatch.setenv("DATA_DIR", str(tmp_path))

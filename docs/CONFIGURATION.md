@@ -821,3 +821,8 @@ Three URL variables with distinct jobs:
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market guardrail pipeline.
 - `infra/modules/customer-instance/variables.tf` — Terraform knobs the upstream
   module exposes (incl. `home_route`).
+
+
+### Chat message length
+
+`chat.max_message_chars` is a positive integer with a default of `100000`. The shared sender gate and agent request validators read it on every call. It is editable in `/admin/server-config` and applies without restarting any process. Invalid or non-positive values fall back to the default. This is a character limit, not a byte limit. Large documents should use file uploads.

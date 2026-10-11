@@ -620,3 +620,8 @@ cannot delegate; start a new conversation to delegate.
 - Re-test in Preview after you change instructions or scope.
 - Test a new schedule with **Run now** before you rely on it.
 - If a schedule keeps asking the same question, answer it in the prompt.
+
+
+## Message size
+
+Agent session messages and one-shot response inputs share the chat message limit: 100,000 characters by default. Longer inputs return a validation error (`message_too_long`). Admins can change `chat.max_message_chars` in [Server config](/admin/server-config) without a restart. When requesting structured output, leave room for the schema instructions appended to the input. Upload long documents instead of pasting them into a message.

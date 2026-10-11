@@ -2070,14 +2070,14 @@ def _validate_upload_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Validate the chat section patch when present.
-
-    Only the leaf whose out-of-range value the runtime silently discards; the
-    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
-    """
     chat = sections.get("chat")
     if not isinstance(chat, dict):
         return
+    message_cap = chat.get("max_message_chars")
+    if "max_message_chars" in chat and (
+        not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
+    ):
+        raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return
@@ -2880,6 +2880,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
+    ("chat", "max_message_chars"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
@@ -3162,6 +3163,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "max_message_chars": {
+            "kind": "int",
+            "default": 100000,
+            "hint": "Maximum characters in one chat message. Positive integer; applies without a restart. Upload longer documents as files.",
+        },
         "durable_turn_lease_seconds": {
             "kind": "int",
             "default": 120,
