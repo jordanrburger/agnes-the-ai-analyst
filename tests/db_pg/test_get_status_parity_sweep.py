@@ -219,6 +219,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/group-sources/okta/bindings": (
         "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
     ),
+    "GET /api/admin/group-sources/entra": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "GET /api/admin/group-sources/entra/bindings": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28) — both parameter-free
     # GETs reach a PG-only repo before any other validation.
     "GET /api/admin/sso/config": (

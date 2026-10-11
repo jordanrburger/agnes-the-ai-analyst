@@ -1870,6 +1870,50 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 _GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
+_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
+_GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
+_GROUP_SOURCES_SECRET_HINT = {
+    "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
+    "entra": "the client secret is managed with `agnes admin group-source entra set-secret`",
+}
+
+
+def _group_source_expected(source: str) -> dict[str, Any]:
+    if source == "okta":
+        from app.auth.group_sources import okta_config
+
+        stored = okta_config.load()
+        return {
+            "enabled": stored.enabled,
+            "domain": stored.domain,
+            "client_id": stored.client_id,
+            "group_prefix": stored.group_prefix,
+            "groups": stored.groups,
+            "membership_mode": stored.membership_mode,
+        }
+    from app.auth.group_sources import entra_config
+
+    stored = entra_config.load()
+    return {
+        "enabled": stored.enabled,
+        "tenant_id": stored.tenant_id,
+        "client_id": stored.client_id,
+        "group_prefix": stored.group_prefix,
+    }
+
+
+def _group_source_value_matches(source: str, key: str, value: Any, expected: Any) -> bool:
+    if key == "enabled":
+        return isinstance(value, bool) and value == expected
+    if key == "groups":
+        from app.auth.group_sources import okta_config
+
+        return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
+    if value is None or isinstance(value, str):
+        text_value = (value or "").strip()
+        lowered = key in ("domain", "tenant_id") or (source == "entra" and key == "client_id")
+        return (text_value.lower() if lowered else text_value) == expected
+    return False
 
 
 def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1878,51 +1922,31 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
     section = sections["group_sources"]
     if not isinstance(section, dict):
         raise HTTPException(status_code=422, detail="group_sources must be a mapping")
-    unknown_sources = sorted(set(section) - {"okta"})
+    unknown_sources = sorted(set(section) - set(_GROUP_SOURCES_KEYS))
     if unknown_sources:
         raise HTTPException(status_code=422, detail=f"group_sources: unknown source {unknown_sources[0]!r}")
-    if "okta" not in section:
-        return
-    okta = section["okta"]
-    if not isinstance(okta, dict):
-        raise HTTPException(status_code=422, detail="group_sources.okta must be a mapping")
-    unknown = sorted(set(okta) - _GROUP_SOURCES_OKTA_KEYS)
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"group_sources.okta: unknown key {unknown[0]!r}; the signing key is managed with "
-            "`agnes admin group-source okta new-key`",
-        )
-    from app.auth.group_sources import okta_config
-
-    stored = okta_config.load()
-    expected: dict[str, Any] = {
-        "enabled": stored.enabled,
-        "domain": stored.domain,
-        "client_id": stored.client_id,
-        "group_prefix": stored.group_prefix,
-        "groups": stored.groups,
-        "membership_mode": stored.membership_mode,
-    }
-    for key in sorted(okta):
-        value = okta[key]
-        if key == "enabled":
-            matches = isinstance(value, bool) and value == expected[key]
-        elif key == "groups":
-            matches = isinstance(value, list | str) and okta_config.parse_groups(value) == expected[key]
-        elif value is None or isinstance(value, str):
-            text_value = (value or "").strip()
-            matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
-        else:
-            matches = False
-        if not matches:
+    for source, allowed in _GROUP_SOURCES_KEYS.items():
+        if source not in section:
+            continue
+        values = section[source]
+        if not isinstance(values, dict):
+            raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
+        unknown = sorted(set(values) - allowed)
+        if unknown:
             raise HTTPException(
                 status_code=422,
-                detail=f"group_sources.okta.{key}: change the Okta group source in the Group sources panel "
-                "or with `agnes admin group-source okta set`, `agnes admin group-source okta enable` or "
-                "`agnes admin group-source okta disable`, which test the connection before turning the source "
-                "on and remove its memberships when it is turned off",
+                detail=f"group_sources.{source}: unknown key {unknown[0]!r}; {_GROUP_SOURCES_SECRET_HINT[source]}",
             )
+        expected = _group_source_expected(source)
+        for key in sorted(values):
+            if not _group_source_value_matches(source, key, values[key], expected[key]):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"group_sources.{source}.{key}: change the group source in the Group sources panel "
+                    f"or with `agnes admin group-source {source} set`, `agnes admin group-source {source} enable` "
+                    f"or `agnes admin group-source {source} disable`, which test the connection before turning "
+                    "the source on and remove its memberships when it is turned off",
+                )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
@@ -3461,6 +3485,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "Only Okta groups whose name starts with this are mirrored. Empty mirrors all.",
+                },
+            },
+        },
+        "entra": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's groups from Microsoft Graph with an app registration. Set it up in the Group "
+                "sources panel or with `agnes admin group-source entra`; the client secret lives in the vault and "
+                "is never a field here."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "tenant_id": {"kind": "string", "default": "", "hint": "Directory (tenant) ID of the Entra tenant."},
+                "client_id": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Application (client) ID of the app registration.",
+                },
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
                 },
             },
         },

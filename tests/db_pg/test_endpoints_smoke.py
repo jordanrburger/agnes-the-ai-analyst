@@ -755,6 +755,45 @@ class TestGroupSourcesSmoke:
             okta.set_client_factory(None)
             _reset_ephemeral_key_for_tests()
 
+    def test_every_entra_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.auth.group_sources import entra
+        from app.auth.group_sources.entra_client import GraphClient
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from tests._fake_graph import FakeGraph
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        fake = FakeGraph()
+        entra.set_client_factory(
+            lambda tenant, client_id, secret: GraphClient(tenant, client_id, secret, http=fake.client())
+        )
+        c, h, backend = seeded_app_both["client"], _admin_headers(seeded_app_both), seeded_app_both["backend"]
+        base = "/api/admin/group-sources/entra"
+        calls = [
+            ("GET", base, None),
+            ("PUT", f"{base}/config", {"tenant_id": fake.tenant_id, "client_id": fake.client_id}),
+            ("PUT", f"{base}/client-secret", {"value": fake.client_secret}),
+            ("POST", f"{base}/test", {}),
+            ("PUT", f"{base}/state", {"enabled": True}),
+            ("PUT", f"{base}/state", {"enabled": False}),
+            ("GET", f"{base}/bindings", None),
+            ("DELETE", f"{base}/bindings/u-missing", None),
+            ("DELETE", f"{base}/client-secret", None),
+        ]
+        try:
+            for method, path, body in calls:
+                resp = c.request(method, path, json=body, headers=h)
+                if backend == "duckdb":
+                    assert resp.status_code == 501, (method, path, resp.text)
+                    assert resp.json()["error"] == "requires_postgres_backend", (method, path)
+                    continue
+                assert resp.status_code in (200, 204, 404), (method, path, resp.text)
+        finally:
+            entra.set_client_factory(None)
+            _reset_ephemeral_key_for_tests()
+
 
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's

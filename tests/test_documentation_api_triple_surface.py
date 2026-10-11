@@ -1850,6 +1850,34 @@ _EXEMPT: dict[str, str] = {
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
+    "/api/admin/group-sources/entra": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/config": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra set`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/client-secret": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra set-secret` and `clear-secret`, "
+        "deliberately never MCP-exposed: it stores the credential it authenticates with; vault writes are never MCP-exposed (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/test": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra test`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/state": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra enable` and `disable`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/bindings": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra bindings`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/bindings/{user_id}": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra unlink`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "
         "via `agnes admin sso set-secret|clear-secret`, deliberately never "

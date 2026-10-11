@@ -55,7 +55,11 @@ labels each member with its source:
   unless your instance turns it on. It has two separate switches on
   [Server configuration](/admin/server-config): one for Microsoft sign-in,
   one for external SSO sign-in with Microsoft Entra ID. Both put a person
-  into the same groups.
+  into the same groups. Microsoft Entra groups can also be read in the
+  background, with an app registration an admin connects on
+  [Server configuration](/admin/server-config); then a change in Entra
+  reaches {{ brand }} within about 15 minutes whichever way the person
+  signs in.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 

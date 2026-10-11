@@ -223,6 +223,20 @@ CARDS: list[_Card] = [
         ],
     },
     {
+        "card_id": "entra-group-source-section",
+        "title": "Entra group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Entra tenant ID",
+            "Entra client ID",
+            "Entra group name prefix",
+            "Entra client secret",
+            "Test Entra connection",
+            "Entra group sync on",
+        ],
+    },
+    {
         "card_id": "artifact-summaries-section",
         "title": "Artifact summaries",
         "area": "integrations",
@@ -429,6 +443,42 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
         "is saved here. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.enabled": {
+        "label": "Entra group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Entra group sync is on. It switches on by itself after "
+        "a passing test. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.tenant_id": {
+        "label": "Entra tenant ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the directory (tenant) ID in use. Nothing is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.client_id": {
+        "label": "Entra client ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the application (client) ID Agnes reads groups with. Nothing "
+        "is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.group_prefix": {
+        "label": "Entra group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
+        "name, for a group without mail) starts with this text, or all if empty. Edit "
+        "Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {

@@ -694,6 +694,65 @@ the full bill. The run report's new `scan_ocr` block —
 is what an operator reads to see the split; `ocr_usage` (tokens/cost) keeps
 working unchanged alongside it.
 
+#### Sizing the bill before switching scan OCR on
+
+Two numbers decide whether the spend is worth approving, and both are
+already recorded on the instance before OCR has ever run:
+
+1. **The backlog** — every document that converted with no text and sits in
+   a connection's `convert_empty` backlog. `retry-empty` replays all of it
+   the moment OCR is on, so this is a one-off bill.
+2. **The run-rate** — how many such documents arrive per day, from when each
+   backlog entry was first seen. This is the ongoing bill.
+
+`scripts/scan_ocr_backlog_report.py` reports both, per connection, without
+writing anything:
+
+```bash
+# through the admin API (backlog per connection; run-rate from the window's run reports)
+AGNES_ADMIN_TOKEN=... python scripts/scan_ocr_backlog_report.py --base-url https://<host>
+
+# through the database (first-seen run-rate, a per-day histogram and size buckets)
+DATABASE_URL=postgresql://... python scripts/scan_ocr_backlog_report.py --json report.json
+```
+
+The API path only issues `GET`s. The database path starts every transaction
+read-only (`default_transaction_read_only` as a libpq startup option) and
+issues only `SELECT`s; for a hard guarantee give it a read-only role. Secrets
+stay off argv: `--token` takes `env:NAME` only and `--dsn` refuses a literal
+that embeds a password (`env:NAME` or `DATABASE_URL`). Connection names are
+hashed unless `--no-redact` is passed, and document paths are never printed.
+
+The two sources measure the run-rate differently. The database path reads the
+`first_seen_at` each backlog entry was recorded with, so it is the number of
+*new* empty-text documents per day. The admin API has no first-seen date to
+offer, so that path counts the `convert_empty` outcomes in the run reports
+whose run started inside the window — a document re-crawled by a `resync`
+counts once per run — and the report says so under its RUN-RATE line. Both
+are honest lower bounds where the data is capped, and the report marks them
+with `≥`: each crawl-state kind of a connection (the connection-level
+`crawl` state, plus one per delta unit on a sharded site) holds at most
+5 000 backlog entries (the oldest are evicted), and the API's backlog count
+covers the connection-level state only, so a sharded site is sized through
+the database, the API's window reads at most 500 runs, and a run's
+itemised failure list is cut at 5 000. A document that later converted with
+text leaves the backlog, so the database run-rate is new demand net of what
+a re-crawl already resolved; a connection whose breakdown cannot be read is
+reported as unknown and left out of the totals rather than counted as zero.
+
+Page counts do not exist before OCR has run, so pages are estimated from file
+size (`--bytes-per-page`, default 100 kB) when the backlog entry carries one
+and from `--pages-per-doc` (default 10) otherwise; `--input-tokens-per-page`
+and `--output-tokens-per-page` are the per-page token assumptions. Prices
+come from the table `/admin/usage` bills with (`src/llm_pricing.py`) for a
+Haiku-class and a Sonnet-class model, plus any `--model` you name, as a
+**floor** (triage on, every document stops after `preview_pages`) and a
+**ceiling** (every document transcribed up to `max_pages`). The real bill
+lands between the two; the first day's `scan_ocr` block in the run report
+(`continued` vs `stopped`) says where. Plug the report's numbers into
+`backlog pages × price per page` once and `daily pages × price per page`
+ongoing.
+
 **A document that converted with no text is not a permanent dead end.**
 Every `convert_empty` outcome (typically an unreadable scan, most often
 because scan OCR was off when it was crawled) is recorded in the

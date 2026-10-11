@@ -755,7 +755,7 @@ flowchart LR
   e_apiEgressSafety -->|"Falls back to the datasource-credentials vault for a remote-attach token…"| e_apiConfig
   e_apiAudit -->|"audit_log rows [in-process]"| e_apiRepositories
   e_apiAudit -->|"Retention purges session transcripts [in-process]"| e_apiSessionTelemetry
-  e_apiIdentityApi -->|"SSO client secret and Okta key [in-process]"| e_apiConfig
+  e_apiIdentityApi -->|"SSO client secret, Okta key and Entra client secret [in-process]"| e_apiConfig
   e_apiRepositories -->|"Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]"| e_apiConfig
   e_apiDuckdbSessions -->|"Extension, credential-host and token allowlists on re-attach and startup…"| e_apiEgressSafety
   e_apiSourceAccess -->|"Refresh failures and credential rejections [in-process]"| e_apiAudit
@@ -854,7 +854,7 @@ flowchart LR
   e_apiAuthProviders -->|"Auth rate-limit buckets [Redis]"| e_coordination
   e_apiAuthProviders -->|"Mints the session JWT and signs connect state [in-process]"| e_apiPatResolver
   e_apiGroupSync -->|"Directory groups.list [HTTPS]"| e_googleWorkspace
-  e_apiGroupSync -->|"transitiveMemberOf [Microsoft Graph]"| e_entra
+  e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
@@ -870,8 +870,9 @@ flowchart LR
   e_apiGrants -->|"Stack-gates every non-admin table check through the caller's data packages…"| e_apiLibraryModels
   e_apiGrants -->|"resource_grants, groups and memberships [in-process]"| e_apiRepositories
   e_apiIdentityApi -->|"Admin and resource gates [in-process]"| e_apiAccess
-  e_apiIdentityApi -->|"SSO client secret and Okta key [in-process]"| e_apiConfig
+  e_apiIdentityApi -->|"SSO client secret, Okta key and Entra client secret [in-process]"| e_apiConfig
   e_apiIdentityApi -->|"Validates SSO discovery and tests the Okta client [HTTPS]"| e_oidcIdp
+  e_apiIdentityApi -->|"Tests the Entra group source client [Microsoft Graph]"| e_entra
   e_apiIdentityApi -->|"Users, groups, members, grants and tokens [SQL]"| e_appState
   e_apiIdentityApi -->|"Purges a deleted user's sessions, usage rows and transcripts [in-process]"| e_apiSessionTelemetry
   e_apiIdentityApi -->|"Stops a deleted user's live chat sessions before the purge [in-process]"| e_gwChatApi

@@ -2991,6 +2991,12 @@ CATALOG: dict[str, AuditEvent] = {
     "group_source.disable": AuditEvent(
         "group_source.disable", "mutation", "A group source was turned off and its memberships removed."
     ),
+    "group_source.secret_set": AuditEvent(
+        "group_source.secret_set", "mutation", "A group source's client secret was stored or rotated."
+    ),
+    "group_source.secret_clear": AuditEvent(
+        "group_source.secret_clear", "mutation", "A group source's client secret was removed."
+    ),
     "group_source.bindings_read": AuditEvent(
         "group_source.bindings_read", "read", "An admin listed accounts bound to a group source."
     ),
