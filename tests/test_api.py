@@ -277,6 +277,9 @@ class TestUpload:
         settings["upload"]["local_md_max_bytes"] = 8
         response = client.post("/api/upload/local-md", json={"content": "éééé"}, headers=headers)
         assert response.status_code == 200, response.text
+        for invalid_value in (True, 1.5):
+            settings["upload"]["local_md_max_bytes"] = invalid_value
+            assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 1_048_576
 
     def test_local_md_limit_admin_save_requires_a_positive_integer(self, seeded_client):
         client, admin_token, _ = seeded_client

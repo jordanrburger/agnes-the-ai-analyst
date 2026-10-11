@@ -4027,8 +4027,7 @@ def get_session_analysis_clustering_config() -> dict | None:
 
 
 def local_md_max_bytes() -> int:
-    try:
-        value = int(get_value("upload", "local_md_max_bytes", default=1_048_576))
-    except (TypeError, ValueError, OverflowError):
-        return 1_048_576
-    return value if value > 0 else 1_048_576
+    value = get_value("upload", "local_md_max_bytes", default=1_048_576)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 1_048_576
