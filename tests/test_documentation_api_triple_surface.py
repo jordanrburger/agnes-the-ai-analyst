@@ -3067,6 +3067,16 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
+    "/api/memory/open-questions": (
+        "admin reads open knowledge questions grouped from memory signals; CLI only "
+        "(agnes admin memory questions list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/answer": (
+        "admin answers an open knowledge question as a memory signal; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/dismissal": (
+        "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"

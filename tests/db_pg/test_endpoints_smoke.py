@@ -510,6 +510,27 @@ class TestMemoryReviewSmoke:
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
 
+class TestMemoryOpenQuestionsSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        base = "/api/memory/open-questions"
+        responses = [
+            c.get(base, headers=h),
+            c.post(f"{base}/q_x/answer", json={"answer": "yes"}, headers=h),
+            c.put(f"{base}/q_x/dismissal", json={}, headers=h),
+            c.delete(f"{base}/q_x/dismissal", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"questions": []}
+
+    def test_requires_admin(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        assert c.get("/api/memory/open-questions", headers=h).status_code == 403
+
+
 class TestMemoryChecksSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)

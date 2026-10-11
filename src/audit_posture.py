@@ -682,6 +682,9 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     "POST /api/memory/proposals/{proposal_id}/retargeting": "memory.proposal_retargeted",
+    "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
+    "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
+    "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
     # -- app.api.memory_domain_suggestions -------------------------------------
     "POST /api/admin/memory-domain-suggestions/{sid}/approve": "memory_domain_suggestion.approve",
     "POST /api/admin/memory-domain-suggestions/{sid}/reject": "memory_domain_suggestion.reject",
@@ -1773,6 +1776,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items": "memory.items_browse",
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
+    "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     # -- app.api.memory_domain_suggestions --

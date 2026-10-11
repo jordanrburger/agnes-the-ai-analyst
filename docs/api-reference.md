@@ -7379,6 +7379,9 @@ the page is `/me/profile`.
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
 - /api/memory/items/{item_id}/usage
+- /api/memory/open-questions
+- /api/memory/open-questions/{question_id}/answer
+- /api/memory/open-questions/{question_id}/dismissal
 - /api/memory/overview
   Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
   domain with `items_count`, the number of its active memory items that reach
@@ -7402,6 +7405,32 @@ default 50) and `kind` (one of `user_taught`, `user_corrected`,
 Response: `{signals: [...], counts: {kind: n}}`, both limited to signals from
 the current signals prompt version. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
+
+`GET /api/memory/open-questions` (`include_decided`, default `false`;
+`limit`, 1-200, default 50) lists open knowledge questions, admin only: each
+gathers the `knowledge_missing` memory signals of the current signals prompt
+version whose subject matches once case and spacing are ignored, most-asked
+first, as `{questions: [{question_id, subject, status, reopened, signals,
+distinct_users, conversations, first_seen_at, last_seen_at, samples,
+decided_by, decided_at, answer_signal_id, note}]}`. `status` is `open`,
+`answered` or `dismissed`; a decided question is `open` again with
+`reopened: true` once a conversation the decision did not consider asks it
+(re-analysing a conversation the decision saw does not reopen it).
+`distinct_users` is a lower bound when two wordings merge. `samples` holds up
+to three `{source, thread_id, conversation_end}`.
+`POST /api/memory/open-questions/{question_id}/answer` (`{"answer"}`, 1-4000
+characters) records the answer as a direct memory signal (origin and source
+`open_question`, kind `user_taught`, contact details masked), marks the
+question `answered` and queues a direct improvement run, so the answer reaches
+review as an improvement proposal; it writes nothing to memory itself.
+`PUT /api/memory/open-questions/{question_id}/dismissal` (`{"note"?}`)
+dismisses a question and `DELETE` on the same path reopens an answered or
+dismissed one. All three answer the question (`OpenQuestionOut`), `404
+question_not_found` for an unknown id and `422 empty_answer` for a blank
+answer, need an admin's own credential, and are audited as
+`memory.open_question_answered`, `memory.open_question_dismissed` and
+`memory.open_question_reopened`. Postgres-only: the typed `501` on the DuckDB
+app-state backend.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

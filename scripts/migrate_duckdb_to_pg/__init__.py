@@ -234,6 +234,7 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "memory_item_domains": ["item_id", "domain_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
     "memory_check_attempts": ["session_id"],
+    "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
 }

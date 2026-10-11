@@ -635,6 +635,7 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory import router as memory_router
@@ -3332,6 +3333,7 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_open_questions_router)
     app.include_router(memory_review_router)
     app.include_router(memory_router)
     app.include_router(upload_router)

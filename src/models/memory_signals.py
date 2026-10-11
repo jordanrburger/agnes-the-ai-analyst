@@ -2,7 +2,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Index, Integer, PrimaryKeyConstraint, String, Text, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Index,
+    Integer,
+    PrimaryKeyConstraint,
+    String,
+    Text,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -76,6 +88,14 @@ class MemorySignal(Base):
             "created_at",
             postgresql_where=text("origin <> 'session_analysis' AND consumed_at IS NULL"),
         ),
+        Index(
+            "uq_memory_signals_open_question",
+            "source",
+            "thread_id",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("origin = 'open_question'"),
+        ),
         Index("idx_memory_signals_kind_created", "signal_kind", "created_at"),
         Index("idx_memory_signals_conversation", "source", "thread_id"),
     )
@@ -100,3 +120,20 @@ class MemorySignalCapture(Base):
         PrimaryKeyConstraint("source", "thread_id", "prompt_version", name="pk_memory_signal_captures"),
         Index("idx_memory_signal_captures_status", "source", "prompt_version", "status"),
     )
+
+
+class MemoryOpenQuestion(Base):
+    __tablename__ = "memory_open_questions"
+
+    question_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    question_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
+    status: Mapped[str] = mapped_column(String, nullable=False)
+    decided_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    answer_signal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    considered_threads: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+
+    __table_args__ = (CheckConstraint("status IN ('answered', 'dismissed')", name="ck_memory_open_questions_status"),)
