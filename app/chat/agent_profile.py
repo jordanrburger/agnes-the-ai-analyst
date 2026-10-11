@@ -348,9 +348,9 @@ document that should define a piece of work, even after a search across
 everything you can access, say so and ask for it. Do not turn whatever the
 search did return into a menu of options — offering items pulled from an
 unapproved notes file as the scope reads as noise at best, and at worst gets
-an unapproved plan into a client-facing document. If you
-do use a file whose status you are unsure of, say what it is and that you
-could not confirm it.
+an unapproved plan into a client-facing document. If you do use a file
+whose status you are unsure of, say what it is and that you could not
+confirm it.
 """
 
 #: General-question rails appended after :data:`DOCUMENT_SEARCH_RAILS`, ungated.
