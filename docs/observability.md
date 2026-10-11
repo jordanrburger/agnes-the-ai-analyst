@@ -1068,16 +1068,26 @@ caveat on cAdvisor's fidelity. A production deployment that doesn't use
 this profile should scrape the same `/metrics` path on whatever ports each
 role's `/healthz`/`/readyz` already answer on, at a similar interval.
 
-On a VM provisioned by the `customer-instance` Terraform module with
-`enable_datadog` on, the host Datadog Agent scrapes the `app` container's
-`/metrics` itself (OpenMetrics check, Autodiscovery on the container's
-`com.datadoghq.ad.check.id: agnes-app` label, set in `docker-compose.yml` so it survives every recreate, over the compose `default`
-network, so no host port is needed behind Caddy). It keeps only the chat
-start-latency histograms, as `agnes.chat.first_token_seconds` and
-`agnes.chat.model_start_seconds` distributions (percentiles available, accurate to the width of the bucket a value falls in, because the agent places each bucket's samples at about the bucket's lower bound) plus their `.sum` and `.count` (`collect_counters_with_distributions`), so `sum / count` is the exact mean, with the Prometheus `role` label renamed to `process_role` so it does not collide with the module's `role` (prod/dev) host tag; every
-other series stays local, because per-route HTTP histograms would each become
-billable custom metrics. Per-turn values (to the millisecond, for every turn that produced a token) come from the `chat_turn_start_latency` log line above, which reaches Datadog with the container logs. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host
-monitoring with Datadog*.
+Wherever a Datadog Agent with Docker Autodiscovery runs on the host (the
+`customer-instance` Terraform module's `enable_datadog` installs one), it
+scrapes the `app` container's `/metrics` itself. The check is defined by the
+`com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`,
+so it ships with the image and changes with every auto-upgrade, with no
+Terraform change or VM recreate; without an agent the label is inert. The
+agent reaches the container over the compose `default` network
+(`%%host_agnes_default%%`, i.e. a compose project named `agnes`, as on every
+module VM under `/opt/agnes`), so no host port is needed behind Caddy. It keeps
+only the chat start-latency histograms, as `agnes.chat.first_token_seconds` and
+`agnes.chat.model_start_seconds` distributions plus their `.sum` and `.count`:
+`sum / count` is the exact mean, while percentiles are only as accurate as the
+bucket a value falls in, because the agent places each bucket's samples at
+about the bucket's lower bound. The Prometheus `role` label is renamed to
+`process_role` so it does not collide with the module's `role` (prod/dev) host
+tag. Every other series stays local, because per-route HTTP histograms would
+each become billable custom metrics. Per-turn values (to the millisecond, for
+every turn that produced a token) come from the `chat_turn_start_latency` log
+line above, which reaches Datadog with the container logs. See
+[`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host monitoring with Datadog*.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
