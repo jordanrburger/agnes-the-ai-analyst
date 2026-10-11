@@ -167,6 +167,11 @@ class MarketplaceRegistryRepository:
             params,
         )
 
+    def set_token_expiry(self, marketplace_id: str, expires_at: datetime | None) -> None:
+        from src.repository_errors import RequiresPostgresBackend
+
+        raise RequiresPostgresBackend("marketplace.token_expires_at")
+
     def clear_sync_error(self, marketplace_id: str) -> None:
         """Null out ``last_error`` without pretending a sync happened.
 

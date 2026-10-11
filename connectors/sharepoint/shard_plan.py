@@ -550,6 +550,7 @@ async def compute_shard_plan(
     max_shards: int = 32,
     known_totals: Optional[Dict[str, int]] = None,
     known_folder_counts: Optional[Dict[str, Dict[str, int]]] = None,
+    known_target_totals: Optional[Dict[str, int]] = None,
     budget_s: float = _PLAN_SEARCH_BUDGET_S,
     on_progress: Optional[Callable[[int, int], None]] = None,
     clock: Optional[Callable[[], float]] = None,
@@ -579,6 +580,15 @@ async def compute_shard_plan(
     they cover. Both default to ``{}`` (no known signal at all — every
     decision below falls through to childCount/Search exactly as it did
     before finding #65 added this parameter).
+
+    ``known_target_totals`` (``target.state_key -> documents``) is the same
+    cheap signal for ONE TARGET's own subtree — the files the crawler
+    already holds a cTag for under that scope. Consulted in Pass 2 before the drive-wide total: a
+    target known to fit under ``target_docs`` gets one whole-subtree shard
+    with that count as its ``expected``, with no listing or counting call
+    at all. Without it a folder scope on a large drive is only ever compared
+    against the whole DRIVE's total, so on a drive holding hundreds of
+    folder scopes none of them looks small and every one is split (#2954).
 
     ``target_docs <= 0`` short-circuits to "every target inline" — the
     "0 = never shard" contract (design §4.8) applies at this layer too, not
@@ -671,6 +681,7 @@ async def compute_shard_plan(
 
     known_totals = known_totals or {}
     known_folder_counts = known_folder_counts or {}
+    known_target_totals = known_target_totals or {}
     budget = _PlanBudget(budget_s, clock=clock or time.monotonic)
     progress = _PlanProgress(on_progress)
 
@@ -730,6 +741,30 @@ async def compute_shard_plan(
             drive_plans.append(cached)
             if drive_signal_cache[cache_key] != SIGNAL_NONE:
                 any_signal_found = True
+            continue
+
+        known_target_total = known_target_totals.get(cache_key)
+        if known_target_total is not None and int(known_target_total) <= target_docs:
+            plan = plan_shards(
+                [],
+                drive_id=drive_id,
+                target_docs=target_docs,
+                max_shards=max_shards,
+                root_item_id=root_item_id,
+                root_path=root_path,
+            )
+            plan["loose_root_files"] = []
+            plan["signal"] = SIGNAL_KNOWN
+            plan["expected_total"] = int(known_target_total)
+            for shard in plan["shards"]:
+                shard["signal"] = SIGNAL_KNOWN
+                shard["expected"] = int(known_target_total)
+                for t in shard["targets"]:
+                    t["signal"] = SIGNAL_KNOWN
+            drive_plan_cache[cache_key] = plan
+            drive_signal_cache[cache_key] = SIGNAL_KNOWN
+            drive_plans.append(plan)
+            any_signal_found = True
             continue
 
         # This target's own subtree can never hold MORE than its whole
@@ -843,3 +878,88 @@ async def compute_shard_plan(
         )
 
     return {"drives": drive_plans, "inline_state_keys": [], "signal": overall_signal}
+
+
+def bundle_whole_scope_shards(
+    shard_defs: Sequence[Dict[str, Any]], *, target_docs: int, max_scopes: int
+) -> List[Dict[str, Any]]:
+    """Pack small single-target shards several to one job (#2954).
+
+    Every shard costs a fixed amount however little it crawls — a job claim,
+    a converter pool, per-target state reads, a run row — so a connection
+    with hundreds of small folder scopes, one shard each, spent hours on
+    overhead for an incremental run that changed a few hundred documents.
+
+    A shard is bundled only when it is exactly one delta target with a
+    sized estimate: one target, no ``exclude_prefixes`` (a remainder, whose
+    client-side exclusions belong to it alone, always stays as planned), a
+    non-``none`` signal and ``expected <= target_docs``. That covers a small
+    scope's whole-subtree shard and a split scope's packed folder shards
+    alike — both are one self-contained delta walk. They are packed
+    first-fit-decreasing into bundles of at most ``target_docs`` expected
+    documents and ``max_scopes`` targets. Every other shard, and a bundle
+    that would hold a single target, is returned unchanged, so a plan with
+    nothing to bundle comes back exactly as given.
+
+    A bundled target carries its own ``scope_id``: the shard child resolves
+    each target's collection, filter and exclusions from ITS scope, not from
+    the bundle's first one. State stays keyed per target, so bundling never
+    moves a deltaLink or a cTag. Deterministic: same input, same output.
+    """
+    bundleable: List[Dict[str, Any]] = []
+    passthrough: List[Dict[str, Any]] = []
+    for shard in shard_defs:
+        targets = shard.get("targets") or []
+        expected = int(shard.get("expected") or 0)
+        if (
+            len(targets) == 1
+            and not shard.get("exclude_prefixes")
+            and (shard.get("signal") or SIGNAL_NONE) != SIGNAL_NONE
+            and expected <= max(target_docs, 0)
+        ):
+            bundleable.append(shard)
+        else:
+            passthrough.append(shard)
+
+    if len(bundleable) < 2 or max_scopes < 2:
+        return list(shard_defs)
+
+    ordered = sorted(
+        bundleable, key=lambda s: (-int(s.get("expected") or 0), str(s["targets"][0].get("state_key") or ""))
+    )
+    bins: List[List[Dict[str, Any]]] = []
+    loads: List[int] = []
+    for shard in ordered:
+        expected = int(shard.get("expected") or 0)
+        for i, members in enumerate(bins):
+            if len(members) < max_scopes and loads[i] + expected <= target_docs:
+                members.append(shard)
+                loads[i] += expected
+                break
+        else:
+            bins.append([shard])
+            loads.append(expected)
+
+    bundled: List[Dict[str, Any]] = []
+    for i, members in enumerate(bins):
+        if len(members) == 1:
+            bundled.append(members[0])
+            continue
+        bundled.append(
+            {
+                "scope_id": str(members[0].get("scope_id") or ""),
+                "label": f"bundle {i + 1}/{len(bins)} ({len(members)} targets)",
+                "signal": _dominant_signal([str(m.get("signal") or SIGNAL_NONE) for m in members]),
+                "targets": [
+                    {
+                        **m["targets"][0],
+                        "scope_id": str(m.get("scope_id") or ""),
+                        "scope_root_path": m.get("scope_root_path"),
+                    }
+                    for m in members
+                ],
+                "exclude_prefixes": [],
+                "expected": loads[i],
+            }
+        )
+    return passthrough + bundled

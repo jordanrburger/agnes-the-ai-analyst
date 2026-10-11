@@ -223,6 +223,20 @@ CARDS: list[_Card] = [
         ],
     },
     {
+        "card_id": "entra-group-source-section",
+        "title": "Entra group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Entra tenant ID",
+            "Entra client ID",
+            "Entra group name prefix",
+            "Entra client secret",
+            "Test Entra connection",
+            "Entra group sync on",
+        ],
+    },
+    {
         "card_id": "artifact-summaries-section",
         "title": "Artifact summaries",
         "area": "integrations",
@@ -429,6 +443,42 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
         "is saved here. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.enabled": {
+        "label": "Entra group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Entra group sync is on. It switches on by itself after "
+        "a passing test. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.tenant_id": {
+        "label": "Entra tenant ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the directory (tenant) ID in use. Nothing is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.client_id": {
+        "label": "Entra client ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the application (client) ID Agnes reads groups with. Nothing "
+        "is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.group_prefix": {
+        "label": "Entra group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
+        "name, for a group without mail) starts with this text, or all if empty. Edit "
+        "Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {
@@ -1122,6 +1172,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.crawl_overdue_alert_hours": {
+        "label": "Alert when a crawl is overdue by",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Admins get an inbox item when a SharePoint connection has gone this many hours past its "
+        "scheduled crawl without one completing, 1 to 720.",
+    },
     "extraction.crawler.concurrency": {
         "label": "Files in flight per crawl",
         "area": "server",
@@ -1319,8 +1378,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Metric approvals, the Metrics catalog and verified numbers in "
-        "Artifacts. Off by default.",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -1930,6 +1988,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Syncs Microsoft Entra groups at sign-in. Off by default. It "
         "asks for extra permission that needs admin consent in Entra, "
         "and a restart.",
+    },
+    "auth.sso.group_sync_enabled": {
+        "label": "Sync Entra groups at SSO sign-in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Syncs Microsoft Entra groups when people sign in through "
+        "external SSO with Microsoft Entra ID. Off by default. Grant the "
+        "GroupMember.Read.All permission in Entra first, or sign-in fails.",
     },
     "ai.base_url": {
         "label": "OpenAI-compatible endpoint",
@@ -2601,6 +2668,31 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "files",
         "help": "How many uploads one person can have waiting for conversion at once.",
+    },
+    "chat.sidecar_max_parts": {
+        "label": "Parts a large document may arrive in",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "A document too large for one message arrives in numbered parts over several automatic turns. "
+        "Text past this many parts is not sent.",
+    },
+    "chat.sidecar_continuation_streak_cap": {
+        "label": "Stop a delivery that gets nowhere after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "turns",
+        "help": "How many automatic turns in a row may deliver nothing new before the delivery stops.",
+    },
+    "chat.sidecar_progress_ttl_hours": {
+        "label": "Forget an unfinished delivery after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
