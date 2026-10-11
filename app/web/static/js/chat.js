@@ -1464,6 +1464,11 @@ function _renderToolsNote(snapshot) {
   }
   const text = document.createElement("span");
   text.textContent = summary.text;
+  const details = _toolsNoteLines(snapshot).map((line) => line.text).join("; ");
+  if (details) {
+    text.dataset.tip = details;
+    text.tabIndex = 0;
+  }
   body.appendChild(text);
   if (summary.href) {
     body.append(" \u00b7 ");
@@ -1472,7 +1477,6 @@ function _renderToolsNote(snapshot) {
     link.textContent = summary.linkLabel;
     body.appendChild(link);
   }
-  host.title = _toolsNoteLines(snapshot).map((line) => line.text).join("\n");
   host.hidden = false;
 }
 
