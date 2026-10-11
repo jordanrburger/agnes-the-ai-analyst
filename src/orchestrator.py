@@ -1278,23 +1278,38 @@ class SyncOrchestrator:
         # helpers are idempotent (skip already-attached) and only touch
         # sources with a remote-mode table_registry row — never a
         # live-in-place connector like Jira.
-        follow_bigquery_extract(write_conn)
-        stale_bigquery = withhold_stale_bigquery_extract(write_conn, remote_by_source)
-        _ensure_remote_extract_attach(
-            write_conn,
-            {
-                source: rows
-                for source, rows in remote_by_source.items()
-                if not (stale_bigquery and source == _BIGQUERY_EXTRACT_SOURCE)
-            },
-        )
-        if _reattach_remote_extensions(write_conn, extracts_dir, service_bigquery=True) and not stale_bigquery:
-            _detach_bigquery_extract(write_conn)
-            stale_bigquery = True
-
         owned = set(claimed_pairs or [])
-        expected_remote_names: set[str] = set()
         passthrough_views = _passthrough_view_names()
+        candidates = [
+            (source_name, row.get("name") or "")
+            for source_name, rows in remote_by_source.items()
+            if (only_source is None or source_name == only_source) and _validate_identifier(source_name, "source_name")
+            for row in rows
+            if _validate_identifier(row.get("name") or "", "table_name")
+            and (view_repo is None or (source_name, row["name"]) in owned)
+            and not _view_withheld_for_passthrough(source_name, row["name"], "remote", passthrough_views)
+        ]
+        try:
+            follow_bigquery_extract(write_conn)
+            stale_bigquery = withhold_stale_bigquery_extract(write_conn, remote_by_source)
+            _ensure_remote_extract_attach(
+                write_conn,
+                {
+                    source: rows
+                    for source, rows in remote_by_source.items()
+                    if not (stale_bigquery and source == _BIGQUERY_EXTRACT_SOURCE)
+                },
+            )
+            if _reattach_remote_extensions(write_conn, extracts_dir, service_bigquery=True) and not stale_bigquery:
+                _detach_bigquery_extract(write_conn)
+                stale_bigquery = True
+        except Exception as e:
+            for source_name, name in candidates:
+                self._record_remote_view_error(source_name, name, str(e))
+            logger.warning("DuckLake remote-view attachment failed: %s", e)
+            raise
+
+        expected_remote_names: set[str] = set()
         for source_name, rows in remote_by_source.items():
             if only_source is not None and source_name != only_source:
                 continue
@@ -1381,8 +1396,15 @@ class SyncOrchestrator:
 
         message = f"Remote view sync failed for {source_name}.{table_name}: {reason}"
         self.last_rebuild_errors[f"{source_name}.{table_name}"] = message
-        sync_key, sync_kind = resolve_sync_state_key_and_kind(table_name, table_registry_repo().get_by_name(table_name))
-        sync_state_repo().set_error(sync_key, message, key_kind=sync_kind)
+        try:
+            sync_key, sync_kind = resolve_sync_state_key_and_kind(
+                table_name, table_registry_repo().get_by_name(table_name)
+            )
+            sync_state_repo().set_error(sync_key, message, key_kind=sync_kind)
+        except Exception as e:
+            logger.warning(
+                "Could not persist remote view error for %s.%s: %s", source_name, table_name, e, exc_info=True
+            )
 
     def _attach_and_create_views(
         self,

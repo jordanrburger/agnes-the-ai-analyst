@@ -1200,7 +1200,7 @@ def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend)
         if backend == "ducklake":
             conn.execute("ATTACH ':memory:' AS lake")
             target = "lake.main.remote_sales"
-            orch._update_sync_state([(name, 0, 0, "remote")], source)
+            orch._ingest_source_ducklake(conn, source, setup_env["extracts_dir"] / source / "extract.duckdb")
         else:
             target = "remote_sales"
         conn.execute(f"CREATE TABLE {target} (id VARCHAR)")
@@ -1218,7 +1218,7 @@ def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend)
         conn.execute(f"DROP TABLE {target}")
         orch.last_rebuild_errors = {}
         if backend == "ducklake":
-            orch._update_sync_state([(name, 0, 0, "remote")], source)
+            orch._ingest_source_ducklake(conn, source, setup_env["extracts_dir"] / source / "extract.duckdb")
             orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
         else:
             conn.execute(f"DETACH {source}")
@@ -1228,5 +1228,59 @@ def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend)
         assert orch.last_rebuild_errors == {}
         assert sync_state_repo().get_table_state("remote_id")["status"] == "ok"
         assert conn.execute(f"SELECT COUNT(*) FROM {target}").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_sr_l12_state_write_failure_does_not_skip_later_remote_views(setup_env):
+    from src.db import get_system_db
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import table_registry_repo
+
+    source = "remote_fixture"
+    for name in ("broken_orders", "healthy_customers"):
+        table_registry_repo().register(id=name, name=name, source_type=source, query_mode="remote")
+    _create_mock_extract(
+        setup_env["extracts_dir"],
+        source,
+        [{"name": "broken_orders", "query_mode": "remote"}, {"name": "healthy_customers", "query_mode": "remote"}],
+    )
+    state_conn = get_system_db()
+    schema = state_conn.execute("SELECT sql FROM duckdb_tables() WHERE table_name = 'sync_state'").fetchone()[0]
+    close_at = schema.rfind(")")
+    state_conn.execute("ALTER TABLE sync_state RENAME TO original_sync_state")
+    state_conn.execute(schema[:close_at] + ", CHECK (status <> 'error')" + schema[close_at:])
+    orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("ATTACH ':memory:' AS lake")
+        conn.execute("CREATE TABLE lake.main.broken_orders (id VARCHAR)")
+        orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
+        assert f"{source}.broken_orders" in orch.last_rebuild_errors
+        assert conn.execute("SELECT COUNT(*) FROM lake.main.healthy_customers").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_sr_l12_pass_failure_marks_only_rebuilt_source(setup_env):
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import sync_state_repo, table_registry_repo
+
+    orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
+    conn = duckdb.connect(":memory:")
+    try:
+        conn.execute("ATTACH ':memory:' AS lake")
+        for source, name in (("target_source", "orders"), ("other_source", "customers")):
+            table_registry_repo().register(id=name, name=name, source_type=source, query_mode="remote")
+            _create_mock_extract(setup_env["extracts_dir"], source, [{"name": name, "query_mode": "remote"}])
+            orch._ingest_source_ducklake(conn, source, setup_env["extracts_dir"] / source / "extract.duckdb")
+        invalid_directory = setup_env["data_dir"] / "not_a_directory"
+        invalid_directory.write_text("not a directory")
+        with pytest.raises(NotADirectoryError):
+            orch._sync_ducklake_remote_views(conn, invalid_directory, only_source="target_source", claimed_pairs=None)
+        assert sync_state_repo().get_table_state("orders")["status"] == "error"
+        assert sync_state_repo().get_table_state("customers")["status"] == "ok"
+        assert "target_source.orders" in orch.last_rebuild_errors
+        assert "other_source.customers" not in orch.last_rebuild_errors
     finally:
         conn.close()
