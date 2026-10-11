@@ -1074,7 +1074,7 @@ On a VM provisioned by the `customer-instance` Terraform module with
 `com.datadoghq.ad.check.id: agnes-app` label, over the compose `default`
 network, so no host port is needed behind Caddy). It keeps only the chat
 start-latency histograms, as `agnes.chat.first_token_seconds` and
-`agnes.chat.model_start_seconds` distributions (percentiles available); every
+`agnes.chat.model_start_seconds` distributions (percentiles available), with the Prometheus `role` label renamed to `process_role` so it does not collide with the module's `role` (prod/dev) host tag; every
 other series stays local, because per-route HTTP histograms would each become
 billable custom metrics. See [`DEPLOYMENT.md`](DEPLOYMENT.md) → *Host
 monitoring with Datadog*.
