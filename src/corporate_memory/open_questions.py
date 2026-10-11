@@ -172,10 +172,9 @@ def dismiss_open_question(question_id: str, *, actor_id: str, note: str | None) 
     return _decide(question, status=QUESTION_DISMISSED, actor_id=actor_id, note=note, answer_signal_id=None)
 
 
-def reopen_open_question(question_id: str) -> OpenQuestion:
+def reopen_open_question(question_id: str) -> None:
     question = _find(question_id)
     memory_open_questions_repo().delete(question.question_key)
-    return _find(question_id)
 
 
 def _enqueue() -> bool:

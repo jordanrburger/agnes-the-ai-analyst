@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.api.semantic_annotations import SemanticAnnotationAdminOut
-from app.auth.access import is_user_admin
+from app.auth.access import is_user_admin, require_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from src.audit_helpers import log_safe
@@ -686,7 +686,10 @@ def request_memory_proposal_evaluation(
 
 @router.post("/proposals/{proposal_id}/retargeting", response_model=MemoryProposalOut, status_code=201)
 def retarget_memory_proposal(
-    proposal_id: str, body: MemoryRetargetIn, reviewer: _Reviewer = Depends(_reviewer)
+    proposal_id: str,
+    body: MemoryRetargetIn,
+    reviewer: _Reviewer = Depends(_reviewer),
+    _admin: dict = Depends(require_admin),
 ) -> MemoryProposalOut:
     """Move an open semantic-layer proposal to memory. Admins only.
 
@@ -695,8 +698,6 @@ def retarget_memory_proposal(
     proposal stays admin-only, because its evidence may quote conversations about data a domain's curators cannot
     read. Only `to: "memory"` is supported.
     """
-    if reviewer.curated is not None:
-        raise _forbidden()
     try:
         created = retarget_to_memory(
             proposal_id, actor_id=reviewer.id, statement=body.statement, domain_ids=list(body.domain_ids)

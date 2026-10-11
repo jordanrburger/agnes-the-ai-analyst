@@ -122,7 +122,7 @@ def proposals_list(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
-    action: Optional[str] = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
+    action: str | None = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""
     if target is not None and target not in _PROPOSAL_TARGETS:
@@ -238,7 +238,7 @@ def proposals_reject(
 def proposals_retarget(
     proposal_id: str,
     to: str = typer.Option("memory", "--to", help="Only memory is supported"),
-    statement: Optional[str] = typer.Option(None, "--statement", help="Defaults to the proposed text"),
+    statement: str | None = typer.Option(None, "--statement", help="Defaults to the proposed text"),
     domain: list[str] = typer.Option([], "--domain", help="Domain id; repeat for several"),
 ):
     """Move an open semantic-layer proposal to memory, keeping its evidence."""
@@ -436,7 +436,7 @@ def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer
 
 
 @questions_app.command("dismiss")
-def questions_dismiss(question_id: str, note: Optional[str] = typer.Option(None, "--note")):
+def questions_dismiss(question_id: str, note: str | None = typer.Option(None, "--note")):
     """Dismiss an open knowledge question."""
     resp = api_put(f"/api/memory/open-questions/{question_id}/dismissal", json={"note": note} if note else {})
     if resp.status_code != 200:
@@ -448,6 +448,6 @@ def questions_dismiss(question_id: str, note: Optional[str] = typer.Option(None,
 def questions_reopen(question_id: str):
     """Reopen an answered or dismissed open knowledge question."""
     resp = api_delete(f"/api/memory/open-questions/{question_id}/dismissal")
-    if resp.status_code != 200:
+    if resp.status_code != 204:
         _fail(resp, "reopen open knowledge question")
-    _echo_question(resp.json())
+    typer.echo(f"{question_id}: reopened")

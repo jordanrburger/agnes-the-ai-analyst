@@ -7425,7 +7425,7 @@ question `answered` and queues a direct improvement run, so the answer reaches
 review as an improvement proposal; it writes nothing to memory itself.
 `PUT /api/memory/open-questions/{question_id}/dismissal` (`{"note"?}`)
 dismisses a question and `DELETE` on the same path reopens an answered or
-dismissed one. All three answer the question (`OpenQuestionOut`), `404
+dismissed one (`204`). Answer and dismissal return the question (`OpenQuestionOut`); all three answer `404
 question_not_found` for an unknown id and `422 empty_answer` for a blank
 answer, need an admin's own credential, and are audited as
 `memory.open_question_answered`, `memory.open_question_dismissed` and

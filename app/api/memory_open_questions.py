@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.auth.access import require_admin
@@ -94,10 +94,6 @@ def _error(exc: OpenQuestionError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail={"error": exc.code})
 
 
-def _admin(user: dict = Depends(require_admin), _person: dict = Depends(require_person_credential)) -> dict:
-    return user
-
-
 def _audit(user: dict, action: str, question_id: str, params: dict[str, Any]) -> None:
     log_safe(
         user_id=user["id"],
@@ -112,7 +108,8 @@ def _audit(user: dict, action: str, question_id: str, params: dict[str, Any]) ->
 def list_memory_open_questions(
     include_decided: bool = Query(False),
     limit: int = Query(50, ge=1, le=200),
-    _user: dict = Depends(_admin),
+    _user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
 ) -> OpenQuestionListResponse:
     """Open knowledge questions: what people needed the organisation to have decided, and it had not.
 
@@ -130,7 +127,10 @@ def list_memory_open_questions(
 
 @router.post("/{question_id}/answer", response_model=OpenQuestionOut)
 def answer_memory_open_question(
-    question_id: str, body: OpenQuestionAnswerIn, user: dict = Depends(_admin)
+    question_id: str,
+    body: OpenQuestionAnswerIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
 ) -> OpenQuestionOut:
     """Answer an open knowledge question. Admin only.
 
@@ -148,7 +148,10 @@ def answer_memory_open_question(
 
 @router.put("/{question_id}/dismissal", response_model=OpenQuestionOut)
 def dismiss_memory_open_question(
-    question_id: str, body: OpenQuestionDismissIn, user: dict = Depends(_admin)
+    question_id: str,
+    body: OpenQuestionDismissIn,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
 ) -> OpenQuestionOut:
     """Dismiss an open knowledge question, with an optional note. Admin only.
 
@@ -162,12 +165,16 @@ def dismiss_memory_open_question(
     return _out(question)
 
 
-@router.delete("/{question_id}/dismissal", response_model=OpenQuestionOut)
-def reopen_memory_open_question(question_id: str, user: dict = Depends(_admin)) -> OpenQuestionOut:
+@router.delete("/{question_id}/dismissal", status_code=204)
+def reopen_memory_open_question(
+    question_id: str,
+    user: dict = Depends(require_admin),
+    _person: dict = Depends(require_person_credential),
+) -> Response:
     """Reopen an answered or dismissed open knowledge question. Admin only."""
     try:
-        question = reopen_open_question(question_id)
+        reopen_open_question(question_id)
     except OpenQuestionError as exc:
         raise _error(exc) from exc
     _audit(user, "memory.open_question_reopened", question_id, {})
-    return _out(question)
+    return Response(status_code=204)

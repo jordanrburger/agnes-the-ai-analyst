@@ -108,12 +108,13 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
-    reopenQuestion: (id: string): Promise<OpenQuestion> =>
-      unwrap(
+    reopenQuestion: async (id: string): Promise<void> => {
+      await unwrap(
         api.DELETE('/api/memory/open-questions/{question_id}/dismissal', {
           params: { path: { question_id: id } },
         }),
-      ),
+      )
+    },
   }
 }
 

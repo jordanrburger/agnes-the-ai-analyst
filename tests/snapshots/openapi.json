@@ -118127,14 +118127,7 @@
           }
         ],
         "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/OpenQuestionOut"
-                }
-              }
-            },
+          "204": {
             "description": "Successful Response"
           },
           "401": {
