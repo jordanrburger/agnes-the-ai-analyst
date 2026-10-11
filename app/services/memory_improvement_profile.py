@@ -30,10 +30,6 @@ def ensure_memory_improvement_agent_profile() -> dict[str, Any]:
     repo = agents_repo()
     existing = repo.get_by_slug(owner["id"], MEMORY_IMPROVEMENT_AGENT_SLUG)
     if existing is not None:
-        if _is_superseded_default(existing.get("system_prompt")):
-            repo.update(existing["id"], system_prompt=DEFAULT_POLICY)
-            logger.info("Upgraded the unedited memory-improvement policy to the current default")
-            return repo.get_by_id(existing["id"])
         return existing
     agent_id = str(uuid.uuid4())
     repo.create(
@@ -65,7 +61,7 @@ def get_memory_improvement_policy_text() -> str:
             agent = agents_repo().get_by_slug(owner["id"], MEMORY_IMPROVEMENT_AGENT_SLUG)
             if agent:
                 text = (resolve_agent_prompt(agent) or agent.get("system_prompt") or "").strip()
-                if text:
+                if text and not _is_superseded_default(text):
                     return text
     except Exception:
         logger.warning("memory-improvement policy lookup failed; using built-in default", exc_info=True)
