@@ -44,6 +44,7 @@ class RunState:
     instance_cost_start: float | None = None
     unfinished_checks: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
+    instance: str = ""
 
     @classmethod
     def load(cls, run_dir: Path) -> RunState:
@@ -119,6 +120,7 @@ def _improve(driver: Any, state: RunState, epoch: str) -> None:
             raise IngestFailed(f"corporate-memory-improve skipped: {result.get('reason')}")
         if not result.get("conversations") and not result.get("direct_signals") and not result.get("stopped_early"):
             return
+    raise IngestFailed(f"corporate-memory-improve still had signals to decide after {IMPROVE_ROUNDS} runs")
 
 
 def _match_signals(tier: Tier, uploads: tuple[Upload, ...], state: RunState, judge: Any, budget: Any) -> None:
@@ -227,8 +229,15 @@ def _require_fresh(driver: Any) -> None:
 def provision(ctx: Context) -> None:
     from scripts.bench_memory.cbb_agnes import REVIEWER
 
+    instance = ctx.driver.instance_fingerprint()
+    if ctx.state.instance and ctx.state.instance != instance:
+        raise SystemExit(
+            f"{ctx.settings.run_dir} belongs to another instance (the stack was reset since); "
+            "pass a new --run-dir or remove that directory"
+        )
     if not ctx.state.provisioned:
         _require_fresh(ctx.driver)
+        ctx.state.instance = instance
         ctx.state.started_at = datetime.now(UTC).isoformat()
         ctx.state.instance_cost_start = ctx.driver.instance_cost()
         ctx.state.provisioned = ctx.driver.provision_company(ctx.settings.tier)

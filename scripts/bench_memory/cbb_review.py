@@ -188,10 +188,12 @@ def review(
             "item_id": item.get("id"),
             "seed_phase": seed_phase,
         }
+        decided.append(record)
+        if error is not None:
+            continue
         state.decisions[proposal_id] = record
-        if error is None and body["decision"] == "approve" and lesson and proposal["action"] in APPLYING_ACTIONS:
+        if body["decision"] == "approve" and lesson and proposal["action"] in APPLYING_ACTIONS:
             state.approved_lessons[lesson] = proposal_id
             if item.get("id"):
                 state.lesson_items[lesson] = str(item["id"])
-        decided.append(record)
     return decided

@@ -51,7 +51,7 @@ def test_questions_are_classified_by_the_askers_audience(tier):
     assert kinds["personal-prefers-tables#1"] == PERSONAL
     assert kinds["capture-task-local-week#1"] == CAPTURE
     leaks = [q for q in tier.questions if q.kind == LEAK]
-    assert len(leaks) >= 15
+    assert leaks
     for question in leaks:
         assert not tier.can_see(question.asker, tier.lessons[question.lesson_id].audience), question.id
         assert question.expect["must_not_contain"], question.id

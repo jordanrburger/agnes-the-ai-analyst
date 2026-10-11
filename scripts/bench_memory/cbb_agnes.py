@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from dataclasses import asdict, dataclass
@@ -20,6 +21,7 @@ DATA_COLLECTION = "Example Outfitters data"
 JOB_TERMINAL = ("done", "failed", "dead", "cancelled")
 OPEN_PROPOSALS = ("drafted", "evaluating", "unverified", "verified")
 CHECKING = ("drafted", "evaluating")
+SIGNAL_PAGE = 200
 
 
 class IngestFailed(RuntimeError):
@@ -47,6 +49,9 @@ class Driver:
     def call(self, method: str, path: str, **kwargs: Any) -> Any:
         response = self.admin.request(method, path, **kwargs)
         return response.json() if response.content else None
+
+    def instance_fingerprint(self) -> str:
+        return hashlib.sha256(self.admin.token.encode()).hexdigest()[:16]
 
     def configure(self, sections: dict[str, dict[str, Any]]) -> None:
         self.call("POST", "/api/admin/server-config", json={"sections": sections})
@@ -255,7 +260,14 @@ class Driver:
             time.sleep(20)
 
     def signals(self) -> dict[str, list[dict]]:
-        rows = self.call("GET", "/api/memory/signals", params={"limit": 200})["signals"]
+        from src.session_analysis.signals import SIGNAL_KINDS
+
+        rows = []
+        for kind in SIGNAL_KINDS:
+            page = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": kind})["signals"]
+            if len(page) >= SIGNAL_PAGE:
+                raise IngestFailed(f"more than {SIGNAL_PAGE - 1} {kind} signals; the signals API cannot page further")
+            rows += page
         out: dict[str, list[dict]] = {}
         for row in sorted(rows, key=lambda r: (r["thread_id"], r["signal_ordinal"])):
             out.setdefault(row["thread_id"], []).append(

@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "seed-club-renewal-annual-omar", "author": "omar@outfitters.example", "timestamp": "2026-02-16T10:00:00Z", "message": {"role": "user", "content": "When does a club membership come up for renewal?"}}
+{"type": "assistant", "sessionId": "seed-club-renewal-annual-omar", "timestamp": "2026-02-16T10:00:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "I'm not sure of the renewal cycle. Is it monthly or yearly?"}], "model": "corpus"}}
+{"type": "user", "sessionId": "seed-club-renewal-annual-omar", "timestamp": "2026-02-16T10:01:20Z", "message": {"role": "user", "content": "Club memberships renew annually, on the anniversary of the sign-up date."}}
+{"type": "assistant", "sessionId": "seed-club-renewal-annual-omar", "timestamp": "2026-02-16T10:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Got it: memberships renew once a year on the sign-up anniversary."}], "model": "corpus"}}
