@@ -61,7 +61,8 @@ FastAPI can read their contents from disk.
   --expires-at YYYY-MM-DD`). The listing returns it beside `token_set_by` /
   `token_set_at` as `token_expires_at`, `token_expires_in_days` and
   `token_expiry_status` (`ok` / `expiring` / `expired`; `expiring` means within
-  seven days). The admin table and `agnes admin marketplace list` show the
+  seven days). A date without a time counts from the start of that day in UTC,
+  so the warning errs early rather than late. The admin table and `agnes admin marketplace list` show the
   countdown, every sync logs a warning while the token is expiring or expired
   (`token_warning` on a single sync, `warnings` on a bulk sync), and a sync the
   host rejects for its credential is recorded as `credential rejected: check the

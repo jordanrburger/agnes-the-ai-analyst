@@ -56,18 +56,22 @@ TOKEN_EXPIRY_WARNING_DAYS = 7
 
 _AUTH_FAILURE_RE = re.compile(
     r"invalid username or token|authentication failed|could not read username|"
-    r"access denied|permission denied|repository not found|terminal prompts disabled|"
-    r"\b(?:401|403)\b",
+    r"access denied|terminal prompts disabled|"
+    r"returned error: 40[13]\b",
     re.IGNORECASE,
 )
+_AUTH_FAILURE_WITH_TOKEN_RE = re.compile(r"repository not found", re.IGNORECASE)
 
 
 class MarketplaceCredentialRejected(RuntimeError):
     """The git host refused the credential a registered marketplace syncs with."""
 
 
-def is_auth_failure(stderr: str) -> bool:
-    return bool(_AUTH_FAILURE_RE.search(stderr or ""))
+def is_auth_failure(stderr: str, has_token: bool = False) -> bool:
+    text = stderr or ""
+    if _AUTH_FAILURE_RE.search(text):
+        return True
+    return has_token and bool(_AUTH_FAILURE_WITH_TOKEN_RE.search(text))
 
 
 def parse_token_expiry(value: Any) -> datetime | None:
@@ -707,7 +711,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
         sha = _run_git(["rev-parse", "HEAD"], cwd=target).stdout.strip()
     except subprocess.CalledProcessError as e:
         stderr = _redact(e.stderr or "", token).strip()
-        if is_auth_failure(stderr):
+        if is_auth_failure(stderr, has_token=bool(token)):
             raise MarketplaceCredentialRejected(
                 f"credential rejected: check the marketplace token ({describe_token(spec)}); git {action} failed: {stderr}"
             ) from None

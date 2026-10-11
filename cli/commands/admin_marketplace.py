@@ -130,7 +130,7 @@ def set_token(
     expires_at: str | None = typer.Option(
         None,
         "--expires-at",
-        help="When the credential expires (YYYY-MM-DD or ISO 8601); Agnes warns 7 days before.",
+        help="When the credential expires (YYYY-MM-DD, taken as the start of that day in UTC, or an ISO 8601 timestamp); Agnes warns 7 days before.",
     ),
     keep_token: bool = typer.Option(
         False,

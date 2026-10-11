@@ -206,7 +206,7 @@ export function CreateSheetBody({ onSubmit }: CreateSheetProps) {
               label="Token expires on"
               type="date"
               autoComplete="off"
-              help="Record the credential's expiry so this page, the CLI and the nightly sync warn 7 days before it stops working. Leave empty if the token never expires."
+              help="Record the credential's expiry so this page, the CLI and the nightly sync warn 7 days before it stops working. The date counts from the start of that day (UTC). Leave empty if the token never expires."
             />
           )}
         </form.AppField>

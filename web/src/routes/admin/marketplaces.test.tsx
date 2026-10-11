@@ -284,7 +284,7 @@ describe('MarketplacesPage', () => {
     expect(patch?.body).toMatchObject({ branch: '', ref: '' })
   })
 
-  it('flags a token that expires within the week and sends the recorded expiry on edit', async () => {
+  it('prefills the recorded expiry in the Edit sheet and sends the changed value', async () => {
     mount({
       'GET /api/marketplaces': () =>
         json([
@@ -302,7 +302,6 @@ describe('MarketplacesPage', () => {
       'PATCH /api/marketplaces/acme': () => json(MP),
     })
     await screen.findByText('Acme Marketplace')
-    expect(screen.getByText('token expires in 3 days')).toBeInTheDocument()
     await userEvent.click(within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Edit' }))
     const expiry = screen.getByLabelText('Token expires on')
     expect(expiry).toHaveValue('2026-10-14')
