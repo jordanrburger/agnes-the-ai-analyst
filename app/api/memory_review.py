@@ -637,7 +637,7 @@ def list_memory_checks(
     if proposal_id is not None and reviewer.curated is not None:
         proposal = improvement_proposals_repo().get(proposal_id)
         if proposal is not None and not reviewer.sees_proposal(proposal):
-            raise _forbidden()
+            return MemoryCheckListResponse(checks=[])
     rows = memory_checks_repo().list_checks(
         proposal_id=proposal_id,
         item_id=item_id,
