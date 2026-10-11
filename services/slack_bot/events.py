@@ -81,6 +81,7 @@ async def _run_logged(
 #: sink error frame covers only the locally-attached path; the cross-gateway
 #: forward and the api-replica producer have no local sink).
 _SENDER_LIMIT_MESSAGES = {
+    "message_too_long": "This message is too long for Agnes. Upload longer documents as files.",
     "daily_budget_exhausted": "The agent's daily spend cap is reached — try again tomorrow.",
     "max_session_tokens_exhausted": "This thread has reached its token budget — start a new thread to continue.",
     "rate_limit_exceeded": "The agent is receiving too many messages right now — try again in a few minutes.",
@@ -449,6 +450,11 @@ async def _handle_dm(app, event: dict) -> None:
         params={"surface": "dm"},
         client_kind="slack",
     )
+    from app.instance_config import chat_message_max_chars
+
+    if len(text) > chat_message_max_chars():
+        await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
+        return
     mgr = app.state.chat_manager
     from app.chat.types import Surface
 

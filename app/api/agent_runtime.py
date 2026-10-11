@@ -59,6 +59,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator
+from pydantic_core import PydanticCustomError
 
 from app.agent_run_access import (
     run_provenance,
@@ -110,6 +111,7 @@ from app.chat.toolset_snapshot import snapshot_for_chat
 from app.chat.types import validate_chat_session_id
 from app.cursor import check_limit, decode_id_cursor, encode_id_cursor, raise_invalid_cursor
 from app.file_response import DisconnectAwareFileResponse
+from app.instance_config import chat_message_max_chars
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
@@ -255,6 +257,13 @@ class AgentResponseRequest(BaseModel):
     def _non_empty(cls, v: str) -> str:
         if not v or not v.strip():
             raise ValueError("input must be non-empty")
+        max_chars = chat_message_max_chars()
+        if len(v) > max_chars:
+            raise PydanticCustomError(
+                "message_too_long",
+                "Message exceeds {max_chars} characters; upload longer documents as files",
+                {"max_chars": max_chars},
+            )
         return v
 
 
@@ -874,6 +883,8 @@ async def _create_agent_response_impl(
     effective_input = body.input
     if response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
+    if len(effective_input) > chat_message_max_chars():
+        raise HTTPException(status_code=422, detail={"code": "message_too_long"})
 
     # NOTE: a reservation made above is deliberately left in place if
     # anything below raises (including a `ConcurrencyCapHit`-derived 429) —

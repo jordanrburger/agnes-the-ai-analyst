@@ -8906,3 +8906,10 @@ The `/api/admin/artifacts/gc` GC trigger is documented above under
 CLI group also
 covers `agnes admin artifacts usage` and `agnes admin artifacts transfer
 ID --to USER`.
+
+
+### Chat message length (SR-M21)
+
+`chat.max_message_chars` limits each submitted chat message to 100,000 characters by default. It is a positive integer, editable in `/admin/server-config`, read per call without a restart. Over-limit WebSocket messages are refused before persistence with an `error` frame whose `kind` is `message_too_long`; the connection stays open. Slack and Telegram ingress use the same live limit.
+
+`POST /api/v1/sessions/{session_id}/messages` and `POST /api/v1/agents/{slug}/responses` reject over-limit `input` with HTTP 422 and a validation error of type `message_too_long`. Structured-output instructions count toward the delivered message's limit; if expansion or a concurrent settings change exceeds it at dispatch, the response is HTTP 422 with `detail.code: message_too_long`. Other recognized session sender-limit refusals return HTTP 429 with their reason in `detail.code`. No refused message is persisted. Use file uploads for long documents.

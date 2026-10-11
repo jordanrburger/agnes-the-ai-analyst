@@ -7696,3 +7696,62 @@ def test_only_a_permanent_delete_tears_down_without_exporting_a_transcript(
     chat_id = asyncio.run(_run())
 
     assert calls == ([chat_id] if exported else [])
+
+
+def test_message_length_refusal_preserves_history_and_reads_live_limit(manager, monkeypatch):
+    from app import instance_config
+
+    settings = {"chat": {"max_message_chars": 5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        attach_task = asyncio.create_task(manager.attach(session.id, ws))
+        await _wait_until(lambda: session.id in manager._live)
+        with pytest.raises(RuntimeError, match="^message_too_long$"):
+            await manager.send_user_message(session.id, "é" * 6)
+        assert not manager._repo.list_messages(session.id)
+        assert any(frame.get("kind") == "message_too_long" for frame in ws.sent)
+        await manager.send_user_message(session.id, "é" * 5)
+        settings["chat"]["max_message_chars"] = 6
+        await manager.send_user_message(session.id, "é" * 6)
+        contents = [message.content for message in manager._repo.list_messages(session.id) if message.role == "user"]
+        assert contents == ["é" * 5, "é" * 6]
+        await manager.kill(session.id, reason="test_done")
+        handle.emit_eof()
+        await attach_task
+
+    asyncio.run(_run())
+
+
+def test_forwarded_message_and_agent_inputs_share_live_character_limit(manager, monkeypatch):
+    from pydantic import ValidationError
+
+    from app import instance_config
+    from app.api.agent_runtime import AgentResponseRequest
+    from app.api.agent_sessions import SendSessionMessageBody
+    from app.chat.manager import produce_inbound_user_message
+
+    settings = {"chat": {"max_message_chars": 5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+
+    async def _run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.API)
+        with pytest.raises(RuntimeError, match="^message_too_long$"):
+            await produce_inbound_user_message(manager._repo, manager._config, session.id, "é" * 6)
+        assert not manager._repo.list_messages(session.id)
+        await produce_inbound_user_message(manager._repo, manager._config, session.id, "é" * 5)
+        assert [message.content for message in manager._repo.list_messages(session.id)] == ["é" * 5]
+
+    asyncio.run(_run())
+    for model in (SendSessionMessageBody, AgentResponseRequest):
+        assert model(input="é" * 5).input == "é" * 5
+        with pytest.raises(ValidationError) as refused:
+            model(input="é" * 6)
+        assert refused.value.errors()[0]["type"] == "message_too_long"
+    settings["chat"]["max_message_chars"] = 6
+    for model in (SendSessionMessageBody, AgentResponseRequest):
+        assert model(input="é" * 6).input == "é" * 6

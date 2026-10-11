@@ -2867,6 +2867,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
+    ("chat", "max_message_chars"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
@@ -3149,6 +3150,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
     # and what keeps them out of the secret redactor via
     # `_declared_boolean_fields()`.
     "chat": {
+        "max_message_chars": {
+            "kind": "int",
+            "default": 100000,
+            "hint": "Maximum characters in one chat message. Positive integer; applies without a restart. Upload longer documents as files.",
+        },
         "durable_turn_lease_seconds": {
             "kind": "int",
             "default": 120,

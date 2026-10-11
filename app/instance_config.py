@@ -4024,3 +4024,12 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+def chat_message_max_chars() -> int:
+    raw = get_value("chat", "max_message_chars", default=100000)
+    try:
+        limit = int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return 100000
+    return limit if limit > 0 else 100000
