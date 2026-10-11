@@ -7532,6 +7532,26 @@ def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path)
     asyncio.run(_run())
 
 
+def test_a_running_only_cancel_leaves_an_idle_session_untouched(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED, CANCEL_NOT_RUNNING
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        assert await manager.cancel(s.id, running_only=True) == CANCEL_NOT_RUNNING
+        assert b"cancel" not in b"".join(live.handle._stdin_buf)
+        assert not any(m.tool_calls for m in manager._repo.list_messages(s.id))
+
+        live.turns_undone.append("turn-a")
+        assert await manager.cancel(s.id, running_only=True) == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
 def test_an_answer_for_a_card_this_session_never_raised_is_refused(manager: ChatManager):
     """Devin review round 3, second half: ONE rule for both runtimes. The
     native gate lives in another process, so the manager uses its own registry

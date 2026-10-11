@@ -175,16 +175,17 @@ def _publish(session_id: str, command: str, extra: dict[str, Any]) -> None:
     asyncio.run(inbound.publish_control(session_id, command, extra={k: v for k, v in extra.items() if v}))
 
 
-def signal_run(session_id: str, turn_id: str | None, run_id: str) -> str:
+def signal_run(session_id: str, turn_id: str | None, run_id: str, *, running_only: bool = False) -> str:
+    only = {"running_only": True} if running_only else {}
     manager, loop = _manager_and_loop()
     if manager is not None and loop is not None:
-        outcome = _on_loop(loop, manager.cancel(session_id, expected_turn_id=turn_id, run_id=run_id))
+        outcome = _on_loop(loop, manager.cancel(session_id, expected_turn_id=turn_id, run_id=run_id, **only))
         return SIGNAL_FORWARDED if outcome == "published" else str(outcome)
     from app.chat import routing
 
     if routing.owner_of(session_id) is None:
         return SIGNAL_NOT_RUNNING_HERE
-    _publish(session_id, CONTROL_CANCEL, {"turn_id": turn_id, "run_id": run_id})
+    _publish(session_id, CONTROL_CANCEL, {"turn_id": turn_id, "run_id": run_id, **{k: "1" for k in only}})
     return SIGNAL_FORWARDED
 
 
