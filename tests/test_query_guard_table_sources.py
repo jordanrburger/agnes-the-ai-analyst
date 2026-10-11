@@ -229,6 +229,7 @@ def test_real_references_spelled_like_keywords_still_match():
         "select t.orders from juno as t",
         "select sum(orders) from juno where x in unnest(@arr)",
         "with orders as (select 1 as n) select n from orders",
+        "with orders as (select n from juno where x in unnest(@arr)) select n from orders",
     ],
 )
 def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):

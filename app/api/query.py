@@ -517,7 +517,8 @@ def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
         return None
     if not positions:
         return None
-    return frozenset(parts[0].lower() for parts in positions if len(parts) == 1)
+    unqualified = frozenset(parts[0].lower() for parts in positions if len(parts) == 1)
+    return unqualified - _googlesql_cte_names(sql_lower)
 
 
 def _relation_names_test(parsed):
