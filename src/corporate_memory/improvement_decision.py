@@ -87,8 +87,6 @@ def parse_decision(
     if action == "resolve_conflict" and any(i not in items for i in named):
         return fallback_decision(signal, "resolve_conflict named an item that was not shown")
     conflicts = tuple(dict.fromkeys(i for i in named if i in items))
-    if action == "resolve_conflict" and not conflicts:
-        action = "update"
     if action != "resolve_conflict":
         conflicts = ()
     statement = redact_contact_details(collapse(payload.get("statement"), MAX_STATEMENT_CHARS))

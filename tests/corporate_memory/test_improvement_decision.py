@@ -112,11 +112,12 @@ def test_resolve_conflict_naming_an_unshown_item_becomes_a_reviewable_create(con
 
 
 @pytest.mark.parametrize("conflicts", [[], ["mem_1"], ["[item mem_1]"]])
-def test_resolve_conflict_without_a_conflict_becomes_an_update(conflicts):
+def test_a_signal_contradicting_only_its_target_stays_a_conflict(conflicts):
     decision = parse_decision(
         _reply(action="resolve_conflict", target_id="mem_1", conflict_item_ids=conflicts), SIGNAL, RANKED, KNOWN
     )
-    assert (decision.action, decision.fallback) == ("update", False)
+    assert (decision.action, decision.target_id, decision.fallback) == ("resolve_conflict", "mem_1", False)
+    assert decision.conflict_item_ids == ()
 
 
 def test_unknown_domains_are_dropped_and_an_update_inherits_the_targets():
@@ -227,9 +228,9 @@ def test_a_non_list_domain_ids_is_treated_as_empty():
 
 
 @pytest.mark.parametrize("conflicts", [True, 7, "mem_2", {"mem_2": 1}])
-def test_a_non_list_conflict_item_ids_turns_a_resolve_conflict_into_an_update(conflicts):
+def test_a_non_list_conflict_item_ids_is_treated_as_empty(conflicts):
     decision = parse_decision(_reply(action="resolve_conflict", conflict_item_ids=conflicts), SIGNAL, RANKED, KNOWN)
-    assert decision.action == "update"
+    assert decision.action == "resolve_conflict"
     assert decision.conflict_item_ids == ()
 
 

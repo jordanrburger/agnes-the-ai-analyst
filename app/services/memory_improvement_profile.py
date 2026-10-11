@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from typing import Any
 
-from src.corporate_memory.improvement_prompt import DEFAULT_POLICY
+from src.corporate_memory.improvement_prompt import DEFAULT_POLICY, SUPERSEDED_DEFAULT_POLICY_SHA256
 
 logger = logging.getLogger(__name__)
 
@@ -16,6 +17,11 @@ MEMORY_IMPROVEMENT_AGENT_DESCRIPTION = (
 )
 
 
+def _is_superseded_default(text: str | None) -> bool:
+    digest = hashlib.sha256((text or "").strip().encode()).hexdigest()
+    return digest in SUPERSEDED_DEFAULT_POLICY_SHA256
+
+
 def ensure_memory_improvement_agent_profile() -> dict[str, Any]:
     from app.auth.system_users import ensure_memory_curator_user
     from src.repositories import agents_repo
@@ -24,6 +30,10 @@ def ensure_memory_improvement_agent_profile() -> dict[str, Any]:
     repo = agents_repo()
     existing = repo.get_by_slug(owner["id"], MEMORY_IMPROVEMENT_AGENT_SLUG)
     if existing is not None:
+        if _is_superseded_default(existing.get("system_prompt")):
+            repo.update(existing["id"], system_prompt=DEFAULT_POLICY)
+            logger.info("Upgraded the unedited memory-improvement policy to the current default")
+            return repo.get_by_id(existing["id"])
         return existing
     agent_id = str(uuid.uuid4())
     repo.create(

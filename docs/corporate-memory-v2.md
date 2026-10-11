@@ -172,10 +172,15 @@ With the `embeddings` extra installed the search is semantic; without it, it
 uses word overlap. The model then picks one of six actions:
 
 - `create` — a new item;
-- `update` — a changed statement for an existing item;
+- `update` — a changed statement for an existing item that was right when
+  written: the signal adds to it, narrows it, or says it has changed since;
 - `retire` — an item the signal shows is no longer true;
-- `resolve_conflict` — two or more items that disagree, left for a person to
-  settle;
+- `resolve_conflict` — the signal says an existing item is wrong, left for a
+  person to settle. The proposal targets the contradicted item and carries the
+  signal's statement and evidence; approving it gives the item that statement
+  and retires any other item making the same claim (`conflict_item_ids`),
+  rejecting it keeps the item. It is never applied automatically, and a single
+  contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
@@ -238,7 +243,9 @@ only `verified` proposals, which the memory checks set. With the default
 
 The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
-profile to git. Cost lands in the `llm_calls` ledger under workload
+profile to git. A profile whose instructions are still an earlier built-in
+default, unedited, is moved to the current default at startup; an edited one
+is left alone. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
 
 ## Explicit capture (M5a)
