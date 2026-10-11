@@ -102,13 +102,25 @@ def test_redaction_hides_connection_names_and_the_rendering_still_reads():
     assert "Finance" in render(report)
 
 
+def _exit_code(argv):
+    try:
+        main(argv)
+    except SystemExit as exc:
+        return exc.code
+    raise AssertionError("expected a SystemExit")
+
+
 def test_without_a_source_it_refuses_instead_of_guessing(monkeypatch, capsys):
     monkeypatch.delenv("DATABASE_URL", raising=False)
 
-    try:
-        main([])
-    except SystemExit as exc:
-        assert exc.code == 2
-    else:
-        raise AssertionError("expected exit 2")
+    assert _exit_code([]) == 2
     assert "nothing to read" in capsys.readouterr().err
+
+
+def test_secrets_on_argv_are_refused(monkeypatch, capsys):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    assert _exit_code(["--dsn", "postgresql://agnes:hunter2@db.example.com/agnes"]) == 2
+    assert "embeds a password" in capsys.readouterr().err
+    assert _exit_code(["--base-url", "https://agnes.example.com", "--token", "pat-literal"]) == 2
+    assert "env:NAME only" in capsys.readouterr().err

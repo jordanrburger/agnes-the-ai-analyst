@@ -659,17 +659,26 @@ already recorded on the instance before OCR has ever run:
 writing anything:
 
 ```bash
-# through the admin API (counts per connection and per extension)
+# through the admin API (backlog per connection; run-rate from the window's run reports)
 AGNES_ADMIN_TOKEN=... python scripts/scan_ocr_backlog_report.py --base-url https://<host>
 
-# through a read-only database connection (adds a per-day histogram and size buckets)
-python scripts/scan_ocr_backlog_report.py --dsn postgresql://... --json report.json
+# through the database (first-seen run-rate, a per-day histogram and size buckets)
+DATABASE_URL=postgresql://... python scripts/scan_ocr_backlog_report.py --json report.json
 ```
 
-The database path opens its connection with `default_transaction_read_only`
-as a libpq startup option, so no transaction on it can write; the API path
-only issues `GET`s. Connection names are hashed unless `--no-redact` is
-passed, and document paths are never printed.
+The API path only issues `GET`s. The database path starts every transaction
+read-only (`default_transaction_read_only` as a libpq startup option) and
+issues only `SELECT`s; for a hard guarantee give it a read-only role. Secrets
+stay off argv: `--token` takes `env:NAME` only and `--dsn` refuses a literal
+that embeds a password (`env:NAME` or `DATABASE_URL`). Connection names are
+hashed unless `--no-redact` is passed, and document paths are never printed.
+
+The two sources measure the run-rate differently. The database path reads the
+`first_seen_at` each backlog entry was recorded with, so it is the number of
+*new* empty-text documents per day. The admin API has no first-seen date to
+offer, so that path counts the `convert_empty` outcomes in the run reports
+whose run started inside the window — a document re-crawled by a `resync`
+counts once per run — and the report says so under its RUN-RATE line.
 
 Page counts do not exist before OCR has run, so pages are estimated from file
 size (`--bytes-per-page`, default 100 kB) when the backlog entry carries one
