@@ -1114,10 +1114,16 @@ let _wsReconnectGen = 0;
 
 const WS_HEARTBEAT_INTERVAL_MS = 20000;
 const WS_HEARTBEAT_STALL_MS = 45000;
-let _wsPongSeen = false;
+const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
+
+function _wsStallDeadline(pongSeen) {
+  if (pongSeen) return WS_HEARTBEAT_STALL_MS;
+  return _turnInFlight ? WS_HEARTBEAT_UNCONFIRMED_STALL_MS : null;
+}
 
 function _armWsHeartbeat(sock, onStall) {
   let pingSentAt = null;
+  let pongSeen = false;
   const ping = () => {
     pingSentAt = Date.now();
     try {
@@ -1137,14 +1143,15 @@ function _armWsHeartbeat(sock, onStall) {
       ping();
       return;
     }
-    if (!_wsPongSeen || Date.now() - pingSentAt < WS_HEARTBEAT_STALL_MS) return;
+    const deadline = _wsStallDeadline(pongSeen);
+    if (deadline === null || Date.now() - pingSentAt < deadline) return;
     clearInterval(timer);
     onStall();
   }, WS_HEARTBEAT_INTERVAL_MS);
   return {
     heard(frame) {
       pingSentAt = null;
-      if (frame && frame.type === "pong") _wsPongSeen = true;
+      if (frame && frame.type === "pong") pongSeen = true;
     },
   };
 }
