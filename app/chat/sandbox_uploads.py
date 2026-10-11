@@ -1033,14 +1033,17 @@ def sidecar_note(sidecars: list[TextSidecar]) -> str:
                     "included; say so if they matter to the answer."
                 )
         elif sidecar.has_more:
-            pct = sidecar.sent_bytes * 100 // sidecar.total_bytes if sidecar.total_bytes else 100
+            if sidecar.extraction_capped or not sidecar.total_bytes:
+                progress = f"part {sidecar.part} delivered so far"
+            else:
+                progress = f"part {sidecar.part}, {sidecar.sent_bytes * 100 // sidecar.total_bytes}% delivered so far"
             conversion_note = (
                 f" (converted from {sidecar.source.name} to {sidecar.converted_to})" if sidecar.converted_to else ""
             )
             line = (
                 f"{sidecar.source.name} is too large to attach whole, so its extracted text{conversion_note} is "
-                f"arriving as uploads/{sidecar.name} and further parts (part {sidecar.part}, {pct}% delivered so "
-                "far). More parts will follow on later turns automatically — tell the user delivery is in "
+                f"arriving as uploads/{sidecar.name} and further parts ({progress}). "
+                "More parts will follow on later turns automatically — tell the user delivery is in "
                 "progress and do not treat this as the whole document yet."
             )
         elif sidecar.capped:

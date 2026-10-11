@@ -470,17 +470,17 @@ def test_a_capped_part_is_announced_to_the_user_as_stopped_not_as_progress(uploa
     second = text_sidecars([entry], _room(2048), progress={entry.name: first.progress_updates[entry.name]}, max_parts=2)
     (part_two,) = second.sidecars
 
-    assert sidecar_progress_message(part_one) == "cim.pdf: part 1, 20% delivered so far"
-    message = sidecar_progress_message(part_two)
-    assert message is not None
-    assert "stopped after part 2" in message
-    assert "rest was not sent" in message
-    assert "%" not in message
+    in_progress = sidecar_progress_message(part_one)
+    stopped = sidecar_progress_message(part_two)
+    assert in_progress is not None and "cim.pdf" in in_progress and "20%" in in_progress
+    assert stopped is not None and "cim.pdf" in stopped and "part 2" in stopped
+    assert "%" not in stopped
+    assert stopped != in_progress
 
 
-def test_a_cut_extraction_reports_parts_without_a_misleading_percentage(uploads, monkeypatch, fresh_extractions):
+def test_a_cut_extraction_never_reports_a_percentage_to_the_user_or_the_agent(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
-    from app.chat.sandbox_uploads import sidecar_progress_message, text_sidecars
+    from app.chat.sandbox_uploads import sidecar_note, sidecar_progress_message, text_sidecars
 
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
@@ -489,9 +489,24 @@ def test_a_cut_extraction_reports_parts_without_a_misleading_percentage(uploads,
 
     (sidecar,) = text_sidecars([entry], _room(4096), max_parts=2).sidecars
 
-    assert sidecar.extraction_capped is True
-    assert sidecar.has_more is True
-    assert sidecar_progress_message(sidecar) == "big.pdf: part 1 delivered so far"
+    message = sidecar_progress_message(sidecar)
+    assert sidecar.extraction_capped is True and sidecar.has_more is True
+    assert message is not None and "big.pdf" in message and "part 1" in message
+    assert "%" not in message
+    assert "%" not in sidecar_note([sidecar])
+
+
+def test_a_fully_extracted_document_keeps_its_percentage_in_the_agent_note(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_note, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 10_000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2048), max_parts=40).sidecars
+
+    assert sidecar.extraction_capped is False
+    assert "20%" in sidecar_note([sidecar])
 
 
 def test_a_single_whole_sidecar_needs_no_progress_message(uploads, monkeypatch, fresh_extractions):

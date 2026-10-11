@@ -320,8 +320,8 @@ Good to know:
   the original. A very large document arrives in numbered parts over several
   automatic turns — you don't need to send anything to keep it going, and
   you'll see a short progress note as each part lands. A document too large
-  to finish this way after many parts stops with the remainder undelivered,
-  and the assistant is told so. A document with no readable text (a scan, a
+  to finish this way after many parts stops with the remainder undelivered;
+  you see a note saying delivery stopped and the assistant is told so. A document with no readable text (a scan, a
   password-protected or damaged file) cannot be delivered this way, and the
   assistant is told why. When several large documents arrive in one message,
   the extra ones reach the assistant with a later message.
