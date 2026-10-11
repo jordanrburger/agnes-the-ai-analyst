@@ -8314,7 +8314,7 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 `PATCH` also accepts `edit` and `restore`. `edit` requires `content` and replaces the text of an `active` note (`400 content_required` without it, `409 memory_not_active` for any other status). `restore` brings an `archived` note back to `active` (`409 memory_not_archived` for any other status); when a newer note has replaced it, the answer is `409 memory_superseded`.
 
-`PATCH` also accepts `share` and `unshare` (no `content`). A note reaches a run only when every person the run is for is the agent's owner, wrote the note (`written_by_user_id`), or the note is shared (`shared_at` set). `share` stamps `shared_at` so the note reaches everyone who runs the agent; `unshare` clears it. Both are `501 requires_postgres_backend` on DuckDB, where the provenance columns do not exist and a non-owner caller gets no notes at all. `in_budget` is the owner's view. Notes written before migration `0268` take the user of their source session as writer, and a note with no session takes the owner.
+`PATCH` also accepts `share` and `unshare` (no `content`). A note reaches a run only when every person the run is for is the agent's owner, wrote the note (`written_by_user_id`), or the note is shared (`shared_at` set). `share` stamps `shared_at` so the note reaches everyone who runs the agent; `unshare` clears it. Both are `501 requires_postgres_backend` on DuckDB, where the provenance columns do not exist and a non-owner caller gets no notes at all. `in_budget` is the owner's view. Notes written before migration `0269` take the user of their source session as writer, and a note with no session takes the owner.
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
