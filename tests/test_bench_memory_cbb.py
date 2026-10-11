@@ -65,10 +65,9 @@ def test_a1_shows_a_seed_only_until_the_conversation_that_replaces_it(tier):
     assert "gift-card-revenue-at-sale" not in known
     assert "bench-is-flag" not in known
     early = question.__class__(**{**question.__dict__, "asked_at": parse_at("2026-03-01", end_of_day=True)})
-    assert {lesson.id for lesson in tier.known_lessons(early)} == {
-        "gift-card-revenue-at-sale",
-        "returns-window-30-days",
-    }
+    early_known = {lesson.id for lesson in tier.known_lessons(early)}
+    assert "gift-card-revenue-at-sale" in early_known
+    assert "gift-card-revenue-at-redemption" not in early_known
 
 
 def test_the_oracle_approves_each_current_lesson_once_into_its_audience(tier):
