@@ -1827,7 +1827,8 @@ def register_foundation_tools(
             next_step=(
                 "Every file of a mirror stays reachable: list a folder's files with "
                 "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
-                "`collections_search(path_prefix=<folder>)`."
+                "`collections_search(path_prefix=<folder>)`. A document outside any such folder is "
+                "found by `collections_search` with no `path_prefix` and no `collection_id`."
             ),
         )
 
@@ -2009,6 +2010,15 @@ def register_foundation_tools(
         invoices. Prefixes match literally and are case-sensitive; pass the
         ``path`` a file listing showed you, cut at the folder boundary
         (e.g. ``"00_Customers/Acme/"``).
+
+        **Widening when the folder fails.** Not every document sits in a
+        per-client folder: policies, templates, price lists and one-off files
+        often live elsewhere, or in another collection. When the folder
+        cannot be named, the file listing shows no matching ``path``, or the
+        scoped search comes back empty, call this again with no
+        ``path_prefix`` and no ``collection_id`` — that searches every
+        collection you can read — before telling the user the document is
+        not there.
 
         A refused search (``search_query_too_broad``) carries a ``reason``:
         ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
