@@ -518,7 +518,21 @@ def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
     if not positions:
         return None
     unqualified = frozenset(parts[0].lower() for parts in positions if len(parts) == 1)
-    return unqualified - _googlesql_cte_names(sql_lower)
+    return unqualified - _googlesql_shadowing_cte_names(sql_lower, unqualified)
+
+
+def _googlesql_shadowing_cte_names(sql_lower: str, names: frozenset[str]) -> frozenset[str]:
+    from src.sql_masking import mask_engine_sql
+
+    masked = mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False)
+    if _GOOGLESQL_RECURSIVE.search(masked):
+        return frozenset()
+    shadowing: set[str] = set()
+    for match in _GOOGLESQL_CTE.finditer(masked):
+        name = match.group(2).lower()
+        if name in names and _name_reference_re(name).search(masked, 0, match.start()) is None:
+            shadowing.add(name)
+    return frozenset(shadowing)
 
 
 def _relation_names_test(parsed):

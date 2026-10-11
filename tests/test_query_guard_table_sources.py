@@ -244,6 +244,7 @@ def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
         "select * from juno j join orders o on j.id = o.id",
         "select * from juno where id in (select id from orders)",
         "select * from orders where x in unnest(@arr)",
+        "with a as (select * from orders where x in unnest(@arr)), orders as (select 1 as n) select n from orders join a on 1 = 1",
     ],
 )
 def test_a_real_table_reference_still_matches(sql):
