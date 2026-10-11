@@ -1,7 +1,7 @@
 """memory item dismissals, and the conflict key for problem reports on memory items
 
-Revision ID: 0268_memory_item_dismissals
-Revises: 0267_memory_checks
+Revision ID: 0269_memory_item_dismissals
+Revises: 0268_marketplace_token_expiry
 Create Date: 2026-10-11
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0268_memory_item_dismissals"
-down_revision: str | Sequence[str] | None = "0267_memory_checks"
+revision: str = "0269_memory_item_dismissals"
+down_revision: str | Sequence[str] | None = "0268_marketplace_token_expiry"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
