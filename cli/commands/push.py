@@ -437,8 +437,11 @@ def push(
         local_md_skip = None
         if has_local_md:
             local_md_limit = _server_local_md_max_bytes()
-            if local_md.stat().st_size > local_md_limit:
-                local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
+            try:
+                if local_md.stat().st_size > local_md_limit:
+                    local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
+            except OSError:
+                local_md_skip = {"reason": "local_md_unreadable"}
         if export_on:
             to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
         else:
@@ -476,7 +479,10 @@ def push(
             for sid, p in private_hits:
                 typer.echo(f"  [{sid}] {p}")
         if local_md_skip is not None:
-            _local_md_limit_warning(local_md_skip["max_bytes"])
+            if local_md_skip["reason"] == "local_md_too_large":
+                _local_md_limit_warning(local_md_limit)
+            else:
+                typer.echo("warn: CLAUDE.local.md skipped: file is unavailable", err=True)
         elif has_local_md:
             typer.echo(f"Would upload CLAUDE.local.md  ({local_md})")
         else:
