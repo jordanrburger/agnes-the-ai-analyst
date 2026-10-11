@@ -16,7 +16,7 @@ usage: agnes-incident-bundle.sh --since <UTC RFC3339> --until <UTC RFC3339> [opt
   --app NAME              app container (default <prefix>app-1)
   --postgres NAME         postgres container (default <prefix>postgres-1)
   --caddy NAME            reverse-proxy container (default <prefix>caddy-1)
-  --slow-seconds S        proxy requests slower than this are listed (default 2)
+  --slow-seconds S        proxy requests slower than S seconds are listed; a decimal such as 2 or 0.5 (default 2)
   --max-lines N           per-container log cap inside the window (default 20000)
   --project / --zone / --vm   only echoed into the bundle's next-queries file (default <project> <zone> <vm>)
   --no-redact             keep tokens, emails, hostnames and public IPs (default: redact)
@@ -80,9 +80,10 @@ esac
 case "$PRE_MINUTES" in
     ""|*[!0-9]*) echo "--pre-minutes must be a non-negative integer, got '$PRE_MINUTES'" >&2; exit 2 ;;
 esac
-case "$SLOW_SECONDS" in
-    ""|*[!0-9.]*) echo "--slow-seconds must be a number, got '$SLOW_SECONDS'" >&2; exit 2 ;;
-esac
+if ! printf '%s' "$SLOW_SECONDS" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+    echo "--slow-seconds must be a decimal number of seconds such as 2 or 0.5, got '$SLOW_SECONDS'" >&2
+    exit 2
+fi
 
 to_epoch() {
     date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null
