@@ -458,6 +458,54 @@ def test_a_document_too_large_even_in_parts_is_capped_not_endless(uploads, monke
     assert "was not sent" in sidecar_note([sidecar])
 
 
+def test_a_capped_part_is_announced_to_the_user_as_stopped_not_as_progress(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_progress_message, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 10_000)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    first = text_sidecars([entry], _room(2048), max_parts=2)
+    (part_one,) = first.sidecars
+    second = text_sidecars([entry], _room(2048), progress={entry.name: first.progress_updates[entry.name]}, max_parts=2)
+    (part_two,) = second.sidecars
+
+    assert sidecar_progress_message(part_one) == "cim.pdf: part 1, 20% delivered so far"
+    message = sidecar_progress_message(part_two)
+    assert message is not None
+    assert "stopped after part 2" in message
+    assert "rest was not sent" in message
+    assert "%" not in message
+
+
+def test_a_cut_extraction_reports_parts_without_a_misleading_percentage(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_progress_message, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 4096)
+    monkeypatch.setattr(sandbox_uploads, "_child_extract", lambda path, max_bytes: b"x" * (max_bytes + 1))
+    entry = _entry(uploads, "big.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(4096), max_parts=2).sidecars
+
+    assert sidecar.extraction_capped is True
+    assert sidecar.has_more is True
+    assert sidecar_progress_message(sidecar) == "big.pdf: part 1 delivered so far"
+
+
+def test_a_single_whole_sidecar_needs_no_progress_message(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import sidecar_progress_message, text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 100)
+    entry = _entry(uploads, "cim.pdf", 5000)
+
+    (sidecar,) = text_sidecars([entry], _room(2048), max_parts=2).sidecars
+
+    assert sidecar_progress_message(sidecar) is None
+
+
 def test_capping_is_flagged_exactly_at_the_extractors_byte_ceiling(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import sidecar_note, text_sidecars
