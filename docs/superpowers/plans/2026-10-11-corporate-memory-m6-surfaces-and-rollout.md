@@ -85,7 +85,7 @@ PRs 2 and 3 can be built in parallel once their prerequisites hold. They touch d
 1. **A dismissed item reaches the person who dismissed it on another surface, or a dismissal narrows someone else's delivery.** The surfaces are the per-domain bundle, the manifest hash, `knowledge_search` and a co-session. Dismissal must apply wherever `select_items` runs for that person, and nowhere else. In a shared session, an item is dropped only when every person behind it has dismissed it. Pinned in Task 12 (`test_dismissal_narrows_only_its_owner_on_every_surface`, delivery slice cases).
 2. **A re-check attempt errors, times out, hits the chat cap or runs out of budget.** The evaluation ends `unverified` with that reason. The item's `verification` is unchanged, no proposal opens, and the item stays due. Pinned in Task 18 (`test_an_errored_recheck_opens_nothing_and_stays_due`).
 3. **An item addressed to a group comes due.** It is never run, because the runner cannot act as the group. It is recorded as not checkable once per revision and never proposed for update on that basis. Pinned in Task 18 (`test_a_group_item_is_never_rechecked`).
-4. **An open question that was answered or dismissed is asked again.** Signals newer than the decision bring it back as open with its new evidence. Older signals never reopen it. Pinned in Task 8 (`test_new_signals_reopen_a_decided_question`).
+4. **An open question that was answered or dismissed is asked again.** A conversation the decision did not consider brings it back as open with its new evidence. Re-extracting a conversation the reviewer already saw never reopens it, even though its signals get a fresh `created_at`. Pinned in Task 8 (`test_new_signals_reopen_a_decided_question`, `test_recapturing_a_considered_conversation_does_not_reopen`).
 5. **The corpus scorer double-counts.** One proposal must not satisfy two lessons, and a proposal that names a corpus person or contact must count as a violation even when the lesson matches. Both matter because a lenient scorer would report criterion 2 as met when it is not. Pinned in Task 3 (`test_one_proposal_never_satisfies_two_lessons`, `test_a_matching_proposal_that_names_a_person_is_a_violation`).
 
 ## Rulings this plan makes
@@ -94,7 +94,7 @@ Each ruling says what the plan does and what it costs if it is wrong. Open quest
 
 1. **The page is `/admin/improvement`, nav label "Improvement".** The spec's path wins over #3837's `/admin/memory`. The glossary gains **Improvement Loop** (Task 11). *If wrong:* a route rename and one nav entry.
 2. **The user view is a new React route, `/memory/items`, not a migration of `/memory`.** `/memory` is a Jinja Library destination, and the SPA rules say a change to a Jinja page does not pull its migration forward. It gains a link and a count. `/memory/d/{slug}` keeps listing a domain's items, minus dismissed ones, because it reads the same selection. *If wrong:* `/memory` is migrated later, and the route's content moves into it unchanged.
-3. **An open question is a group of `knowledge_missing` signals with the same normalised subject**, read by `signal_kind` (R4). A reviewer answers it (a direct `user_taught` signal, origin `open_question`) or dismisses it. There is no embedding grouping in M6. *If wrong:* near-duplicate questions show as separate rows until grouping is added.
+3. **An open question is a group of `knowledge_missing` signals with the same normalised subject**, read by `signal_kind` (R4). A reviewer answers it (a direct `user_taught` signal, origin `open_question`) or dismisses it. A decided question reopens only for a conversation the decision did not consider. There is no embedding grouping in M6. *If wrong:* near-duplicate questions show as separate rows until grouping is added.
 4. **A failing re-check opens an `update` proposal, not a `retire`.** The proposal carries the current statement unchanged and the failing run as evidence. The reviewer either edits and approves it, or rejects it and retires the item from its page. *If wrong:* a reviewer who wanted a retire takes two clicks instead of one.
 5. **Retargeting is built one way only: `semantic_model` → `memory`.** The reverse needs entity resolution to an address and a data probe, which is semantic slice 2's machinery. *If wrong:* a memory proposal that belongs in the semantic layer is rejected with a note until slice 2.
 6. **Item-backed next-action chips are not rebuilt** (#3837 follow-up). No authoring path exists that would make them more than a second delivery channel, and the model's own `next_actions` chips cover the case. The checkbox stays open on #3837 with this ruling. *If wrong:* a later milestone adds them on `memory_items`.
@@ -781,7 +781,12 @@ git commit -m "feat(bench): score proposals against the corpus labels for criter
 - Produces: `python -m scripts.bench_memory corpus --database-url <pg> --model <id> --judge-model <id> [--max-usd 15] [--run-dir .bench-runs/corpus/<UTC>]`. It writes `report.json` and `report.md`, plus `matches.json` (the judge's verdicts, hand-reviewable) and `proposals.json`. It exits 0 when `Report.passes()` and 4 when it does not, so a person reads the numbers either way.
 
 **The run, in-process against a throwaway Postgres:**
-1. Refuse to start unless `--database-url` names a database whose name ends in `_bench`. The harness drops and recreates the schema there with `alembic upgrade head`, so it cannot touch a real instance.
+1. Refuse to start unless all three hold:
+   - `--database-url` points at `localhost`, `127.0.0.1` or `::1`;
+   - the database name ends in `_bench`;
+   - the database is either empty (no table in `public`), or holds the marker table `corpus_bench_marker` that the harness itself created on an earlier run.
+
+   Only then does it drop and recreate the schema with `alembic upgrade head`, and create the marker again. A real instance's database fails the host check and the marker check even if someone renames it to end in `_bench`.
 2. Patch `app.instance_config.get_memory_config` to return `{"enabled": True, "approval_policy": "review", "min_distinct_users": 2, ...}`, plus M4's check keys with `check_daily_budget_usd: 0`, so no check runs. Then seed `memory_domains` from `company.yaml` and seed every `seed_items` lesson as an applied item (`create_item`, `provenance="corpus_seed"`).
 3. For each conversation, in timestamp order:
    - `record_from_turns(turns, thread_id=id, user_id=<author's id>)`;
@@ -804,10 +809,17 @@ JUDGE_SYSTEM = (
 )
 
 
-def _refuse_unsafe(database_url: str) -> None:
-    name = database_url.rsplit("/", 1)[-1].split("?", 1)[0]
-    if not name.endswith(SAFE_DB_SUFFIX):
-        raise SystemExit(f"refusing to run against {name!r}: the corpus harness needs a database whose name ends in {SAFE_DB_SUFFIX}")
+SAFE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+MARKER_TABLE = "corpus_bench_marker"
+
+
+def _refuse_unsafe(engine: sa.Engine) -> None:
+    url = engine.url
+    if url.host not in SAFE_HOSTS or not (url.database or "").endswith(SAFE_DB_SUFFIX):
+        raise SystemExit(f"refusing {url.host}/{url.database}: the corpus harness runs only on a local database whose name ends in {SAFE_DB_SUFFIX}")
+    tables = set(sa.inspect(engine).get_table_names(schema="public"))
+    if tables and MARKER_TABLE not in tables:
+        raise SystemExit(f"refusing {url.database}: it holds tables but no {MARKER_TABLE}, so the harness did not create it")
 
 
 def _judge(extractor, proposal: dict, candidates: Mapping[str, str]) -> str | None:
@@ -903,7 +915,7 @@ def test_a_curator_who_is_not_an_admin_opens_the_review_page(memory_world_client
     client, world = memory_world_client
     world.grant_curation("finance", world.user("fin1"))
     response = client.get("/admin/improvement", headers=world.headers("fin1"))
-    assert response.status_code == 200 and 'id="agnes-spa"' in response.text
+    assert response.status_code == 200
 
 
 def test_a_person_with_no_curation_is_refused(memory_world_client):
@@ -924,7 +936,7 @@ def test_source_gaps_stay_admin_only(memory_world_client):
 
 `memory_world_client` builds on `tests/db_pg/_memory_delivery_util.py::MemoryWorld` and the `seeded_app_both` fixture (PG-only HTTP tests need it, or users land in DuckDB), with `corporate_memory_v2.enabled` patched on through the overlay.
 
-*Basic coverage of the new page family: the main use case, one refusal and one boundary per the SPA recipe's three shell tests. The fourth pins the admin-only split.*
+*Basic coverage of the new page family: the main use case, one refusal and one boundary, asserted on status codes only. The recipe's `id="agnes-spa"` check is not used, because CLAUDE.md bans assertions on `id` or `class`. A 200 from the shell route is the evidence that the shell served. The fourth test pins the admin-only split.*
 
 - [ ] **Step 2: Run them to verify they fail**
 
@@ -980,18 +992,22 @@ Register `"corporate_memory_v2": _corporate_memory_available` in `GUARDS` and `"
     "href": "/admin/improvement",
     "gloss": "Review what Agnes learned and what it changed",
     "match": ["/admin/improvement"],
-    "when": "corporate_memory_v2",
+    "when": "can_corporate_memory",
     "tabs": [
-        {"label": "Review", "href": "/admin/improvement"},
-        {"label": "Memory items", "href": "/admin/improvement/items"},
-        {"label": "Conflicts", "href": "/admin/improvement/conflicts"},
-        {"label": "Source gaps", "href": "/admin/improvement/source-gaps", "when": "is_admin"},
-        {"label": "Open questions", "href": "/admin/improvement/questions", "when": "is_admin"},
+        {"label": "Review", "href": "/admin/improvement", "match": ["/admin/improvement", "/admin/improvement/proposals"]},
+        {"label": "Memory items", "href": "/admin/improvement/items", "match": ["/admin/improvement/items"]},
+        {"label": "Conflicts", "href": "/admin/improvement/conflicts", "match": ["/admin/improvement/conflicts"]},
+        {"label": "Source gaps", "href": "/admin/improvement/source-gaps", "match": ["/admin/improvement/source-gaps"]},
+        {"label": "Open questions", "href": "/admin/improvement/questions", "match": ["/admin/improvement/questions"]},
     ],
 },
 ```
 
-If `admin_nav.py` has no `when` predicate named `corporate_memory_v2` or `is_admin`, add them next to the existing ones (`can_studio` is the model). Curators who are not admins do not see the admin nav. They reach the page from the `/memory` Library destination, which shows a "Review proposals" link when `memory_reviewer_visible(user)`. Pass that link into the template context in `memory_listing` (`app/web/router.py`).
+Every tab carries a `match` list, because `resolve_section_tabs` and `resolve_active_href` read `tab["match"]` for every tab, and a tab without one raises `KeyError`. The longest-prefix rule picks the tab: a proposal page lights *Review* (`/admin/improvement/proposals` is longer than `/admin/improvement`), and an item page lights *Memory items*.
+
+The item's `when` is a new flag, `can_corporate_memory` (`get_memory_config() is not None and use_pg()`). Add it in both places the docstring at the top of `admin_nav.py` names: `_build_context` in `app/web/router.py`, and `_nav_flags` in `_admin_nav.html`, which fails closed on an unknown name. Tab entries have no `when`. So the routes filter the strip themselves: when `bootstrap.user.is_admin` is false they drop the *Source gaps* and *Open questions* entries from `sectionTabsFor(bootstrap, path)`. That is feature code in the route's data hooks, not a pattern change.
+
+Curators who are not admins do not see the admin nav. They reach the page from the `/memory` Library destination, which shows a "Review proposals" link when `memory_reviewer_visible(user)`. Pass that link into the template context in `memory_listing` (`app/web/router.py`).
 
 Then run:
 
@@ -1124,7 +1140,8 @@ git commit -m "feat(memory): item usage with outcomes, item evidence, and propos
 
 **Files:**
 - Create: `src/corporate_memory/retarget.py`
-- Modify: `app/api/memory_review.py` (`POST /api/memory/proposals/{proposal_id}/retargeting`)
+- Modify: `app/api/memory_review.py` (`POST /api/memory/proposals/{proposal_id}/retargeting`; `_Reviewer.sees` and `list_memory_proposals` honour `admin_only`)
+- Modify: `src/repositories/improvement_proposals_pg.py` (`list(..., include_admin_only: bool = True)`)
 - Modify: `cli/commands/memory_admin.py` (`proposals retarget <id> --to memory [--statement …] [--domain …]`)
 - Modify: `src/audit_events.py` (`memory.proposal_retargeted`), `src/audit_posture.py`, triple-surface `_EXEMPT`, `docs/api-reference.md`
 - Test: `tests/db_pg/test_memory_retarget_pg.py`
@@ -1133,6 +1150,7 @@ git commit -m "feat(memory): item usage with outcomes, item evidence, and propos
 - Produces: `retarget_to_memory(proposal_id: str, *, actor_id: str, statement: str | None, domain_ids: list[str], curated: set[str] | None) -> dict`.
   - The source proposal must be `target_kind = "semantic_model"` and open. It is closed as `rejected`, with `policy_decision="retargeted"` and `decision_note="retargeted to memory as <new id>"`.
   - The new proposal is a `memory` `create`. Its statement is the request's statement, or else the semantic payload's `new_text`, or else its `current_text` plus `new_text`. It carries every evidence row copied, `payload.retargeted_from = <old id>` and `payload.retargeted_by = <actor>`.
+  - The new proposal's payload carries `admin_only: true`. A semantic proposal's evidence may quote conversations about data a domain's curators cannot read, so the copy must not become visible to them just because an admin picked their domain. `_Reviewer` treats an `admin_only` proposal as invisible to curators: `sees()` returns `False`, and `list_memory_proposals` passes `include_admin_only=False` to `improvement_proposals_repo().list(...)`, which excludes `payload->>'admin_only' = 'true'` for curators. Only an admin decides it. The applied item is an ordinary item afterwards, because its statement is what the admin approved, while the evidence stays on the proposal.
   - It runs in one transaction and calls `request_memory_checks([new_id])` afterwards.
   - It raises `ReviewError(409, "proposal_not_open")`, `ReviewError(422, "unsupported_target_kind")` or `ReviewError(422, "empty_statement")`.
 - Produces: `POST /api/memory/proposals/{id}/retargeting` with body `{"to": "memory", "statement"?: str, "domain_ids"?: list[str]}` → `201 MemoryProposalOut`. Admin only, because semantic proposals are admin-only. `to` accepts only `"memory"`.
@@ -1150,6 +1168,16 @@ def test_a_semantic_proposal_retargets_to_memory_with_its_evidence(semantic_worl
     assert closed["status"] == "rejected" and closed["policy_decision"] == "retargeted"
 
 
+def test_a_curator_cannot_see_a_retargeted_proposal_in_their_domain(semantic_world):
+    world = semantic_world
+    old = world.semantic_proposal(new_text="Status 'N/A' means unknown", evidence=1)
+    new = retarget_to_memory(old["id"], actor_id=world.admin_id, statement=None, domain_ids=["finance"], curated=None)
+    world.grant_curation("finance", world.user("fin1"))
+    assert world.client.get(f"/api/memory/proposals/{new['id']}", headers=world.headers("fin1")).status_code == 403
+    listed = world.client.get("/api/memory/proposals", headers=world.headers("fin1")).json()["proposals"]
+    assert new["id"] not in [p["id"] for p in listed]
+
+
 def test_a_decided_proposal_cannot_be_retargeted(semantic_world):
     old = semantic_world.semantic_proposal(new_text="x", evidence=1, status="rejected")
     with pytest.raises(ReviewError) as exc:
@@ -1157,7 +1185,7 @@ def test_a_decided_proposal_cannot_be_retargeted(semantic_world):
     assert exc.value.code == "proposal_not_open"
 ```
 
-*Basic coverage of a new action: the main use case and one refusal.*
+*Basic coverage of a new action: the main use case and one refusal. The curator test is exception 2, a security property: evidence never reaches a curator through a retarget.*
 
 - [ ] **Step 2: Run them to verify they fail**
 
@@ -1221,6 +1249,7 @@ def retarget_to_memory(
                 "conflict_item_ids": [],
                 "retargeted_from": proposal_id,
                 "retargeted_by": actor_id,
+                "admin_only": True,
             },
             created_by=actor_id,
             directive_findings=[f.to_dict() for f in scan_for_agent_directives(text)],
@@ -1270,9 +1299,9 @@ git commit -m "feat(memory): retarget a semantic-layer proposal to memory, keepi
 
 **The model.**
 - An open question is the set of `knowledge_missing` signals at `SIGNALS_PROMPT_VERSION` whose `normalise_statement(subject)` is equal. That value is the `question_key`, and the URL carries its SHA-256 hex prefix (16 characters), `question_id`.
-- State lives in `memory_open_questions`, one row per decided key: `question_key` (PK), `question_id` (unique), `status` (`answered` or `dismissed`), `decided_by`, `decided_at`, `answer_signal_id`, `note`.
+- State lives in `memory_open_questions`, one row per decided key: `question_key` (PK), `question_id` (unique), `status` (`answered` or `dismissed`), `decided_by`, `decided_at`, `answer_signal_id`, `note`, and `considered_threads` (JSONB, the sorted `source/thread_id` keys of every conversation in the group when it was decided).
 - Undecided questions have no row.
-- A decided question is shown as open again when it has a signal created after `decided_at` (Review Focus 4).
+- A decided question is shown as open again only when its group now holds a conversation that is not in `considered_threads` (Review Focus 4). Neither `created_at` nor `conversation_end` decides this. A re-extraction deletes and reinserts a conversation's signals with a fresh `created_at`, even when nothing changed, and a backfill can bring in an old conversation the reviewer never saw. Comparing conversation identities gets both cases right.
 
 **Interfaces:**
 - Produces: `memory_signals_repo().knowledge_missing_groups(*, prompt_version: int, limit: int) -> list[dict]`. Keys per group: `question_key`, `subject` (the latest), `signals`, `distinct_users`, `conversations`, `first_seen_at`, `last_seen_at`, `samples` (up to 3 `{source, thread_id, conversation_end}`). Grouping happens in SQL on `lower(regexp_replace(btrim(subject), '\s+', ' ', 'g'))`, then re-keyed in Python with `normalise_statement`, merging groups whose Python keys collide. The SQL key is a superset prefilter; the Python normaliser is the one used elsewhere (R13).
@@ -1324,6 +1353,14 @@ def test_new_signals_reopen_a_decided_question(open_world):
     assert [q.reopened for q in reopened] == [True]
 
 
+def test_recapturing_a_considered_conversation_does_not_reopen(open_world):
+    thread = open_world.signal("knowledge_missing", subject="Is the fiscal year July to June?", user_id="u1", created_minutes_ago=30)
+    question = list_open_questions(include_decided=False, limit=50)[0]
+    answer_open_question(question.question_id, answer="Yes, July to June.", actor=open_world.admin)
+    open_world.recapture(thread)
+    assert list_open_questions(include_decided=False, limit=50) == []
+
+
 def test_an_empty_answer_is_refused(open_world):
     _missing(open_world, "Q?", "u1", 5)
     question = list_open_questions(include_decided=False, limit=50)[0]
@@ -1332,7 +1369,7 @@ def test_an_empty_answer_is_refused(open_world):
     assert exc.value.code == "empty_answer"
 ```
 
-`open_world.signal(...)` writes `memory_signals` rows through `replace_for_conversation`, one conversation per call, setting `created_at` with an `UPDATE` for the time offset.
+`open_world.signal(...)` writes `memory_signals` rows through `replace_for_conversation`, one conversation per call, sets `created_at` with an `UPDATE` for the time offset, and returns the `(source, thread_id)`. `open_world.recapture(thread)` calls `replace_for_conversation` again for that conversation with the same rows, which is what a re-extraction does.
 
 *Basic coverage of the new feature (main use case, one refusal, one boundary), plus Review Focus 4. The grouping SQL is exception 3, non-obvious logic.*
 
@@ -1358,6 +1395,7 @@ def upgrade() -> None:
         sa.Column("decided_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("CURRENT_TIMESTAMP")),
         sa.Column("answer_signal_id", sa.String, nullable=True),
         sa.Column("note", sa.Text, nullable=True),
+        sa.Column("considered_threads", JSONB, nullable=False, server_default=sa.text("'[]'::jsonb")),
         sa.CheckConstraint("status IN ('answered', 'dismissed')", name="ck_memory_open_questions_status"),
     )
     op.create_index(
@@ -1395,7 +1433,7 @@ def knowledge_missing_groups(self, *, prompt_version: int, limit: int) -> list[d
         return [dict(r._mapping) for r in conn.execute(sql, {"pv": prompt_version, "limit": limit})]
 ```
 
-`open_questions.py` re-keys each row with `normalise_statement(row["subject"])`. It merges colliding rows by summing `signals` and `conversations`, takes the max of `distinct_users` (a lower bound, stated in the API description) and the max of `last_seen_at`. It derives `question_id = sha256(key)[:16]` and joins `memory_open_questions_repo().by_keys(keys)`.
+`open_questions.py` re-keys each row with `normalise_statement(row["subject"])`. It merges colliding rows by summing `signals` and `conversations`, takes the max of `distinct_users` (a lower bound, stated in the API description) and the max of `last_seen_at`. It derives `question_id = sha256(key)[:16]` and joins `memory_open_questions_repo().by_keys(keys)`. To compare against `considered_threads`, it needs the full conversation list of each group, not the three samples. So `knowledge_missing_groups` also returns `threads` (`array_agg(DISTINCT source || '/' || thread_id)`). `answer_open_question` and `dismiss_open_question` store that list as `considered_threads`.
 
 - [ ] **Step 5: Routes and CLI.** Follow `app/api/memory_signals.py` for the router and `require_admin`. Typed `OpenQuestionOut`; docstrings are the OpenAPI text. CLI commands:
   - `agnes admin memory questions list [--all] [--json]`;
@@ -1848,7 +1886,7 @@ git commit -m "feat(memory): what you receive, dismiss and restore an item, and 
   - "Report a problem": a `DialogShell` with a note field. On 202 it toasts "Thanks — a reviewer will look at it."
 - `intro`: one sentence: "These are the facts about your organisation that Agnes uses when it answers you."
 
-- [ ] **Step 1: Write the shell test** (the canonical path serves `id="agnes-spa"` with the switch on, and the page answers 404 with the switch off, which is the guard boundary) and the route test (dismiss calls the PUT and the row moves to *Dismissed*).
+- [ ] **Step 1: Write the shell test** (the canonical path answers 200 with the switch on and 404 with the switch off, which is the guard boundary; status codes only, never the shell's `id`) and the route test (dismiss calls the PUT and the row moves to *Dismissed*).
 
 *SPA recipe: route and shell tests, basic coverage.*
 
@@ -2169,7 +2207,7 @@ git commit -m "feat(memory): re-check evaluations on items, the due and stale qu
 **The hooks:**
 - `withdrawal.withdraw_evidence`: in its `finally`, after `request_memory_checks`, add `out["rechecks"] = request_item_rechecks(out["recheck_items"])`.
 - `external_kb.sync_kai_memory`: add `rechecks_requested` to its result counts. This settles #3962's `recheck_items` follow-up.
-- `review.decide`: when a proposal whose latest non-re-check evaluation is `verified` is applied, set the item's `verification` to `verified` in the same transaction. M4 leaves the column at its default, so without this *Memory items* would show every item as unverified until its first re-check.
+- `review.decide`: when a proposal whose latest non-re-check evaluation is `verified` is applied **and** `statement` is not in `payload["edited_fields"]`, set the item's `verification` to `verified` in the same transaction. When the statement was edited, set it to `unverified`, because the evaluation tested other text. It becomes `verified` only after a passing re-check of that revision. M4 leaves the column at its default, so without this *Memory items* would show every item as unverified until its first re-check. Add `test_an_edited_approval_is_not_marked_verified` to `tests/db_pg/test_memory_recheck_runner_pg.py` (*exception 3: the fail-closed rule for verification*).
 - `review.decide`: after a successful approval whose `payload["edited_fields"]` contains `statement`, for `create`, `update` or `resolve_conflict` with an item, call `request_item_rechecks([item_id])` outside the transaction. Spec row 29: the adopted checks verified the unedited text, and this runs them against the edit within the hour instead of within `recheck_interval_days`.
 
 - [ ] **Step 1: Write the runner tests**
@@ -2528,7 +2566,13 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 
 ### Operator steps after the settings
 
-1. **Restart the scheduler process once**, or use "Run now" on `/admin/session-analysis`. The scheduler reads the session-analysis row and M4's check row at start-up (`config/instance.yaml.example` documents this for `session_analysis`). The re-check row does not need this.
+1. **Restart the scheduler process once.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. Two rows are added there only when their feature is on at that moment:
+   - `session-facets`: session analysis. `config/instance.yaml.example` documents this under `session_analysis.interval`.
+   - `corporate-memory-check`: M4's memory checks, every 10 minutes.
+
+   Without a restart, those two jobs never run on schedule. The `corporate-memory-improve` job is enqueued by session analysis and capture, not by a schedule row. The `corporate-memory-recheck` row is registered whenever the backend is Postgres and reads the switch itself, so it needs no restart.
+
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass, but the checks still wait for the restart.
 2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.
