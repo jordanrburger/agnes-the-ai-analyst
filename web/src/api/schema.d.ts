@@ -36741,6 +36741,11 @@ export interface components {
             created_at?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             */
+            font_links?: string[] | null;
             /** Forked From */
             forked_from?: {
                 [key: string]: unknown;
@@ -36764,6 +36769,13 @@ export interface components {
             owner_user_id?: string | null;
             /** Slug */
             slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
             /** Updated At */
             updated_at?: string | null;
             /** Versions */
@@ -36789,6 +36801,11 @@ export interface components {
             created_at?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             */
+            font_links?: string[] | null;
             /** Forked From */
             forked_from?: {
                 [key: string]: unknown;
@@ -36812,6 +36829,13 @@ export interface components {
             owner_user_id?: string | null;
             /** Slug */
             slug?: string | null;
+            /**
+             * Swatches
+             * @description The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.
+             */
+            swatches?: {
+                [key: string]: string | string[];
+            } | null;
             /** Updated At */
             updated_at?: string | null;
         };

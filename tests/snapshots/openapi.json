@@ -22066,6 +22066,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -22159,6 +22174,31 @@
               }
             ],
             "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
           },
           "updated_at": {
             "anyOf": [
@@ -22263,6 +22303,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -22356,6 +22411,31 @@
               }
             ],
             "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
           },
           "updated_at": {
             "anyOf": [
