@@ -131,11 +131,14 @@ def test_a_granted_colleague_and_the_owner_have_nothing_withheld(seeded_app):
     assert tools_unavailable_to_caller(seed["agent"], seed["owner_id"]) == []
 
 
-def test_a_shared_login_connection_is_never_withheld(seeded_app):
+def test_a_shared_login_connection_is_withheld_from_a_caller_without_the_grant(seeded_app):
     from src.agent_tool_preflight import tools_unavailable_to_caller
 
     seed = _seed(scope="shared")
-    assert tools_unavailable_to_caller(seed["agent"], seed["caller_id"]) == []
+    (withheld,) = tools_unavailable_to_caller(seed["agent"], seed["caller_id"])
+    assert withheld["reason"] == "no_grant"
+    assert tools_unavailable_to_caller(seed["agent"], seed["owner_id"]) == []
+    assert tools_unavailable_to_caller(_seed(scope="shared", colleague_granted=True)["agent"], seed["caller_id"]) == []
 
 
 def test_a_resolver_failure_withholds_nothing_rather_than_failing_the_read(seeded_app, monkeypatch):

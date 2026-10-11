@@ -120,3 +120,24 @@ def test_trust_off_means_review(flag):
 
 def test_a_missing_key_means_review():
     assert policy_decision(_upstream(), {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}) == "review"
+
+
+@pytest.mark.parametrize(
+    ("proposal", "config", "expected"),
+    [
+        (_proposal(action="update", created_by="improvement-agent"), AUTO, "review"),
+        (_upstream(action="update", created_by="improvement-agent"), TRUSTING, "review"),
+        (
+            _proposal(
+                action="update",
+                created_by="improvement-agent",
+                payload={"domain_ids": ["md_finance"], "conflict_item_ids": [], "conflict_aware": True},
+            ),
+            AUTO,
+            "auto",
+        ),
+        (_proposal(action="update", created_by="memory-check-runner"), AUTO, "auto"),
+    ],
+)
+def test_an_agent_update_from_before_conflicts_were_separated_waits_for_a_person(proposal, config, expected):
+    assert policy_decision(proposal, config) == expected

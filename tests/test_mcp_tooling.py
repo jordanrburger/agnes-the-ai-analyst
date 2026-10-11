@@ -1007,3 +1007,22 @@ class TestSurfaceToolFailureReasons:
             mcp_streamable._make_streamable_app()
         with pytest.raises(ToolError, match="Unknown tool 'no_such_tool'"):
             asyncio.run(built[0].call_tool("tool_docs", {"tool_name": "no_such_tool"}))
+
+
+@pytest.mark.parametrize(
+    ("data", "structured"),
+    [
+        (None, None),
+        ({}, {}),
+        ({"rows": [1, 2]}, {"rows": [1, 2]}),
+        ([1, 2], {"data": [1, 2]}),
+        (False, {"data": False}),
+    ],
+)
+def test_passthrough_result_preserves_structured_data(data, structured):
+    from src.mcp_tooling import passthrough_tool_result
+
+    result = passthrough_tool_result("Found records", data)
+    assert result.content[0].text == "Found records"
+    assert result.structured_content == structured
+    assert result.is_error is False

@@ -8,6 +8,7 @@ Mirrors ``src/repositories/agents.py`` (the DuckDB impl) on the
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 from uuid import uuid4
@@ -507,6 +508,41 @@ class AgentsPgRepository:
             )
         return [dict(r) for r in rows]
 
+    def scrub_scope_snapshot_caller(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, effective_scope FROM agent_scope_snapshots WHERE strpos(effective_scope, :uid) > 0"),
+                {"uid": user_id},
+            ).all()
+            scrubbed = [(row[0], scope_without_caller(row[1], user_id)) for row in rows]
+            scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+            for id_, scope in scrubbed:
+                conn.execute(
+                    sa.text("UPDATE agent_scope_snapshots SET effective_scope = :scope WHERE id = :id"),
+                    {"scope": scope, "id": id_},
+                )
+        return len(scrubbed)
+
+    def scrub_scope_snapshot_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.text("SELECT id, effective_scope FROM agent_scope_snapshots WHERE session_id = ANY(:ids)"),
+                {"ids": wanted},
+            ).all()
+            scrubbed = [(row[0], scope_without_caller(row[1])) for row in rows]
+            scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+            for id_, scope in scrubbed:
+                conn.execute(
+                    sa.text("UPDATE agent_scope_snapshots SET effective_scope = :scope WHERE id = :id"),
+                    {"scope": scope, "id": id_},
+                )
+        return len(scrubbed)
+
     def prune_scope_snapshots_older_than(self, days: int) -> int:
         """Mirrors ``AgentsRepository.prune_scope_snapshots_older_than``."""
         with self._engine.begin() as conn:
@@ -519,3 +555,17 @@ class AgentsPgRepository:
                 {"days": days},
             ).all()
         return len(rows)
+
+
+def scope_without_caller(effective_scope: str, user_id: Optional[str] = None) -> Optional[str]:
+    try:
+        scope = json.loads(effective_scope)
+    except ValueError:
+        return None
+    if not isinstance(scope, dict) or "caller_user_id" not in scope:
+        return None
+    if user_id is not None and scope["caller_user_id"] != user_id:
+        return None
+    del scope["caller_user_id"]
+    scope.pop("caller_authority", None)
+    return json.dumps(scope, sort_keys=True)

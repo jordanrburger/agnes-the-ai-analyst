@@ -363,6 +363,24 @@ probe cannot read the live limit, the CLI uses 1 MiB for that run and may
 skip a file the server would accept; retry once the health probe recovers.
 Dry-run reports the same size-based skip.
 
+### SQL execution time
+
+`query.timeout_s` limits execution of queries sent to `POST /api/query`.
+The default is 600 seconds. Admins change it in `/admin/server-config`;
+each request reads the current value without a restart. Invalid or
+non-positive values use the default. Interrupted DuckDB statements return
+`400` with `Query error: query timed out`. Internal queries use the same
+limit; direct BigQuery and Databricks calls receive the remaining budget
+and retain any shorter engine limit. BigQuery extension interruption is
+best effort; its configured job timeout remains the backstop.
+
+The execution timer starts after preparation. Catalog routing, BigQuery
+dry runs and copying internal-table rows are not cancellable by this timer.
+
+This does not cap the number of queries executing at once. Aggregate query
+admission is a separate follow-up. Artifact live-data queries retain their
+own deadline.
+
 ### Audit trail
 
 See [`observability.md`](observability.md) for the full audit/activity-trail

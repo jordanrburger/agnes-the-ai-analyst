@@ -273,7 +273,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 @router.get("/search")
 async def knowledge_search(
     request: Request,
-    q: str = Query(..., min_length=1, description="Search query"),
+    q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),

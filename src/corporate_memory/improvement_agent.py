@@ -13,6 +13,7 @@ from src.corporate_memory.improvement_decision import (
     fallback_decision,
 )
 from src.corporate_memory.improvement_prompt import collapse
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
 from src.knowledge_directive_scan import scan_for_agent_directives
@@ -28,7 +29,6 @@ from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
 
-IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 MAX_SIGNALS_PER_RUN = 200
 CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
@@ -133,6 +133,7 @@ class _Run:
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
+            CONFLICT_AWARE_KEY: True,
         }
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True

@@ -71,7 +71,7 @@ def _seed_tool(
     conn.close()
 
 
-def _closure(exposed_name: str, caller_id_fn):
+def _closure(exposed_name: str, caller_id_fn, *, full_result=False):
     from app.api.mcp.tools_generator import install_passthrough
     from mcp.server.mcpserver.exceptions import ToolError
 
@@ -83,7 +83,7 @@ def _closure(exposed_name: str, caller_id_fn):
             result = await mcp.call_tool(exposed_name, arguments or {})
         except ToolError as exc:
             raise RuntimeError(str(exc)) from exc
-        return result.content[0].text
+        return result if full_result else result.content[0].text
 
     return call
 
@@ -100,10 +100,12 @@ def _patch_upstream(text="ok", data=None, is_error=False):
 
 def test_granted_analyst_reaches_upstream(seeded_app):
     _seed_tool(grant_to_analyst=True)
-    fn = _closure("lookup", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="hit") as mock:
+    fn = _closure("lookup", caller_id_fn=lambda: "analyst1", full_result=True)
+    data = {"rows": [{"name": "Alice"}], "count": 1}
+    with _patch_upstream(text="Found 1 record", data=data) as mock:
         out = asyncio.run(fn())
-    assert out == "hit"
+    assert out.content[0].text == "Found 1 record"
+    assert out.structured_content == data
     mock.assert_awaited_once()
 
 
@@ -252,12 +254,13 @@ def test_rate_limit_trips_after_cap(seeded_app):
 
 def test_pii_redacted_in_closure_output(seeded_app):
     _seed_tool(tool_id="up.pii", exposed_name="piilookup", pii_fields=["email"], grant_to_analyst=True)
-    fn = _closure("piilookup", caller_id_fn=lambda: "analyst1")
+    fn = _closure("piilookup", caller_id_fn=lambda: "analyst1", full_result=True)
     with _patch_upstream(text='{"email": "a@x", "name": "Alice"}', data={"email": "a@x", "name": "Alice"}):
         out = asyncio.run(fn())
-    assert "a@x" not in out
-    assert "[REDACTED]" in out
-    assert "Alice" in out
+    assert "a@x" not in out.content[0].text
+    assert "[REDACTED]" in out.content[0].text
+    assert "Alice" in out.content[0].text
+    assert out.structured_content == {"email": "[REDACTED]", "name": "Alice"}
 
 
 # ── per-user credential fail-closed parity ───────────────────────────────────

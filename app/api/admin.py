@@ -3656,6 +3656,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "query": {
+        "timeout_s": {
+            "kind": "float",
+            "default": 600,
+            "hint": (
+                "Seconds a query sent to /api/query may execute. Default 600; a non-positive "
+                "or invalid value uses the default. Read on every request; a save applies "
+                "without a restart. Remote engine limits can be shorter."
+            ),
+        },
         "max_sql_bytes": {
             "kind": "int",
             "default": 1_048_576,
@@ -4475,6 +4484,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "extraction": {
+        "image_transcription": {
+            "kind": "object",
+            "hint": "Text extraction for images uploaded to collections.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "image_transcription", "enabled"), True),
+                    "hint": (
+                        "On by default. Turning this off stops sending collection images to the model provider "
+                        "and leaves them pending until transcription is enabled and they are reprocessed. "
+                        "Read on every image; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
