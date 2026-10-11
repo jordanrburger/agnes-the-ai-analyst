@@ -267,10 +267,10 @@ with the agent, and connections follow their sign-in setting below. Admin
 rights do not carry through an agent either: an admin using an agent you shared
 gets only the access their groups grant, the same as anyone else.
 
-**Before you share, check its memory.** The agent's memory notebook is shared
-by everyone who uses it, so a note it saved while you ran it can reach a
-colleague who could not see the data behind it. Review the notebook (see
-[Agent memory](#agent-memory)) before you share an agent that remembers.
+**Its memory stays yours unless you share a note.** A colleague's runs see
+only the notes their own runs wrote, plus the notes you chose to share. A note
+the agent saved while you ran it can hold data that colleague cannot see, so it
+does not reach them until you share it. See [Agent memory](#agent-memory).
 
 The same goes for **Capabilities**: when someone chats with an agent you
 shared, its connections reach the tools you may use there. A connection with
@@ -324,8 +324,8 @@ or `--each-person <connection>`.
 ## Agent memory
 
 An agent can keep a private notebook of things it has learned, separate from
-your organization's shared knowledge. Only you (its owner) and the agent see
-it. How it writes is set per agent:
+your organization's shared knowledge. You (its owner) review the whole
+notebook. How it writes is set per agent:
 
 | Mode | What happens |
 |---|---|
@@ -337,9 +337,28 @@ Keep `propose` unless you have a good reason. An agent that reads untrusted
 content could otherwise be tricked into remembering something harmful and
 carrying it into every future run.
 
+**Who a note reaches.** Every note records whose run wrote it.
+
+- Your own runs use every note in the notebook, whoever wrote it.
+- A colleague you shared the agent with gets the notes their own runs wrote,
+  plus the notes you shared. Notes from your runs or from other colleagues' runs
+  do not reach them.
+- Share a note with `agnes agent memory share <slug> <memory-id>` once you have
+  checked that it holds nothing a colleague should not see; a shared note
+  reaches everyone who runs the agent, like its instructions.
+  `agnes agent memory unshare` takes it back. Sharing a note needs a
+  Postgres-backed instance; without one, colleagues get none of the notebook.
+- A note from before this rule counts as written by whoever had the
+  conversation it came from, and a note with no conversation counts as yours.
+- A Slack channel bound to the agent and a scheduled run run as you, so they
+  use the whole notebook.
+- A conversation reads the notebook when it starts, so sharing or unsharing a
+  note reaches a colleague's next conversation, not one already running.
+
 There is no page for memories yet: you review them, and see the current mode
-(`agnes agent show <slug>`), with the CLI commands below. The mode itself is
-changed through the agent API (`memory_write_mode`).
+(`agnes agent show <slug>`), with the CLI commands below. The listing shows who
+wrote each note and whether it is shared. The mode itself is changed through
+the agent API (`memory_write_mode`).
 
 ## For technical users: CLI and API
 
@@ -363,6 +382,8 @@ agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
 agnes agent memory archive <slug> <memory-id>
 agnes agent memory suggest <slug> <memory-id>   # suggest a pending note to everyone, for a reviewer to decide
+agnes agent memory share <slug> <memory-id>     # let everyone who runs the agent use this note
+agnes agent memory unshare <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now

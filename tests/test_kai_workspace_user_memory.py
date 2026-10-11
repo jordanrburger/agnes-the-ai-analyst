@@ -262,4 +262,4 @@ def test_another_users_default_agent_gets_no_rule_file_in_the_built_archive(seed
 
     members = _archive_members(session, owner)
     assert ARCNAME not in members
-    assert ".claude/agent-memory.md" in members
+    assert ".claude/agent-memory.md" not in members

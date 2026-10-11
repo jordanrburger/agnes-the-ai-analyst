@@ -1347,7 +1347,7 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
-        memories = agent_profile.render_memories(agent)
+        memories = agent_profile.render_memories(agent, agent_profile.memory_reader_ids(session))
         if memories:
             members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members

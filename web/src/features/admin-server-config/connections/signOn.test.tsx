@@ -123,9 +123,31 @@ function okta(over: Record<string, unknown> = {}) {
   }
 }
 
+function entra(over: Record<string, unknown> = {}) {
+  return {
+    enabled: false,
+    tenant_id: '11111111-2222-3333-4444-555555555555',
+    client_id: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    group_prefix: '',
+    secret_present: true,
+    vault_ready: true,
+    bound_users: 1,
+    conflicts: 0,
+    per_user_problems: 0,
+    not_eligible_users: 0,
+    entra_memberships: 0,
+    last_success_at: null,
+    last_failure_at: null,
+    last_failure_outcome: null,
+    it_request: 'request',
+    ...over,
+  }
+}
+
 function apiWith(routes: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  const all: Record<string, unknown> = { [`GET ${ENTRA}`]: PG, ...routes }
   const pick = (m: string) =>
-    vi.fn((path: string) => Promise.resolve(routes[`${m} ${path}`] ?? fail(404, 'nope')))
+    vi.fn((path: string) => Promise.resolve(all[`${m} ${path}`] ?? fail(404, 'nope')))
   return {
     GET: pick('GET'),
     PUT: pick('PUT'),
@@ -137,6 +159,7 @@ function apiWith(routes: Record<string, unknown>, extra: Record<string, unknown>
 
 const SSO = '/api/admin/sso/config'
 const OKTA = '/api/admin/group-sources/okta'
+const ENTRA = '/api/admin/group-sources/entra'
 const PG = fail(501, 'This feature requires the Postgres backend')
 
 async function open(cardId: string) {
@@ -151,12 +174,12 @@ async function open(cardId: string) {
 describe('signOn connections', () => {
   it('shows a calm note on a server without Postgres', async () => {
     renderIn(apiWith({ [`GET ${SSO}`]: PG, [`GET ${OKTA}`]: PG }))
-    await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(2))
+    await waitFor(() => expect(screen.getAllByText('Not available on this server')).toHaveLength(3))
     expect(
       screen.getAllByText(
         'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.',
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(3)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByText('Still on the classic settings page for now')).toBeNull()
   })
@@ -273,6 +296,30 @@ describe('signOn connections', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/Okta rejected the client/)).toBeInTheDocument()
     expect(screen.getByText('Test failed')).toBeInTheDocument()
+  })
+
+  it('reports Entra setup steps, keeps the secret write-only and shows a failed test in plain words', async () => {
+    const api = apiWith({
+      [`GET ${SSO}`]: PG,
+      [`GET ${OKTA}`]: PG,
+      [`GET ${ENTRA}`]: ok(entra()),
+      [`POST ${ENTRA}/test`]: ok({
+        ok: false,
+        enabled: false,
+        error_code: 'permission_missing',
+        hint: 'Grant the application permissions.',
+        entra_user_id: '',
+        login: '',
+        groups: [],
+      }),
+    })
+    renderIn(api)
+    expect(await screen.findByText('Ready, switched off')).toBeInTheDocument()
+    await open('card-entra-group-source-section')
+    expect(screen.queryByDisplayValue(/secret/i)).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
+    expect(await screen.findByText(/Grant the application permissions/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Switch group sync on' })).toBeEnabled()
   })
 
   it('asks for a key first and blocks the Okta test', async () => {

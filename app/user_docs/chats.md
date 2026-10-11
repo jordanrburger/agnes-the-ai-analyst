@@ -146,6 +146,15 @@ finished, so the message can stay up until you send something new or the answer
 appears. When the answer lands, the page loads it by itself, and the check
 pauses while the tab is in the background.
 
+### If the connection goes quiet while an answer is being written
+
+A connection can stop delivering without closing, for example after a network
+change or when your computer wakes from sleep. The page checks the connection
+with {{ brand }} every twenty seconds. If the connection stops answering, or it
+answers but the answer you are waiting for has already finished, the page
+reconnects by itself and shows the answer as it stands; you do not need to
+reload. A long step that is still running is left alone.
+
 ### If the server restarts while an answer is being written
 
 When your administrator has turned on durable answers, an answer that is being
@@ -308,10 +317,14 @@ Good to know:
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
-  the original. A document with no readable text (a scan, a password-protected
-  or damaged file) cannot be delivered this way, and the assistant is told
-  why. When several large documents arrive in one message, the extra ones
-  reach the assistant with a later message.
+  the original. A very large document arrives in numbered parts over several
+  automatic turns — you don't need to send anything to keep it going, and
+  you'll see a short progress note as each part lands. A document too large
+  to finish this way after many parts stops with the remainder undelivered,
+  and the assistant is told so. A document with no readable text (a scan, a
+  password-protected or damaged file) cannot be delivered this way, and the
+  assistant is told why. When several large documents arrive in one message,
+  the extra ones reach the assistant with a later message.
 - A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
   you send in the middle of a conversation, and that cannot be read directly or
   has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,
