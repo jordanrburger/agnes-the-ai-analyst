@@ -138,20 +138,21 @@ then works through items one at a time, clearing its notebook between items.
 From your main Agnes checkout (keep the Mac awake while it runs, e.g. `caffeinate -i` in another terminal):
 
 ```bash
-git fetch origin claude/memory-bench-spike
-git worktree add --detach ../agnes-memory-bench origin/claude/memory-bench-spike
+git fetch origin main
+git worktree add --detach ../agnes-memory-bench origin/main
 cd ../agnes-memory-bench
 uv sync --frozen --extra dev --extra server
 VIRTUAL_ENV=$PWD/.venv uv pip install nltk
 scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui
-.venv/bin/python -m scripts.bench_memory all --tier regression
+.venv/bin/python -m scripts.bench_memory all --tier dev
 ```
 
 Notes:
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
+- `--tier regression` runs the milestone tier instead; its time and cost are below.
 - `--arms a1,b1` runs a subset.
-- `--pool-size` sets how many notebooks are ingested in parallel (default 4).
+- `--pool-size` sets how many notebooks are ingested in parallel (default 2).
 - Datasets download into gitignored `.bench-data/` and are checked against pinned SHA-256s. LoCoMo is CC BY-NC 4.0;
   publishing numbers on it needs the legal check tracked in #3840.
 
