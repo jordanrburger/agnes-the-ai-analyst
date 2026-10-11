@@ -1249,7 +1249,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "SharePoint & extraction",
         "tier": "basic",
-        "help": "Sends supported images to the configured AI provider to read their text and describe their content. "
+        "help": "Sends supported images to the configured AI provider to read their text. "
         "On by default. Turning it off takes effect on the next image without a restart.",
         "control": "toggle",
     },
