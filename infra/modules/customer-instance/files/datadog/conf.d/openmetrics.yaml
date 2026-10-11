@@ -12,5 +12,6 @@ instances:
     rename_labels:
       role: process_role
     histogram_buckets_as_distributions: true
+    collect_counters_with_distributions: true
     min_collection_interval: 30
     timeout: 10

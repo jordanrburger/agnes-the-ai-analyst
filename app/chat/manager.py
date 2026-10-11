@@ -1149,7 +1149,7 @@ class LiveSession:
     turn_opened_at: float | None = None
     turn_is_first: bool = False
     turn_first_token_observed: bool = False
-    turn_model_start_observed: bool = False
+    turn_model_start_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1939,26 +1939,41 @@ class ChatManager:
         live.turn_is_first = live.turns_opened == 0
         live.turns_opened += 1
         live.turn_first_token_observed = False
-        live.turn_model_start_observed = False
+        live.turn_model_start_seconds = None
 
     def _observe_turn_start_latency(self, live: LiveSession, frame: dict, arrived: float) -> None:
         if live.turn_opened_at is None:
             return
         ftype = frame.get("type")
         is_token = ftype == "token" and not live.turn_first_token_observed
-        is_thinking = ftype == "activity" and frame.get("kind") == "thinking" and not live.turn_model_start_observed
+        is_thinking = ftype == "activity" and frame.get("kind") == "thinking" and live.turn_model_start_seconds is None
         if not (is_token or is_thinking):
             return
         elapsed = max(0.0, arrived - live.turn_opened_at)
         engine = "kai" if getattr(self._provider, "provides_own_credentials", False) is True else "runner"
         surface = str(getattr(live.surface, "value", live.surface) or "")
         turn = "first" if live.turn_is_first else "subsequent"
-        if is_token:
-            live.turn_first_token_observed = True
-            _metrics.record_chat_first_token(engine, surface, turn, elapsed)
-        else:
-            live.turn_model_start_observed = True
+        if is_thinking:
+            live.turn_model_start_seconds = elapsed
             _metrics.record_chat_model_start(engine, surface, turn, elapsed)
+            return
+        live.turn_first_token_observed = True
+        _metrics.record_chat_first_token(engine, surface, turn, elapsed)
+        logger.info(
+            "chat turn start latency",
+            extra={
+                "event": "chat_turn_start_latency",
+                "session_id": live.chat_id,
+                "turn_id": _executing_turn_id(live),
+                "engine": engine,
+                "surface": surface,
+                "turn": turn,
+                "first_token_seconds": round(elapsed, 3),
+                "model_start_seconds": (
+                    None if live.turn_model_start_seconds is None else round(live.turn_model_start_seconds, 3)
+                ),
+            },
+        )
 
     def _open_agent_run(
         self,
