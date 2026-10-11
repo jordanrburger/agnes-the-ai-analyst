@@ -673,11 +673,6 @@ def test_callback_deactivated_user(sso_pg, monkeypatch, pg_engine):
     assert r.headers["location"] == "/login?error=deactivated"
 
 
-# ---------------------------------------------------------------------------
-# Entra group sync on SSO sign-in (Graph HTTP faked)
-# ---------------------------------------------------------------------------
-
-
 class _GraphResponse:
     def __init__(self, status: int, body: dict):
         self.status_code = status
