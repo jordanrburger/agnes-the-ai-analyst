@@ -1,0 +1,2 @@
+### Fixed
+- **The chat's tool-availability banner no longer covers the conversation.** When some of an agent's tools are unavailable or limited, the chat now shows one quiet line above the thread ("2 connections not connected - some tools are unavailable · Connect", or "Some tools are unavailable in this chat · Details") instead of a list with one line per tool. Hover the line for the per-connection details, and dismiss it with the x; it stays dismissed for that conversation. An open thread starts below the line.
