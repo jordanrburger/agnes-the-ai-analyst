@@ -7752,6 +7752,13 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
 ### `/api/query` — Data queries
 
+Successful internal-table queries write `query.internal` under the original
+principal's audit identity: agent owner, data-app viewer, or no individual user
+for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
+`owner_user_id`, `caller_user_id` and `viewer_user_id` (absent identifiers are
+`null`). The shared-session and agent row filters continue to return no
+internal rows; audit attribution does not grant the owner's access.
+
 Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
 Interrupted local and internal queries return `400` with
 `detail: "Query error: query timed out"`. Direct remote transports receive

@@ -796,6 +796,8 @@ def _run_internal_query(
     from src.db import _get_state_dir
 
     system_db_path = str(_get_state_dir() / "system.duckdb")
+    audit_user_id, _audit_email = _identity_for_audit(user)
+    filter_user = user
     # is_user_admin takes (user_id, conn) — passing the dict raises
     # TypeError, which is exactly the regression review #278/1 caught.
     # A Principal has no .get("id") — treat co-session / agent-session as non-admin
@@ -808,14 +810,14 @@ def _run_internal_query(
     # (co-sessions should not see any single user's internal rows).
     if isinstance(user, PRINCIPAL_TYPES):
         is_admin = False
-        user = {"id": "session.none", "email": "session.none@internal"}
+        filter_user = {"id": "session.none", "email": "session.none@internal"}
     else:
         uid = user.get("id")
         is_admin = is_user_admin(uid, conn) if uid else False
     try:
         columns, rows, truncated = execute_internal_query(
             system_db_path=system_db_path,
-            user=user,
+            user=filter_user,
             is_admin=is_admin,
             sql=request.sql,
             limit=request.limit,
@@ -831,23 +833,30 @@ def _run_internal_query(
     serializable = [
         [str(v) if v is not None and not isinstance(v, (int, float, bool, str)) else v for v in row] for row in rows
     ]
-    try:
-        audit_repo().log(
-            user_id=user.get("id"),
-            action="query.internal",
-            resource=("table:" + ",".join(internal_refs))[:256],
-            params={
-                "sql_preview": (request.sql or "")[:200],
-                "internal_tables": internal_refs,
-                "is_admin": is_admin,
-                "rows_returned": len(serializable),
-                "duration_ms": int((time.monotonic() - t0) * 1000),
+    params: dict[str, object] = {
+        "sql_hash": hashlib.sha256((request.sql or "").encode("utf-8", "surrogatepass")).hexdigest(),
+        "internal_tables": internal_refs,
+        "is_admin": is_admin,
+        "rows_returned": len(serializable),
+        "duration_ms": int((time.monotonic() - t0) * 1000),
+    }
+    if isinstance(user, PRINCIPAL_TYPES):
+        params["principal"] = {
+            "kind": type(user).__name__,
+            "session_id": getattr(user, "session_id", None) or getattr(user, "chat_session_id", None),
+            **{
+                field: getattr(user, field, None)
+                for field in ("agent_id", "owner_user_id", "caller_user_id", "viewer_user_id")
             },
-            result="success",
-            client_kind=client_kind_from_user(user),
-        )
-    except Exception:
-        logger.exception("audit_log write failed for query.internal; continuing")
+        }
+    log_safe(
+        user_id=audit_user_id,
+        action="query.internal",
+        resource=("table:" + ",".join(internal_refs))[:256],
+        params=params,
+        result="success",
+        client_kind=client_kind_from_user(user),
+    )
     return QueryResponse(
         columns=columns,
         rows=serializable,
