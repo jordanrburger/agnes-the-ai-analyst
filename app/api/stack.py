@@ -207,20 +207,36 @@ async def browse_stack(
     return {"items": items}
 
 
-def _resolve_resource_id(rt: ResourceType, reference: str) -> Optional[str]:
+def _resource_candidates(rt: ResourceType, reference: str) -> list[dict]:
     from src.repositories import data_packages_repo, memory_domains_repo
 
     repo = data_packages_repo() if rt == ResourceType.DATA_PACKAGE else memory_domains_repo()
-    by_id = repo.get(reference)
-    by_slug = repo.get_by_slug(reference)
-    if by_id and by_slug and by_id["id"] != by_slug["id"]:
+    candidates: dict[str, dict] = {}
+    for row in (repo.get(reference), repo.get_by_slug(reference)):
+        if row:
+            candidates.setdefault(row["id"], row)
+    return list(candidates.values())
+
+
+def _resolve_resource_id(rt: ResourceType, reference: str, visible: set[str] | None) -> str | None:
+    ids = [row["id"] for row in _resource_candidates(rt, reference) if visible is None or row["id"] in visible]
+    if len(ids) > 1:
         raise HTTPException(status_code=409, detail="ambiguous_resource_reference")
-    row = by_id or by_slug
-    return row["id"] if row else None
+    return ids[0] if ids else None
 
 
-def _visible_to_non_admin(user: dict, rt: ResourceType, resource_id: str) -> bool:
-    return resource_id in {e.id for e in StackResolver().browse(user["id"], rt)}
+def _visible_ids(user: dict, rt: ResourceType) -> set[str] | None:
+    if is_user_admin(user["id"]):
+        return None
+    return {e.id for e in StackResolver().browse(user["id"], rt)}
+
+
+def _drop_subscriptions_to_hidden(user: dict, rt: ResourceType, reference: str) -> None:
+    from src.repositories import user_stack_subscriptions_repo
+
+    repo = user_stack_subscriptions_repo()
+    for row in _resource_candidates(rt, reference):
+        repo.unsubscribe(user["id"], str(rt), row["id"])
 
 
 def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
@@ -232,14 +248,13 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     never re-implementing the RBAC check (``can_access``) or the resolver
     write. The route below is now a thin HTTP wrapper over this."""
     _reject_co_session(user)
-    resolved = _resolve_resource_id(rt, resource_id)
+    visible = _visible_ids(user, rt)
+    resolved = _resolve_resource_id(rt, resource_id, visible)
     if resolved is None:
-        if is_user_admin(user["id"]):
+        if visible is None:
             raise HTTPException(status_code=404, detail="no_such_resource")
         raise HTTPException(status_code=403, detail="no_grant")
     resource_id = resolved
-    if not is_user_admin(user["id"]) and not _visible_to_non_admin(user, rt, resource_id):
-        raise HTTPException(status_code=403, detail="no_grant")
     if not can_access(user["id"], rt.value, resource_id):
         raise HTTPException(status_code=403, detail="no_grant")
     resolver = StackResolver()
@@ -258,14 +273,14 @@ def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None
     """The mutation body of ``DELETE /api/stack/subscription/{type}/{id}``
     — see :func:`subscribe_resource`'s docstring for why this is extracted."""
     _reject_co_session(user)
-    resolved = _resolve_resource_id(rt, resource_id)
+    visible = _visible_ids(user, rt)
+    resolved = _resolve_resource_id(rt, resource_id, visible)
     if resolved is None:
-        if is_user_admin(user["id"]):
+        if visible is None:
             raise HTTPException(status_code=404, detail="no_such_resource")
-    else:
-        if not is_user_admin(user["id"]) and not _visible_to_non_admin(user, rt, resolved):
-            return
-        resource_id = resolved
+        _drop_subscriptions_to_hidden(user, rt, resource_id)
+        return
+    resource_id = resolved
     resolver = StackResolver()
     resolver.remove_from_stack(user["id"], rt, resource_id)
     _emit_event(
