@@ -5814,7 +5814,7 @@ class ChatManager:
                 if text:
                     sender = live.user_email
                     try:
-                        await self._enforce_sender_limits(sender, live.chat_id, live)
+                        await self._enforce_sender_limits(sender, live.chat_id, live, text=text)
                     except Exception:
                         logger.warning(
                             "kai engine: chunked-delivery continuation for %s refused by sender limits, "

@@ -487,6 +487,8 @@ def _serialize_error(raw_error: str | None) -> Any:
     parsed back out the same way. A malformed/truncated JSON body (should be
     unreachable — it's always this module's own `json.dumps` on the way in)
     falls back to the raw string rather than raising."""
+    if raw_error == "message_too_long":
+        return {"code": "message_too_long", "message": "message exceeds the current character limit"}
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
     for prefix in (
@@ -835,6 +837,10 @@ async def _create_agent_response_impl(
     if body.mandate is not None:
         _check_run_mandate(request, user, agent, body.mandate)
 
+    response_format = body.response_format
+    effective_input = body.input
+    if response_format is not None:
+        effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
     raw_body = await request.body()
     request_hash = hashlib.sha256(raw_body).hexdigest()
     idem_key = request.headers.get("Idempotency-Key")
@@ -853,6 +859,10 @@ async def _create_agent_response_impl(
             # middleware always stamps fresh per request.
             return json.loads(existing["response_body"])
 
+    if len(effective_input) > chat_message_max_chars():
+        raise HTTPException(status_code=422, detail={"code": "message_too_long"})
+
+    if idem_key:
         # Reserve the key BEFORE doing any of the actual work below — closes
         # the double-execution race where two concurrent requests under the
         # same key both miss the `get()` above. A conflict here means
@@ -872,19 +882,6 @@ async def _create_agent_response_impl(
 
     timeout_s = _clamp_timeout(body.timeout_s)
     metadata = body.metadata or {}
-    response_format = body.response_format
-
-    # Prompt-steering (C12): when a schema is requested, append the
-    # directive to the INPUT actually sent to the model — there is no
-    # `send_user_message(response_format=...)` param on the chat runtime.
-    # `response_format` itself still rides along in job payloads below so
-    # the worker can validate the answer once the run completes; only the
-    # prompt TEXT needs the directive appended, not the schema dict itself.
-    effective_input = body.input
-    if response_format is not None:
-        effective_input = f"{body.input}\n\n{schema_directive(response_format)}"
-    if len(effective_input) > chat_message_max_chars():
-        raise HTTPException(status_code=422, detail={"code": "message_too_long"})
 
     # NOTE: a reservation made above is deliberately left in place if
     # anything below raises (including a `ConcurrencyCapHit`-derived 429) —
@@ -1013,6 +1010,7 @@ async def _create_agent_response_impl(
                 if str(exc) != "message_too_long":
                     raise
                 _abandon_run(run_id, "message_too_long", "message exceeds the current character limit")
+                _fulfil_idempotency(idem_key, user, agent, request_hash, {"detail": {"code": "message_too_long"}}, 422)
                 raise HTTPException(status_code=422, detail={"code": "message_too_long"}) from exc
 
             if refused is not None:
@@ -1278,6 +1276,8 @@ def _durable_sync_response(
             detail={"code": "concurrency_cap", "hint": error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]},
         )
     serialized = _serialize_error(error)
+    if isinstance(serialized, dict) and serialized.get("code") == "message_too_long":
+        return 422, {"detail": {"code": "message_too_long"}}
     if isinstance(serialized, dict) and error.startswith(_MANDATE_REFUSED_ERROR_PREFIX):
         raise HTTPException(
             status_code=int(serialized.get("status") or 422),

@@ -19,7 +19,6 @@ import sys
 
 from aiohttp import web
 
-from app.instance_config import chat_message_max_chars
 from app.logging_config import setup_logging
 from src.audit_helpers import log_safe
 
@@ -201,9 +200,6 @@ async def handle_message(message: dict) -> None:
     text = message.get("text", "").strip()
 
     if not chat_id:
-        return
-    if len(message.get("text", "")) > chat_message_max_chars():
-        await send_message(chat_id, "Message too long. Upload longer documents as files.", parse_mode="")
         return
 
     # F2d (audit-full-coverage plan, Task 6): a read event — the bot received

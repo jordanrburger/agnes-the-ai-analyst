@@ -2059,14 +2059,14 @@ def _apply_support_env_locks(fields: dict[str, Any]) -> None:
 
 
 def _validate_chat_section(sections: dict[str, dict[str, Any]]) -> None:
-    """Validate the chat section patch when present.
-
-    Only the leaf whose out-of-range value the runtime silently discards; the
-    other ``chat.*`` limits document ``0`` as "disabled" and need no floor.
-    """
     chat = sections.get("chat")
     if not isinstance(chat, dict):
         return
+    message_cap = chat.get("max_message_chars")
+    if "max_message_chars" in chat and (
+        not isinstance(message_cap, int) or isinstance(message_cap, bool) or message_cap <= 0
+    ):
+        raise HTTPException(status_code=422, detail="chat.max_message_chars must be a positive integer")
     cap = chat.get("concurrency_per_user")
     if cap is None:
         return

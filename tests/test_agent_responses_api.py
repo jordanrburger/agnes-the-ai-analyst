@@ -901,3 +901,37 @@ def test_live_message_limit_lowered_during_sandbox_start_returns_422(env, monkey
     assert provider.spawned
     for session in repo.list_sessions(user_email="owner@test.com", include_archived=True):
         assert not any(message.role == "user" for message in repo.list_messages(session.id))
+
+
+def test_effective_input_refusal_does_not_reserve_idempotency_key(env, monkeypatch):
+    import copy
+
+    from app import instance_config
+    from src.repositories import idempotency_repo
+
+    settings = copy.deepcopy(instance_config.load_instance_config())
+    settings.setdefault("chat", {})["max_message_chars"] = 5
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    response = env["client"].post(
+        "/api/v1/agents/support-bot/responses",
+        json={"input": "hello", "response_format": {"type": "object", "properties": {"answer": {"type": "string"}}}},
+        headers={**_auth(env["owner_token"]), "Idempotency-Key": "oversized-schema"},
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "message_too_long"
+    assert idempotency_repo().get("oversized-schema", "owner1", env["agent_id"]) is None
+
+
+def test_background_message_limit_errors_use_structured_422():
+    import json
+
+    from fastapi import Response
+
+    from app.api.agent_runtime import _durable_sync_response, _serialize_error
+    from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+
+    for error in ("message_too_long", TURN_FAILED_ERROR_PREFIX + json.dumps({"code": "message_too_long"})):
+        assert _serialize_error(error)["code"] == "message_too_long"
+        status, body = _durable_sync_response({"status": "failed", "error": error}, {}, "request", None, Response())
+        assert status == 422
+        assert body["detail"]["code"] == "message_too_long"
