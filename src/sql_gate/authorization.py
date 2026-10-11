@@ -105,7 +105,7 @@ def authorize(parsed: ParsedSql, resolved: Sequence[ResolvedRelation], principal
         if not function_allowed(function.name, function.kind):
             if SQL_INTROSPECTION_RE.fullmatch(function.name.lower()):
                 return _metadata_refusal()
-            if not resolved and function.name.lower() not in DENIED:
+            if function.kind == "scalar" and not resolved and function.name.lower() not in DENIED:
                 return Refusal(
                     "sql_function_not_allowed",
                     400,

@@ -1,6 +1,7 @@
 import pytest
 
 from src.sql_gate import GatePrincipal, Refusal, check_sql, refusal_to_http
+from src.sql_gate.authorization import _FUNCTION_MESSAGE, _FUNCTION_UNKNOWN_LOCALLY_MESSAGE
 from src.sql_gate.catalog_view import CatalogView
 from src.sql_gate.parse import ParsedSql
 
@@ -134,17 +135,18 @@ def test_functions_refused_for_everyone(sql, admin):
 
 
 @pytest.mark.parametrize(
-    "sql, local_engine_hint",
+    "sql, name, message",
     [
-        ("SELECT format_date('%Y', current_date())", True),
-        ("SELECT getenv('HOME')", False),
-        ("SELECT format_date('%Y', current_date()) FROM orders", False),
+        ("SELECT format_date('%Y', current_date())", "format_date", _FUNCTION_UNKNOWN_LOCALLY_MESSAGE),
+        ("SELECT getenv('HOME')", "getenv", _FUNCTION_MESSAGE),
+        ("SELECT format_date('%Y', current_date()) FROM orders", "format_date", _FUNCTION_MESSAGE),
+        ("SELECT * FROM external_query('c', 'select 1')", "external_query", _FUNCTION_MESSAGE),
     ],
 )
-def test_function_refusal_explains_the_local_engine_only_without_a_table(sql, local_engine_hint):
+def test_function_refusal_explains_the_local_engine_only_for_a_table_less_scalar_call(sql, name, message):
     refusal = _check(sql)
     assert (refusal.code, refusal.status) == ("sql_function_not_allowed", 400)
-    assert ("reads no registered table" in refusal.message) is local_engine_hint
+    assert refusal.message == message.format(name=name)
 
 
 def test_cte_shadowing_from_earlier_cte_is_checked():
