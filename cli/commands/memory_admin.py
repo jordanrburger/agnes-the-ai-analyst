@@ -229,6 +229,23 @@ def proposals_reject(
     _decide(proposal_id, body, yes, "Reject")
 
 
+@proposals_app.command("retarget")
+def proposals_retarget(
+    proposal_id: str,
+    to: str = typer.Option("memory", "--to", help="Only memory is supported"),
+    statement: Optional[str] = typer.Option(None, "--statement", help="Defaults to the proposed text"),
+    domain: list[str] = typer.Option([], "--domain", help="Domain id; repeat for several"),
+):
+    """Move an open semantic-layer proposal to memory, keeping its evidence."""
+    body: dict = {"to": to, "domain_ids": list(domain)}
+    if statement:
+        body["statement"] = statement
+    resp = api_post(f"/api/memory/proposals/{proposal_id}/retargeting", json=body)
+    if resp.status_code != 201:
+        _fail(resp, "retarget memory proposal")
+    typer.echo(f"{proposal_id}: retargeted -> {resp.json()['id']}")
+
+
 @items_app.command("list")
 def items_list(
     status: Optional[str] = typer.Option(None, "--status", help="active or retired"),

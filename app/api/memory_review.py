@@ -13,6 +13,7 @@ from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from src.audit_helpers import log_safe
 from src.corporate_memory.curation import curated_domain_ids, sees_domains, sees_proposal
+from src.corporate_memory.retarget import retarget_to_memory
 from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.repositories import (
     improvement_proposals_repo,
@@ -238,6 +239,14 @@ class MemoryRetireIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     note: str | None = Field(None, max_length=2000)
+
+
+class MemoryRetargetIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    to: Literal["memory"]
+    statement: str | None = Field(None, max_length=4000)
+    domain_ids: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=50)
 
 
 class _Reviewer:
@@ -673,3 +682,32 @@ def request_memory_proposal_evaluation(
         result="success",
     )
     return MemoryEvaluationQueuedOut(proposal_id=proposal_id, status="drafted")
+
+
+@router.post("/proposals/{proposal_id}/retargeting", response_model=MemoryProposalOut, status_code=201)
+def retarget_memory_proposal(
+    proposal_id: str, body: MemoryRetargetIn, reviewer: _Reviewer = Depends(_reviewer)
+) -> MemoryProposalOut:
+    """Move an open semantic-layer proposal to memory. Admins only.
+
+    The semantic proposal is closed as rejected (`policy_decision` `retargeted`) and a memory `create` proposal
+    opens with its evidence, the given `statement` (default: the proposed `new_text`) and `domain_ids`. The new
+    proposal stays admin-only, because its evidence may quote conversations about data a domain's curators cannot
+    read. Only `to: "memory"` is supported.
+    """
+    if reviewer.curated is not None:
+        raise _forbidden()
+    try:
+        created = retarget_to_memory(
+            proposal_id, actor_id=reviewer.id, statement=body.statement, domain_ids=list(body.domain_ids)
+        )
+    except ReviewError as exc:
+        raise _review_error(exc) from exc
+    log_safe(
+        user_id=reviewer.id,
+        action="memory.proposal_retargeted",
+        resource=f"improvement_proposal:{proposal_id}",
+        params={"from": proposal_id, "to": created["id"], "domain_ids": list(body.domain_ids)},
+        result="success",
+    )
+    return _proposal(created)

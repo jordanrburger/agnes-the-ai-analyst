@@ -7386,6 +7386,7 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/signals
 
 The legacy `knowledge_items` routes (list, create, vote, my-votes,
@@ -7513,6 +7514,20 @@ result would not validate), and answers `409 feature_disabled` while the
 switch is off. The response's `annotation` is the annotation written (or
 retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 `item` is null. A rejection writes nothing to the model.
+
+`POST /api/memory/proposals/{proposal_id}/retargeting` moves an open
+semantic-layer proposal to memory, for an admin only (a curator gets
+`403 not_a_curator`). Body: `{"to": "memory", "statement"?, "domain_ids"?}`;
+`to` accepts only `memory`, because moving a memory proposal to the semantic
+layer needs an address and a data probe. In one transaction the semantic
+proposal is closed as `rejected` with `policy_decision` `retargeted`, and a
+memory `create` proposal opens with every live evidence row copied, the given
+`statement` (default: the proposed `new_text`), the given `domain_ids` and
+audience `all`; it answers `201` with that proposal, whose `retargeted_from`
+names the semantic one, and queues its memory checks. The new proposal is
+admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
+for a memory proposal, `409 proposal_not_open` for a decided one and
+`422 empty_statement`. Audited as `memory.proposal_retargeted`.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 

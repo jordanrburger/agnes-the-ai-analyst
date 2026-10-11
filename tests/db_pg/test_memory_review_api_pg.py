@@ -787,3 +787,84 @@ def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):
     item_id = api["approve"](["md_finance"])
     detail = api["client"].get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()
     assert [e["evidence_quote"] for e in detail["evidence"]] == ["bench is the is_bench flag"]
+
+
+def _semantic_proposal(status=None):
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="orders.status",
+        target_kind="semantic_model",
+        payload={"model_id": "sm_1", "address": "orders.status", "op": "replace_text", "new_text": "N/A means unknown"},
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": f"c{i}",
+                "user_id": f"u{i}",
+                "statement": "N/A means unknown",
+                "evidence_quote": f"quote {i}",
+            }
+            for i in range(2)
+        ],
+    )
+    if status:
+        from src.repositories import memory_items_repo
+
+        with memory_items_repo().transaction() as conn:
+            improvement_proposals_repo().mark_decided(
+                proposal["id"],
+                status=status,
+                decided_by="admin1",
+                note=None,
+                policy_decision="review",
+                payload=proposal["payload"],
+                directive_findings=[],
+                conn=conn,
+            )
+    return proposal
+
+
+def test_a_semantic_proposal_retargets_to_memory_with_its_evidence(api):
+    from src.repositories import improvement_proposals_repo
+
+    old = _semantic_proposal()
+    response = api["client"].post(
+        f"/api/memory/proposals/{old['id']}/retargeting",
+        json={"to": "memory", "domain_ids": ["md_finance"]},
+        headers=api["admin"],
+    )
+    assert response.status_code == 201, response.text
+    new = response.json()
+    assert (new["target_kind"], new["action"], new["statement"]) == ("memory", "create", "N/A means unknown")
+    assert new["retargeted_from"] == old["id"]
+    assert sorted(e["evidence_quote"] for e in new["evidence"]) == ["quote 0", "quote 1"]
+    closed = improvement_proposals_repo().get(old["id"])
+    assert (closed["status"], closed["policy_decision"]) == ("rejected", "retargeted")
+
+
+def test_a_curator_never_sees_a_retargeted_proposal_in_their_domain(api):
+    old = _semantic_proposal()
+    c = api["client"]
+    new = c.post(
+        f"/api/memory/proposals/{old['id']}/retargeting",
+        json={"to": "memory", "domain_ids": ["md_finance"]},
+        headers=api["admin"],
+    ).json()
+    assert c.get(f"/api/memory/proposals/{new['id']}", headers=api["curator"]).status_code == 403
+    listed = c.get("/api/memory/proposals", headers=api["curator"]).json()["proposals"]
+    assert new["id"] not in [p["id"] for p in listed]
+    decided = c.patch(f"/api/memory/proposals/{new['id']}", json={"decision": "approve"}, headers=api["curator"])
+    assert decided.status_code == 403
+    item = c.patch(f"/api/memory/proposals/{new['id']}", json={"decision": "approve"}, headers=api["admin"]).json()
+    detail = c.get(f"/api/memory/items/{item['item']['id']}", headers=api["curator"]).json()
+    assert detail["evidence"] == []
+
+
+def test_a_decided_proposal_cannot_be_retargeted(api):
+    old = _semantic_proposal(status="rejected")
+    response = api["client"].post(
+        f"/api/memory/proposals/{old['id']}/retargeting", json={"to": "memory"}, headers=api["admin"]
+    )
+    assert (response.status_code, response.json()["detail"]["error"]) == (409, "proposal_not_open")

@@ -3067,6 +3067,10 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
+    "/api/memory/proposals/{proposal_id}/retargeting": (
+        "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
