@@ -350,6 +350,8 @@ carrying it into every future run.
   conversation it came from, and a note with no conversation counts as yours.
 - A Slack channel bound to the agent and a scheduled run run as you, so they
   use the whole notebook.
+- A conversation reads the notebook when it starts, so sharing or unsharing a
+  note reaches a colleague's next conversation, not one already running.
 
 There is no page for memories yet: you review them, and see the current mode
 (`agnes agent show <slug>`), with the CLI commands below. The listing shows who
