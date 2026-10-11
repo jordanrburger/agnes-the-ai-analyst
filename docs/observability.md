@@ -68,8 +68,8 @@ owner, it also holds `caller_authority`: the ids, per resource type, that the
 run could reach when it started — the agent's authority narrowed to the
 caller's own, the same set the live request seams enforced at that moment. A
 co-session records no caller, since its participants together are the
-authority. Deleting a user removes their id from every row's `caller_user_id`,
-as it does from `llm_usage` and `llm_calls`.
+authority. A permanent chat delete and an account purge remove the caller, as
+the table below lists.
 
 Retention, per trail:
 
@@ -112,6 +112,7 @@ person or the conversation. All three paths run the same code
 | `agent_runs` | prompt, summary, outcome and error text blanked; the run, its status, timing and cost stay | runs the account owned are deleted, including ones other people triggered on its agents; runs it triggered on someone else's agent are blanked | kept |
 | `llm_usage` | session and people removed; tokens and `agent_id` stay, so an agent's monthly budget does not change | the same, by account | own window, `retention.llm_usage_days` |
 | `llm_calls` | session, turn and person removed; the priced row stays | the same, by account | own window, `retention.llm_calls_days` |
+| `agent_scope_snapshots` | the person who started the session (`caller_user_id`) removed; the agent's scope and what the session could reach stay | the same for the account's conversations, and the account removed from every other snapshot that names it | own window, `retention.agent_scope_snapshots_days` |
 | `client_sessions`, `client_session_events`, `telemetry_batches`, `client_identities` | — | sessions the account owns deleted; raw batches sent with the account's own token deleted, while batches sent with a shared token age out within 7 days; a client identity carrying the account's e-mail deleted, any other identity assigned to it released | deleted once the last receipt is older than the window (raw batches: after 7 days) |
 
 A permanent delete does not write a fresh transcript on its way out: the

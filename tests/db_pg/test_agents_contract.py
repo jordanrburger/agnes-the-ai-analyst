@@ -436,7 +436,7 @@ def test_scope_snapshot_roundtrip(repo):
     assert len(snaps) == 1 and snaps[0]["effective_scope"] == '{"tables": ["t1"]}'
 
 
-def test_scrub_scope_snapshot_caller_forgets_only_that_caller(repo):
+def test_scrub_scope_snapshot_forgets_only_the_named_caller_or_sessions(repo):
     repo.record_scope_snapshot(
         id="s1", session_id="c1", agent_id="a1", effective_scope='{"caller_user_id": "u1", "caller_authority": {}}'
     )
@@ -447,6 +447,10 @@ def test_scrub_scope_snapshot_caller_forgets_only_that_caller(repo):
 
     assert json.loads(repo.list_scope_snapshots("c1")[0]["effective_scope"]) == {"caller_authority": {}}
     assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {"caller_user_id": "u10"}
+    assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
+
+    assert repo.scrub_scope_snapshot_sessions(["c2", "c3"]) == 1
+    assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {}
     assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
 
 

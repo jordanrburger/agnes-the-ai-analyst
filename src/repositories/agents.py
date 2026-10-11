@@ -489,6 +489,21 @@ class AgentsRepository:
             self.conn.execute("UPDATE agent_scope_snapshots SET effective_scope = ? WHERE id = ?", [scope, id_])
         return len(scrubbed)
 
+    def scrub_scope_snapshot_sessions(self, session_ids: List[str]) -> int:
+        wanted = [s for s in dict.fromkeys(session_ids) if s]
+        if not wanted:
+            return 0
+        placeholders = ", ".join("?" for _ in wanted)
+        rows = self.conn.execute(
+            f"SELECT id, effective_scope FROM agent_scope_snapshots WHERE session_id IN ({placeholders})",
+            wanted,
+        ).fetchall()
+        scrubbed = [(row[0], scope_without_caller(row[1])) for row in rows]
+        scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+        for id_, scope in scrubbed:
+            self.conn.execute("UPDATE agent_scope_snapshots SET effective_scope = ? WHERE id = ?", [scope, id_])
+        return len(scrubbed)
+
     def prune_scope_snapshots_older_than(self, days: int) -> int:
         """Delete ``agent_scope_snapshots`` rows older than ``days``, by
         ``created_at``. Returns the deleted-row count.

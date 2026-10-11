@@ -96,6 +96,7 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
 
     from src.repositories import (
         agent_runs_repo,
+        agents_repo,
         improvement_proposals_repo,
         llm_usage_repo,
         memory_signals_repo,
@@ -123,6 +124,9 @@ def purge_chat_sessions(chat_ids: Sequence[str], owner_user_id: str | None = Non
     )
     report.agent_runs += _attempt(report, "agent_runs", lambda: agent_runs_repo().scrub_sessions(ids))
     report.llm_usage += _attempt(report, "llm_usage", lambda: llm_usage_repo().scrub_sessions(ids))
+    report.agent_scope_snapshots += _attempt(
+        report, "agent_scope_snapshots", lambda: agents_repo().scrub_scope_snapshot_sessions(ids)
+    )
     return report
 
 
