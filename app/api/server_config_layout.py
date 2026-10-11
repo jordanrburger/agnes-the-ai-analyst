@@ -260,6 +260,15 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "upload.local_md_max_bytes": {
+        "label": "Personal notes upload limit",
+        "area": "knowledge",
+        "group": "Personal notes",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of personal notes sent by agnes push. Positive integer; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
