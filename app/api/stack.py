@@ -234,9 +234,9 @@ def _visible_ids(user: dict, rt: ResourceType) -> set[str] | None:
 def _drop_subscriptions_to_hidden(user: dict, rt: ResourceType, reference: str) -> None:
     from src.repositories import user_stack_subscriptions_repo
 
-    repo = user_stack_subscriptions_repo()
-    for row in _resource_candidates(rt, reference):
-        repo.unsubscribe(user["id"], str(rt), row["id"])
+    candidates = _resource_candidates(rt, reference)
+    if len(candidates) == 1:
+        user_stack_subscriptions_repo().unsubscribe(user["id"], str(rt), candidates[0]["id"])
 
 
 def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
