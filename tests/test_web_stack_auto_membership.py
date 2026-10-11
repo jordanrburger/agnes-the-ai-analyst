@@ -256,13 +256,15 @@ class TestHiddenRequiredResourceIsNotDisclosed:
     def test_ambiguous_reference_to_two_hidden_packages_drops_nothing(self, seeded_app):
         from src.repositories import data_packages_repo, user_stack_subscriptions_repo
 
-        a_id = _grant_package("amb-hidden-a", requirement="available")
-        b_id = _grant_package(a_id, requirement="available")
         c = seeded_app["client"]
         h = _auth(seeded_app["analyst_token"])
+        a_id = _grant_package("amb-hidden-a", requirement="available")
+        r = c.post("/api/stack/subscribe", json={"resource_type": "data_package", "resource_id": a_id}, headers=h)
+        assert r.status_code == 200, r.text
+        b_id = _grant_package(a_id, requirement="available")
+        r = c.post("/api/stack/subscribe", json={"resource_type": "data_package", "resource_id": b_id}, headers=h)
+        assert r.status_code == 200, r.text
         for pkg_id in (a_id, b_id):
-            r = c.post("/api/stack/subscribe", json={"resource_type": "data_package", "resource_id": pkg_id}, headers=h)
-            assert r.status_code == 200, r.text
             data_packages_repo().update(pkg_id, status="draft")
         r = c.delete(f"/api/stack/subscription/data_package/{a_id}", headers=h)
         assert r.status_code == 204
