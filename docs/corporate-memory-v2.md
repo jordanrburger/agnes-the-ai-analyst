@@ -74,7 +74,10 @@ corporate_memory_v2:
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
   `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too.
+  one domain is routed to `review` under `auto` too. So is an `update` the
+  improvement agent wrote before it filed contradictions as `resolve_conflict`
+  (one without `conflict_aware` in its payload): it may be a contradiction, so
+  it always waits for a person, on the trusted-upstream path as well.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
