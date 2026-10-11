@@ -7435,7 +7435,8 @@ Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
 (default), `superseded` or `retired` — and `limit`, 1-200, default 50) lists
 memory checks oldest first as `{checks: [{id, title, question, expectations,
 origin, proposal_id, item_id, status, runs_per_check, created_at}]}`; a
-curator sees the checks whose proposal or item is in a domain they curate.
+curator sees a check only when its proposal and its item (whichever it has)
+are each in a domain they curate.
 `GET /api/memory/checks/{check_id}` adds `runs`, the check's latest 20 runs
 newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
 `cost_usd`, `created_at`, `evaluation_id`); an unknown check answers

@@ -515,7 +515,7 @@ def list_memory_checks(
     limit: int = Query(50, ge=1, le=200),
     reviewer: _Reviewer = Depends(_reviewer),
 ) -> MemoryCheckListResponse:
-    """Memory checks, oldest first; a domain curator sees those whose proposal or item is in their domains."""
+    """Memory checks, oldest first; a domain curator sees those whose proposal and item are each in their domains."""
     rows = memory_checks_repo().list_checks(
         proposal_id=proposal_id,
         item_id=item_id,
@@ -528,7 +528,7 @@ def list_memory_checks(
 
 @router.get("/checks/{check_id}", response_model=MemoryCheckDetailOut)
 def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryCheckDetailOut:
-    """One memory check with its latest 20 runs, newest first, for an admin or a curator of its domains."""
+    """One memory check with its latest 20 runs, newest first, for an admin or a curator of its proposal's and item's domains."""
     repo = memory_checks_repo()
     row = repo.get_check(check_id)
     if row is None:

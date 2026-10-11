@@ -20286,7 +20286,7 @@ export interface paths {
         };
         /**
          * List Memory Checks
-         * @description Memory checks, oldest first; a domain curator sees those whose proposal or item is in their domains.
+         * @description Memory checks, oldest first; a domain curator sees those whose proposal and item are each in their domains.
          */
         get: operations["list_memory_checks_api_memory_checks_get"];
         put?: never;
@@ -20306,7 +20306,7 @@ export interface paths {
         };
         /**
          * Get Memory Check
-         * @description One memory check with its latest 20 runs, newest first, for an admin or a curator of its domains.
+         * @description One memory check with its latest 20 runs, newest first, for an admin or a curator of its proposal's and item's domains.
          */
         get: operations["get_memory_check_api_memory_checks__check_id__get"];
         put?: never;
