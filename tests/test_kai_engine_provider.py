@@ -4973,23 +4973,40 @@ def test_a_stale_stored_cursor_does_not_replay_an_already_delivered_part(tmp_pat
     asyncio.run(_run())
 
 
-def test_a_rebuilt_handle_does_not_replay_a_document_already_delivered_in_full(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("first_cap", "second_cap", "fresh_sandbox", "replays"),
+    [
+        (None, None, False, False),
+        (None, None, True, True),
+        (2, 2, False, False),
+        (2, 6, False, True),
+    ],
+    ids=["same-sandbox", "fresh-sandbox", "capped-same-limit", "capped-limit-raised"],
+)
+def test_a_rebuilt_handle_resends_a_finished_document_only_when_the_sandbox_lacks_it(
+    tmp_path, monkeypatch, first_cap, second_cap, fresh_sandbox, replays
+):
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
 
+    def _provider(engine, cap):
+        config = ChatConfig(sidecar_max_parts=cap) if cap else ChatConfig()
+        return KaiEngineProvider(
+            base_url="http://engine:3000", mint=_mint_factory([]), transport=engine, chat_config=config
+        )
+
     async def _run():
         engine = FakeEngine()
-        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
         session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
         chat_id = str(uuid.uuid4())
         sandbox_uploads.record_archive_uploads(chat_id, [])
         (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
         env = {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
 
-        handle = await provider.spawn(workdir=session_dir, env=env, argv=[])
+        handle = await _provider(engine, first_cap).spawn(workdir=session_dir, env=env, argv=[])
         await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
         await _drain_until_done(handle)
         for _ in range(8):
@@ -5002,14 +5019,16 @@ def test_a_rebuilt_handle_does_not_replay_a_document_already_delivered_in_full(t
         await handle.kill()
         delivered_requests = len(engine.chat_requests)
 
-        rebuilt = await provider.spawn(workdir=session_dir, env=env, argv=[])
+        if fresh_sandbox:
+            sandbox_uploads.record_archive_uploads(chat_id, [])
+        rebuilt = await _provider(engine, second_cap).spawn(workdir=session_dir, env=env, argv=[])
         await _send(rebuilt, {"type": "user_msg", "text": "and what about the risks?"})
         await _drain_until_done(rebuilt)
         await rebuilt.kill()
 
         assert delivered_requests >= 2
-        replayed = _file_parts(engine.chat_requests[delivered_requests]["body"])
-        assert [p["filename"] for p in replayed] == []
+        names = [p["filename"] for p in _file_parts(engine.chat_requests[delivered_requests]["body"])]
+        assert bool(names) is replays
 
     asyncio.run(_run())
 

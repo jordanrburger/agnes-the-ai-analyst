@@ -65,6 +65,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -323,6 +324,7 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
         from app.coordination.factory import coordination
 
         coordination().kv_set(_archive_record_key(chat_id), json.dumps(entries_payload), ttl_s=_ARCHIVE_RECORD_TTL_S)
+        coordination().kv_set(_workspace_generation_key(chat_id), uuid.uuid4().hex, ttl_s=_ARCHIVE_RECORD_TTL_S)
     except Exception:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
@@ -334,6 +336,7 @@ def clear_archive_uploads(chat_id: str) -> None:
         from app.coordination.factory import coordination
 
         coordination().kv_delete(_archive_record_key(chat_id))
+        coordination().kv_delete(_workspace_generation_key(chat_id))
     except Exception:
         logger.debug("kai workspace: could not clear the archive record for %s", chat_id, exc_info=True)
 
@@ -648,7 +651,21 @@ def _sidecar_terminal_key(chat_id: str) -> str:
     return f"kai:sidecar-terminal:{chat_id}"
 
 
-def load_sidecar_terminal(chat_id: str, *, max_age_s: float) -> dict[str, tuple[int, ...]]:
+def _workspace_generation_key(chat_id: str) -> str:
+    return f"kai:workspace-generation:{chat_id}"
+
+
+def _workspace_generation(chat_id: str) -> str | None:
+    try:
+        from app.coordination.factory import coordination
+
+        return coordination().kv_get(_workspace_generation_key(chat_id)) or None
+    except Exception:
+        logger.debug("kai workspace: could not read the workspace generation for %s", chat_id, exc_info=True)
+        return None
+
+
+def load_sidecar_terminal(chat_id: str) -> dict[str, tuple[tuple[int, ...], int | None]]:
     if not chat_id:
         return {}
     try:
@@ -661,20 +678,25 @@ def load_sidecar_terminal(chat_id: str, *, max_age_s: float) -> dict[str, tuple[
         return {}
     if not isinstance(loaded, dict):
         return {}
+    generation = _workspace_generation(chat_id)
     now = time.time()
-    fresh: dict[str, tuple[int, ...]] = {}
+    fresh: dict[str, tuple[tuple[int, ...], int | None]] = {}
     for name, entry in loaded.items():
         try:
-            if now - float(entry["saved_at"]) <= max_age_s:
-                fresh[name] = tuple(int(v) for v in entry["stamp"])
-        except (KeyError, TypeError, ValueError):
+            if now - float(entry["saved_at"]) > _ARCHIVE_RECORD_TTL_S or entry.get("generation") != generation:
+                continue
+            cap = entry.get("cap")
+            fresh[name] = (tuple(int(v) for v in entry["stamp"]), int(cap) if cap is not None else None)
+        except (KeyError, TypeError, ValueError, AttributeError):
             continue
     return fresh
 
 
-def record_sidecar_terminal(chat_id: str, entries: Iterable[UploadEntry], *, ttl_s: int) -> None:
-    entries = list(entries)
-    if not chat_id or not entries:
+def record_sidecar_terminal(
+    chat_id: str, completed: Iterable[UploadEntry], capped: Iterable[UploadEntry], *, max_parts: int
+) -> None:
+    completed, capped = list(completed), list(capped)
+    if not chat_id or not (completed or capped):
         return
     try:
         from app.coordination.factory import coordination
@@ -684,14 +706,24 @@ def record_sidecar_terminal(chat_id: str, entries: Iterable[UploadEntry], *, ttl
         if not isinstance(record, dict):
             record = {}
         now = time.time()
+        generation = _workspace_generation(chat_id)
         record = {
             name: entry
             for name, entry in record.items()
-            if isinstance(entry, dict) and now - float(entry.get("saved_at", 0)) <= ttl_s
+            if isinstance(entry, dict)
+            and now - float(entry.get("saved_at", 0)) <= _ARCHIVE_RECORD_TTL_S
+            and entry.get("generation") == generation
         }
-        for entry in entries:
-            record[entry.name] = {"stamp": list(entry.stamp), "saved_at": now}
-        coordination().kv_set(_sidecar_terminal_key(chat_id), json.dumps(record), ttl_s=ttl_s)
+        for entry in completed:
+            record[entry.name] = {"stamp": list(entry.stamp), "saved_at": now, "generation": generation}
+        for entry in capped:
+            record[entry.name] = {
+                "stamp": list(entry.stamp),
+                "saved_at": now,
+                "generation": generation,
+                "cap": max_parts,
+            }
+        coordination().kv_set(_sidecar_terminal_key(chat_id), json.dumps(record), ttl_s=_ARCHIVE_RECORD_TTL_S)
     except Exception:
         logger.debug("kai workspace: could not save sidecar terminal record for %s", chat_id, exc_info=True)
 
@@ -858,10 +890,6 @@ def text_sidecars(
         resuming = cursor is not None
         offset, part = cursor if cursor is not None else (0, 0)
         saved_digest = state.get("digest") if resuming else None
-        if resuming and part >= max_parts:
-            failed.append(entry)
-            progress_updates[entry.name] = None
-            continue
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
             if not resuming:
@@ -917,6 +945,10 @@ def text_sidecars(
             or (isinstance(saved_digest, str) and saved_digest != digest)
         ):
             offset, part = 0, 0
+        if part > 0 and part >= max_parts:
+            failed.append(entry)
+            progress_updates[entry.name] = None
+            continue
         chunk_bytes = _utf8_safe_prefix(encoded[offset : offset + remaining])
         new_offset = offset + len(chunk_bytes)
         part += 1

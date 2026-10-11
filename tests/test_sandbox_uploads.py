@@ -595,6 +595,26 @@ def test_a_cursor_for_text_that_changed_between_parts_restarts_the_document(uplo
     assert sidecar.part == 1 and sidecar.text.startswith("b")
 
 
+def test_a_cursor_at_the_part_cap_for_changed_text_restarts_instead_of_being_refused(
+    uploads, monkeypatch, fresh_extractions
+):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_MIN_SIDECAR_BYTES", 1)
+    entry = _entry(uploads, "cim.pdf", 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "a" * 3000)
+    first = text_sidecars([entry], _room(1000), max_parts=2)
+    at_cap = {entry.name: {**first.progress_updates[entry.name], "part": 2}}
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "b" * 3000)
+    plan = text_sidecars([entry], _room(1000), progress=at_cap, max_parts=2)
+
+    assert plan.failed == []
+    (sidecar,) = plan.sidecars
+    assert sidecar.part == 1 and sidecar.text.startswith("b")
+
+
 def test_a_cursor_inside_a_multibyte_character_restarts_the_document(uploads, monkeypatch, fresh_extractions):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
