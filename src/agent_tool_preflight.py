@@ -80,18 +80,17 @@ def _reason(tool: dict[str, Any], source: dict[str, Any], caller_view: Any) -> s
     from src.repositories import tool_registry_repo
 
     try:
-        user_id, uses_driver_login = sign_in_plan(source, caller_view)
+        user_id, _ = sign_in_plan(source, caller_view)
     except AgentCredentialUnavailable:
         return "sign_in_unavailable"
     if user_id is None:
         return "owner_only"
-    if not uses_driver_login:
-        return "source_hidden"
-    if not mcp_source_is_visible_to(user_id, tool.get("source_id")):
+    caller_id = caller_view.driver_user_id
+    if not mcp_source_is_visible_to(caller_id, tool.get("source_id")):
         return "source_hidden"
     from app.auth.access import _user_group_ids
 
-    if not tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), list(_user_group_ids(user_id))):
+    if not tool_registry_repo().is_granted_to_groups(tool.get("tool_id"), list(_user_group_ids(caller_id))):
         return "no_grant"
     return "source_hidden"
 
@@ -127,6 +126,10 @@ TOOLSET_TEXT: dict[str, tuple[str, str]] = {
     "mutating_not_allowed": (
         "This tool changes data and is not enabled for the groups this agent runs under.",
         "Ask an admin to allow changes for those groups.",
+    ),
+    "mutating_not_allowed_for_you": (
+        "This tool changes data and your groups are not allowed to make changes with it.",
+        "Ask an admin to allow changes for one of your groups.",
     ),
     "not_in_scope": (
         "{source} is outside this agent's connections.",
@@ -514,18 +517,18 @@ def _unavailable_code(
 
 
 def _driver_listing_code(row: dict[str, Any], source: dict[str, Any], authority: Any) -> str | None:
-    from app.api.mcp_policy import sign_in_plan, user_may_use_tool
+    from app.api.mcp_policy import driver_may_use_tool, sign_in_plan
     from src.agent_credentials import AgentCredentialUnavailable
 
     if not authority.driven_by_non_owner:
         return None
     try:
-        user_id, uses_driver_login = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority)
     except AgentCredentialUnavailable:
         return "sign_in_unavailable"
     if user_id is None:
         return "owner_only"
-    if uses_driver_login and not user_may_use_tool(row, user_id):
+    if not driver_may_use_tool(row, authority):
         return "no_grant_for_you"
     return None
 

@@ -42,7 +42,7 @@ def _group(tag: str, name: str, *members: dict) -> str:
     return group["id"]
 
 
-def _personal_source(tag: str, *, mutating: bool = False) -> dict:
+def _personal_source(tag: str, *, mutating: bool = False, scope: str = "per_user") -> dict:
     source_id = f"src_{tag}"
     mcp_sources_repo().upsert(
         id=source_id,
@@ -50,7 +50,7 @@ def _personal_source(tag: str, *, mutating: bool = False) -> dict:
         transport="http",
         url=f"https://{tag}.example.com/mcp",
         auth_method="bearer",
-        scope="per_user",
+        scope=scope,
     )
     tool_id = f"{source_id}.run"
     tool_registry_repo().upsert(
@@ -170,17 +170,47 @@ def test_a_delegated_child_follows_the_target_agents_mode_and_never_agent_as_own
     assert signed_in_as != d["owner_a"]["id"]
 
 
-def test_their_own_account_still_needs_their_own_right_to_write(seeded_app, monkeypatch):
+@pytest.mark.parametrize("scope", ["per_user", "shared"])
+def test_a_colleague_still_needs_their_own_right_to_write(seeded_app, monkeypatch, scope):
     tag = uuid.uuid4().hex[:8]
     owner, colleague = _user(tag, "owner"), _user(tag, "colleague")
-    writer = _personal_source(tag, mutating=True)
+    writer = _personal_source(tag, mutating=True, scope=scope)
     tool_registry_repo().add_grant(writer["tool_id"], _group(tag, "owners", owner), allow_mutating=True)
     tool_registry_repo().add_grant(writer["tool_id"], _group(tag, "readers", colleague), allow_mutating=False)
-    per_user_secrets_repo().upsert(writer["source_id"], colleague["id"], "colleague-token")
-    principal = _principal(_agent(owner), colleague)
+    for person in (owner, colleague):
+        per_user_secrets_repo().upsert(writer["source_id"], person["id"], f"token-of-{person['id']}")
+    agent_id = _agent(owner)
 
     with pytest.raises(RuntimeError, match="mutating"):
-        _forward(writer, principal)
+        _forward(writer, _principal(agent_id, colleague))
+    assert _forward(writer, _principal(agent_id, owner)) == owner["id"]
+
+
+@pytest.mark.parametrize("connection", ["shared", "owners_account", "agent_credential"])
+def test_a_colleague_reaches_a_connection_tool_only_when_their_own_groups_hold_it(seeded_app, monkeypatch, connection):
+    tag = uuid.uuid4().hex[:8]
+    owner, colleague = _user(tag, "owner"), _user(tag, "colleague")
+    tool = _personal_source(tag, scope="shared" if connection == "shared" else "per_user")
+    tool_registry_repo().add_grant(tool["tool_id"], _group(tag, "owners", owner))
+    per_user_secrets_repo().upsert(tool["source_id"], owner["id"], "owner-token")
+    agent_id = _agent(owner)
+    if connection == "owners_account":
+        _modes(monkeypatch, {agent_id: {tool["source_id"]: "owner"}})
+    if connection == "agent_credential":
+        monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent, source: "agent-token")
+
+    colleague_session = _principal(agent_id, colleague)
+    assert tool["exposed"] not in _listed(colleague_session)
+    with pytest.raises(RuntimeError, match="no grant"):
+        _forward(tool, colleague_session)
+
+    owner_session = _principal(agent_id, owner)
+    assert tool["exposed"] in _listed(owner_session)
+    assert _forward(tool, owner_session) == owner["id"]
+
+    tool_registry_repo().add_grant(tool["tool_id"], _group(tag, "colleagues", colleague))
+    assert tool["exposed"] in _listed(colleague_session)
+    _forward(tool, colleague_session)
 
 
 def test_their_own_account_respects_a_source_kept_from_their_groups(seeded_app, monkeypatch):
@@ -207,7 +237,7 @@ def test_an_agents_own_token_is_used_for_everyone_whatever_the_mode(seeded_app, 
     tag = uuid.uuid4().hex[:8]
     owner, colleague = _user(tag, "owner"), _user(tag, "colleague")
     linear = _personal_source(tag)
-    tool_registry_repo().add_grant(linear["tool_id"], _group(tag, "owners", owner))
+    tool_registry_repo().add_grant(linear["tool_id"], _group(tag, "users", owner, colleague))
     agent_id = _agent(owner)
     monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent, source: "agent-token")
 
@@ -298,7 +328,7 @@ def test_each_person_driving_a_shared_agent_spends_their_own_rate_limit(seeded_a
         description="one call a minute",
         rate_limit_pm=1,
     )
-    tool_registry_repo().add_grant(tool_id, _group(tag, "owners", owner))
+    tool_registry_repo().add_grant(tool_id, _group(tag, "runners", owner, first, second))
     runner = {"source_id": source_id, "tool_id": tool_id}
     agent_id = _agent(owner)
 
