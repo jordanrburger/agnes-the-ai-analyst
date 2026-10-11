@@ -5,6 +5,7 @@ import dataclasses
 import functools
 import hashlib
 import logging
+import math
 import os
 import re
 import time
@@ -823,10 +824,7 @@ def _run_internal_query(
     except InternalAccessError as exc:
         raise HTTPException(status_code=400, detail=f"Internal query rejected: {exc}")
     except duckdb.InterruptException as exc:
-        # The ``timeout_s`` deadline fired. Same answer the analytics path
-        # gives for an interrupted statement, so a caller (the artifacts
-        # refresh) cannot tell which engine ran out of time.
-        raise HTTPException(status_code=400, detail=f"Query error: {exc}")
+        raise HTTPException(status_code=400, detail="Query error: query timed out") from exc
     except duckdb.Error as exc:
         raise HTTPException(status_code=400, detail=f"DuckDB error: {exc}")
 
@@ -2051,16 +2049,6 @@ def run_catalog_query(
         analytics.close()
         return internal_result
 
-    # Wall-clock deadline (``timeout_s``): a watchdog that interrupts the
-    # analytics connection. The route passes no timeout, so this is inert
-    # for ``POST /api/query`` and only the artifacts runner arms it.
-    # Transports that never run on that connection -- the policied BigQuery
-    # jobs-API arm and a Databricks statement -- are handed the remaining
-    # budget as their own deadline (``_remaining_deadline``). The
-    # ``bigquery_query()`` extension push-down has only a connection-wide
-    # ``bq_query_timeout_ms`` (``data_source.bigquery.query_timeout_ms``), so
-    # for it the interrupt is best-effort and that setting is the bound
-    # (docs/artifacts.md, Limits).
     _deadline = _arm_query_deadline(analytics, timeout_s)
     # Track whether this query touched BQ-remote tables (set below in _bq_guardrail_inputs).
     # Used for audit action selection (query.remote vs query.local) and bytes_scanned.
@@ -2601,7 +2589,7 @@ def run_catalog_query(
         # exist yet and the operator gets a confusing "table does not
         # exist" with no path forward. Surface a materialize-aware hint
         # instead of DuckDB's bare error.
-        msg = str(e)
+        msg = "query timed out" if isinstance(e, duckdb.InterruptException) else str(e)
         helpful = _materialized_hint_for_query_error(conn, request.sql, msg)
         if helpful is None:
             # Neither shape below hides or replaces DuckDB's own text — an
@@ -2644,6 +2632,14 @@ def run_catalog_query(
         analytics.close()
 
 
+def _query_timeout_s() -> float:
+    try:
+        value = float(get_value("query", "timeout_s", default=600))
+    except (TypeError, ValueError):
+        return 600.0
+    return value if math.isfinite(value) and value > 0 else 600.0
+
+
 @router.post("", response_model=QueryResponse)
 def execute_query(
     request: QueryRequest,
@@ -2670,6 +2666,7 @@ def execute_query(
         request.sql,
         user=user,
         max_rows=request.limit,
+        timeout_s=_query_timeout_s(),
         http_request=http_request,
         conn=conn,
     )

@@ -99,3 +99,24 @@ def test_cancel_first_then_a_late_callback_is_a_no_op():
     deadline.cancel()
     deadline._fire()
     assert target.calls == []
+
+
+def test_query_api_timeout_changes_without_restart(seeded_app, monkeypatch):
+    from app import instance_config
+
+    settings = {"query": {"timeout_s": 0.5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    client = seeded_app["client"]
+    headers = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
+    response = client.post("/api/query", json={"sql": "SELECT 1 AS answer"}, headers=headers)
+    assert response.status_code == 200, response.text
+    response = client.post(
+        "/api/query",
+        json={"sql": "SELECT SUM(sin(i)) FROM range(1000000000) AS t(i)"},
+        headers=headers,
+    )
+    assert response.status_code == 400, response.text
+    assert "timed out" in response.json()["detail"]
+    settings["query"]["timeout_s"] = 600
+    response = client.post("/api/query", json={"sql": "SELECT SUM(i) FROM range(10000) AS t(i)"}, headers=headers)
+    assert response.status_code == 200, response.text
