@@ -1341,10 +1341,10 @@ const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
 
 function _groupToolsBySource(tools, sentenceOf) {
   const groups = new Map();
-  for (const t of tools) {
+  for (const [index, t] of tools.entries()) {
     const source = t.source_name || "a connection you cannot see";
     const sentence = sentenceOf(t);
-    const key = `${source}\u0000${sentence}`;
+    const key = t.source_id ? `${t.source_id}\u0000${sentence}` : `unidentified\u0000${index}`;
     if (!groups.has(key)) groups.set(key, { source, sentence, names: [] });
     groups.get(key).names.push(t.name || "a tool");
   }
