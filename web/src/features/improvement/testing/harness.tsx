@@ -63,7 +63,7 @@ export function renderAt(
     csrf_token: 'csrf-test',
     instance: { name: 'Acme Analyst', brand: 'Agnes' },
     route: path,
-    routes: [{ path, spa: true }],
+    routes: [{ path: new URL(path, 'http://localhost').pathname, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
   render(

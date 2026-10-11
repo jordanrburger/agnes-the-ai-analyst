@@ -17035,6 +17035,36 @@
         "title": "ContributedSkillResponse",
         "type": "object"
       },
+      "CostRowOut": {
+        "properties": {
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          }
+        },
+        "required": [
+          "purpose",
+          "calls",
+          "cost_usd"
+        ],
+        "title": "CostRowOut",
+        "type": "object"
+      },
       "CoverUpdate": {
         "properties": {
           "image": {
@@ -23242,6 +23272,31 @@
         "title": "EmbedCodesBody",
         "type": "object"
       },
+      "EmbeddingsOut": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "fallback": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallback"
+          }
+        },
+        "required": [
+          "available",
+          "fallback"
+        ],
+        "title": "EmbeddingsOut",
+        "type": "object"
+      },
       "EngineReplyRequest": {
         "description": "One final reply from the engine session, raw, for parsing.\n\nThe page owns the transcript (the session's frames are its), so the page\nsends the reply and the SERVER does the parsing: the trailer is model\noutput and the sanitizer is the trust boundary, exactly as on the\none-shot path. ``config`` and ``plugin_candidates`` mean what they mean\non :class:`BuilderTurnRequest`.",
         "properties": {
@@ -26760,6 +26815,127 @@
         "title": "IdentityCounts",
         "type": "object"
       },
+      "ImpactComparisonOut": {
+        "properties": {
+          "basis": {
+            "enum": [
+              "same_topics",
+              "all_conversations"
+            ],
+            "title": "Basis",
+            "type": "string"
+          },
+          "unattributed_conversations": {
+            "title": "Unattributed Conversations",
+            "type": "integer"
+          },
+          "unattributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unattributed Success Rate"
+          }
+        },
+        "required": [
+          "basis",
+          "unattributed_conversations",
+          "unattributed_success_rate"
+        ],
+        "title": "ImpactComparisonOut",
+        "type": "object"
+      },
+      "ImpactOut": {
+        "properties": {
+          "attributed_success_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attributed Success Rate"
+          },
+          "comparison": {
+            "$ref": "#/components/schemas/ImpactComparisonOut"
+          },
+          "conversations_attributed": {
+            "title": "Conversations Attributed",
+            "type": "integer"
+          },
+          "corpus": {
+            "const": "chat",
+            "title": "Corpus",
+            "type": "string"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "items_delivered": {
+            "title": "Items Delivered",
+            "type": "integer"
+          },
+          "proposals_created": {
+            "title": "Proposals Created",
+            "type": "integer"
+          },
+          "proposals_open": {
+            "title": "Proposals Open",
+            "type": "integer"
+          },
+          "share_approved": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Approved"
+          },
+          "share_verified": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Verified"
+          },
+          "topics": {
+            "items": {
+              "$ref": "#/components/schemas/TopicImpactOut"
+            },
+            "title": "Topics",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "corpus",
+          "proposals_created",
+          "proposals_open",
+          "share_approved",
+          "share_verified",
+          "items_delivered",
+          "conversations_attributed",
+          "attributed_success_rate",
+          "comparison",
+          "topics"
+        ],
+        "title": "ImpactOut",
+        "type": "object"
+      },
       "ImportBody": {
         "properties": {
           "project_ids": {
@@ -28913,6 +29089,57 @@
           }
         },
         "title": "JourneyUpdateBody",
+        "type": "object"
+      },
+      "JudgementRowOut": {
+        "properties": {
+          "approved_as_is": {
+            "title": "Approved As Is",
+            "type": "integer"
+          },
+          "approved_edited": {
+            "title": "Approved Edited",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "rejected": {
+            "title": "Rejected",
+            "type": "integer"
+          },
+          "signal_kind": {
+            "title": "Signal Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "signal_kind",
+          "approved_as_is",
+          "approved_edited",
+          "rejected",
+          "open"
+        ],
+        "title": "JudgementRowOut",
+        "type": "object"
+      },
+      "KaiOut": {
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "withdrawn": {
+            "title": "Withdrawn",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active",
+          "withdrawn"
+        ],
+        "title": "KaiOut",
         "type": "object"
       },
       "KaiSessionResponse": {
@@ -39749,6 +39976,65 @@
         "title": "PinSessionBody",
         "type": "object"
       },
+      "PipelineOut": {
+        "properties": {
+          "check_budget_usd": {
+            "title": "Check Budget Usd",
+            "type": "number"
+          },
+          "check_spent_today_usd": {
+            "title": "Check Spent Today Usd",
+            "type": "number"
+          },
+          "cost": {
+            "items": {
+              "$ref": "#/components/schemas/CostRowOut"
+            },
+            "title": "Cost",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "embeddings": {
+            "$ref": "#/components/schemas/EmbeddingsOut"
+          },
+          "judgement": {
+            "items": {
+              "$ref": "#/components/schemas/JudgementRowOut"
+            },
+            "title": "Judgement",
+            "type": "array"
+          },
+          "kai": {
+            "$ref": "#/components/schemas/KaiOut"
+          },
+          "signals": {
+            "$ref": "#/components/schemas/SignalVolumeOut"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageOut"
+            },
+            "title": "Stages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "stages",
+          "cost",
+          "check_budget_usd",
+          "check_spent_today_usd",
+          "signals",
+          "judgement",
+          "embeddings",
+          "kai"
+        ],
+        "title": "PipelineOut",
+        "type": "object"
+      },
       "PluginCandidate": {
         "description": "A capability the page is offering in its picker.\n\nSent by the client because the marketplace ids the picker uses are\nassembled there (curated \u222a store, with their display prefixes); the\nserver validates the model's choices against this same list. Safe as a\ncandidate set for the reason in the module docstring: a declared scope id\ngrants nothing on its own.",
         "properties": {
@@ -49390,6 +49676,30 @@
         "title": "SheetPreview",
         "type": "object"
       },
+      "SignalVolumeOut": {
+        "properties": {
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Kind",
+            "type": "object"
+          },
+          "by_origin": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "By Origin",
+            "type": "object"
+          }
+        },
+        "required": [
+          "by_kind",
+          "by_origin"
+        ],
+        "title": "SignalVolumeOut",
+        "type": "object"
+      },
       "SkillEntry": {
         "properties": {
           "body": {
@@ -50574,6 +50884,105 @@
           "items"
         ],
         "title": "StackItemsResponse",
+        "type": "object"
+      },
+      "StageOut": {
+        "properties": {
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/StageRunOut"
+            },
+            "title": "Recent",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "counts",
+          "recent"
+        ],
+        "title": "StageOut",
+        "type": "object"
+      },
+      "StageRunOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "status",
+          "created_at",
+          "finished_at",
+          "summary"
+        ],
+        "title": "StageRunOut",
         "type": "object"
       },
       "StatsRebuildRequest": {
@@ -54032,6 +54441,44 @@
           "purchase_count"
         ],
         "title": "TopSpendRow",
+        "type": "object"
+      },
+      "TopicImpactOut": {
+        "properties": {
+          "attributed": {
+            "title": "Attributed",
+            "type": "integer"
+          },
+          "attributed_succeeded": {
+            "title": "Attributed Succeeded",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "topic_id": {
+            "title": "Topic Id",
+            "type": "integer"
+          },
+          "unattributed": {
+            "title": "Unattributed",
+            "type": "integer"
+          },
+          "unattributed_succeeded": {
+            "title": "Unattributed Succeeded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "topic_id",
+          "name",
+          "attributed",
+          "attributed_succeeded",
+          "unattributed",
+          "unattributed_succeeded"
+        ],
+        "title": "TopicImpactOut",
         "type": "object"
       },
       "TransferOwnershipBody": {
@@ -117621,6 +118068,74 @@
         ]
       }
     },
+    "/api/memory/impact": {
+      "get": {
+        "description": "Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.",
+        "operationId": "memory_impact_api_memory_impact_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImpactOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Impact",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/items": {
       "get": {
         "description": "Memory items in the store. Admins see all; a domain curator sees items in their domains.",
@@ -117944,7 +118459,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. `distinct_users` is a lower bound when two wordings merge. An answered or dismissed\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered and dismissed questions too. Admin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. An answered or dismissed\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered and dismissed questions too. Admin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -118022,7 +118537,7 @@
     },
     "/api/memory/open-questions/{question_id}/answer": {
       "post": {
-        "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored.",
+        "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored. A question that is already answered or dismissed answers\n`409 question_decided` until it is reopened.",
         "operationId": "answer_memory_open_question_api_memory_open_questions__question_id__answer_post",
         "parameters": [
           {
@@ -118279,6 +118794,74 @@
         "summary": "Memory Overview",
         "tags": [
           "stack-views"
+        ]
+      }
+    },
+    "/api/memory/pipeline": {
+      "get": {
+        "description": "Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.",
+        "operationId": "memory_pipeline_api_memory_pipeline_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Pipeline",
+        "tags": [
+          "memory"
         ]
       }
     },

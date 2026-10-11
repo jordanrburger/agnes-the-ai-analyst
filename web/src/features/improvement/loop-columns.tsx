@@ -1,0 +1,104 @@
+import type { Column, QueryLike, ViewTab } from '../../patterns'
+import { formatDay } from './format'
+import type { CostRow, JudgementRow, Stage, TopicImpact } from './types'
+
+export const WINDOWS = [7, 14, 30] as const
+
+export function windowSearch(raw: Record<string, unknown>): { days?: number } {
+  const days = Number(raw.days)
+  return WINDOWS.some((w) => w === days) ? { days } : {}
+}
+
+export function windowTabs(path: string, fallback: number): ViewTab[] {
+  return WINDOWS.map((days) => ({
+    id: String(days),
+    label: `${days} days`,
+    href: days === fallback ? path : `${path}?days=${days}`,
+  }))
+}
+
+export function percent(value: number | null | undefined): string {
+  return value === null || value === undefined ? '—' : `${Math.round(value * 100)}%`
+}
+
+export function money(value: number): string {
+  return `$${value.toFixed(2)}`
+}
+
+export function slice<T, R>(query: QueryLike<T>, pick: (data: T) => R[]): QueryLike<R[]> {
+  return {
+    data: query.data === undefined ? undefined : pick(query.data),
+    isPending: query.isPending,
+    isError: query.isError,
+    error: query.error,
+  }
+}
+
+export interface Count {
+  name: string
+  count: number
+}
+
+export function counts(record: Record<string, number>): Count[] {
+  return Object.entries(record)
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
+}
+
+export const STAGE_COLUMNS: Column<Stage>[] = [
+  { id: 'kind', header: 'Job', cell: (row) => row.kind },
+  { id: 'last', header: 'Last run', cell: (row) => row.recent[0]?.status ?? 'never' },
+  {
+    id: 'finished',
+    header: 'Last finished',
+    cell: (row) => formatDay(row.recent.find((r) => r.finished_at)?.finished_at),
+  },
+  { id: 'queued', header: 'Queued', cell: (row) => row.counts.queued ?? 0 },
+  { id: 'running', header: 'Running', cell: (row) => row.counts.running ?? 0 },
+  { id: 'error', header: 'Last error', cell: (row) => row.recent[0]?.error ?? '' },
+]
+
+export const COST_COLUMNS: Column<CostRow>[] = [
+  { id: 'purpose', header: 'Purpose', cell: (row) => row.purpose ?? 'unlabelled' },
+  { id: 'calls', header: 'Calls', cell: (row) => row.calls },
+  { id: 'cost', header: 'Cost', cell: (row) => money(row.cost_usd) },
+]
+
+export const COUNT_COLUMNS: Column<Count>[] = [
+  { id: 'name', header: 'Kind', cell: (row) => row.name },
+  { id: 'count', header: 'Count', cell: (row) => row.count },
+]
+
+function approvalShare(row: JudgementRow): number | null {
+  const decided = row.approved_as_is + row.approved_edited + row.rejected
+  return decided ? (row.approved_as_is + row.approved_edited) / decided : null
+}
+
+export const JUDGEMENT_COLUMNS: Column<JudgementRow>[] = [
+  { id: 'kind', header: 'Signal kind', cell: (row) => row.signal_kind },
+  { id: 'as-is', header: 'Approved as is', cell: (row) => row.approved_as_is },
+  { id: 'edited', header: 'Approved with edits', cell: (row) => row.approved_edited },
+  { id: 'rejected', header: 'Rejected', cell: (row) => row.rejected },
+  { id: 'open', header: 'Open', cell: (row) => row.open },
+  { id: 'share', header: 'Approved', cell: (row) => percent(approvalShare(row)) },
+]
+
+function rate(succeeded: number, total: number): string {
+  return total ? percent(succeeded / total) : '—'
+}
+
+export const TOPIC_COLUMNS: Column<TopicImpact>[] = [
+  { id: 'topic', header: 'Topic', cell: (row) => row.name },
+  { id: 'with', header: 'With an item', cell: (row) => row.attributed },
+  {
+    id: 'with-rate',
+    header: 'Success with',
+    cell: (row) => rate(row.attributed_succeeded, row.attributed),
+  },
+  { id: 'without', header: 'Without one', cell: (row) => row.unattributed },
+  {
+    id: 'without-rate',
+    header: 'Success without',
+    cell: (row) => rate(row.unattributed_succeeded, row.unattributed),
+  },
+]
