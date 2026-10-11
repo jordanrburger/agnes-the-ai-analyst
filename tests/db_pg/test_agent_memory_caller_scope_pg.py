@@ -181,7 +181,7 @@ def test_the_backfill_attributes_a_note_only_to_an_unambiguous_writer(pg_engine)
                 {"id": note_id, "s": session_id},
             )
 
-    command.upgrade(cfg, "0268_agent_memory_provenance")
+    command.upgrade(cfg, "0269_agent_memory_provenance")
 
     with pg_engine.connect() as conn:
         writers = dict(conn.execute(sa.text("SELECT id, written_by_user_id FROM agent_memories")).fetchall())
