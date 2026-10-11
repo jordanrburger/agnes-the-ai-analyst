@@ -395,6 +395,7 @@ class _AttachmentPlan:
     progress_advanced: bool = False
     completed_sidecars: list = field(default_factory=list)
     capped_sidecars: list = field(default_factory=list)
+    part_limit: int = 0
 
 
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
@@ -614,6 +615,7 @@ class KaiEngineHandle:
         #: asked about again. A re-upload is a new stamp and is worth saying
         #: again.
         self._reported_undeliverable: dict[str, tuple[int, int, int]] = {}
+        self._capped_parts: dict[str, int] = {}
         self._last_turn_sidecar_progress: dict[str, dict] = {}
         self._last_turn_progress_advanced = False
         self._sidecar_progress_memory: dict[str, dict] = {}
@@ -1481,13 +1483,18 @@ class KaiEngineHandle:
         reported_undeliverable: list = []
         progress_notes: list[str] = []
         done_sidecars: list = []
+        part_limit = chat_config_live.sidecar_max_parts(self._chat_config)
         if archived is not None:
             conversions = pdf_conversion.UploadConversions(self._user_email, self._chat_id)
             for entry in too_big:
                 if entry.name in self._reported_undeliverable and conversions.retry_due(entry):
                     del self._reported_undeliverable[entry.name]
+                if entry.name in self._reported_undeliverable and part_limit > self._capped_parts.get(
+                    entry.name, part_limit
+                ):
+                    del self._reported_undeliverable[entry.name]
+                    del self._capped_parts[entry.name]
             terminal = sandbox_uploads.load_sidecar_terminal(self._chat_id)
-            part_limit = chat_config_live.sidecar_max_parts(self._chat_config)
 
             def _terminal(entry) -> bool:
                 recorded = terminal.get(entry.name)
@@ -1518,7 +1525,7 @@ class KaiEngineHandle:
                     remaining,
                     visible_names,
                     sidecar_progress,
-                    max_parts=chat_config_live.sidecar_max_parts(self._chat_config),
+                    max_parts=part_limit,
                     conversions=conversions,
                 )
                 notes = []
@@ -1562,6 +1569,7 @@ class KaiEngineHandle:
                     progress_advanced=bool(plan.sidecars),
                     completed_sidecars=done_sidecars,
                     capped_sidecars=capped_sources,
+                    part_limit=part_limit,
                 )
         return _AttachmentPlan(parts=parts, text=text, delivered=ship, reported_undeliverable=[], progress={})
 
@@ -1671,6 +1679,8 @@ class KaiEngineHandle:
                     # still be reportable on the next one.
                     for entry in plan.reported_undeliverable:
                         self._reported_undeliverable[entry.name] = entry.stamp
+                    for entry in plan.capped_sidecars:
+                        self._capped_parts[entry.name] = plan.part_limit
                     self._last_turn_sidecar_progress = plan.progress
                     self._last_turn_progress_advanced = plan.progress_advanced
                     self._sidecar_progress_memory = plan.progress
@@ -1684,7 +1694,7 @@ class KaiEngineHandle:
                         self._chat_id,
                         plan.completed_sidecars,
                         plan.capped_sidecars,
-                        max_parts=chat_config_live.sidecar_max_parts(self._chat_config),
+                        max_parts=plan.part_limit,
                     )
                     for note in plan.progress_notes:
                         self.stdout.feed_frame({"type": "attachment_progress", "message": note})

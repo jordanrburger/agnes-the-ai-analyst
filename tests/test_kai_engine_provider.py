@@ -4980,40 +4980,94 @@ def test_a_stale_stored_cursor_does_not_replay_an_already_delivered_part(tmp_pat
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize(
-    ("first_cap", "second_cap", "fresh_sandbox", "replays"),
-    [
-        (None, None, False, False),
-        (None, None, True, True),
-        (2, 2, False, False),
-        (2, 6, False, True),
-    ],
-    ids=["same-sandbox", "fresh-sandbox", "capped-same-limit", "capped-limit-raised"],
-)
-def test_a_rebuilt_handle_resends_a_finished_document_only_when_the_sandbox_lacks_it(
-    tmp_path, monkeypatch, first_cap, second_cap, fresh_sandbox, replays
-):
+async def _deliver_a_large_document(provider, session_dir, env, engine):
+    handle = await provider.spawn(workdir=session_dir, env=env, argv=[])
+    await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+    await _drain_until_done(handle)
+    for _ in range(8):
+        trailing = await _read_trailing(handle)
+        continuations = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+        if not continuations:
+            break
+        await _send(handle, {"type": "user_msg", "text": continuations[0]["text"]})
+        await _drain_until_done(handle)
+    await handle.kill()
+    return len(engine.chat_requests)
+
+
+async def _filenames_sent_on_next_message(provider, session_dir, env, engine):
+    first_new_request = len(engine.chat_requests)
+    handle = await provider.spawn(workdir=session_dir, env=env, argv=[])
+    await _send(handle, {"type": "user_msg", "text": "and what about the risks?"})
+    await _drain_until_done(handle)
+    await handle.kill()
+    return [p["filename"] for p in _file_parts(engine.chat_requests[first_new_request]["body"])]
+
+
+def _large_document_chat(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 
     monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
     monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
+    session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+    chat_id = str(uuid.uuid4())
+    sandbox_uploads.record_archive_uploads(chat_id, [])
+    (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+    return session_dir, {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
 
-    def _provider(engine, cap):
-        config = ChatConfig(sidecar_max_parts=cap) if cap else ChatConfig()
-        return KaiEngineProvider(
-            base_url="http://engine:3000", mint=_mint_factory([]), transport=engine, chat_config=config
-        )
+
+def _provider_with_cap(engine, cap=None):
+    config = ChatConfig(sidecar_max_parts=cap) if cap else ChatConfig()
+    return KaiEngineProvider(
+        base_url="http://engine:3000", mint=_mint_factory([]), transport=engine, chat_config=config
+    )
+
+
+def test_a_rebuilt_handle_resends_a_finished_document_only_to_a_replacement_sandbox(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    session_dir, env = _large_document_chat(tmp_path, monkeypatch)
 
     async def _run():
         engine = FakeEngine()
-        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
-        chat_id = str(uuid.uuid4())
-        sandbox_uploads.record_archive_uploads(chat_id, [])
-        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
-        env = {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
+        assert await _deliver_a_large_document(_provider_with_cap(engine), session_dir, env, engine) >= 2
 
-        handle = await _provider(engine, first_cap).spawn(workdir=session_dir, env=env, argv=[])
+        assert await _filenames_sent_on_next_message(_provider_with_cap(engine), session_dir, env, engine) == []
+
+        sandbox_uploads.record_archive_uploads(env["AGNES_SESSION_ID"], [])
+        again = await _filenames_sent_on_next_message(_provider_with_cap(engine), session_dir, env, engine)
+        assert again == ["cim.pdf.part1.txt"]
+
+    asyncio.run(_run())
+
+
+def test_a_capped_document_is_resent_once_the_part_limit_is_raised(tmp_path, monkeypatch):
+    session_dir, env = _large_document_chat(tmp_path, monkeypatch)
+
+    async def _run():
+        engine = FakeEngine()
+        await _deliver_a_large_document(_provider_with_cap(engine, 2), session_dir, env, engine)
+
+        assert await _filenames_sent_on_next_message(_provider_with_cap(engine, 2), session_dir, env, engine) == []
+
+        raised = await _filenames_sent_on_next_message(_provider_with_cap(engine, 6), session_dir, env, engine)
+        assert raised == ["cim.pdf.part1.txt"]
+
+    asyncio.run(_run())
+
+
+def test_an_open_chat_resends_a_capped_document_once_the_part_limit_is_raised(tmp_path, monkeypatch):
+    from app.chat import kai_engine_provider as kep
+
+    session_dir, env = _large_document_chat(tmp_path, monkeypatch)
+    live_limit = [2]
+    monkeypatch.setattr(kep.chat_config_live, "sidecar_max_parts", lambda config: live_limit[0])
+
+    async def _run():
+        engine = FakeEngine()
+        provider = _provider_with_cap(engine)
+        handle = await provider.spawn(workdir=session_dir, env=env, argv=[])
         await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
         await _drain_until_done(handle)
         for _ in range(8):
@@ -5023,19 +5077,15 @@ def test_a_rebuilt_handle_resends_a_finished_document_only_when_the_sandbox_lack
                 break
             await _send(handle, {"type": "user_msg", "text": continuations[0]["text"]})
             await _drain_until_done(handle)
+        before = len(engine.chat_requests)
+
+        live_limit[0] = 6
+        await _send(handle, {"type": "user_msg", "text": "and what about the risks?"})
+        await _drain_until_done(handle)
         await handle.kill()
-        delivered_requests = len(engine.chat_requests)
 
-        if fresh_sandbox:
-            sandbox_uploads.record_archive_uploads(chat_id, [])
-        rebuilt = await _provider(engine, second_cap).spawn(workdir=session_dir, env=env, argv=[])
-        await _send(rebuilt, {"type": "user_msg", "text": "and what about the risks?"})
-        await _drain_until_done(rebuilt)
-        await rebuilt.kill()
-
-        assert delivered_requests >= 2
-        names = [p["filename"] for p in _file_parts(engine.chat_requests[delivered_requests]["body"])]
-        assert bool(names) is replays
+        names = [p["filename"] for p in _file_parts(engine.chat_requests[before]["body"])]
+        assert names == ["cim.pdf.part1.txt"]
 
     asyncio.run(_run())
 
