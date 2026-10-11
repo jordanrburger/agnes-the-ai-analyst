@@ -1424,9 +1424,13 @@ function _toolsNoteSummary(snapshot, agentId) {
   const limited = snapshot.tools_limited || [];
   const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
   if (!unavailable.length && !limited.length && !hidden) return null;
-  const onlyNotSignedIn = !limited.length && !hidden && unavailable.every((t) => t.reason === "credential_missing");
+  const notSignedIn = [
+    ...unavailable.map((t) => ({ code: t.reason, source_id: t.source_id })),
+    ...limited.map((t) => ({ code: t.code, source_id: t.source_id })),
+  ];
+  const onlyNotSignedIn = !hidden && notSignedIn.every((t) => t.code === "credential_missing");
   if (onlyNotSignedIn) {
-    const connections = new Set(unavailable.map((t, i) => t.source_id || `unidentified-${i}`)).size;
+    const connections = new Set(notSignedIn.map((t, i) => t.source_id || `unidentified-${i}`)).size;
     return {
       text: `${connections} ${connections === 1 ? "connection" : "connections"} not connected \u2013 some tools are unavailable`,
       linkLabel: "Connect",
@@ -1445,19 +1449,19 @@ function _hideToolsNote() {
   if (host) host.hidden = true;
 }
 
-function _renderToolsNote(snapshot) {
+function _renderToolsNote(snapshot, chatId = currentChatId, agentId = _currentAgentId) {
   const host = $("chat-tools-note");
   const body = $("chat-tools-note-body");
   if (!host || !body) return;
   const dismiss = $("chat-tools-note-dismiss");
   if (dismiss) {
     dismiss.onclick = () => {
-      _rememberToolsNoteDismissed(currentChatId);
+      _rememberToolsNoteDismissed(chatId);
       _hideToolsNote();
     };
   }
   body.textContent = "";
-  const summary = _isToolsNoteDismissed(currentChatId) ? null : _toolsNoteSummary(snapshot, _currentAgentId);
+  const summary = _isToolsNoteDismissed(chatId) ? null : _toolsNoteSummary(snapshot, agentId);
   if (!summary) {
     host.hidden = true;
     return;
@@ -7815,7 +7819,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
   if (typeof _renderToolsNote === "function" && chatId !== currentChatId) {
-    _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+    const toolsSnapshot = _toolsNoteByChat.get(chatId) || null;
+    _renderToolsNote(toolsSnapshot, chatId, toolsSnapshot && toolsSnapshot.agent_id ? toolsSnapshot.agent_id : null);
   }
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
