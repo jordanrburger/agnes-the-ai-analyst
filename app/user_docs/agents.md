@@ -298,8 +298,8 @@ chat, the agent's card and the connection rows on [Agents](/agents),
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. Tools held back for the same reason on the same connection are listed
-as one line with a count. A tool or connection your groups may not see at all
+tools. In the chat banner, tools held back for the same reason on the same
+connection share one line with a count; expand it to see their names. A tool or connection your groups may not see at all
 is counted, not named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
