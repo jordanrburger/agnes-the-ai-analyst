@@ -3512,6 +3512,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/group-sources/entra": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Entra Source
+         * @description Settings, secret presence and health of the Microsoft Entra ID group source. Never returns the client secret.
+         */
+        get: operations["get_entra_source_api_admin_group_sources_entra_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/entra/bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Entra Bindings
+         * @description Accounts bound to an Entra user, or only those in conflict.
+         */
+        get: operations["list_entra_bindings_api_admin_group_sources_entra_bindings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/entra/bindings/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink Entra Binding
+         * @description Forget an account's Entra binding and remove its Entra memberships; the next refresh or Microsoft sign-in binds it again.
+         */
+        delete: operations["unlink_entra_binding_api_admin_group_sources_entra_bindings__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/entra/client-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Entra Client Secret
+         * @description Store or rotate the client secret of the app registration. Write-only; the value is never returned.
+         */
+        put: operations["set_entra_client_secret_api_admin_group_sources_entra_client_secret_put"];
+        post?: never;
+        /**
+         * Clear Entra Client Secret
+         * @description Remove the stored client secret and turn the source off. Memberships, groups and bindings stay until the source is turned off with `PUT /state`.
+         */
+        delete: operations["clear_entra_client_secret_api_admin_group_sources_entra_client_secret_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/entra/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Entra Config
+         * @description Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off.
+         */
+        put: operations["put_entra_config_api_admin_group_sources_entra_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/entra/state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Entra Source State
+         * @description Turn the source on or off. On runs the test for the caller's own address and enables only if it passes; off removes every Entra membership, including those a Microsoft sign-in wrote, while groups and their grants stay.
+         */
+        put: operations["set_entra_source_state_api_admin_group_sources_entra_state_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/group-sources/entra/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Entra Source
+         * @description Look one address up in Entra and list the groups it is a transitive member of. Writes nothing.
+         */
+        post: operations["test_entra_source_api_admin_group_sources_entra_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/group-sources/okta": {
         parameters: {
             query?: never;
@@ -35374,6 +35518,8 @@ export interface components {
             slug: string;
             /** Token */
             token?: string | null;
+            /** Token Expires At */
+            token_expires_at?: string | null;
             /** Url */
             url: string;
         };
@@ -37203,6 +37349,122 @@ export interface components {
             message: string;
             /** Type */
             type: string;
+        };
+        /** EntraBinding */
+        EntraBinding: {
+            /** Attempted At */
+            attempted_at: string | null;
+            /** Email */
+            email: string;
+            /** External Id */
+            external_id: string | null;
+            /** Last Outcome */
+            last_outcome: string | null;
+            /** Login At Link */
+            login_at_link: string | null;
+            /** Synced At */
+            synced_at: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /** EntraBindings */
+        EntraBindings: {
+            /** Bindings */
+            bindings: components["schemas"]["EntraBinding"][];
+        };
+        /** EntraConfigBody */
+        EntraConfigBody: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Group Prefix
+             * @default
+             */
+            group_prefix: string;
+            /** Tenant Id */
+            tenant_id: string;
+        };
+        /** EntraSecretBody */
+        EntraSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /** EntraSourceStatus */
+        EntraSourceStatus: {
+            /** Bound Users */
+            bound_users: number;
+            /** Client Id */
+            client_id: string;
+            /** Conflicts */
+            conflicts: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Entra Memberships */
+            entra_memberships: number;
+            /** Group Prefix */
+            group_prefix: string;
+            /** It Request */
+            it_request: string;
+            /** Last Failure At */
+            last_failure_at: string | null;
+            /** Last Failure Outcome */
+            last_failure_outcome: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Not Eligible Users */
+            not_eligible_users: number;
+            /** Per User Problems */
+            per_user_problems: number;
+            /** Secret Present */
+            secret_present: boolean;
+            /** Tenant Id */
+            tenant_id: string;
+            /** Vault Ready */
+            vault_ready: boolean;
+        };
+        /** EntraStateBody */
+        EntraStateBody: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /** EntraStateResult */
+        EntraStateResult: {
+            /** Enabled */
+            enabled: boolean;
+            /** Removed Memberships */
+            removed_memberships: number;
+            test: components["schemas"]["EntraTestResult"] | null;
+        };
+        /** EntraTestBody */
+        EntraTestBody: {
+            /** Login */
+            login?: string | null;
+        };
+        /** EntraTestGroup */
+        EntraTestGroup: {
+            /** Id */
+            id: string;
+            /** Mirrored */
+            mirrored: boolean;
+            /** Name */
+            name: string;
+        };
+        /** EntraTestResult */
+        EntraTestResult: {
+            /** Enabled */
+            enabled: boolean;
+            /** Entra User Id */
+            entra_user_id: string;
+            /** Error Code */
+            error_code: string;
+            /** Groups */
+            groups: components["schemas"]["EntraTestGroup"][];
+            /** Hint */
+            hint: string;
+            /** Login */
+            login: string;
+            /** Ok */
+            ok: boolean;
         };
         /** ExecutionPolicyOut */
         ExecutionPolicyOut: {
@@ -40531,6 +40793,12 @@ export interface components {
             registered_by?: string | null;
             /** Token Env */
             token_env?: string | null;
+            /** Token Expires At */
+            token_expires_at?: string | null;
+            /** Token Expires In Days */
+            token_expires_in_days?: number | null;
+            /** Token Expiry Status */
+            token_expiry_status?: ("ok" | "expiring" | "expired") | null;
             /** Token Set At */
             token_set_at?: string | null;
             /** Token Set By */
@@ -40565,6 +40833,8 @@ export interface components {
             path: string;
             /** Plugin Count */
             plugin_count: number;
+            /** Token Warning */
+            token_warning?: string | null;
         };
         /** MaterializeError */
         MaterializeError: {
@@ -48363,6 +48633,8 @@ export interface components {
             ref?: string | null;
             /** Token */
             token?: string | null;
+            /** Token Expires At */
+            token_expires_at?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -56050,6 +56322,382 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_entra_source_api_admin_group_sources_entra_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraSourceStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_entra_bindings_api_admin_group_sources_entra_bindings_get: {
+        parameters: {
+            query?: {
+                only_conflicts?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraBindings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unlink_entra_binding_api_admin_group_sources_entra_bindings__user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_entra_client_secret_api_admin_group_sources_entra_client_secret_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntraSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_entra_client_secret_api_admin_group_sources_entra_client_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_entra_config_api_admin_group_sources_entra_config_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntraConfigBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraSourceStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_entra_source_state_api_admin_group_sources_entra_state_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntraStateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraStateResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_entra_source_api_admin_group_sources_entra_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EntraTestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EntraTestResult"];
                 };
             };
             /** @description Not authenticated */

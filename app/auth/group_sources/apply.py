@@ -1,14 +1,40 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
+from typing import Any
 
-from app.auth.group_sources.types import FetchResult, Unavailable, UserGone
+from app.auth.group_sources.types import ExternalGroup, FetchResult, Unavailable, UserGone
 
 logger = logging.getLogger(__name__)
 
+EnsureGroup = Callable[[ExternalGroup], dict[str, Any] | None]
 
-def apply_fetch(source: str, added_by: str, user_id: str, result: FetchResult, fetch_started_at: datetime) -> str:
+
+def _owned_ensure(source: str, added_by: str) -> EnsureGroup:
+    from src.repositories import user_groups_repo
+
+    groups = user_groups_repo()
+
+    def ensure(group: ExternalGroup) -> dict[str, Any] | None:
+        row = groups.ensure(group.key, description=group.label, created_by=added_by)
+        if row.get("created_by") != added_by:
+            logger.warning("%s: group %s exists but was not created by this source; skipped", source, group.key)
+            return None
+        return row
+
+    return ensure
+
+
+def apply_fetch(
+    source: str,
+    added_by: str,
+    user_id: str,
+    result: FetchResult,
+    fetch_started_at: datetime,
+    ensure: EnsureGroup | None = None,
+) -> str:
     from src.repositories import group_sync_state_repo, user_groups_repo
 
     repo = group_sync_state_repo()
@@ -22,14 +48,14 @@ def apply_fetch(source: str, added_by: str, user_id: str, result: FetchResult, f
         repo.record(user_id, source, outcome, applied=True)
         return outcome
     groups = user_groups_repo()
+    ensure_group = ensure or _owned_ensure(source, added_by)
     group_ids: list[str] = []
     relabel: list[tuple[str, str]] = []
     for group in result.groups:
-        row = groups.ensure(group.key, description=group.label, created_by=added_by)
-        if row.get("created_by") != added_by:
-            logger.warning("%s: group %s exists but was not created by this source; skipped", source, group.key)
+        row = ensure_group(group)
+        if row is None:
             continue
-        if (row.get("description") or "") != group.label:
+        if row.get("created_by") == added_by and (row.get("description") or "") != group.label:
             relabel.append((row["id"], group.label))
         group_ids.append(row["id"])
     if not repo.apply_snapshot(user_id, source, group_ids, fetch_started_at, added_by):

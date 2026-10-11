@@ -383,6 +383,12 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/group-sources/okta/key": "group_source.key_rotate",
     "POST /api/admin/group-sources/okta/test": "group_source.test",
     "PUT /api/admin/group-sources/okta/config": "group_source.config_update",
+    "DELETE /api/admin/group-sources/entra/bindings/{user_id}": "group_source.binding_unlink",
+    "PUT /api/admin/group-sources/entra/state": "group_source.state_change",
+    "PUT /api/admin/group-sources/entra/client-secret": "group_source.secret_set",
+    "DELETE /api/admin/group-sources/entra/client-secret": "group_source.secret_clear",
+    "POST /api/admin/group-sources/entra/test": "group_source.test",
+    "PUT /api/admin/group-sources/entra/config": "group_source.config_update",
     # -- app.api.admin_usage ---------------------------------------------------
     "POST /api/admin/telemetry/ask": "usage.ask",
     "POST /api/admin/telemetry/prune": "usage.prune",
@@ -1403,6 +1409,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sso/identities": "sso.identities_list",
     "GET /api/admin/group-sources/okta": "group_source.read",
     "GET /api/admin/group-sources/okta/bindings": "group_source.bindings_read",
+    "GET /api/admin/group-sources/entra": "group_source.read",
+    "GET /api/admin/group-sources/entra/bindings": "group_source.bindings_read",
     # -- app.api.admin_upgrade_freeze --
     "GET /api/admin/upgrade-freeze": "exempt:ui_support",
     # -- app.api.admin_usage --
@@ -2632,6 +2640,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
+    "sharepoint-crawl-watch": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

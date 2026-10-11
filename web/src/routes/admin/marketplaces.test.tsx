@@ -49,6 +49,9 @@ const MP = {
   token_env: null,
   token_set_by: null,
   token_set_at: null,
+  token_expires_at: null,
+  token_expires_in_days: null,
+  token_expiry_status: null,
   plugin_count: 2,
   last_synced_at: null,
   last_error: null,
@@ -279,6 +282,35 @@ describe('MarketplacesPage', () => {
     await screen.findByText('Marketplace updated')
     const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/marketplaces/acme')
     expect(patch?.body).toMatchObject({ branch: '', ref: '' })
+  })
+
+  it('prefills the recorded expiry in the Edit sheet and sends the changed value', async () => {
+    mount({
+      'GET /api/marketplaces': () =>
+        json([
+          {
+            ...MP,
+            has_token: true,
+            token_env: 'AGNES_MARKETPLACE_ACME_TOKEN',
+            token_set_by: 'ops@example.com',
+            token_set_at: '2026-10-01T10:00:00+00:00',
+            token_expires_at: '2026-10-14T00:00:00+00:00',
+            token_expires_in_days: 3,
+            token_expiry_status: 'expiring',
+          },
+        ]),
+      'PATCH /api/marketplaces/acme': () => json(MP),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Edit' }))
+    const expiry = screen.getByLabelText('Token expires on')
+    expect(expiry).toHaveValue('2026-10-14')
+    await userEvent.clear(expiry)
+    await userEvent.type(expiry, '2027-10-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Marketplace updated')
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/marketplaces/acme')
+    expect(patch?.body).toMatchObject({ token_expires_at: '2027-10-01' })
   })
 
   it('shows the next scheduled run under the Edit schedule field', async () => {
