@@ -790,10 +790,6 @@ class TestLegacySystemFlag:
 
 
 class TestTokenExpiryStorage:
-    """``set_token_expiry`` is a Postgres-only column on a frozen pair: the PG
-    side round-trips it and ``register`` leaves it alone, the DuckDB side
-    refuses typed so the API answers a 501 rather than a 500."""
-
     def test_pg_round_trips_and_register_keeps_it(self, repos):
         reg = _make_registry_repo(repos)
         reg.register(id="exp-a", name="Exp A", url="https://example.test/a.git", token_env="X")

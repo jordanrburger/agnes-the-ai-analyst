@@ -46,12 +46,14 @@ export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
         curator_email: value.curator_email.trim(),
       }
       const expiry = value.token_expires_at.trim()
+      const storedDay = dateInputValue(marketplace.token_expires_at)
+      const expiryChanged = expiry !== storedDay
       if (value.clear_token) {
         payload.token = ''
       } else if (value.token) {
         payload.token = value.token
-        payload.token_expires_at = expiry || null
-      } else if (expiry !== dateInputValue(marketplace.token_expires_at)) {
+        payload.token_expires_at = expiryChanged ? expiry || null : marketplace.token_expires_at
+      } else if (expiryChanged) {
         payload.token_expires_at = expiry
       }
       try {

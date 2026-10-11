@@ -262,8 +262,6 @@ def test_sync_one_failure_redacts_token(clean_env, tmp_path, monkeypatch):
 
 @pytest.fixture
 def rejecting_remote():
-    """An HTTP server that answers every git request with 401, the way a host
-    rejects an expired token."""
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 

@@ -2177,10 +2177,6 @@ class TestMcpToolGrantParity:
 
 
 class TestMarketplaceSetTokenParity:
-    """``PATCH /api/marketplaces/{id}`` with ``token`` ↔ ``agnes admin
-    marketplace set-token <slug>``, the token read from the hidden prompt.
-    Same env binding, same audit row, the token on neither argv nor stdout."""
-
     MKT = "parity-token-mkt"
 
     def _seed(self, monkeypatch):

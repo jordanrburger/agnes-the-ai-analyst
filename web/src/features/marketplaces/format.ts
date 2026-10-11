@@ -12,7 +12,7 @@ export function fmtDate(s: string | null | undefined): string {
 export function fmtDay(s: string | null | undefined): string {
   if (!s) return '—'
   try {
-    return new Date(s).toLocaleDateString() || '—'
+    return new Date(s).toLocaleDateString(undefined, { timeZone: 'UTC' }) || '—'
   } catch {
     return s
   }

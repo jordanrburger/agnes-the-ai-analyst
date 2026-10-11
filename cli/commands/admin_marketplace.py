@@ -4,7 +4,6 @@ CLI counterpart to the ``/api/marketplaces`` admin surface. Each subcommand
 maps 1:1 to one HTTP endpoint:
 
   - ``list``           → ``GET  /api/marketplaces``
-  - ``set-token``      → ``PATCH /api/marketplaces/{slug}`` (token + its expiry)
   - ``sync``           → ``POST /api/marketplaces/{slug}/sync``
   - ``disable-plugin`` → ``POST /api/marketplaces/{slug}/plugins/{name}/disable``
   - ``enable-plugin``  → ``POST /api/marketplaces/{slug}/plugins/{name}/enable``
@@ -12,10 +11,6 @@ maps 1:1 to one HTTP endpoint:
 Plugins are addressed as one positional ``<marketplace>/<plugin>`` ref — the
 same shape ``resource_grants.resource_id`` uses, so the ref an admin sees in
 grant listings pastes straight into these commands.
-
-Registration/deletion of marketplaces stay web-UI-only on purpose; this
-group covers the day-2 operations an admin needs scriptable: rotate the git
-token and record when it expires, refresh content, retire/restore a plugin.
 """
 
 from __future__ import annotations

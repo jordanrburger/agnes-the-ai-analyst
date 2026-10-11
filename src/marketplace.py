@@ -64,7 +64,7 @@ _AUTH_FAILURE_WITH_TOKEN_RE = re.compile(r"repository not found", re.IGNORECASE)
 
 
 class MarketplaceCredentialRejected(RuntimeError):
-    """The git host refused the credential a registered marketplace syncs with."""
+    pass
 
 
 def is_auth_failure(stderr: str, has_token: bool = False) -> bool:
@@ -111,13 +111,6 @@ def token_expiry(row: dict[str, Any], now: datetime | None = None) -> dict[str, 
 
 
 def token_provenance(marketplace_ids: list[str]) -> dict[str, dict[str, Any]]:
-    """``{id: {"set_by": email|None, "set_at": iso|None}}`` from the audit trail.
-
-    The newest token-writing row per marketplace wins: ``marketplace.create``
-    with ``has_token`` truthy, or ``marketplace.update`` with ``token`` in
-    (``rotated``, ``cleared``). Best-effort: a pruned trail degrades to no
-    attribution, and an audit read never breaks a listing or a sync.
-    """
     out: dict[str, dict[str, Any]] = {}
     try:
         from src.repositories import audit_repo, users_repo
@@ -1121,6 +1114,7 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
         raise MarketplaceNotSyncable(marketplace_id)
 
     with _lock:
+        token_warning = _warn_token(spec)
         try:
             result = _sync_spec(spec)
             repo.update_sync_status(
@@ -1132,7 +1126,7 @@ def sync_one(marketplace_id: str) -> Dict[str, Any]:
                 marketplace_id,
                 commit_sha=result["commit"],
             )
-            result["token_warning"] = _warn_token(spec)
+            result["token_warning"] = token_warning
             _invalidate_served_caches()
             return result
         except (RuntimeError, ValueError) as e:
@@ -1173,6 +1167,9 @@ def sync_marketplaces() -> Dict[str, Any]:
     with _lock:
         for spec in specs:
             slug = spec.get("id", "")
+            warning = _warn_token(spec)
+            if warning:
+                warnings.append({"id": slug, "warning": warning})
             try:
                 result = _sync_spec(spec)
                 repo.update_sync_status(
@@ -1184,9 +1181,6 @@ def sync_marketplaces() -> Dict[str, Any]:
                     slug,
                     commit_sha=result["commit"],
                 )
-                warning = _warn_token(spec)
-                if warning:
-                    warnings.append({"id": slug, "warning": warning})
                 synced.append(result)
             except (RuntimeError, ValueError) as e:
                 err = {"id": slug, "error": str(e)}
