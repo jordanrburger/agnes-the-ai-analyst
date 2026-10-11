@@ -2228,6 +2228,12 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     return run_admin_queue_notifications(payload)
 
 
+def _run_sharepoint_crawl_watch(payload: dict) -> dict:
+    from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
+
+    return run_sharepoint_crawl_watch(payload)
+
+
 def _run_agent_job_deliveries(payload: dict) -> dict:
     from app.worker.kinds_agent_job_deliveries import run_agent_job_deliveries
 
@@ -2620,6 +2626,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-crawl-watch",
+            handler=_run_sharepoint_crawl_watch,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,

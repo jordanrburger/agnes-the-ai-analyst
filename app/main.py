@@ -2262,7 +2262,9 @@ async def lifespan(app):
                     # the provider's handles translate the engine's SSE stream
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
-                    provider = KaiEngineProvider(base_url=app.state.chat_config.kai_agent_url)
+                    provider = KaiEngineProvider(
+                        base_url=app.state.chat_config.kai_agent_url, chat_config=app.state.chat_config
+                    )
                     # `daily_anthropic_spend_usd` and `max_session_tokens` are
                     # metered on this provider too, from the usage the broker
                     # observes while forwarding the engine's LLM calls

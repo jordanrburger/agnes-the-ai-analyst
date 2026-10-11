@@ -194,6 +194,47 @@ spot-check shows pseudonyms, not names.
   nothing but a 429 storm — the report on that (now closed) planning row
   names `mode: "inline (planner fallback)"` and why.
 
+  **Folder scopes are sized from what the crawler already holds under
+  them, and small shards are bundled (#2954).** A folder scope used to be compared against its
+  whole drive's total, so on a large drive holding hundreds of folder
+  scopes none looked small: every one was split into packed folder shards
+  plus a remainder. One such connection planned 996 shards for an
+  incremental run of 982 changed documents, and at a few minutes of fixed
+  cost per shard the run took most of a day. Now:
+  - A folder scope is planned from the number of files the crawler already
+    holds a cTag for under it. That count is summed over every target the
+    last persisted plan gave the scope, so it works when many scopes share
+    one collection. If it fits under `shard_target_docs`, the scope gets
+    one whole-subtree shard, with no listing or Search call. A scope with
+    no crawl history falls back to the Graph sizing.
+  - Every single-target shard with a sized estimate (a small scope's whole
+    subtree, or a split scope's packed folder) is then packed with others
+    into bundles of at most `shard_target_docs` expected documents and 25
+    targets each. Each target keeps its own scope (collection, filter,
+    exclusions) and its own crawl-state row, so bundling never moves a
+    cursor.
+  - Remainder shards, and shards of unknown size, are never bundled. If a
+    scope is removed after planning, its bundle skips it (reported under
+    `scope_errors`) and still crawls the other scopes.
+  - `shard_target_docs` is therefore also the lever for how many jobs an
+    incremental run fans out to: raising it packs more small scopes into
+    each job.
+  - A shard that ingested nothing no longer queues a streamed facts pass.
+  - The connection-level cTag seed (what the crawler recorded before
+    sharding) is kept after a sharded run rather than cleared. A file
+    matched through it is copied into its target's own row. Clearing the
+    seed made the next bare walk (a re-plan, a 410, `resync`) download and
+    convert again every file last seen before sharding.
+
+  An existing connection keeps reusing its persisted plan. Trigger one run
+  with `force_replan` after upgrading to adopt the new planning. A scope
+  that was split before is now one whole-subtree target, keyed on the
+  scope's own root, which is the key its old remainder shard already
+  used. It therefore resumes from the remainder's cursor rather than
+  walking the subtree from scratch. On that re-plan it also inherits the
+  retired packed targets' per-file state (cTags and retry entries), so a
+  later deletion of a file a packed folder used to own is still applied.
+
   **Visibility from the first second.** The parent `extraction_runs` row
   opens with `phase="planning"` BEFORE any Graph call — the fleet
   dashboard and source card show "planning k/N folders" (checkpointed as
@@ -217,6 +258,12 @@ spot-check shows pseudonyms, not names.
   `{mode: "inline"|"sharded", target_docs, signal, shards: [{drive_id,
   index, label, signal, expected, targets_count}], loose_root_files}` —
   `expected` is a live count, always shown "≈", never exact.
+  - `index` numbers the shards of that FRESH plan. It matches the
+    persisted plan's numbering only when the next trigger re-plans
+    (`force_replan`, `resync`, or a changed scope set).
+  - To re-run a shard of the plan a run actually used (`POST …/extract
+    {"shards": [i]}`), take its index from that run's
+    `GET …/extraction/status` shard list, not from a preview.
 
   **Per-site operator controls fan out to every shard unchanged:**
   - `resync` drops every shard's cursor AND the persisted plan itself, so
@@ -419,7 +466,10 @@ swept automatically:
    grammar — `"every 15m"`/`"every 1h"`, `"daily HH:MM[,HH:MM,...]"` (UTC), or
    `"cron <5-field expr>"` (UTC) — and the sweep starts polling every
    SharePoint connection on that cadence, checked independently against each
-   connection's own last-run stamp.
+   connection's own last-run stamp. Set it in `instance.yaml` /
+   `/admin/server-config`, not only in `SCHEDULER_EXTRACTION_SCHEDULE`: that
+   env var registers the scheduler row, but `run-due` itself reads the yaml
+   value and answers `no_schedule_configured` without it.
 2. **A connection's own `extraction.crawl.schedule` (D.16) narrows —  it
    never widens — what the sweep does for THAT connection**, once the
    instance-wide switch above has turned the sweep on at all:

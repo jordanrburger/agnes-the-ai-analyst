@@ -129,6 +129,41 @@ def _docx(directory: Path, name: str = "report.docx", markup: bytes = b"<w:docum
     return UploadEntry(name=name, path=path, size=stat.st_size, mtime_ns=stat.st_mtime_ns, inode=stat.st_ino)
 
 
+def _pdf_bytes(text: str) -> bytes:
+    stream_content = f"BT /F1 12 Tf 100 700 Td ({text}) Tj ET\n".encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>\n",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>\n",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>\n",
+        f"<< /Length {len(stream_content)} >>\nstream\n".encode("ascii") + stream_content + b"endstream\n",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for i, body in enumerate(objects, start=1):
+        offsets.append(len(buf))
+        buf += f"{i} 0 obj\n".encode("ascii")
+        buf += body
+        buf += b"endobj\n"
+    startxref = len(buf)
+    buf += b"xref\n"
+    buf += f"0 {len(objects) + 1}\n".encode("ascii")
+    buf += b"0000000000 65535 f \n"
+    for off in offsets:
+        buf += f"{off:010d} 00000 n \n".encode("ascii")
+    buf += b"trailer\n"
+    buf += f"<< /Size {len(objects) + 1} /Root 1 0 R >>\n".encode("ascii")
+    buf += b"startxref\n"
+    buf += f"{startxref}\n".encode("ascii")
+    buf += b"%%EOF\n"
+    return bytes(buf)
+
+
+def _pdf(directory: Path, name: str, text: str) -> UploadEntry:
+    return _entry(directory, name, payload=_pdf_bytes(text))
+
+
 @pytest.fixture(autouse=True)
 def _network_isolation_present(monkeypatch):
     monkeypatch.setattr(pdf_conversion, "network_isolation_available", lambda: True)
@@ -160,7 +195,7 @@ class TestTriggerClassification:
         entry = _entry(objects_dir, "old.doc")
         conversions = _Conversions(pdf_conversion.PENDING)
 
-        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=conversions)
 
         assert plan.converting == [entry]
         assert plan.failed == [] and plan.unreadable == []
@@ -175,57 +210,57 @@ class TestTriggerClassification:
         entry = _entry(objects_dir, "sales.xlsx")
         conversions = _Conversions(pdf_conversion.PENDING)
 
-        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=conversions)
 
         assert plan.failed == [entry]
         assert conversions.asked == []
 
     def test_a_docx_with_extractable_text_is_not_converted(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "hello")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "hello")
         entry = _entry(objects_dir, "report.docx")
         conversions = _Conversions(pdf_conversion.PENDING)
 
-        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=conversions)
 
         assert [s.name for s in plan.sidecars] == ["report.docx.txt"]
         assert conversions.asked == []
 
     def test_an_unreadable_docx_goes_to_conversion(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "")
         entry = _entry(objects_dir, "report.docx")
         conversions = _Conversions(pdf_conversion.PENDING)
 
-        plan = text_sidecars([entry], _room(), frozenset(), conversions)
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=conversions)
 
         assert plan.converting == [entry]
         assert plan.unreadable == []
 
     def test_a_pdf_is_never_converted(self, objects_dir, monkeypatch):
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "")
         entry = _entry(objects_dir, "scan.pdf")
         conversions = _Conversions(pdf_conversion.PENDING)
 
-        assert text_sidecars([entry], _room(), frozenset(), conversions).unreadable == [entry]
+        assert text_sidecars([entry], _room(), frozenset(), conversions=conversions).unreadable == [entry]
         assert conversions.asked == []
 
     def test_a_blocked_conversion_reads_as_unreadable(self, objects_dir):
         entry = _entry(objects_dir, "old.doc")
 
-        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(pdf_conversion.BLOCKED))
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=_Conversions(pdf_conversion.BLOCKED))
 
         assert plan.unreadable == [entry]
 
     def test_an_unsupported_outcome_keeps_the_old_undeliverable_path(self, objects_dir):
         entry = _entry(objects_dir, "old.doc")
 
-        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(pdf_conversion.UNSUPPORTED))
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=_Conversions(pdf_conversion.UNSUPPORTED))
 
         assert plan.failed == [entry]
 
     def test_a_deferred_outcome_waits_for_a_later_turn(self, objects_dir):
         entry = _entry(objects_dir, "old.doc")
 
-        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(pdf_conversion.DEFERRED))
+        plan = text_sidecars([entry], _room(), frozenset(), conversions=_Conversions(pdf_conversion.DEFERRED))
 
         assert plan.deferred == [entry]
 
@@ -233,9 +268,11 @@ class TestTriggerClassification:
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")
         seen = []
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: seen.append(path) or "converted text")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: seen.append(path) or "converted text")
 
-        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(ConversionOutcome("ready", derived)))
+        plan = text_sidecars(
+            [entry], _room(), frozenset(), conversions=_Conversions(ConversionOutcome("ready", derived))
+        )
 
         (sidecar,) = plan.sidecars
         assert seen == [derived.path]
@@ -247,21 +284,44 @@ class TestTriggerClassification:
     def test_a_converted_sidecar_never_takes_the_name_of_a_visible_upload(self, objects_dir, monkeypatch):
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "converted text")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "converted text")
 
         plan = text_sidecars(
-            [entry], _room(), frozenset({"old.doc.pdf.txt"}), _Conversions(ConversionOutcome("ready", derived))
+            [entry],
+            _room(),
+            frozenset({"old.doc.pdf.txt"}),
+            conversions=_Conversions(ConversionOutcome("ready", derived)),
         )
 
         assert plan.sidecars == []
         assert plan.failed == [entry]
 
+    def test_a_converted_sidecar_never_takes_the_name_of_another_sidecar_from_this_same_call(self, objects_dir):
+        other_dir = objects_dir.parent / "other_upload"
+        other_dir.mkdir()
+        converting_entry = _entry(objects_dir, "old.doc")
+        derived = _pdf(objects_dir, "old.doc.pdf", "converted text")
+        direct_entry = _pdf(other_dir, "old.doc.pdf", "direct text")
+
+        plan = text_sidecars(
+            [converting_entry, direct_entry],
+            _room(),
+            frozenset(),
+            conversions=_Conversions(ConversionOutcome("ready", derived)),
+        )
+
+        assert len(plan.sidecars) == 1
+        assert len({s.name for s in plan.sidecars}) == len(plan.sidecars)
+        assert len(plan.sidecars) + len(plan.failed) == 2
+
     def test_a_ready_conversion_with_no_text_is_unreadable(self, objects_dir, monkeypatch):
         entry = _entry(objects_dir, "old.doc")
         derived = _entry(objects_dir, "old.doc.pdf")
-        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path: "")
+        monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "")
 
-        plan = text_sidecars([entry], _room(), frozenset(), _Conversions(ConversionOutcome("ready", derived)))
+        plan = text_sidecars(
+            [entry], _room(), frozenset(), conversions=_Conversions(ConversionOutcome("ready", derived))
+        )
 
         assert plan.unreadable == [entry]
 
