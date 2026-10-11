@@ -63,7 +63,7 @@ The configuration panel's sections:
 |---|---|
 | **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
 | **Data & resources** | The data, memory and files it may reach |
-| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
+| **Capabilities** | The plugins, skills and connections (MCP servers) it may use. A plugin or skill you attach reaches the agent only while it is in your own stack: install a Store skill, or add a curated plugin, before you attach it. A connection gives the agent that system's tools, for example creating a ticket. Only connections your admin registered and your groups may use are listed. Tools marked "Can change data" also need your admin to allow writes for your groups. Someone you share the agent with gets a connection's tool only if their own groups may use it too (see [Sharing an agent](#sharing-an-agent)). Each connection says what it signs in with — one shared login, the agent's own token, or your own sign-in — and **Give the agent its own token** sets the token right there |
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run. **Credentials** holds the agent's git tokens. A trigger can run the agent only for the deliveries you want: besides an event filter, **Run only when** takes one condition per line on the delivery's content, such as `data.labels[].name contains bot`, and a delivery that fails one starts no run |
@@ -261,7 +261,10 @@ it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
 your agent. The same holds for collections, memory domains and plugins your
 admin curates. Store skills you attached and the agent's instructions travel
-with the agent, and connections follow their sign-in setting below. Admin
+with the agent. Connections follow the same rule: a colleague gets a
+connection's tool only if your groups and theirs may both use it, and a tool
+that changes data only if both may make changes there. The sign-in setting below
+decides whose login a call uses, never who may make it. Admin
 rights do not carry through an agent either: an admin using an agent you shared
 gets only the access their groups grant, the same as anyone else.
 
@@ -271,16 +274,17 @@ the agent saved while you ran it can hold data that colleague cannot see, so it
 does not reach them until you share it. See [Agent memory](#agent-memory).
 
 The same goes for **Capabilities**: when someone chats with an agent you
-shared, its connections reach the tools you may use there. A connection with
-one login for everyone works for them straight away. A connection where each
+shared, its connections reach only the tools that both you and they may use
+there. A connection with one login for everyone works for them straight away,
+once their groups may use the tool. A connection where each
 person signs in with their own login offers three choices under
 **Capabilities**:
 
 - **Their own account** (the default): whoever chats with the agent signs in
-  themselves, and only if your admin lets them use that tool too. Someone who
+  themselves. Someone who
   has not connected their account yet is told where to do it.
 - **My account**: they act as you, so anything they change there
-  changes as you.
+  changes as you. They still get only the tools their own groups may use.
 - **Nobody else**: nobody but you gets that connection's tools in this agent.
 
 Whoever runs an agent, its owner included, is warned about the passthrough
@@ -315,7 +319,8 @@ the full record of what a run did (below) you see only for runs that ran as
 you.
 
 A token you gave the agent itself for a connection is the agent's own and
-works for everyone, whatever you choose. From the command line:
+is used for everyone, whatever you choose, though each person still gets only
+the tools their own groups may use. From the command line:
 `agnes agent sign-ins <agent> --mine <connection>`, `--only-me <connection>`
 or `--each-person <connection>`.
 

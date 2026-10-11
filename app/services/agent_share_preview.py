@@ -584,7 +584,7 @@ def build_share_preview(
         owner_groups = list(_user_group_ids(owner_id)) if owner_id else []
         for tool in _visible_passthrough_tools(caller):
             tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
-            if tool.get("mutating") and _may_call(tool, is_admin=False, group_ids=owner_groups):
+            if tool.get("mutating") and _may_call(tool, caller, owner_groups):
                 mutating_sources.add(str(tool["source_id"]))
                 mutating_tools.setdefault(str(tool["source_id"]), []).append(
                     str(tool.get("original_name") or tool.get("exposed_name") or "")

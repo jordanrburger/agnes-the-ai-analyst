@@ -468,6 +468,11 @@ and `/api/admin/telemetry/identities`.
   agent owner and caller, or the data-app viewer. Shared chat sessions record
   the session instead of naming one participant. Restricted sessions still
   receive no internal rows.
+  An agent session's scope entry is written when the session starts. It
+  names who started it and, for an agent shared with them, what that
+  person's session could reach at that moment. A session someone starts with
+  their own default agent writes no entry while that agent is not limited in
+  any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
