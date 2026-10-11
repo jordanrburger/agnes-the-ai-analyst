@@ -17,7 +17,14 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from tests.db_pg.conftest import seeded_app_both, state_backend  # noqa: F401
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
 
 
 def _headers(seeded_app):

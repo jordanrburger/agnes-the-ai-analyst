@@ -649,7 +649,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
     # clone) — this is the single "checkout target" for that shared path.
     checkout_ref = pinned_tag or branch
 
-    action = "update" if is_git else "clone"
+    git_verb = "update" if is_git else "clone"
 
     try:
         if not is_git:
@@ -692,7 +692,7 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
             current = _run_git(["config", "--get", "remote.origin.url"], cwd=target).stdout.strip()
             if current != url:
                 raise RuntimeError(
-                    f"git {action} refused: origin is {_strip_userinfo(current)!r}, not the configured "
+                    f"git {git_verb} refused: origin is {_strip_userinfo(current)!r}, not the configured "
                     f"{_strip_userinfo(url)!r} — could not re-point the checkout, so a fetch here would "
                     "silently pull from the wrong remote"
                 )
@@ -713,14 +713,14 @@ def _sync_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
         stderr = _redact(e.stderr or "", token).strip()
         if is_auth_failure(stderr, has_token=bool(token)):
             raise MarketplaceCredentialRejected(
-                f"credential rejected: check the marketplace token ({describe_token(spec)}); git {action} failed: {stderr}"
+                f"credential rejected: check the marketplace token ({describe_token(spec)}); git {git_verb} failed: {stderr}"
             ) from None
-        raise RuntimeError(f"git {action} failed: {stderr}") from None
+        raise RuntimeError(f"git {git_verb} failed: {stderr}") from None
     except subprocess.TimeoutExpired:
-        raise RuntimeError(f"git {action} timed out after {GIT_TIMEOUT_SEC}s") from None
+        raise RuntimeError(f"git {git_verb} timed out after {GIT_TIMEOUT_SEC}s") from None
 
-    logger.info("marketplace %s %s -> %s", slug, action, sha)
-    return {"id": slug, "name": name, "action": action, "commit": sha, "path": str(target)}
+    logger.info("marketplace %s %s -> %s", slug, git_verb, sha)
+    return {"id": slug, "name": name, "action": git_verb, "commit": sha, "path": str(target)}
 
 
 def read_plugins(slug: str) -> List[Dict[str, Any]]:
