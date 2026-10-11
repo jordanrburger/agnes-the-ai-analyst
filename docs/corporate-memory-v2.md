@@ -585,7 +585,8 @@ check budget above that cap has no effect until the chat cap is raised too.
 The check budget is checked before each attempt starts and the chat cap before
 each proposal is claimed, so attempts already running when a cap is reached
 finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
-by up to `check_parallel_attempts - 1` attempts.
+by up to `check_parallel_attempts` attempts, since that many can pass the check
+together before any of their costs are recorded.
 
 When either cap is reached the job claims no new proposals; they stay
 `drafted` for the next day. The evaluation running when a cap is reached ends

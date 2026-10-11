@@ -522,6 +522,8 @@ def _run_position(
         stopped = gate()
         if stopped is not None:
             return stopped
+        if stop.is_set():
+            return None
         result = _run_attempt(executor, check, run, ordinal, arm, proposal_id)
         if result in (_LOST, _BUDGET):
             return result
