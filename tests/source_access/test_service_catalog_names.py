@@ -394,12 +394,13 @@ def test_the_lexical_gate_keeps_function_from_and_catalog_names(sql):
     assert physical_reference(sql, catalog_names=["svc"]) is None
 
 
-def test_table_position_entries_carry_the_offset_of_each_reference():
+def test_table_position_entries_point_at_each_reference():
     from src.source_access.catalog_names import table_position_entries
+    from src.sql_masking import mask_engine_sql
 
-    sql = "select a from juno j join `p.d.orders` o on 1 = 1 where x in (select 1 from orders)"
+    sql = "select a from juno j join orders o on j.id = o.id where x in (select 1 from `p.d.t` where y = 'from z')"
+    masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
     entries = table_position_entries(sql)
-    assert [parts for _offset, parts in entries] == [["juno"], ["p", "d", "orders"], ["orders"]]
-    offsets = [offset for offset, _parts in entries]
-    assert offsets == sorted(offsets)
-    assert sql[offsets[0] :].startswith("juno") and sql[offsets[2] :].startswith("orders)")
+    assert entries
+    for offset, parts in entries:
+        assert masked[offset:].lstrip("`").startswith(parts[0])

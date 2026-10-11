@@ -518,28 +518,31 @@ def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
         return None
     if not entries:
         return None
-    cte_visible_from = _googlesql_cte_visibility(mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False))
+    scopes = _googlesql_cte_scopes(mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False))
     names: set[str] = set()
     for offset, parts in entries:
         if len(parts) != 1:
             continue
         name = parts[0].lower()
-        if name in cte_visible_from and offset > cte_visible_from[name]:
+        if any(visible_from < offset <= block_end for visible_from, block_end in scopes.get(name, ())):
             continue
         names.add(name)
     return frozenset(names)
 
 
-def _googlesql_cte_visibility(masked: str) -> dict[str, int]:
+def _googlesql_cte_scopes(masked: str) -> dict[str, list[tuple[int, int]]]:
+    structure = _mask_backticks(masked)
     recursive = _GOOGLESQL_RECURSIVE.search(masked) is not None
-    visible_from: dict[str, int] = {}
+    scopes: dict[str, list[tuple[int, int]]] = {}
     for match in _GOOGLESQL_CTE.finditer(masked):
-        name = match.group(2).lower()
-        body_end = _closing_paren(masked, match.end() - 1)
+        body_end = _closing_paren(structure, match.end() - 1)
         if body_end is None:
             continue
-        visible_from.setdefault(name, match.start() if recursive else body_end)
-    return visible_from
+        block_open = _enclosing_paren(structure, match.start())
+        block_end = len(structure) if block_open is None else _closing_paren(structure, block_open)
+        visible_from = match.start() if recursive else body_end
+        scopes.setdefault(match.group(2).lower(), []).append((visible_from, len(structure) if block_end is None else block_end))
+    return scopes
 
 
 def _closing_paren(text: str, open_at: int) -> int | None:
@@ -551,6 +554,18 @@ def _closing_paren(text: str, open_at: int) -> int | None:
             depth -= 1
             if depth == 0:
                 return index
+    return None
+
+
+def _enclosing_paren(text: str, before: int) -> int | None:
+    depth = 0
+    for index in range(before - 1, -1, -1):
+        if text[index] == ")":
+            depth += 1
+        elif text[index] == "(":
+            if depth == 0:
+                return index
+            depth -= 1
     return None
 
 
