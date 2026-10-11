@@ -277,7 +277,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Resolves the role and loads instance.yaml at boot [in-process]
   - ← `apiEgressSafety` Egress allowlists and outbound safety — Falls back to the datasource-credentials vault for a remote-attach token [in-process]
-  - ← `apiIdentityApi` Users, groups and tokens API — SSO client secret and Okta key [in-process]
+  - ← `apiIdentityApi` Users, groups and tokens API — SSO client secret, Okta key and Entra client secret [in-process]
   - ← `apiRepositories` App-state repositories — Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]
   - ← `apiSourceConnections` Source connections — Vault-encrypted connection and user credentials [in-process]
   - ← `apiAgentsApi` Agent profiles API — Agent credentials and encrypted trigger secrets [in-process]
@@ -385,11 +385,11 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
 
 *Component · Python*
 
-Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf with the sign-in's delegated token, in the built-in Microsoft sign-in callback when auth.microsoft.group_sync_enabled is set and in the runtime SSO callback for the Entra preset when auth.sso.group_sync_enabled is set. A source error never clears memberships, and a source never touches groups it did not create.
+Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf with the sign-in's delegated token, in the built-in Microsoft sign-in callback when auth.microsoft.group_sync_enabled is set and in the runtime SSO callback for the Entra preset when auth.sso.group_sync_enabled is set, and, once an admin connects an app registration, on that staleness check with app-only client credentials, all writing the same microsoft_sync rows. A source error never clears memberships, and a source never touches groups it did not create.
 
 - Uses:
   - → `googleWorkspace` Google Workspace — Directory groups.list [HTTPS]
-  - → `entra` Microsoft Entra ID — transitiveMemberOf [Microsoft Graph]
+  - → `entra` Microsoft Entra ID — transitiveMemberOf with the sign-in token or app-only client credentials [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta users and groups [HTTPS]
   - → `appState` App state — Source-owned groups, memberships and sync snapshots [SQL]
 - Used by:
@@ -464,12 +464,13 @@ Table-grain checks (can_access_table, get_accessible_tables): restricted princip
 
 *Component · FastAPI*
 
-Groups, members and resource grants admin, /api/users, personal access tokens, service accounts, external SSO configuration, the Okta group source and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO and Okta secrets are write-only.
+Groups, members and resource grants admin, /api/users, personal access tokens, service accounts, external SSO configuration, the Okta and Entra group sources and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO, Okta and Entra secrets are write-only.
 
 - Uses:
   - → `apiAccess` Access gates — Admin and resource gates [in-process]
-  - → `apiConfig` Runtime configuration, switches and secrets — SSO client secret and Okta key [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — SSO client secret, Okta key and Entra client secret [in-process]
   - → `oidcIdp` OIDC identity provider — Validates SSO discovery and tests the Okta client [HTTPS]
+  - → `entra` Microsoft Entra ID — Tests the Entra group source client [Microsoft Graph]
   - → `appState` App state — Users, groups, members, grants and tokens [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Purges a deleted user's sessions, usage rows and transcripts [in-process]
   - → `gwChatApi` Chat API — Stops a deleted user's live chat sessions before the purge [in-process]
@@ -791,12 +792,12 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
 
 *Component · FastAPI*
 
-Corporate memory: memory domains, memory signals, the proposal review queue and memory items, the delivery bundle and the detection-run ledger, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders the memory items that reach a caller into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
+Corporate memory: memory domains, memory signals, the proposal review queue and memory items, the items a person receives with their own dismissals and problem reports, the delivery bundle and the detection-run ledger, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders the memory items that reach a caller into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
 
 - Uses:
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Proposal review and item retirement [in-process]
-  - → `appState` App state — memory_items, proposals, memory domains, digests and suggestions [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Proposal review, item retirement and problem reports queued for the improvement agent [in-process]
+  - → `appState` App state — memory_items and their dismissals, proposals, memory signals from problem reports, memory domains, digests and suggestions [SQL]
 - Used by:
   - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km\_\*.md [in-process]
   - ← `cliPull` Pull and distribution sync — Memory bundle, knowledge digests and knowledge packages [HTTPS]
@@ -2322,7 +2323,7 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
 - Used by:
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review and item retirement [in-process]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review, item retirement and problem reports queued for the improvement agent [in-process]
   - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
@@ -2670,7 +2671,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiJiraConnector` Jira connector — Jira token and webhook secret from the vault [SQL]
   - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
   - ← `apiSemanticEngine` Semantic layer engine — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — memory_items, proposals, memory domains, digests and suggestions [SQL]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — memory_items and their dismissals, proposals, memory signals from problem reports, memory domains, digests and suggestions [SQL]
   - ← `apiCollectionsApi` Collections and fact graph API — Corpora, chunks, the fact graph and ontology drafts [SQL]
   - ← `apiCollectionsIngest` Collections ingestion — corpus_files, corpus_chunks and the derived table's registry row [SQL]
   - ← `apiKnowledgeSearch` Knowledge search — BM25 indexes on the DuckDB backend [DuckDB]
@@ -2939,7 +2940,7 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 
 *Component · Python*
 
-Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
+Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
 - Uses:
   - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
@@ -3173,7 +3174,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `wkCrawler`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`.

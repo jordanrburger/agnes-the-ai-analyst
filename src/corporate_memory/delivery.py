@@ -24,6 +24,7 @@ class DeliveryAudience:
     groups: frozenset[str]
     domain_ids: frozenset[str] | None
     restricted: bool = False
+    dismissed: frozenset[str] = frozenset()
 
 
 def delivery_enabled() -> bool:
@@ -44,7 +45,7 @@ def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
 
 
 def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None = None) -> bool:
-    if item.get("status") != ITEM_ACTIVE:
+    if item.get("status") != ITEM_ACTIVE or item.get("id") in audience.dismissed:
         return False
     if not _audience_matches(audience, str(item.get("audience") or "")):
         return False
@@ -138,6 +139,14 @@ def _people_behind(principal: Any) -> list[str]:
     return [p for p in dict.fromkeys(people) if p]
 
 
+def dismissed_by_all(people: Sequence[str]) -> frozenset[str]:
+    from src.repositories import memory_items_repo
+
+    if not people or not delivery_enabled():
+        return frozenset()
+    return memory_items_repo().dismissed_ids_for(people)
+
+
 def audience_for(subject: Any) -> DeliveryAudience:
     from app.auth.access import is_user_admin
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -147,22 +156,25 @@ def audience_for(subject: Any) -> DeliveryAudience:
     members = user_group_members_repo()
     if isinstance(subject, PRINCIPAL_TYPES):
         shared: frozenset[str] | None = None
-        for person in _people_behind(subject):
+        people = _people_behind(subject)
+        for person in people:
             names = frozenset(members.list_group_names_for_user(person))
             shared = names if shared is None else shared & names
         return DeliveryAudience(
             groups=shared or frozenset(),
             domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
             restricted=True,
+            dismissed=dismissed_by_all(people),
         )
     user_id = subject.get("id") if isinstance(subject, dict) else None
     if not user_id or not users_repo().get_by_id(user_id):
         return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True)
     groups = frozenset(members.list_group_names_for_user(user_id))
+    dismissed = dismissed_by_all([user_id])
     if is_user_admin(user_id):
-        return DeliveryAudience(groups=groups, domain_ids=None)
+        return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed)
     granted = resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value)
-    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted))
+    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted), dismissed=dismissed)
 
 
 def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:

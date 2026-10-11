@@ -2248,6 +2248,9 @@
       {% if destination %}
       <h1 class="page-title">{{ destination.h1 }}</h1>
       <p class="page-lede">{{ destination.lede }}</p>
+      {% if destination.received_items is not none %}
+      <p class="page-lede"><a href="/memory/items">Items you receive ({{ destination.received_items }})</a></p>
+      {% endif %}
       {% else %}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
       {# The three rail rows (Marketplace, Data Packages, Memory) and the two

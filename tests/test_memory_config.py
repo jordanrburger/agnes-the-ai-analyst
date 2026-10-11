@@ -36,7 +36,12 @@ def test_memory_is_off_when_disabled(monkeypatch):
     assert get_memory_config() is None
 
 
-CHECK_DEFAULTS = {"check_daily_budget_usd": 5.0, "check_runs_per_arm": 3, "check_margin": 0.5}
+CHECK_DEFAULTS = {
+    "check_daily_budget_usd": 5.0,
+    "check_runs_per_arm": 3,
+    "check_margin": 0.5,
+    "check_parallel_attempts": 4,
+}
 
 
 def test_memory_is_on_when_enabled(monkeypatch):

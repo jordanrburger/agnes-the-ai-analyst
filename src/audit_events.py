@@ -1981,6 +1981,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer retired a memory item.",
     ),
+    "memory.item_dismissed": AuditEvent(
+        "memory.item_dismissed",
+        "mutation",
+        "A person dismissed a memory item they receive; it stops reaching them and no one else.",
+    ),
+    "memory.item_restored": AuditEvent(
+        "memory.item_restored",
+        "mutation",
+        "A person restored a memory item they had dismissed.",
+    ),
+    "memory.item_reported": AuditEvent(
+        "memory.item_reported",
+        "mutation",
+        "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
+    ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",
         "read",
@@ -2970,6 +2985,12 @@ CATALOG: dict[str, AuditEvent] = {
     "group_source.enable": AuditEvent("group_source.enable", "mutation", "A group source was turned on."),
     "group_source.disable": AuditEvent(
         "group_source.disable", "mutation", "A group source was turned off and its memberships removed."
+    ),
+    "group_source.secret_set": AuditEvent(
+        "group_source.secret_set", "mutation", "A group source's client secret was stored or rotated."
+    ),
+    "group_source.secret_clear": AuditEvent(
+        "group_source.secret_clear", "mutation", "A group source's client secret was removed."
     ),
     "group_source.bindings_read": AuditEvent(
         "group_source.bindings_read", "read", "An admin listed accounts bound to a group source."

@@ -2323,7 +2323,7 @@ async def deploy_data_app(
                 else (resolve_ref(slug, "main") or resolve_ref(slug, "HEAD"))
             )
             if check_mode != "off" and target_sha:
-                deploy_check_result = check_git_ref(slug, target_sha, secret_names=())
+                deploy_check_result = await run_in_threadpool(check_git_ref, slug, target_sha, secret_names=())
                 _audit(
                     conn,
                     user["id"],

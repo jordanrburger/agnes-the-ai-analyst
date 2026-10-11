@@ -22,9 +22,13 @@ Like everything else, you only see memory domains that are granted to one of you
 
 Corporate memory is off unless your admin has turned it on. While it is off, no memory items reach your agent, and memory domains stay empty.
 
+## The items you receive
+
+[Items you receive](/memory/items) lists every memory item {{ brand }} uses when it answers you, with its text, its domains and why it reached you: how many conversations taught it, or that a reviewer added it. Search it, or filter it by domain.
+
 ## Browsing a memory domain
 
-Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you (an admin sees all of them), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
+Open [Memory](/memory) and choose a domain. The domain page lists the memory items in that domain that reach you, leaving out any you dismissed (an admin sees all of them), each with its title, its text and its revision number. It also has an **Ask {{ brand }}** button that opens a chat about the domain.
 
 ## What the agent is given
 
@@ -35,21 +39,37 @@ When corporate memory is on, a memory item reaches you when both of these are tr
 
 When a conversation starts, your agent is given the items that reach you, up to a fixed size. Items backed by the most people come first. When a question calls for more, the agent searches your documents, the knowledge base, the definitions and the data catalog in one go, and that search finds every item that reaches you. You can prompt it: *"Check our knowledge base for anything about how refunds are recorded."*
 
+## Dismissing an item
+
+If an item doesn't help you, dismiss it from [Items you receive](/memory/items). It then stops reaching you everywhere: your chats, the files `agnes pull` writes and your knowledge searches. It still reaches everyone else, because a dismissal is about what you receive, not about whether the item is true. In a chat you share with other people, or with an agent acting for several people, an item is left out only when every one of them dismissed it.
+
+Dismissed items stay on the page under **Dismissed**. Restore one there, and it reaches you again straight away.
+
+## Reporting a problem with an item
+
+If an item is wrong or out of date, choose **Report a problem** on [Items you receive](/memory/items) and say what is wrong. Your report goes to a reviewer as a correction, the same way a correction in a chat does. The item stays as it is until a reviewer approves a change, so a report never edits it directly. You can send up to five reports a day.
+
 A plain chat doesn't carry personal notes from one conversation to the next. If a rule should always apply, it belongs in shared knowledge or in the definitions, not in a chat you hope the agent remembers.
 
 If your instance has [agents](/documentation/agents) turned on, each agent you build can also keep its own private memory notebook. As the owner, you choose whether the agent may write to it and review what it has saved, from [Agents](/agents).
 
 ## How knowledge gets added
 
-Memory items come from your conversations, in two ways. Session analysis notes the moments where someone teaches or corrects the agent ("no, cancelled orders shouldn't count") or explains a business rule unprompted, and you can suggest a fact yourself while you chat, as described below. Each becomes a proposal that records where it came from.
+Memory items come from your conversations, in three ways. Session analysis notes the moments where someone teaches or corrects the agent ("no, cancelled orders shouldn't count") or explains a business rule unprompted. You can suggest a fact yourself while you chat, as described below. And you can report a problem with an item you receive.
 
-A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. They can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens from the command line or the API; there is no review page in the web app yet.
+Each of these lessons goes to the improvement agent. For every lesson it looks at the memory items and open proposals closest to it, and decides: propose a new item, propose a change to an existing one, propose retiring one that is no longer true, flag two items that contradict each other, add the lesson as support for a proposal that is already open, or do nothing when the lesson adds nothing. Each proposal records the conversations it came from, so a reviewer can see why it was made.
+
+A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens from the command line or the API; there is no review page in the web app yet.
 
 To get a fact into corporate memory, state it in a chat conversation. That is how admins add knowledge too.
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
 
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
+
+## What you can't do
+
+There are no votes on memory items and no items everyone is required to receive. An item reaches you because a reviewer approved it for an audience that includes you, in a domain you are granted, and it stops reaching you when you dismiss it or a reviewer retires it.
 
 ## Keeping a session out of it
 
@@ -73,6 +93,7 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - `agnes pull` writes your memory domains into your workspace, one file per domain, holding the items that reach you. A domain granted to your group as **Automatic** is always written; for any other domain, choose to keep a local copy on the domain's page. Claude Code loads these files automatically at the start of every session. Run `agnes pull` again to refresh them. While corporate memory is off, the files are written with no items in them.
 - Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`. Don't keep anything there that you wouldn't want an admin to read.
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
+- `agnes memory items list` shows the memory items you receive. `agnes memory items dismiss <id>` and `restore <id>` change what reaches you, and `agnes memory items report <id> --note "<what is wrong>"` reports a problem to a reviewer.
 - Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded.
 
 ### For admins and curators

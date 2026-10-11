@@ -749,7 +749,7 @@ flowchart LR
   e_apiEgressSafety -->|"Falls back to the datasource-credentials vault for a remote-attach token…"| e_apiConfig
   e_apiAudit -->|"audit_log rows [in-process]"| e_apiRepositories
   e_apiAudit -->|"Retention purges session transcripts [in-process]"| e_apiSessionTelemetry
-  e_apiIdentityApi -->|"SSO client secret and Okta key [in-process]"| e_apiConfig
+  e_apiIdentityApi -->|"SSO client secret, Okta key and Entra client secret [in-process]"| e_apiConfig
   e_apiRepositories -->|"Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]"| e_apiConfig
   e_apiDuckdbSessions -->|"Extension, credential-host and token allowlists on re-attach and startup…"| e_apiEgressSafety
   e_apiSourceAccess -->|"Refresh failures and credential rejections [in-process]"| e_apiAudit
@@ -848,7 +848,7 @@ flowchart LR
   e_apiAuthProviders -->|"Auth rate-limit buckets [Redis]"| e_coordination
   e_apiAuthProviders -->|"Mints the session JWT and signs connect state [in-process]"| e_apiPatResolver
   e_apiGroupSync -->|"Directory groups.list [HTTPS]"| e_googleWorkspace
-  e_apiGroupSync -->|"transitiveMemberOf [Microsoft Graph]"| e_entra
+  e_apiGroupSync -->|"transitiveMemberOf with the sign-in token or app-only client credentials…"| e_entra
   e_apiGroupSync -->|"Okta users and groups [HTTPS]"| e_oidcIdp
   e_apiGroupSync -->|"Source-owned groups, memberships and sync snapshots [SQL]"| e_appState
   e_apiPatResolver -->|"Builds the AgentPrincipal intersection per request [in-process]"| e_apiAgentAuthority
@@ -864,8 +864,9 @@ flowchart LR
   e_apiGrants -->|"Stack-gates every non-admin table check through the caller's data packages…"| e_apiLibraryModels
   e_apiGrants -->|"resource_grants, groups and memberships [in-process]"| e_apiRepositories
   e_apiIdentityApi -->|"Admin and resource gates [in-process]"| e_apiAccess
-  e_apiIdentityApi -->|"SSO client secret and Okta key [in-process]"| e_apiConfig
+  e_apiIdentityApi -->|"SSO client secret, Okta key and Entra client secret [in-process]"| e_apiConfig
   e_apiIdentityApi -->|"Validates SSO discovery and tests the Okta client [HTTPS]"| e_oidcIdp
+  e_apiIdentityApi -->|"Tests the Entra group source client [Microsoft Graph]"| e_entra
   e_apiIdentityApi -->|"Users, groups, members, grants and tokens [SQL]"| e_appState
   e_apiIdentityApi -->|"Purges a deleted user's sessions, usage rows and transcripts [in-process]"| e_apiSessionTelemetry
   e_apiIdentityApi -->|"Stops a deleted user's live chat sessions before the purge [in-process]"| e_gwChatApi
@@ -1258,8 +1259,8 @@ flowchart LR
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
-  e_apiKnowledgeApi -->|"Proposal review and item retirement [in-process]"| e_wkMemoryCapture
-  e_apiKnowledgeApi -->|"memory_items, proposals, memory domains, digests and suggestions [SQL]"| e_appState
+  e_apiKnowledgeApi -->|"Proposal review, item retirement and problem reports queued for the…"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"memory_items and their dismissals, proposals, memory signals from problem…"| e_appState
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction and facts jobs [job queue]"| e_wkRuntime
@@ -2808,7 +2809,7 @@ flowchart LR
     end
   end
   e_apiManifest -->|"Lists packaged Collection files in the manifest [in-process]"| e_wkKnowledgePackaging
-  e_apiKnowledgeApi -->|"Proposal review and item retirement [in-process]"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"Proposal review, item retirement and problem reports queued for the…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Stores explicit-capture memory signals from remember and a suggested note…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Queues a direct-only corporate-memory-improve run [job queue]"| e_wkMemoryCapture
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs

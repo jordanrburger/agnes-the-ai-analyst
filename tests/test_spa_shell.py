@@ -158,6 +158,22 @@ def test_artifacts_page_opens_only_where_artifacts_can_run(
         assert r.status_code == 302 and r.headers["location"] == "/"
 
 
+@pytest.mark.parametrize("on", [True, False])
+def test_received_memory_page_opens_only_where_memory_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, on: bool
+) -> None:
+    import src.corporate_memory.delivery as delivery
+
+    monkeypatch.setattr(delivery, "get_memory_config", lambda: {"enabled": True} if on else None)
+    monkeypatch.setattr(delivery, "use_pg", lambda: True)
+    route = next(r for r in load_spa_routes() if r.path == "/memory/items")
+    r = _shell_client(tmp_path, monkeypatch, [route]).get("/memory/items", follow_redirects=False)
+    if on:
+        assert r.status_code == 200
+    else:
+        assert r.status_code == 302 and r.headers["location"] == "/"
+
+
 @pytest.mark.parametrize("old", ["/artifacts-preview", "/artifacts-filters"])
 def test_the_retired_artifacts_addresses_redirect_with_their_query(shared_app, old: str) -> None:
     r = TestClient(shared_app).get(f"{old}?view=mine&keyword=pricing", follow_redirects=False)

@@ -2,7 +2,7 @@
 
 **Status:** Approved for phase 1. Milestones are sub-issues of #3258.
 - **Shipped:** M1 signals (#3367, tightened in #3649), M2a item store and review (#3862), M2b improvement agent (#3874), removal of the legacy import (#3879), M3 delivery (#3961), M7 part A, the legacy extraction pipeline deleted (#3959).
-- **In flight:** M4 memory checks (#3836, plan #3974; the five-minute target of criterion 9 is follow-up #3975), M5 capture and Kai notes (#3326; M5c, after M6, the other sources, #3962), M7 part B, the rest of the legacy store (#3838).
+- **In flight:** M4 memory checks (#3836, plan #3974; parallel attempts for the five-minute target of criterion 9, #3975), M5 capture and Kai notes (#3326; M5c, after M6, the other sources, #3962), M7 part B, the rest of the legacy store (#3838).
 - **Not started:** M6 surfaces, re-checks, labelled corpus and Impact tab (#3837).
 - **Neighbouring designs:** semantic annotations, spec #3821 (slice 1 is #3979; tracking #3839); memory benchmarks, spec #3829 and runner #3863 (tracking #3840); the company-brain benchmark, spec #3932.
 
@@ -323,7 +323,10 @@ For each `knowledge_signals` entry whose `kind ∈ {user_taught, user_corrected,
 source_gap}`, the session-analysis driver that already holds the record
 runs one more structured LLM call over a **targeted excerpt**: the turns around
 that entry's `turn_ids`, not the whole transcript. A conversation with two
-lessons gets two excerpt calls and two signals. Each produces:
+lessons gets two excerpt calls and two signals. When both lessons sit in one
+turn, both calls read the same excerpt, so each call is also given the other
+entries' subjects: their facts need not be in its statement, while everything
+its own lesson needs stays. Each produces:
 
 ```
 memory_signal {
@@ -503,8 +506,9 @@ code: at most two drafted checks and two regression checks per proposal
 
 **When.** The check job runs every ten minutes, and `request_memory_checks`
 queues a named proposal ahead of that batch (M5's explicit capture uses it,
-§5.8). Attempts run one after another; the parallel attempts that the
-five-minute target of criterion 9 needs are follow-up #3975.
+§5.8). An evaluation's attempts run in parallel on the chat loop, up to
+`check_parallel_attempts` (default 4) at once, and the check runner's chat
+concurrency cap is raised to match (#3975).
 
 **Keeping.** When a proposal is applied, its checks become the item's checks.
 If a reviewer edited the statement before approving, the checks are adopted
@@ -1039,10 +1043,8 @@ judgement.
    with a run check in the review queue within five minutes, and the same call
    sent with **Save for me** writes no signal. M5a delivers the proposal and
    hands its id to `request_memory_checks`; M4 implements that hook as a
-   prioritised on-write check job. The five-minute target needs the check's
-   attempts to run in parallel, which is follow-up #3975; until it lands, the
-   run check completes within one requested job but not reliably within five
-   minutes. The signal's session, user and thread come from the
+   prioritised on-write check job, whose attempts run in parallel
+   (`check_parallel_attempts`, #3975). The signal's session, user and thread come from the
    request, never from tool arguments. An unconfirmed call writes nothing on a
    surface with a confirm line. The labelled corpus (criterion 2) gains cases
    where the agent must **not** call the tool: inferred facts, task-local
