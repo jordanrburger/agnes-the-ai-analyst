@@ -173,6 +173,13 @@ get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
 
+Without durable answers, Stop goes over the page's live connection. If that
+connection has dropped, or the server does not answer within a few seconds,
+the page sends Stop to the server directly instead and says "Stop sent — reload
+to see where the answer ended". When nothing is running on the server, it says
+"Nothing is running to stop"; when it cannot reach the server at all, it says
+"Stop not confirmed". Stop never ends silently.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.

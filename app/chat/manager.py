@@ -1313,6 +1313,7 @@ STOP_RECONNECT_CLOSE_CODE = 1012
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+CANCEL_NOT_RUNNING = "not_running"
 
 
 def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | None:
@@ -8489,6 +8490,7 @@ class ChatManager:
                                     chat_id,
                                     expected_turn_id=entry.get("turn_id") or None,
                                     run_id=entry.get("run_id") or None,
+                                    running_only=bool(entry.get("running_only")),
                                 )
                             except Exception:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
@@ -9107,7 +9109,14 @@ class ChatManager:
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
 
-    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None, run_id: str | None = None) -> str:
+    async def cancel(
+        self,
+        chat_id: str,
+        *,
+        expected_turn_id: str | None = None,
+        run_id: str | None = None,
+        running_only: bool = False,
+    ) -> str:
         """Cancel ``chat_id``'s in-flight turn. Returns what happened, one of
         :data:`CANCEL_DELIVERED`, :data:`CANCEL_TURN_CHANGED`,
         :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
@@ -9147,7 +9156,15 @@ class ChatManager:
                 this_gw = routing.this_gateway_id()
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)
                 if owner is not None and owner != this_gw:
-                    target = {k: v for k, v in {"turn_id": expected_turn_id, "run_id": run_id}.items() if v}
+                    target = {
+                        k: v
+                        for k, v in {
+                            "turn_id": expected_turn_id,
+                            "run_id": run_id,
+                            "running_only": "1" if running_only else None,
+                        }.items()
+                        if v
+                    }
                     await inbound.publish_control(chat_id, "cancel", **({"extra": target} if target else {}))
                     return CANCEL_PUBLISHED
             return CANCEL_NO_RUNNER
@@ -9156,6 +9173,8 @@ class ChatManager:
             frame["turn_id"] = expected_turn_id
         payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
+            if running_only and not live.turns_undone:
+                return CANCEL_NOT_RUNNING
             # Inside the lock, never before it: this is the only point at
             # which "the turn I mean is still outstanding" is still true when
             # the cancel frame goes out.

@@ -12,6 +12,8 @@ import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
   QUIESCE_COPY,
+  SOCKET_STOP_ACK_MS,
+  SOCKET_STOP_SETTLING_FRAMES,
   STOP_COPY,
   TURN_COPY,
   TURN_OUTCOME_COPY,
@@ -21,9 +23,12 @@ import {
   reconcileStillValid,
   chooseStopTransport,
   createStopLine,
+  noStopTargetCopy,
   shouldSendSocketCancel,
+  socketStopCopy,
   stopContextHolds,
   stopEntryFromDecision,
+  stopSignalCopy,
   wsCloseAction,
   stopPollDelay,
   stopTargetIds,
@@ -8042,7 +8047,11 @@ function handleFrame(frame) {
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
   if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
+  if (SOCKET_STOP_SETTLING_FRAMES.has(frame.type)) _clearSocketStopWait();
   switch (frame.type) {
+    case "cancel_result":
+      _settleSocketStop(frame.outcome);
+      break;
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
@@ -14663,9 +14672,65 @@ document.addEventListener("keydown", (e) => {
 $("cancel-btn").onclick = () => { requestStop(); };
 
 let _stopGeneration = 0;
+let _socketStopWait = null;
 
-function _sendSocketCancel(socket = ws) {
-  socket?.send(JSON.stringify({ type: "cancel" }));
+function _clearSocketStopWait() {
+  if (_socketStopWait) clearTimeout(_socketStopWait.timer);
+  _socketStopWait = null;
+}
+
+function _settleSocketStop(outcome) {
+  if (!_socketStopWait) return;
+  const { chatId } = _socketStopWait;
+  _clearSocketStopWait();
+  const copy = socketStopCopy(outcome);
+  if (copy && chatId === currentChatId) setStatus(copy, outcome === "published" ? "info" : "warn");
+}
+
+async function _stopRunningTurnOverHttp(chatId) {
+  let result;
+  try {
+    result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: [] }),
+    });
+  } catch (err) {
+    if (err && [401, 403, 404].includes(err.status)) {
+      handleExpiredSession(err);
+      return;
+    }
+    if (chatId === currentChatId) setStatus(STOP_COPY.unconfirmed, "error");
+    return;
+  }
+  const copy = stopSignalCopy(result && result.signal);
+  if (chatId !== currentChatId || (copy === STOP_COPY.sent && !_turnInFlight)) return;
+  setStatus(copy, "warn");
+}
+
+function _sendSocketCancel(chatId, socket = ws) {
+  const waiting = _socketStopWait && _socketStopWait.chatId === chatId && _socketStopWait.socket === socket;
+  if (waiting && socket.readyState === WebSocket.OPEN) return;
+  _clearSocketStopWait();
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    _stopRunningTurnOverHttp(chatId);
+    return;
+  }
+  try {
+    socket.send(JSON.stringify({ type: "cancel" }));
+  } catch (_) {
+    _stopRunningTurnOverHttp(chatId);
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!_socketStopWait || _socketStopWait.timer !== timer) return;
+    _socketStopWait = null;
+    if (chatId === currentChatId) _stopRunningTurnOverHttp(chatId);
+  }, SOCKET_STOP_ACK_MS);
+  _socketStopWait = { chatId, socket, timer };
+}
+
+function _reportStopContextLost(chatId) {
+  if (chatId === currentChatId) setStatus(STOP_COPY.unconfirmed, "error");
 }
 
 async function _stopTargets(chatId) {
@@ -14677,7 +14742,7 @@ async function _stopTargets(chatId) {
   const query = known.length ? `?turn_ids=${encodeURIComponent(known.join(","))}` : "";
   const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
   const untracked = !(status.turns || []).length && status.state === "running";
-  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked };
+  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked, state: status.state };
 }
 
 async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt = 0) {
@@ -14714,14 +14779,16 @@ async function requestStop() {
     return;
   }
   if (transport === "socket") {
-    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(clickedSocket);
+    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(chatId, clickedSocket);
+    else _reportStopContextLost(chatId);
     return;
   }
   const generation = ++_stopGeneration;
   try {
-    const { ids, untracked } = await _stopTargets(chatId);
+    const { ids, untracked, state } = await _stopTargets(chatId);
     if (!ids.length) {
-      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(clickedSocket);
+      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(chatId, clickedSocket);
+      else if (chatId === currentChatId) setStatus(noStopTargetCopy(state), "warn");
       return;
     }
     const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {

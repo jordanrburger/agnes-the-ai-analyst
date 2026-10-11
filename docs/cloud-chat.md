@@ -2086,6 +2086,17 @@ chat turn a recorded thing instead of an in-memory one. See
 - **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
   next to the running indicator, every pending turn and the turns asked for,
   so a page can learn how a turn it showed ended.
+- **Stop without durable turns.** A conversation durable turns do not track
+  stops over its socket: `{type: "cancel"}` cancels whatever turn runs, and the
+  server answers that socket with an unsequenced `cancel_result` frame naming
+  `ChatManager.cancel`'s outcome (`delivered`, `published`, `no_runner`, …).
+  Both web Stops pass `running_only`: a session whose runner owes no `done`
+  answers `not_running` and gets no `cancelled` frame or transcript row.
+  When the socket is not open, or neither `cancel_result` nor the turn's end
+  arrives within five seconds, the page posts `turns/cancel` with an empty
+  `turn_ids`, which sends the same untargeted cancel from the server and reports
+  its `signal`. The page always shows the result: "Stop sent", "Nothing is
+  running to stop" or "Stop not confirmed".
 
 ## Known limitations (v1)
 
