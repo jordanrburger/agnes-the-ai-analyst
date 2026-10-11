@@ -847,3 +847,57 @@ def test_get_job_concurrency_cap_error_is_structured(env, monkeypatch):
     failed_get = env["client"].get(f"/api/v1/jobs/{job_id}", headers=_auth(env["owner_token"]))
     assert failed_get.json()["status"] == "failed"
     assert failed_get.json()["error"] == {"code": "concurrency_cap", "message": "cap hit"}
+
+
+def test_live_message_limit_lowered_during_sandbox_start_returns_422(env, monkeypatch, tmp_path):
+    import copy
+
+    from app import instance_config
+    from app.chat.config import ChatConfig
+    from app.chat.manager import ChatManager, get_current_chat_manager, set_current_chat_manager
+    from app.chat.persistence import ChatRepository
+    from app.chat.workdir import WorkdirManager
+    from src.db import get_system_db
+    from tests.chat_fakes import FakeProvider
+
+    settings = copy.deepcopy(instance_config.load_instance_config())
+    settings.setdefault("chat", {})["max_message_chars"] = 10
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    repo = ChatRepository(get_system_db())
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "CLAUDE.md").write_text("instructions")
+
+    class LimitChangingProvider(FakeProvider):
+        async def spawn(self, *, workdir, env, argv):
+            settings["chat"]["max_message_chars"] = 5
+            return await super().spawn(workdir=workdir, env=env, argv=argv)
+
+    provider = LimitChangingProvider()
+    workdir = WorkdirManager(
+        data_dir=tmp_path / "workdir",
+        repo=repo,
+        bundled_template_dir=bundled,
+        server_url="https://example.invalid",
+        agnes_version="0.1.0",
+        get_marketplace_sha=lambda: "sha",
+        get_template_status=lambda: None,
+    )
+    manager = ChatManager(
+        provider=provider, workdir_mgr=workdir, repo=repo, config=ChatConfig(enabled=True, provider="docker")
+    )
+    previous = get_current_chat_manager()
+    set_current_chat_manager(manager)
+    try:
+        response = env["client"].post(
+            "/api/v1/agents/support-bot/responses",
+            json={"input": "123456"},
+            headers=_auth(env["owner_token"]),
+        )
+    finally:
+        set_current_chat_manager(previous)
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "message_too_long"
+    assert provider.spawned
+    for session in repo.list_sessions(user_email="owner@test.com", include_archived=True):
+        assert not any(message.role == "user" for message in repo.list_messages(session.id))

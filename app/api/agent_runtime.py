@@ -1009,6 +1009,11 @@ async def _create_agent_response_impl(
                 # envelope shape (every other error here uses `code`, not
                 # `chat.py`'s `kind`).
                 raise HTTPException(status_code=429, detail=concurrency_cap_detail(exc)) from exc
+            except RuntimeError as exc:
+                if str(exc) != "message_too_long":
+                    raise
+                _abandon_run(run_id, "message_too_long", "message exceeds the current character limit")
+                raise HTTPException(status_code=422, detail={"code": "message_too_long"}) from exc
 
             if refused is not None:
                 status_code = 409
