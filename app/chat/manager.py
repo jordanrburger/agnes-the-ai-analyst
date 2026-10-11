@@ -58,7 +58,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import ChatConfig, concurrency_cap_for, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -2881,7 +2881,7 @@ class ChatManager:
             # raises the cap in /admin/server-config must not have to restart the
             # app (which kills every running conversation) to hand out the slot.
             # See app/chat/config.concurrency_cap.
-            cap = concurrency_cap(self._config)
+            cap = concurrency_cap_for(self._config, user_email)
             if active >= cap:
                 raise ConcurrencyCapHit(
                     f"user {user_email} has {active} active sessions; cap = {cap}",
@@ -7280,7 +7280,7 @@ class ChatManager:
             open_ids, _ = self._open_session_ids(sender)
             active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
-            cap = concurrency_cap(self._config)
+            cap = concurrency_cap_for(self._config, sender)
             if active >= cap:
                 message = f"user {sender} has {active} active sessions; cap = {cap}"
                 for entry in [e for e in list(live.sinks) if e.participant_email == sender]:
@@ -10919,7 +10919,7 @@ async def enforce_concurrency_cap_on_resume(
         # Same fail-open-to-serving posture as resolve_or_create_slack_session.
         logger.warning("producer-side cap-on-resume check for %s failed — allowing the resume", sender, exc_info=True)
         return
-    cap = concurrency_cap(config)
+    cap = concurrency_cap_for(config, sender)
     if active >= cap:
         raise ConcurrencyCapHit(f"user {sender} has {active} active sessions; cap = {cap}", active=active, cap=cap)
 
@@ -10960,7 +10960,7 @@ def resolve_or_create_slack_session(
         # Same fail-open-to-serving posture as _active_count_for_user.
         logger.warning("producer-side session count for %s failed — allowing create", user_email, exc_info=True)
         active = 0
-    cap = concurrency_cap(config)
+    cap = concurrency_cap_for(config, user_email)
     if active >= cap:
         raise ConcurrencyCapHit(
             f"user {user_email} has {active} active sessions; cap = {cap}",

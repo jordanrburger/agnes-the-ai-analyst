@@ -10,7 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from app.instance_config import coerce_flag_value, get_value
+from app.auth.system_users import is_check_runner
+from app.instance_config import coerce_flag_value, get_memory_config, get_value
 
 logger = logging.getLogger(__name__)
 
@@ -471,6 +472,14 @@ def concurrency_cap(config: ChatConfig) -> int:
         )
         return fallback
     return cap
+
+
+def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
+    cap = concurrency_cap(config)
+    if not is_check_runner(user_email):
+        return cap
+    memory = get_memory_config() or {}
+    return max(cap, int(memory.get("check_parallel_attempts") or 0))
 
 
 def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:

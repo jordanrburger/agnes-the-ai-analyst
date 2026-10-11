@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 from tests.db_pg._memory_delivery_util import MemoryWorld, memory_world
@@ -44,6 +45,7 @@ class RecordedTurnExecutor:
         self.on_call = on_call
         self.calls = 0
         self.sessions: list[str] = []
+        self._lock = threading.Lock()
 
     def chat_cap_reached(self):
         return self.chat_capped
@@ -52,19 +54,21 @@ class RecordedTurnExecutor:
         from app.chat.check_executor import TurnOutcome
         from app.chat.memory_rules import render_check_session_rules
 
-        self.calls += 1
-        session_id = f"{self.prefix}{self.calls}"
-        self.sessions.append(session_id)
+        with self._lock:
+            self.calls += 1
+            call = self.calls
+            session_id = f"{self.prefix}{call}"
+            self.sessions.append(session_id)
         on_session_created(session_id)
-        if self.calls in self.errors:
+        if call in self.errors:
             if self.on_call:
-                self.on_call(self.calls, session_id)
-            return TurnOutcome(session_id, "", [], False, self.errors[self.calls], 0.0)
+                self.on_call(call, session_id)
+            return TurnOutcome(session_id, "", [], False, self.errors[call], 0.0)
         session = SimpleNamespace(id=session_id, user_email=RUNNER, agent_id=None, is_co_session=False, started_at=None)
         rules = "\n".join((render_check_session_rules(session) or {}).values())
         answer = self.answer_for(rules)
         if self.on_call:
-            self.on_call(self.calls, session_id)
+            self.on_call(call, session_id)
         return TurnOutcome(session_id, answer, [{"parts": [{"type": "text", "text": answer}]}], False, None, self.cost)
 
     def answer_for(self, rules: str) -> str:
