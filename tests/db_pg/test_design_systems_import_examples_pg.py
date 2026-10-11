@@ -237,7 +237,8 @@ def test_the_list_links_each_systems_fonts_from_allowed_hosts_only(
     c, admin = seeded_app_both["client"], _auth(seeded_app_both["admin_token"])
     bundle = json.loads((ds_api.EXAMPLE_DESIGN_SYSTEMS_DIR / "tech-docs.json").read_text())["bundle"]
     playfair = "https://fonts.googleapis.com/css2?family=Playfair+Display&display=swap"
-    bundle["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": playfair}]
+    smuggled = "https://fonts.googleapis.com/css2?family=A\nhttps://evil.example.com/x.css"
+    bundle["fonts"] = [{"href": "/_static/fonts/fonts.css"}, {"href": playfair}, {"href": smuggled}]
     c.post("/api/design-systems", headers=admin, json={"slug": "serif-pack", "name": "Serif pack"})
     r = c.post("/api/design-systems/serif-pack/versions", headers=admin, json={"bundle": bundle})
     assert r.status_code == 201, r.text

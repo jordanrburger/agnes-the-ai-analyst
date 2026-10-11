@@ -36,15 +36,15 @@ function palette(swatches: Swatches): string[] {
 const FONTS_STYLESHEET = '/static/artifacts/fonts/fonts.css'
 
 function useDesignSystemFonts(links: readonly string[] = []) {
-  const hrefs = [FONTS_STYLESHEET, ...links].join('\n')
+  const hrefs = JSON.stringify([FONTS_STYLESHEET, ...links])
   useEffect(() => {
     const loaded = new Set(
       Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'), (l) =>
         l.getAttribute('href'),
       ),
     )
-    for (const href of hrefs.split('\n')) {
-      if (loaded.has(href) || !/^(https:\/\/|\/static\/)/.test(href)) continue
+    for (const href of JSON.parse(hrefs) as string[]) {
+      if (loaded.has(href) || !/^(https:\/\/|\/static\/)[^\s]*$/.test(href)) continue
       const link = document.createElement('link')
       link.rel = 'stylesheet'
       link.href = href

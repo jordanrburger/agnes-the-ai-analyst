@@ -139,7 +139,7 @@ def _app_font_links(hrefs: tuple[str, ...]) -> list[str]:
             link = APP_FONTS_HREF
         else:
             parts = urlsplit(href)
-            if parts.scheme != "https" or parts.hostname not in hosts:
+            if any(c.isspace() or ord(c) < 32 for c in href) or parts.scheme != "https" or parts.hostname not in hosts:
                 continue
             link = href
         if link not in links:
