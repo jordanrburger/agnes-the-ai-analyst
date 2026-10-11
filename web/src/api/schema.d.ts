@@ -3588,7 +3588,7 @@ export interface paths {
         post?: never;
         /**
          * Clear Entra Client Secret
-         * @description Remove the stored client secret and turn the source off. Memberships, groups and bindings stay.
+         * @description Remove the stored client secret and turn the source off. Memberships, groups and bindings stay until the source is turned off with `PUT /state`.
          */
         delete: operations["clear_entra_client_secret_api_admin_group_sources_entra_client_secret_delete"];
         options?: never;
