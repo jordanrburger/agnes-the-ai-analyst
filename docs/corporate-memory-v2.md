@@ -518,7 +518,9 @@ A person sees the items that reach them on `/memory/items` (React, behind
 Library page as "Items you receive (N)". Each row shows the item's title,
 statement, domains and how many conversations taught it: the distinct
 conversations in the evidence of every proposal that wrote one of its
-revisions, withdrawn evidence and problem reports excluded. The list is
+revisions. Withdrawn evidence and evidence with no conversation behind it
+(problem reports, Kai notes and notes suggested outside a chat) are not
+counted. The list is
 `select_items(audience_for(person))`, the same selection every delivery
 surface reads.
 
@@ -540,8 +542,12 @@ true, so it never reaches the improvement agent.
 **Problem reports.** A person can report a problem with an item they receive.
 The note is masked for contact details and recorded as one direct memory
 signal: origin `item_report`, kind `user_corrected`, source `memory_item`,
-thread id the item id, subject the item's title, statement `"<the item's
-statement>" is wrong or incomplete: <note>`. A direct improvement run is
+thread id the item id, subject the item's title, statement `<note> (a
+reported problem with the item "<the item's statement>")`. The note comes
+first, so a fallback proposal cut to the statement limit keeps it. Two people
+filing the same note are two pieces of evidence: an item report's evidence key
+includes the reporter. The daily cap is counted and enforced in the insert's
+transaction, under a per-person advisory lock. A direct improvement run is
 queued at once. The agent's retrieval finds the reported item as the nearest
 candidate, so its decision is an `update`, `retire` or `resolve_conflict`
 against it, or `no_change`; the report itself never changes the item. A person

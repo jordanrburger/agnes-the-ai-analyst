@@ -6,6 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
+import {
+  DISMISS_LABEL,
+  RECEIVED_VIEWS,
+  RESTORE_LABEL,
+} from '../../features/received-memory/columns'
 
 const PAGE = '/memory/items'
 const calls: { method: string; path: string }[] = []
@@ -18,11 +23,14 @@ function json(body: unknown, status = 200) {
   })
 }
 
+const TITLE = 'Returns window'
+const DISMISSED_VIEW = RECEIVED_VIEWS.find((view) => view.id === 'dismissed')!.label
+
 function item() {
   return {
     id: 'mem_1',
     revision: 1,
-    title: 'Returns window',
+    title: TITLE,
     statement: 'The returns window is thirty days.',
     domain_ids: ['md_company'],
     domain_names: ['Company'],
@@ -74,14 +82,14 @@ function mount() {
 describe('Items you receive', () => {
   it('dismissing an item sends it to the Dismissed view', async () => {
     mount()
-    const row = (await screen.findByText('Returns window')).closest('tr') as HTMLElement
-    await userEvent.click(within(row).getByRole('button', { name: 'Dismiss' }))
+    const row = (await screen.findByText(TITLE)).closest('tr') as HTMLElement
+    await userEvent.click(within(row).getByRole('button', { name: DISMISS_LABEL }))
     await waitFor(() =>
       expect(calls).toContainEqual({ method: 'PUT', path: '/api/memory/received/mem_1/dismissal' }),
     )
-    await waitFor(() => expect(screen.queryByText('Returns window')).not.toBeInTheDocument())
-    await userEvent.click(screen.getByRole('link', { name: /Dismissed/ }))
-    const moved = (await screen.findByText('Returns window')).closest('tr') as HTMLElement
-    expect(within(moved).getByRole('button', { name: 'Restore' })).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText(TITLE)).not.toBeInTheDocument())
+    await userEvent.click(screen.getByRole('link', { name: new RegExp(DISMISSED_VIEW) }))
+    const moved = (await screen.findByText(TITLE)).closest('tr') as HTMLElement
+    expect(within(moved).getByRole('button', { name: RESTORE_LABEL })).toBeInTheDocument()
   })
 })

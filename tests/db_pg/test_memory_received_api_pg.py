@@ -93,3 +93,53 @@ def test_a_report_becomes_one_correction_and_then_a_proposal_against_the_item(wo
         assert world.client.post(url, json={"note": "again"}, headers=world.headers("fin1")).status_code == 202
     refused = world.client.post(url, json={"note": "again"}, headers=world.headers("fin1"))
     assert (refused.status_code, refused.json()["detail"]) == (429, {"error": "report_limit"})
+
+
+def test_two_people_filing_the_same_report_are_two_supporters(world):
+    from src.corporate_memory.improvement_agent import run_improvement
+    from src.repositories import improvement_proposals_repo
+
+    item_id = world.approve("The returns window is thirty days.", domains=["md_company"], title="returns window")
+    url = f"/api/memory/received/{item_id}/reports"
+    for person in ("fin1", "sales1"):
+        response = world.client.post(url, json={"note": "It is fourteen days"}, headers=world.headers(person))
+        assert response.status_code == 202, response.text
+
+    run_improvement(_UpdateTheReportedItem(item_id), deadline=time.monotonic() + 60, direct_only=True)
+    proposals = [p for p in improvement_proposals_repo().list(limit=10) if p["status"] != "applied"]
+    assert [p["support_distinct_users"] for p in proposals] == [2]
+
+
+def test_only_conversations_count_as_teaching_an_item(world):
+    from src.corporate_memory.review import decide
+    from src.repositories import improvement_proposals_repo, memory_items_repo
+
+    def signal(source, thread_id, user_id):
+        return {
+            "evidence_kind": "signal",
+            "source": source,
+            "thread_id": thread_id,
+            "user_id": user_id,
+            "statement": "The fiscal year starts in July.",
+        }
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="fiscal year",
+        payload={
+            "title": "fiscal year",
+            "statement": "The fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_company"],
+            "conflict_item_ids": [],
+        },
+        evidence=[
+            signal("chat", "chat-1", "fin1"),
+            signal("keboola_kai_memory", "conn-1/note-1", "fin1"),
+            signal("chat", "note:mem-note-1", "sales1"),
+            signal("memory_item", "mem_x", "sales1"),
+        ],
+    )
+    item_id = decide(proposal["id"], decision="approve", actor_id="admin1")["item"]["id"]
+    assert memory_items_repo().conversation_counts([item_id]) == {item_id: 1}

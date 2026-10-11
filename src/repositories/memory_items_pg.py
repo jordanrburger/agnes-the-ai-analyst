@@ -12,7 +12,7 @@ from sqlalchemy.engine import Connection, Engine
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
 from src.models.memory_items import MemoryItem, MemoryItemDismissal, MemoryItemDomain, MemoryItemRevision
-from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, NOTE_THREAD_PREFIX
 
 ITEM_ACTIVE = "active"
 ITEM_RETIRED = "retired"
@@ -315,7 +315,11 @@ class MemoryItemsPgRepository:
             .where(
                 revisions.c.item_id.in_(wanted),
                 evidence.c.thread_id.is_not(None),
-                evidence.c.source.is_distinct_from(ITEM_REPORT_SOURCE),
+                sa.or_(
+                    evidence.c.source.is_(None),
+                    evidence.c.source.not_in([ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE]),
+                ),
+                evidence.c.thread_id.not_like(f"{NOTE_THREAD_PREFIX}%"),
                 evidence.c.withdrawn_at.is_(None),
             )
             .group_by(revisions.c.item_id)

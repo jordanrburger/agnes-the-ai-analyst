@@ -3,6 +3,10 @@ import type { ReceivedItem } from './api'
 
 export type ReceivedView = 'used' | 'dismissed'
 
+export const DISMISS_LABEL = 'Dismiss'
+export const RESTORE_LABEL = 'Restore'
+export const REPORT_LABEL = 'Report a problem'
+
 export const RECEIVED_VIEWS: { id: ReceivedView; label: string }[] = [
   { id: 'used', label: 'Used for you' },
   { id: 'dismissed', label: 'Dismissed' },
@@ -48,9 +52,9 @@ export function receivedRowActions(
 ) {
   const actions: RowAction[] = [
     item.dismissed
-      ? { label: 'Restore', disabled: busy, onClick: () => handlers.onRestore(item) }
-      : { label: 'Dismiss', disabled: busy, onClick: () => handlers.onDismiss(item) },
-    { label: 'Report a problem', onClick: () => handlers.onReport(item) },
+      ? { label: RESTORE_LABEL, disabled: busy, onClick: () => handlers.onRestore(item) }
+      : { label: DISMISS_LABEL, disabled: busy, onClick: () => handlers.onDismiss(item) },
+    { label: REPORT_LABEL, onClick: () => handlers.onReport(item) },
   ]
   return <RowActions actions={actions} />
 }
