@@ -254,6 +254,14 @@ async def _drain_until_done(handle, timeout: float = 5.0) -> list[dict]:
     return frames
 
 
+async def _until(predicate, timeout: float = 5.0) -> None:
+    async def _poll() -> None:
+        while not predicate():
+            await asyncio.sleep(0)
+
+    await asyncio.wait_for(_poll(), timeout)
+
+
 def _types(frames: list[dict]) -> list[str]:
     return [f["type"] for f in frames]
 
@@ -4593,11 +4601,10 @@ def test_a_stop_drops_a_continuation_already_queued_behind_it():
         assert _types(first) == ["activity", "activity", "token"]
 
         await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT})
-        await asyncio.sleep(0.05)
-        assert handle._pending_msgs
+        await _until(lambda: handle._pending_msgs)
 
         await _send(handle, {"type": "cancel", "turn_id": "turn-1"})
-        await asyncio.sleep(0.05)
+        await _until(lambda: not handle._pending_msgs)
         gate.set()
         await _drain_until_done(handle)
         await handle.kill()
@@ -4629,11 +4636,11 @@ def test_a_dropped_continuation_does_not_misattribute_a_later_real_turns_done():
 
         await _send(handle, {"type": "user_msg", "text": "second", "turn_id": "turn-b"})
         await _send(handle, {"type": "user_msg", "text": kep._CONTINUE_DELIVERY_TEXT, "turn_id": "turn-c"})
-        await asyncio.sleep(0.05)
+        await _until(lambda: len(handle._pending_msgs) == 2)
         assert [tid for _, tid in handle._pending_msgs] == ["turn-b", "turn-c"]
 
         await _send(handle, {"type": "cancel", "turn_id": "turn-a"})
-        await asyncio.sleep(0.05)
+        await _until(lambda: handle._dropped_turn_ids == {"turn-c"})
         assert handle._dropped_turn_ids == {"turn-c"}
         assert [tid for _, tid in handle._pending_msgs] == ["turn-b", "turn-c"]
 
@@ -4693,7 +4700,7 @@ def test_a_stop_of_an_unrelated_later_turn_still_drops_a_continuation_requested_
         await _send(handle, {"type": "user_msg", "text": "something else", "turn_id": "turn-b"})
         await asyncio.wait_for(handle.stdout.readline(), 5.0)
         await _send(handle, {"type": "cancel", "turn_id": "turn-b"})
-        await asyncio.sleep(0.05)
+        await _until(lambda: handle._continuation_requested_epoch != handle._interrupt_epoch)
         gate.set()
         await _drain_until_done(handle)
         assert handle._continuation_requested_epoch != handle._interrupt_epoch
