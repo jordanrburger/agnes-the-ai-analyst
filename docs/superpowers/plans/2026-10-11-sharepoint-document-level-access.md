@@ -75,9 +75,10 @@ is ready, without adding a wider path:
     table policies use (N5). In `document` mode a non-SharePoint file needs today's collection grant; a
     SharePoint-origin file needs the predicate of design §3.6 (until slice 3: `FALSE`), its audience class, and a
     collection grant **only** when an admin has restricted that collection (design §3.6 `can_read_file`). In
-    `collection` mode every file needs today's collection grant, and a SharePoint file whose verified binding points
-    at an ACL root below its scope root is denied: that is today's S21 leak (validation §2.6), closed as soon as
-    slice 2's walk has run, and it keeps a rollback from re-opening it. Forgetting the scope is a type error, and a
+    `collection` mode every file needs today's collection grant and nothing else: the mode is exactly today's
+    behaviour, before the switch and after a rollback. Today's S21 case (a file with its own permissions readable
+    through its folder's collection, validation §2.6) is not a leak on the customer instance, where every user may
+    read every ingested document; it is closed by `document` mode. Forgetting the scope is a type error, and a
     static guard (slice 1) keeps it that way.
   - `manifest_readable(reader, subjects)`, for content stored as a derived copy (digests, memories, agent memories,
     chat turns). The store records each subject explicitly, also when it has no SharePoint dependency, so "recorded,
@@ -100,6 +101,10 @@ is ready, without adding a wider path:
   because it lets the code reach the customer instance before the consents arrive and the first walk completes, and
   because switching back is the rollback. Corporate memory items made before the release are delivered as today
   (N8).
+- **Sensitive documents come after slice 8.** A rollback returns to today's behaviour, where a collection's readers
+  read every file in it. So a library whose documents not every user may read is added to Agnes only after slice 8
+  has removed the `collection` mode (product owner, 2026-10-11). Until then nothing disappears for users: before the
+  switch every file stays readable exactly as today.
 
 The design's §7 text is updated in v6 to point here.
 
@@ -547,12 +552,11 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
 
 1. Slice 0 as soon as it is merged (no setting).
 2. Slices 1 and 2 deployed; `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
-   status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Once a drive's walk has run, its files with their own permissions
-   below the scope root disappear from the scope's collection even in `collection` mode (§2): announce it, it closes
-   today's S21 leak. Consent: Graph full control (or read-only, O2), `GroupMember.Read.All`,
+   status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent: Graph full control (or read-only, O2), `GroupMember.Read.All`,
    `User.Read.All`, SharePoint REST `Sites.Read.All` with a certificate.
 3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
    tenant.
 4. Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
 5. Slice 8 after two weeks on `document` without a rollback.
+6. Libraries with sensitive documents are added after slice 8 (§2).
