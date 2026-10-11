@@ -53,6 +53,12 @@ def _received(user: dict, *, include_dismissed: bool) -> list[tuple[dict[str, An
     return [(item, item["id"] in audience.dismissed) for item in everything]
 
 
+def received_item_count(user: dict) -> int | None:
+    if not delivery_enabled():
+        return None
+    return len(select_items(audience_for(user)))
+
+
 def _out(rows: list[tuple[dict[str, Any], bool]]) -> list[ReceivedItemOut]:
     if not rows:
         return []
