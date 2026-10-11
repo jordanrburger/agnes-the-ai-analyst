@@ -222,6 +222,11 @@ Every run needs a fresh instance: the runner refuses one that already holds memo
 admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
 at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
 
+Time and cost, measured on 2026-10-11 on an M-series MacBook: the `regression` tier's ingest and review under
+`scripted-oracle` (30 conversations, 24 proposals) took about 35 minutes and $0.35 (session analysis, the improvement
+agent and the harness's lesson matcher). About 4 of those minutes are provisioning, which signs in 25 people one by
+one.
+
 ## Tear down
 
 ```bash
