@@ -3,7 +3,10 @@
 Admin-only (the rail shows the Admin row only to admins). Organized exactly
 like the admin sidebar: Overview, then the three MANAGE sections, then the
 three MAINTAIN sections. When a non-admin needs one of these, tell them to
-ask their admin and name the page.
+ask their admin and name the page. The one exception is the Improvement page
+(`/admin/improvement`): a memory curator who is not an admin opens its
+Review, Memory items and Conflicts tabs from the "Review proposals" link on
+`/memory`.
 
 - `/admin` — Overview: the admin dashboard — what needs attention (failing
   syncs, pending submissions, signals), not a menu.
