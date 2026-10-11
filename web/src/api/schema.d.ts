@@ -41452,10 +41452,14 @@ export interface components {
             reason?: string | null;
             /** Replaces Id */
             replaces_id?: string | null;
+            /** Shared At */
+            shared_at?: string | null;
             /** Source Session Id */
             source_session_id?: string | null;
             /** Status */
             status: string;
+            /** Written By User Id */
+            written_by_user_id?: string | null;
         };
         /** MemorySignalOut */
         MemorySignalOut: {
