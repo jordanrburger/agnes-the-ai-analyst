@@ -594,6 +594,20 @@ def user_may_use_tool(tool: Dict[str, Any], user_id: Optional[str]) -> bool:
     )
 
 
+def driver_may_use_tool(tool: Dict[str, Any], authority: CallerAuthority) -> bool:
+    return not authority.driven_by_non_owner or user_may_use_tool(tool, authority.driver_user_id)
+
+
+def enforce_driver_grant(tool: Dict[str, Any], authority: CallerAuthority) -> None:
+    if not authority.driven_by_non_owner:
+        return
+    if not driver_may_use_tool(tool, authority):
+        raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
+    from app.auth.access import _user_group_ids
+
+    check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(str(authority.driver_user_id))))
+
+
 class SignInUnavailable(GrantDenied):
     def __init__(self, source_label: str):
         super().__init__(
@@ -611,17 +625,12 @@ def enforce_personal_sign_in(tool: Dict[str, Any], source: Dict[str, Any], autho
 
     label = source.get("name") or source["id"]
     try:
-        user_id, uses_driver_login = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority)
     except AgentCredentialUnavailable as exc:
         raise SignInUnavailable(label) from exc
     if not user_id:
         raise OwnerLoginNotLent(source_label=label, source_id=source["id"])
-    if uses_driver_login:
-        if not user_may_use_tool(tool, user_id):
-            raise GrantDenied(f"no grant on tool {tool.get('tool_id')!r} for your groups")
-        from app.auth.access import _user_group_ids
-
-        check_mutating(tool, is_admin=False, group_ids=list(_user_group_ids(user_id)))
+    enforce_driver_grant(tool, authority)
     return user_id
 
 
@@ -869,7 +878,7 @@ def passthrough_forward_verdict(
     except SignInUnavailable as exc:
         return Refusal("sign_in_unavailable", exc)
     except MutatingNotAllowed as exc:
-        return Refusal("mutating_not_allowed", exc)
+        return Refusal("mutating_not_allowed_for_you", exc)
     except GrantDenied as exc:
         return Refusal("no_grant_for_you", exc)
     try:
