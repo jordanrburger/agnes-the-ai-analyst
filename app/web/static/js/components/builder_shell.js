@@ -285,6 +285,27 @@
     return html;
   }
 
+  function pickOption(frame, sel, qi, label) {
+    var q = ((frame && frame.questions) || [])[qi] || {};
+    var cur = sel.selected[qi] || [];
+    if (q.multiSelect) {
+      sel.selected[qi] = cur.indexOf(label) >= 0 ? cur.filter(function (l) { return l !== label; }) : cur.concat([label]);
+    } else {
+      sel.selected[qi] = cur[0] === label ? [] : [label];
+      sel.other[qi] = '';
+    }
+  }
+
+  function questionAnswers(frame, sel) {
+    var answers = {};
+    ((frame && frame.questions) || []).forEach(function (q, i) {
+      var other = (sel.other[i] || '').trim(), picked = sel.selected[i] || [];
+      var val = other || picked.join(', ');
+      if (val) answers[q.question] = val;
+    });
+    return answers;
+  }
+
   /* An approval card — a tool the engine will not run unasked. The builder
      profile only needs read-only tools, so this is rare; but a turn parked
      on a card nobody can see would be worse than a card.
@@ -596,7 +617,12 @@
        tool that starts after the model has already said something keeps its
        label, as a status line under the text — a turn that writes a sentence
        and then runs a query must not look idle while the query runs. */
-    if (pv.busy) {
+    var cards = (pv.question ? question(pv.question, o.qSel) : '') +
+                (pv.approval ? approval(pv.approval) : '');
+    if (pv.busy && cards) {
+      var said = visibleStream(pv.stream);
+      if (said) rows.push({ role: 'assistant', text: said, markdown: true });
+    } else if (pv.busy) {
       var streamed = visibleStream(pv.stream);
       var label = window.BuilderPreview.phaseLabel(pv.phase);
       var trail = window.BuilderPreview.activityTrail(pv.ran);
@@ -606,8 +632,8 @@
             phase: [running, trail].filter(Boolean).join(' · ') }
         : { role: 'assistant', text: [label, trail].filter(Boolean).join(' · '), busy: true, slow: true });
     }
-    var transcript = rows.length || pv.err
-      ? conversation({ id: o.id, rows: rows, err: pv.err })
+    var transcript = rows.length || pv.err || cards
+      ? conversation({ id: o.id, rows: rows, err: pv.err, cards: cards })
       : conversationEmpty({ id: o.id, icon: o.icon, text: o.emptyText });
     return {
       transcriptHtml: transcript,
@@ -1006,6 +1032,8 @@
     conversationEmpty: conversationEmpty,
     visibleStream: visibleStream,
     question: question,
+    pickOption: pickOption,
+    questionAnswers: questionAnswers,
     approval: approval,
     fallbackNotice: fallbackNotice,
     composer: composer,

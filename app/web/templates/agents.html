@@ -3181,6 +3181,11 @@
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
+  var pvQSel = { rid: null, selected: {}, other: {} };
+  function clearCardSel(onPv) {
+    if (onPv) pvQSel = { rid: null, selected: {}, other: {} };
+    else qSel = { selected: {}, other: {} };
+  }
   var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
   var turnProposed = false;     // ...and did it reach the panel before it did
   var convResumed = false;      // this conversation came back from the server (see handEditNote)
@@ -3579,8 +3584,12 @@
      with the reason as its placeholder rather than accepting a message that
      would go nowhere. */
   function previewPaneParts(a) {
+    if (pv.question && pvQSel.rid !== pv.question.request_id) {
+      pvQSel = { rid: pv.question.request_id, selected: {}, other: {} };
+    }
     var parts = BuilderShell.previewPane({
       pv: pv,
+      qSel: pvQSel,
       id: 'ag-pv-conv',
       icon: CUBE_SVG,
       emptyText: 'Talk to ' + a.name + ' the way your team will.',
@@ -5222,36 +5231,28 @@
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
        builder session's own socket. */
-    if (t.hasAttribute('data-ag-qopt') && be.question) {
-      var qi = t.getAttribute('data-ag-qopt'), label = t.getAttribute('data-ag-qlabel');
-      var q = (be.question.questions || [])[qi] || {};
-      var cur = qSel.selected[qi] || [];
-      if (q.multiSelect) {
-        qSel.selected[qi] = cur.indexOf(label) >= 0 ? cur.filter(function (l) { return l !== label; }) : cur.concat([label]);
-      } else {
-        qSel.selected[qi] = cur[0] === label ? [] : [label];
-        qSel.other[qi] = '';   // free text and a pick are one answer on single-select
-      }
+    var onPv = builderTab === 'preview';
+    var cardQ = onPv ? pv.question : be.question;
+    var cardAppr = onPv ? pv.approval : be.approval;
+    var cardEngine = onPv ? preview : builderEngine;
+    var cardSel = onPv ? pvQSel : qSel;
+    if (t.hasAttribute('data-ag-qopt') && cardQ) {
+      BuilderShell.pickOption(cardQ, cardSel, t.getAttribute('data-ag-qopt'), t.getAttribute('data-ag-qlabel'));
       renderConvPane();
       return;
     }
-    if (t.hasAttribute('data-ag-qsubmit') && be.question) {
-      var answers = {};
-      (be.question.questions || []).forEach(function (q2, i) {
-        var other = (qSel.other[i] || '').trim(), picked = qSel.selected[i] || [];
-        var val = other || picked.join(', ');   // the AskUserQuestion output shape: comma-joined
-        if (val) answers[q2.question] = val;
-      });
+    if (t.hasAttribute('data-ag-qsubmit') && cardQ) {
+      var answers = BuilderShell.questionAnswers(cardQ, cardSel);
       if (!Object.keys(answers).length) return;
-      if (builderEngine.answerQuestion(be.question.request_id, { answers: answers })) qSel = { selected: {}, other: {} };
+      if (cardEngine.answerQuestion(cardQ.request_id, { answers: answers })) clearCardSel(onPv);
       return;
     }
-    if (t.hasAttribute('data-ag-qdismiss') && be.question) {
-      if (builderEngine.answerQuestion(be.question.request_id, { dismissed: true })) qSel = { selected: {}, other: {} };
+    if (t.hasAttribute('data-ag-qdismiss') && cardQ) {
+      if (cardEngine.answerQuestion(cardQ.request_id, { dismissed: true })) clearCardSel(onPv);
       return;
     }
-    if (t.hasAttribute('data-ag-approve') && be.approval) {
-      builderEngine.decideApproval(be.approval.request_id, t.getAttribute('data-ag-approve'));
+    if (t.hasAttribute('data-ag-approve') && cardAppr) {
+      cardEngine.decideApproval(cardAppr.request_id, t.getAttribute('data-ag-approve'));
       return;
     }
     if (t.hasAttribute('data-ag-tab')) {
@@ -5695,7 +5696,7 @@
     // The question card's free-text answer. Held, not rendered: a re-render
     // would take the caret.
     var qo = e.target.getAttribute && e.target.getAttribute('data-ag-qother');
-    if (qo !== null && qo !== undefined) { qSel.other[qo] = e.target.value; return; }
+    if (qo !== null && qo !== undefined) { (builderTab === 'preview' ? pvQSel : qSel).other[qo] = e.target.value; return; }
     // Ingredient search — partial-render only the rows + count so the input
     // keeps focus and caret while typing (a full renderBuilder would not).
     var sk = e.target.getAttribute && e.target.getAttribute('data-ag-search');
