@@ -1,0 +1,120 @@
+import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
+import type {
+  Annotation,
+  Check,
+  CheckDetail,
+  CheckListParams,
+  Decision,
+  DecisionBody,
+  Domain,
+  Item,
+  ItemDetail,
+  ItemListParams,
+  OpenQuestion,
+  Proposal,
+  ProposalListParams,
+  ProposalSummary,
+  RetargetBody,
+  ShareTarget,
+  UsageResponse,
+} from './types'
+
+export function improvementApi(api: ApiClient) {
+  return {
+    proposals: async (params: ProposalListParams = {}): Promise<ProposalSummary[]> =>
+      (
+        await unwrap(
+          api.GET('/api/memory/proposals', { params: { query: { limit: 200, ...params } } }),
+        )
+      ).proposals,
+    proposal: (id: string): Promise<Proposal> =>
+      unwrap(
+        api.GET('/api/memory/proposals/{proposal_id}', { params: { path: { proposal_id: id } } }),
+      ),
+    decide: (id: string, body: DecisionBody): Promise<Decision> =>
+      unwrap(
+        api.PATCH('/api/memory/proposals/{proposal_id}', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
+    requeueChecks: (id: string) =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/evaluations', {
+          params: { path: { proposal_id: id } },
+        }),
+      ),
+    retarget: (id: string, body: RetargetBody): Promise<Proposal> =>
+      unwrap(
+        api.POST('/api/memory/proposals/{proposal_id}/retargeting', {
+          params: { path: { proposal_id: id } },
+          body,
+        }),
+      ),
+    checks: async (params: CheckListParams): Promise<Check[]> =>
+      (
+        await unwrap(
+          api.GET('/api/memory/checks', { params: { query: { limit: 200, ...params } } }),
+        )
+      ).checks,
+    check: (id: string): Promise<CheckDetail> =>
+      unwrap(api.GET('/api/memory/checks/{check_id}', { params: { path: { check_id: id } } })),
+    items: async (params: ItemListParams = {}): Promise<Item[]> =>
+      (await unwrap(api.GET('/api/memory/items', { params: { query: { limit: 200, ...params } } })))
+        .items,
+    item: (id: string): Promise<ItemDetail> =>
+      unwrap(api.GET('/api/memory/items/{item_id}', { params: { path: { item_id: id } } })),
+    itemUsage: (id: string): Promise<UsageResponse> =>
+      unwrap(
+        api.GET('/api/memory/items/{item_id}/usage', {
+          params: { path: { item_id: id }, query: { limit: 200 } },
+        }),
+      ),
+    retire: (id: string, note: string | null): Promise<Item> =>
+      unwrap(
+        api.POST('/api/memory/items/{item_id}/retire', {
+          params: { path: { item_id: id } },
+          body: note ? { note } : {},
+        }),
+      ),
+    annotations: async (): Promise<Annotation[]> =>
+      (
+        await unwrap(
+          api.GET('/api/admin/semantic-annotations', { params: { query: { limit: 200 } } }),
+        )
+      ).annotations,
+    domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,
+    audiences: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
+    openQuestions: async (includeDecided: boolean): Promise<OpenQuestion[]> =>
+      (
+        await unwrap(
+          api.GET('/api/memory/open-questions', {
+            params: { query: { include_decided: includeDecided, limit: 200 } },
+          }),
+        )
+      ).questions,
+    answer: (id: string, answer: string): Promise<OpenQuestion> =>
+      unwrap(
+        api.POST('/api/memory/open-questions/{question_id}/answer', {
+          params: { path: { question_id: id } },
+          body: { answer },
+        }),
+      ),
+    dismissQuestion: (id: string, note: string | null): Promise<OpenQuestion> =>
+      unwrap(
+        api.PUT('/api/memory/open-questions/{question_id}/dismissal', {
+          params: { path: { question_id: id } },
+          body: note ? { note } : {},
+        }),
+      ),
+    reopenQuestion: (id: string): Promise<OpenQuestion> =>
+      unwrap(
+        api.DELETE('/api/memory/open-questions/{question_id}/dismissal', {
+          params: { path: { question_id: id } },
+        }),
+      ),
+  }
+}
+
+export type ImprovementApi = ReturnType<typeof improvementApi>

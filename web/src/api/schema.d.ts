@@ -40914,6 +40914,26 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** MemoryDomainListResponse */
+        MemoryDomainListResponse: {
+            /** Domains */
+            domains: components["schemas"]["MemoryDomainOut"][];
+        };
+        /** MemoryDomainOut */
+        MemoryDomainOut: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
         /** MemoryEvaluationQueuedOut */
         MemoryEvaluationQueuedOut: {
             /** Proposal Id */
@@ -88688,7 +88708,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryDomainListResponse"];
                 };
             };
             /** @description Not authenticated */
