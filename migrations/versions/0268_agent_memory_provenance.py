@@ -26,7 +26,21 @@ def upgrade() -> None:
         UPDATE agent_memories AS m
         SET written_by_user_id = u.id
         FROM chat_sessions AS s
-        JOIN users AS u ON lower(u.email) = lower(s.user_email)
+        JOIN users AS u ON u.email = s.user_email
+        WHERE s.id = m.source_session_id AND m.written_by_user_id IS NULL
+        """
+    )
+    op.execute(
+        """
+        UPDATE agent_memories AS m
+        SET written_by_user_id = only_match.id
+        FROM chat_sessions AS s
+        JOIN LATERAL (
+            SELECT min(u.id) AS id
+            FROM users AS u
+            WHERE lower(u.email) = lower(s.user_email)
+            HAVING count(*) = 1
+        ) AS only_match ON TRUE
         WHERE s.id = m.source_session_id AND m.written_by_user_id IS NULL
         """
     )

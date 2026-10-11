@@ -1152,8 +1152,7 @@ def memory_reader_ids(session: Any) -> list[str]:
             return []
         from src.repositories import users_repo
 
-        users = users_repo()
-        user = users.get_by_email(email) or users.get_by_email_ci(email)
+        user = users_repo().get_by_email(email)
         return [str(user["id"])] if user and user.get("id") else []
     except Exception:
         logger.exception("agent memory: reader identity could not be resolved — delivering no memories")

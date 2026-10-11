@@ -146,3 +146,43 @@ def test_without_provenance_a_shared_caller_gets_no_notes_and_sharing_is_refused
     )
     assert refused.status_code == 501
     assert refused.json()["error"] == "requires_postgres_backend"
+
+
+def test_the_backfill_attributes_a_note_only_to_an_unambiguous_writer(pg_engine):
+    from pathlib import Path
+
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.config import Config
+
+    root = Path(__file__).resolve().parents[2]
+    cfg = Config(str(root / "alembic.ini"))
+    cfg.set_main_option("script_location", str(root / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "0267_memory_checks")
+
+    users = {"exact": "exact@x", "folded": "folded@x", "twin_a": "twin@x", "twin_b": "TWIN@x", "owner": "owner@x"}
+    sessions = {"s-exact": "exact@x", "s-folded": "Folded@x", "s-twin": "Twin@x"}
+    notes = {"m-exact": "s-exact", "m-folded": "s-folded", "m-twin": "s-twin", "m-none": None}
+    with pg_engine.begin() as conn:
+        for user_id, email in users.items():
+            conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES (:id, :e, :e)"), {"id": user_id, "e": email})
+        for session_id, email in sessions.items():
+            conn.execute(
+                sa.text("INSERT INTO chat_sessions (id, user_email, surface) VALUES (:id, :e, 'web')"),
+                {"id": session_id, "e": email},
+            )
+        for note_id, session_id in notes.items():
+            conn.execute(
+                sa.text(
+                    "INSERT INTO agent_memories (id, agent_id, owner_user_id, content, source_session_id, status) "
+                    "VALUES (:id, 'a1', 'owner', 'n', :s, 'active')"
+                ),
+                {"id": note_id, "s": session_id},
+            )
+
+    command.upgrade(cfg, "0268_agent_memory_provenance")
+
+    with pg_engine.connect() as conn:
+        writers = dict(conn.execute(sa.text("SELECT id, written_by_user_id FROM agent_memories")).fetchall())
+    assert writers == {"m-exact": "exact", "m-folded": "folded", "m-twin": None, "m-none": "owner"}
