@@ -71,6 +71,15 @@ class MemoryWorld:
         )
         return decide(proposal["id"], decision="approve", actor_id="admin1")["item"]["id"]
 
+    def dismiss(self, user_id: str, item_id: str) -> dict:
+        response = self.client.put(f"/api/memory/received/{item_id}/dismissal", headers=self.headers(user_id))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def restore(self, user_id: str, item_id: str) -> None:
+        response = self.client.delete(f"/api/memory/received/{item_id}/dismissal", headers=self.headers(user_id))
+        assert response.status_code == 204, response.text
+
     def retire(self, item_id: str) -> None:
         from src.corporate_memory.review import retire_item
 

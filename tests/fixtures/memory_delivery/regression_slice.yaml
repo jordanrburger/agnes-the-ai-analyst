@@ -60,6 +60,22 @@ lessons:
     audience: all
     domains: [md_sales, md_support]
     receivers: [sales1, sup1, both1]
+  - id: return-labels-dismissed
+    statement: Return labels are printed at the packing desk, never at the counter.
+    marker: packing desk
+    query: return labels printed
+    audience: all
+    domains: [md_company]
+    dismissed_by: [both1]
+    receivers: [fin1, fin2, sales1, sup1, ops1]
+  - id: invoice-batch-dismissed
+    statement: Supplier invoices are batched every Thursday afternoon.
+    marker: batched every Thursday
+    query: supplier invoices batched
+    audience: all
+    domains: [md_finance]
+    dismissed_by: [fin1]
+    receivers: [fin2]
 agents:
   - id: sales-scoped-agent
     owner: both1

@@ -2780,6 +2780,14 @@ FIELDS: dict[str, _Field] = {
         "help": "How much higher the pass rate with the proposal must be than without it "
         "for the proposal to count as verified. Between 0.1 and 1.0.",
     },
+    "corporate_memory_v2.check_parallel_attempts": {
+        "label": "Memory check attempts at once",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
+        "this many chat sessions at once. Between 1 and 16.",
+    },
     "voice.switchboard_number": {
         "label": "Switchboard number",
         "area": "ai",

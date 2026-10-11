@@ -118,7 +118,13 @@ from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
 from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
 from src.models.memory_signals import MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
@@ -348,6 +354,7 @@ __all__ = [
     "MemoryDomain",
     "MemoryDomainSuggestion",
     "MemoryItem",
+    "MemoryItemDismissal",
     "MemoryItemDomain",
     "MemoryItemRevision",
     "MemoryItemUsage",

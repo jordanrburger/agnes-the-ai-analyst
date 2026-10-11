@@ -3094,6 +3094,12 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
+    "/api/memory/received": (
+        "a person's own memory delivery, CLI-reachable (agnes memory items list) but deliberately not MCP-exposed: "
+        "dismissing or reporting an item is a person's judgement, never an agent's"
+    ),
+    "/api/memory/received/{item_id}/dismissal": "a person dismisses or restores an item for themselves; CLI only, never MCP",
+    "/api/memory/received/{item_id}/reports": "a person reports a problem with an item to reviewers; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
