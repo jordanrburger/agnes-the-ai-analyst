@@ -7157,6 +7157,15 @@ credential, never the agent's.
 - /api/marketplaces/{marketplace_id}/plugins
 - /api/marketplaces/{marketplace_id}/sync
 
+`POST /api/marketplaces` and `PATCH /api/marketplaces/{marketplace_id}` accept
+`token_expires_at` (a date or ISO 8601 timestamp, in the future) beside
+`token`; the listing returns `token_expires_at`, `token_expires_in_days` and
+`token_expiry_status` (`ok`, `expiring` within seven days, `expired`) next to
+`token_set_by` / `token_set_at`, never the token. Storing an expiry needs the
+Postgres app-state backend (typed `501 requires_postgres_backend` otherwise).
+`agnes admin marketplace set-token <slug> --expires-at` is the CLI form; the
+token is read from a hidden prompt.
+
 ### `/api/mcp` — MCP passthrough and per-table query
 
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET

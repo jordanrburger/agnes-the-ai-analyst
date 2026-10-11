@@ -35246,6 +35246,8 @@ export interface components {
             slug: string;
             /** Token */
             token?: string | null;
+            /** Token Expires At */
+            token_expires_at?: string | null;
             /** Url */
             url: string;
         };
@@ -40403,6 +40405,12 @@ export interface components {
             registered_by?: string | null;
             /** Token Env */
             token_env?: string | null;
+            /** Token Expires At */
+            token_expires_at?: string | null;
+            /** Token Expires In Days */
+            token_expires_in_days?: number | null;
+            /** Token Expiry Status */
+            token_expiry_status?: ("ok" | "expiring" | "expired") | null;
             /** Token Set At */
             token_set_at?: string | null;
             /** Token Set By */
@@ -40437,6 +40445,8 @@ export interface components {
             path: string;
             /** Plugin Count */
             plugin_count: number;
+            /** Token Warning */
+            token_warning?: string | null;
         };
         /** MaterializeError */
         MaterializeError: {
@@ -48086,6 +48096,8 @@ export interface components {
             ref?: string | null;
             /** Token */
             token?: string | null;
+            /** Token Expires At */
+            token_expires_at?: string | null;
             /** Url */
             url?: string | null;
         };
