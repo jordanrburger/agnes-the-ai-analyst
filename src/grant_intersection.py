@@ -61,16 +61,6 @@ def compute_viewer_intersection(
     """``owner ∩ viewer`` reach per ResourceType — the authority of a hosted
     data app querying Agnes AS ITS VIEWER (``DataAppViewerPrincipal``).
 
-    Deliberately NOT :func:`compute_grant_intersection`: that one intersects
-    RAW ``resource_grants`` rows, and for ``TABLE`` those no longer surface a
-    table to an analyst at all — table access flows through data packages
-    (``src/rbac.py::can_access_table``), so on a package-shaped deployment
-    the raw-grant intersection is empty and every viewer-mode query would be
-    refused. This uses ``identity_ids_for_type`` from
-    ``src/agent_scope_intersection`` instead — the same god-mode-free,
-    package-aware reach ``resolve_agent_authority`` measures for an agent's
-    owner.
-
     Both sides are bounded on purpose. The viewer never exceeds their own
     grants (the point of viewer mode). The viewer never exceeds the OWNER's
     grants either: the app is owner-authored code that sees every response,
