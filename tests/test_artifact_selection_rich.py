@@ -43,6 +43,8 @@ class _Query:
     def __init__(self, name):
         self.name = name
         self.description = f"desc of {name}"
+        self.metric = None
+        self.certified = None
 
 
 class _Manifest:
@@ -59,6 +61,9 @@ class _Live:
         self.refreshes = 0
         self.session_checks: list[str] = []
         self.passthrough_names: set[str] = set()
+
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
 
     def passthrough_query_names(self, artifact):
         return set(self.passthrough_names)
@@ -590,7 +595,7 @@ def test_an_unverified_pick_says_so_outside_the_fence(world):
 
     g = ground_rich(USER, BINDING, parse_rich_selection(_pick(query=None)))
     head, _, _ = _fenced_payload(render_rich(g, "q"))
-    assert "unverified" in head and "saw on screen" in head
+    assert "unverified" in head and "stored text" in head
 
 
 def test_a_forged_fence_inside_the_pick_text_cannot_close_the_block(world):

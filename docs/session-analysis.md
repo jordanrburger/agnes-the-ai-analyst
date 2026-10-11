@@ -328,11 +328,11 @@ pseudonymized mode for it.
 
 ## Memory signals
 
-While the switch is on, the legacy `corporate_memory` section is hidden from
-`/admin/server-config` (`app/instance_config.py::legacy_corporate_memory_enabled`).
-The legacy extraction pipeline it used to retire — the `CLAUDE.local.md`
-collector, the transcript verification detector, next-action mining and memory
-mining — has been removed (#3838).
+The legacy corporate memory this switch used to retire — the `CLAUDE.local.md`
+collector, the transcript verification detector, next-action mining, memory
+mining, the `knowledge_items` store and the `corporate_memory` settings
+section — has been removed (#3838). With the switch off, no corporate memory
+is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version

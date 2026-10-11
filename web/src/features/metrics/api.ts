@@ -9,6 +9,12 @@ import type {
   MetricRow,
 } from './types'
 
+export type PolicyChange = {
+  refresh_on_open?: boolean
+  filterable_dimensions?: string[]
+  reader_time_range?: boolean
+}
+
 export function metricsApi(api: ApiClient) {
   return {
     list: (search: CatalogSearch): Promise<MetricCatalog> =>
@@ -21,6 +27,8 @@ export function metricsApi(api: ApiClient) {
               q: search.q,
               domain: search.domain,
               source: search.source,
+              model: search.model,
+              no_model: search.no_model,
               owner: search.owner,
               state:
                 search.approval && search.approval !== 'attention' ? search.approval : undefined,
@@ -58,6 +66,13 @@ export function metricsApi(api: ApiClient) {
         api.POST('/api/metric-approvals/{metric_id}/revoke', {
           params: { path: { metric_id: metricId } },
           body: { reason },
+        }),
+      ),
+    setPolicy: (metricId: string, change: PolicyChange): Promise<ApprovalBlock> =>
+      unwrap(
+        api.PUT('/api/metric-approvals/{metric_id}/policy', {
+          params: { path: { metric_id: metricId } },
+          body: change,
         }),
       ),
     assignOwner: (metricId: string, owner: string) =>

@@ -67,23 +67,6 @@ _QUEUES: dict[str, _Queue] = {
         "COALESCE(NULLIF(ru.name, ''), ru.email, r.requested_by) AS requester",
         state=f"r.status AS state, {_actor('r.decided_by')} AS actor, {_actor_id('r.decided_by')} AS actor_id",
     ),
-    "memory_items": _Queue(
-        source="knowledge_items k",
-        item_id="k.id",
-        since="COALESCE(k.created_at, 'epoch'::timestamptz)",
-        waiting="k.status = 'pending'",
-        display="k.title AS title, k.category AS category, k.domain AS domain, "
-        f"COALESCE({_actor('k.source_user')}, k.source_user) AS source_person",
-        state="k.status AS state, ("
-        "SELECT COALESCE(NULLIF(u.name, ''), u.email) FROM audit_log a "
-        "JOIN users u ON u.id = a.user_id OR u.email = a.user_id "
-        "WHERE a.resource = k.id AND a.action IN ('corporate_memory.approve', 'corporate_memory.reject') "
-        "ORDER BY a.timestamp DESC LIMIT 1) AS actor, ("
-        "SELECT u.id FROM audit_log a "
-        "JOIN users u ON u.id = a.user_id OR u.email = a.user_id "
-        "WHERE a.resource = k.id AND a.action IN ('corporate_memory.approve', 'corporate_memory.reject') "
-        "ORDER BY a.timestamp DESC LIMIT 1) AS actor_id",
-    ),
     "studio_suggestions": _Queue(
         source="authoring_suggestions a",
         item_id="a.id",

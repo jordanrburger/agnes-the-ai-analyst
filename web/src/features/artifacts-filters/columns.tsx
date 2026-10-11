@@ -12,10 +12,10 @@ import {
 } from '@keboola/design/icons'
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
-import { Snippet } from '../artifacts-preview/ArtifactRow'
-import { plural } from '../artifacts-preview/format'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { Snippet } from './Snippet'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -209,13 +209,14 @@ function TitleLine({
         href={ctx.detailsHref(row)}
         aria-current={ctx.selectedId === row.id ? 'true' : undefined}
         data-row-title={row.id}
+        data-card-title=""
         onClick={(event: MouseEvent<HTMLAnchorElement>) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
           event.preventDefault()
           ctx.onShowDetails(row)
         }}
         className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
-        style={{ color: T.text, textDecoration: 'none' }}
+        style={{ textDecoration: 'none' }}
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}

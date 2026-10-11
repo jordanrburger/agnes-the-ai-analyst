@@ -91,11 +91,8 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # owns no resource, and there is no row whose state "ran" would be.
         "/api/admin/session-analysis/run",
         # State transitions on governance resources
-        "/api/memory/admin/approve",
-        "/api/memory/admin/reject",
-        "/api/memory/admin/revoke",
         "/api/metric-approvals/{metric_id}/revoke",
-        "/api/memory/admin/bulk-update",
+        "/api/certified-queries/{query_id}/certification/revoke",
         # Memory-domain suggestion lifecycle — pending → approved/rejected
         # state-machine. Approve also creates the real memory_domains row as
         # a side effect, so it's not a clean PATCH on a single field.

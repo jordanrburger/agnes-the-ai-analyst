@@ -91,6 +91,82 @@ def test_an_admin_lists_and_reads_a_proposal_with_its_evidence(api):
     assert detail.json()["support_distinct_users"] == 1
 
 
+def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
+    from src.repositories import improvement_proposals_repo
+
+    proposal = improvement_proposals_repo().create(
+        action="create",
+        subject="fiscal year",
+        target_id=None,
+        payload={
+            "title": "fiscal year",
+            "statement": "Our fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[
+            {
+                "evidence_kind": "signal",
+                "source": "chat",
+                "thread_id": "c9",
+                "user_id": "u1",
+                "signal_kind": "explicit_capture",
+                "statement": "Our fiscal year starts in July.",
+                "evidence_quote": "Our fiscal year starts in July.",
+                "confirmed_by_user": False,
+            }
+        ],
+    )
+    detail = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["evidence"][0]["confirmed_by_user"] is False
+    plain = api["propose"]()
+    plain_detail = api["client"].get(f"/api/memory/proposals/{plain['id']}", headers=api["admin"])
+    assert plain_detail.json()["evidence"][0]["confirmed_by_user"] is None
+
+
+def test_the_reviewer_sees_when_an_evidence_row_was_withdrawn(api):
+    from datetime import datetime
+
+    from src.repositories import improvement_proposals_repo
+
+    def kai(thread_id):
+        return {
+            "evidence_kind": "signal",
+            "source": "keboola_kai_memory",
+            "thread_id": thread_id,
+            "user_id": None,
+            "signal_kind": "user_taught",
+            "statement": "Our fiscal year starts in July.",
+            "approved_upstream": True,
+        }
+
+    repo = improvement_proposals_repo()
+    proposal = repo.create(
+        action="create",
+        subject="fiscal year",
+        target_id=None,
+        payload={
+            "title": "fiscal year",
+            "statement": "Our fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[kai("conn1/n1"), kai("conn1/n2")],
+    )
+    repo.withdraw_evidence_rows(source="keboola_kai_memory", thread_id="conn1/n1")
+    detail = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    by_thread = {e["thread_id"]: e for e in detail.json()["evidence"]}
+    assert isinstance(by_thread["conn1/n1"]["withdrawn_at"], str)
+    datetime.fromisoformat(by_thread["conn1/n1"]["withdrawn_at"])
+    assert by_thread["conn1/n2"]["withdrawn_at"] is None
+
+
 def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     team = api["propose"](hint="team")
     plain = api["propose"]()
@@ -563,19 +639,22 @@ def test_a_reject_ignores_edits_and_does_not_record_them(api):
     assert params["edited"] == []
 
 
-def test_a_proposal_carries_its_target_kind_and_another_kind_is_not_found(api, pg_engine_with_schema):
+def test_a_proposal_carries_its_target_kind_and_a_semantic_one_is_decided_as_semantic(api, pg_engine_with_schema, monkeypatch):
     import sqlalchemy as sa
 
+    monkeypatch.setattr("src.semantic.annotation_review.annotations_enabled", lambda: True)
     proposal = api["propose"]()
     c = api["client"]
     assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).json()["target_kind"] == "memory"
     with pg_engine_with_schema.begin() as conn:
         conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
     assert c.get("/api/memory/proposals", headers=api["admin"]).json()["proposals"] == []
-    assert c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"]).status_code == 404
+    detail = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200
+    assert detail.json()["target_kind"] == "semantic_model"
     decided = c.patch(f"/api/memory/proposals/{proposal['id']}", json={"decision": "approve"}, headers=api["admin"])
-    assert decided.status_code == 404
-    assert decided.json()["detail"]["error"] == "proposal_not_found"
+    assert decided.status_code == 422
+    assert decided.json()["detail"]["error"] == "verification_note_required"
 
 
 def test_a_curator_sees_only_the_revisions_written_in_a_domain_they_curate(api):
@@ -638,3 +717,19 @@ def test_a_misspelled_retire_field_is_rejected_and_the_item_stays_active(api):
     response = api["client"].post(f"/api/memory/items/{item_id}/retire", json={"notes": "x"}, headers=api["admin"])
     assert response.status_code == 422, response.text
     assert memory_items_repo().get(item_id)["status"] == "active"
+
+
+def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_engine_with_schema):
+    import sqlalchemy as sa
+
+    proposal = api["propose"]()
+    with pg_engine_with_schema.begin() as conn:
+        conn.execute(sa.text("UPDATE improvement_proposals SET target_kind = 'semantic_model' WHERE id = :id"), {"id": proposal["id"]})
+    c = api["client"]
+    one = c.get(f"/api/memory/proposals/{proposal['id']}", headers=api["curator"])
+    assert (one.status_code, one.json()["detail"]["error"]) == (403, "not_a_curator")
+    listed = c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["curator"])
+    assert (listed.status_code, listed.json()["detail"]["error"]) == (403, "not_a_curator")
+    assert c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
+        "proposals"
+    ][0]["id"] == proposal["id"]

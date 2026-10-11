@@ -1761,7 +1761,7 @@
   .lib-modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; }
   .lib-modal[hidden] { display: none; }
   .lib-modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, .45); }
-  .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
+  .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-2xl); box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
   .lib-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
   .lib-modal-head h2 { font-size: 18px; margin: 0; }
   .lib-modal-x { border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: var(--ds-text-muted); padding: 0 4px; font-family: inherit; }
@@ -2505,7 +2505,7 @@
         <button type="button" class="fbar-filter__btn" id="lib-filter-btn" aria-haspopup="true" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
-          <span class="fbar-filter__n" hidden>0</span>
+          <span class="fbar-filter__n" hidden></span>
         </button>
         <div class="fbar-menu fbar-menu--cats" id="lib-filter-menu" role="menu" aria-label="Filter library" hidden>
           {# "Not in stack yet" — the acquisition question ("what could I add?"),

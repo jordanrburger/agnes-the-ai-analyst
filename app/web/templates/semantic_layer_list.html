@@ -58,7 +58,7 @@
   <div class="fbar-filter">
     <button type="button" class="fbar-filter__btn" id="sl-filter-btn" aria-haspopup="true" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
-      Filter<span class="fbar-filter__n" hidden>0</span>
+      Filter<span class="fbar-filter__n" hidden></span>
     </button>
     <div class="fbar-menu fbar-menu--cats" id="sl-filter-menu" role="menu" aria-label="Filter definitions" hidden>
       {% for facet_key, cat_label, options in facets %}
@@ -853,7 +853,9 @@
             {% if m.model_href %}
             <p class="sl-detail__model-link"><a href="{{ m.model_href }}">Open in the model &rarr;</a></p>
             {% endif %}
+            {% if m.catalog_href %}
             <p class="sl-detail__model-link"><a href="{{ m.catalog_href }}">Review approval</a></p>
+            {% endif %}
             {% if m.filters %}<p><strong>Filters</strong></p><ul>{% for f in m.filters %}<li><code>{{ f }}</code></li>{% endfor %}</ul>{% endif %}
             {% if m.notes %}<p><strong>Notes:</strong></p><ul>{% for n in m.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
             {% if m.validation %}<p><strong>Validation:</strong> <code>{{ m.validation }}</code></p>{% endif %}
@@ -971,6 +973,22 @@
     //    the redirect names. So an old `#glossary` bookmark arrives here on
     //    the metrics tab. Corrected once, client-side, with `replace()` so
     //    the wrong tab never enters history. Nothing else reads the hash.
+    const legacyQuery = new URLSearchParams(window.location.search);
+    if (legacyQuery.get('legacy') === '1' && !legacyQuery.has('tab')) {
+        const carried = new URLSearchParams();
+        ['q', 'from_chat'].forEach(k => { if (legacyQuery.get(k)) carried.set(k, legacyQuery.get(k)); });
+        if (window.location.hash === '#glossary') carried.set('tab', 'all_glossary');
+        else {
+            {% if not can_metric_governance %}carried.set('tab', 'all_metrics');
+            {% endif %}['model', 'domain', 'source'].forEach(k => legacyQuery.getAll(k).forEach(v => {
+                {% if can_metric_governance %}if (k === 'model' && v === 'direct') carried.set('no_model', 'true');
+                else {% endif %}carried.append(k, v);
+            }));
+        }
+        const base = {% if can_metric_governance %}window.location.hash === '#glossary' ? '/semantic-layer' : '/metric-catalog'{% else %}'/semantic-layer'{% endif %};
+        window.location.replace(carried.toString() ? base + '?' + carried : base);
+        return;
+    }
     if (window.location.hash === '#glossary' && !/[?&]tab=/.test(window.location.search)) {
         window.location.replace('/semantic-layer?tab=all_glossary');
         return;
@@ -1181,6 +1199,35 @@
     // (Devin review, #2534). Clearing it is the chip's `x`, which navigates
     // to the bare URL rather than going through this function at all.
     const INITIAL_SOURCE_REF = new URLSearchParams(window.location.search).get('source_ref') || '';
+
+    {% if can_metric_governance %}
+    function metricCatalogUrl() {
+        const p = new URLSearchParams();
+        const q = ((document.getElementById('sl-search') || {}).value || '').trim();
+        if (q) p.set('q', q);
+        ['model', 'domain', 'source'].forEach(facet => {
+            document.querySelectorAll('#sl-filter-menu input[data-facet="' + facet + '"]:checked').forEach(on => {
+                if (facet === 'model' && on.value === 'direct') p.set('no_model', 'true');
+                else p.append(facet, on.value);
+            });
+        });
+        const from = new URLSearchParams(location.search).get('from_chat');
+        if (from) p.set('from_chat', from);
+        return p.toString() ? '/metric-catalog?' + p : '/metric-catalog';
+    }
+
+    const tabStrip = document.getElementById('sl-tabs');
+    if (tabStrip) {
+        tabStrip.addEventListener('click', e => {
+            const seg = e.target.closest('[data-own="all_metrics"]');
+            if (!seg) return;
+            e.preventDefault();
+            e.stopPropagation();
+            window.location.assign(metricCatalogUrl());
+        }, true);
+    }
+
+    {% endif %}
 
     function syncUrl() {
         const active = document.querySelector('#sl-tabs .fbar-seg__btn.is-active');

@@ -9,6 +9,7 @@ from sqlglot import exp
 from src.repositories import (
     RequiresPostgresBackend,
     metric_approvals_repo,
+    metric_execution_policies_repo,
     metric_owners_repo,
     profile_repo,
     table_registry_repo,
@@ -23,6 +24,7 @@ from src.semantic.metric_contract import (
     definition_hash,
     normalize_contract,
 )
+from src.semantic.metric_reference import reference_block
 
 STATE_APPROVED = "approved"
 STATE_LAPSED = "lapsed"
@@ -49,6 +51,9 @@ def evaluate_approval(
     active_rows: list[dict[str, Any]],
     owner: dict[str, Any] | None,
     emails: dict[str, str | None] | None = None,
+    refresh_on_open: bool = False,
+    filterable_dimensions: list[str] | None = None,
+    reader_time_range: bool = False,
 ) -> dict[str, Any]:
     block: dict[str, Any] = {
         "state": STATE_NONE,
@@ -62,6 +67,9 @@ def evaluate_approval(
         "max_age_s": None,
         "contract": None,
         "scope": "contract",
+        "refresh_on_open": refresh_on_open,
+        "filterable_dimensions": list(filterable_dimensions or []),
+        "reader_time_range": reader_time_range,
     }
     if not active_rows:
         return block
@@ -86,13 +94,27 @@ def evaluate_approval(
     return block
 
 
-def approval_block(metric: dict[str, Any]) -> dict[str, Any]:
+def approval_block(metric: dict[str, Any], reveal_reference: Any = None) -> dict[str, Any]:
     try:
         owner = metric_owners_repo().get(metric["id"])
         rows = metric_approvals_repo().list_active(metric["id"])
+        policy = metric_execution_policies_repo().get(metric["id"])
     except RequiresPostgresBackend:
         return {"state": STATE_UNAVAILABLE, "reason": "requires_postgres_backend"}
-    return evaluate_approval(metric, rows, owner, approver_emails(rows))
+    block = evaluate_approval(metric, rows, owner, approver_emails(rows), **policy_fields(policy))
+    try:
+        block["reference"] = reference_block(metric["id"], reveal_reference)
+    except RequiresPostgresBackend:
+        block["reference"] = None
+    return block
+
+
+def policy_fields(policy: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "refresh_on_open": bool(policy and policy["refresh_on_open"]),
+        "filterable_dimensions": list((policy or {}).get("filterable_dimensions") or []),
+        "reader_time_range": bool(policy and policy["reader_time_range"]),
+    }
 
 
 def metric_table(metric: dict[str, Any]) -> dict[str, Any] | None:

@@ -92,7 +92,6 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/run-jira-consistency-check": "run_jira_consistency_check",
     "POST /api/admin/run-jira-sla-poll": "run_jira_sla_poll",
     "POST /api/admin/run-knowledge-digests": "run_knowledge_digests",
-    "POST /api/admin/run-knowledge-migration": "run_knowledge_migration",
     "POST /api/admin/run-knowledge-packaging": "run_knowledge_packaging",
     "POST /api/admin/run-reap-stuck-reviews": "run_reap_stuck_reviews",
     "POST /api/admin/run-retention-prune": "run_retention_prune",
@@ -679,36 +678,15 @@ POSTURE: dict[str, str] = {
     "POST /api/me/onboarded": "user_onboarded",
     "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
-    "DELETE /api/memory/{item_id}/dismiss": "corporate_memory.undismiss",
-    "PATCH /api/memory/admin/{item_id}": "corporate_memory.dynamic",
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
-    "POST /api/memory": "corporate_memory.create",
-    "POST /api/memory/admin/approve": "corporate_memory.dynamic",
-    "POST /api/memory/admin/batch": "corporate_memory.dynamic",
-    "POST /api/memory/admin/bulk-reject": "corporate_memory.dynamic",
-    "POST /api/memory/admin/bulk-update": "corporate_memory.dynamic",
-    "POST /api/memory/admin/contradictions": "corporate_memory.contradiction_create",
-    "POST /api/memory/admin/contradictions/{contradiction_id}/resolve": "corporate_memory.dynamic",
-    "POST /api/memory/admin/duplicate-candidates/resolve": "corporate_memory.dynamic",
-    "POST /api/memory/admin/edit": "corporate_memory.dynamic",
-    "POST /api/memory/admin/mandate": "memory_item.set_required",
-    "POST /api/memory/admin/reject": "corporate_memory.dynamic",
-    "POST /api/memory/admin/revoke": "corporate_memory.dynamic",
-    "POST /api/memory/items/{item_id}/mark-mandatory": "memory_item.set_required",
-    "POST /api/memory/items/{item_id}/mark-unmandatory": "memory_item.set_required",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
-    "POST /api/memory/{item_id}/dismiss": "corporate_memory.dismiss",
-    "POST /api/memory/{item_id}/personal": "corporate_memory.toggle_personal",
-    "POST /api/memory/{item_id}/vote": "corporate_memory.vote",
     # -- app.api.memory_domain_suggestions -------------------------------------
     "POST /api/admin/memory-domain-suggestions/{sid}/approve": "memory_domain_suggestion.approve",
     "POST /api/admin/memory-domain-suggestions/{sid}/reject": "memory_domain_suggestion.reject",
     "POST /api/memory-domain-suggestions": "memory_domain_suggestion.create",
     # -- app.api.memory_domains ------------------------------------------------
     "DELETE /api/admin/memory-domains/{domain_id}": "memory_domain.delete",
-    "DELETE /api/admin/memory-domains/{domain_id}/items/{item_id}": "memory_domain.remove_item",
     "POST /api/admin/memory-domains": "memory_domain.create",
-    "POST /api/admin/memory-domains/{domain_id}/items": "memory_domain.add_item",
     "POST /api/admin/memory-domains/{domain_id}/restore": "memory_domain.restore",
     "PUT /api/admin/memory-domains/{domain_id}": "memory_domain.update",
     # -- app.api.metadata ------------------------------------------------------
@@ -719,7 +697,21 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/metric-owners/{metric_id:path}": "metric.owner_remove",
     "PUT /api/admin/metric-owners/{metric_id:path}": "metric.owner_assign",
     "PUT /api/metric-approvals/{metric_id:path}": "metric.approve",
+    "POST /api/certification-requests": "certification_request.file",
+    "POST /api/certification-requests/{request_id}/vote": "certification_request.vote",
+    "POST /api/admin/certification-requests/{request_id}/resolve": "certification_request.resolve",
+    "PUT /api/metric-approvals/{metric_id:path}/reference": "metric.reference_set",
+    "DELETE /api/metric-approvals/{metric_id:path}/reference": "metric.reference_clear",
+    "POST /api/certified-queries": "certified_query.create",
+    "PATCH /api/certified-queries/{query_id}": "certified_query.update",
+    "DELETE /api/certified-queries/{query_id}": "certified_query.delete",
+    "PUT /api/certified-queries/{query_id}/certification": "certified_query.certify",
+    "POST /api/certified-queries/{query_id}/certification/revoke": "certified_query.revoke",
+    "PUT /api/admin/certified-query-owners/{query_id}": "certified_query.owner_assign",
+    "DELETE /api/admin/certified-query-owners/{query_id}": "certified_query.owner_remove",
+    "POST /api/admin/certified-queries/{query_id}/check": "certified_query.check_request",
     "POST /api/metric-approvals/{metric_id:path}/revoke": "metric.revoke",
+    "PUT /api/metric-approvals/{metric_id:path}/policy": "metric.policy_update",
     "POST /api/admin/metrics": "metric_definition.upsert",
     "POST /api/admin/metrics/import": "metric_definition.import",
     # -- app.api.my_stack ------------------------------------------------------
@@ -797,6 +789,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/semantic-models/{model_id:path}/detach": "semantic_model.detach",
     "POST /api/admin/semantic-models/{model_id:path}/reattach": "semantic_model.reattach",
     "POST /api/admin/semantic-models/{slug}/packages": "semantic_model.link_package",
+    "POST /api/admin/semantic-findings": "semantic_finding.submit",
     # -- app.api.semantic_sources_refresh --------------------------------------
     # `run_` prefix keeps the sweep inside SCHEDULER_ACTION_SQL's liveness
     # predicate, same as the other scheduler-triggered endpoints above.
@@ -964,6 +957,7 @@ POSTURE: dict[str, str] = {
     # Live data (Task 4, wave 2 spec §2.1/§2.3).
     "PUT /api/artifacts/{artifact_id}/data-settings": "artifact.data_settings.update",
     "POST /api/artifacts/{artifact_id}/data/refresh": "artifact.data.refresh",
+    "POST /api/artifacts/{artifact_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /api/artifacts/{artifact_id}/code-review/rerun": "artifact.code_review.rerun",
     # Comments — passage and document alike (migration 0156). Each handler
     # writes its own row (thread id, kind, version, size — never the body).
@@ -1056,6 +1050,8 @@ POSTURE: dict[str, str] = {
     # for the SHARED path (it can name the job the middleware cannot); the
     # viewer path runs inline and the fallback middleware covers it.
     "POST /_pub/p/{share_id}/data/refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/auto-refresh": "artifact.data.refresh",
+    "POST /_pub/p/{share_id}/data/{name}/runs": "artifact.data.filtered_run",
     "POST /_pub/p/{share_id}/unlock": "artifact.unlock",
     # Renewing a live-data token re-issues, every ~10 minutes per open page,
     # the same authority the page render already granted (and the render's
@@ -1547,6 +1543,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.chat --
     "GET /api/chat/journey": "exempt:self",
     "GET /api/chat/sessions": "exempt:self",
+    "GET /api/chat/overview": "exempt:self",
     # A self-service read of the caller's OWN session's measured cost
     # (TEAG-28) -- ownership-gated in the handler the same way as the
     # messages/files reads right below, so it carries the same exemption.
@@ -1555,7 +1552,6 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/chat/sessions/{chat_id}/status": "exempt:self",
     # The memory follow-up drawn under an answer (spec 2026-09-16 §2.4): a
     # UI affordance over the caller's own turn, no sensitive content.
-    "GET /api/chat/sessions/{chat_id}/next-actions/memory": "exempt:ui_support",
     "GET /api/chat/skills": "exempt:ui_support",
     "GET /api/chat/suggestions": "exempt:ui_support",
     # -- app.api.chat_copresence --
@@ -1762,24 +1758,13 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
     # -- app.api.memory --
-    "GET /api/memory": "exempt:ui_support",
-    "GET /api/memory/admin/audit": "memory.admin_audit_read",
-    "GET /api/memory/admin/contradictions": "exempt:ui_support",
     # Run-history rows: outcomes, counters, a policy fingerprint (a hash,
     # never the policy prose) — no document content, no secrets. Same
     # exemption class as the SharePoint extraction run-history drawer's
     # `GET …/extraction/runs` (issue #1971 Part 3).
     "GET /api/memory/admin/detection-runs": "exempt:ui_support",
-    "GET /api/memory/admin/duplicate-candidates": "exempt:ui_support",
-    "GET /api/memory/admin/pending": "exempt:ui_support",
-    "GET /api/memory/admin/{item_id}": "exempt:ui_support",
     "GET /api/memory/bundle": "memory.bundle_download",
     "GET /api/memory/domains": "exempt:ui_support",
-    "GET /api/memory/my-contributions": "exempt:self",
-    "GET /api/memory/my-votes": "exempt:self",
-    "GET /api/memory/stats": "exempt:ui_support",
-    "GET /api/memory/tree": "exempt:ui_support",
-    "GET /api/memory/{item_id}/provenance": "exempt:ui_support",
     "GET /api/memory/signals": "memory.signals_browse",
     "GET /api/memory/proposals": "memory.proposals_browse",
     "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
@@ -1798,6 +1783,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/metrics": "exempt:ui_support",
     "GET /api/metrics/{metric_id:path}": "exempt:ui_support",
     "GET /api/metric-approvals/{metric_id:path}/preview": "exempt:ui_support",
+    "GET /api/certification-requests/suggestions": "exempt:ui_support",
+    "GET /api/admin/certification-requests": "exempt:ui_support",
+    "GET /api/certified-queries": "exempt:ui_support",
+    "GET /api/certified-queries/{query_id}": "exempt:ui_support",
     # -- app.api.my_stack --
     "GET /api/my-stack": "exempt:self",
     # -- app.api.news --
@@ -1859,6 +1848,10 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/semantic-models/{slug}.yaml": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/objects/{object_id:path}": "exempt:ui_support",
     "GET /api/semantic-models/{slug}/overview": "exempt:ui_support",
+    "GET /api/semantic-layer/overview": "exempt:ui_support",
+    "GET /api/semantic-models/{slug}/annotations": "semantic_model.annotations_read",
+    "GET /api/admin/semantic-annotations": "semantic_annotations.browse",
+    "GET /api/admin/semantic-annotations/{annotation_id}": "semantic_annotations.browse",
     # -- app.api.settings --
     "GET /api/settings": "exempt:self",
     # -- app.api.share_requests_admin --
@@ -2056,6 +2049,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /catalog/t/{table_id}": "exempt:ui_support",
     "GET /chat": "exempt:ui_support",
     "GET /chats": "exempt:ui_support",
+    "GET /_legacy/chats": "exempt:ui_support",
     "GET /connections/{source_id}": "exempt:ui_support",
     "GET /corporate-memory": "exempt:ui_support",
     # Data packages — its own named destination when `named_browse_
@@ -2129,7 +2123,10 @@ READ_POSTURE: dict[str, str] = {
     # posture (GET /api/issues/mine, GET /api/issues/{issue_id}, …).
     "GET /me/issues": "exempt:ui_support",
     "GET /metric-catalog": "exempt:ui_support",
+    "GET /metric-catalog/requests": "exempt:ui_support",
     "GET /metric-catalog/{_splat:path}": "exempt:ui_support",
+    "GET /certified-queries": "exempt:ui_support",
+    "GET /certified-queries/{_splat:path}": "exempt:ui_support",
     "GET /me/artifact-watches": "exempt:ui_support",
     "GET /me/mcp": "exempt:ui_support",
     "GET /me/memories": "exempt:ui_support",
@@ -2149,6 +2146,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /profile/sessions": "exempt:ui_support",
     "GET /profile/sessions/{filename}": "session_download",
     "GET /semantic-layer": "exempt:ui_support",
+    "GET /_legacy/semantic-layer": "exempt:ui_support",
     # The builder page renders a blank draft and reads nothing about the
     # caller; the WRITE it leads to is POST /api/semantic-models/apply,
     # which carries its own audit action.
@@ -2159,6 +2157,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /setup-advanced": "exempt:ui_support",
     "GET /skills": "exempt:ui_support",
     "GET /slack/bind": "exempt:ui_support",
+    "GET /_legacy/slack/bind": "exempt:ui_support",
     "GET /stack": "exempt:ui_support",
     "GET /store/examples": "exempt:ui_support",
     "GET /store/new": "exempt:ui_support",
@@ -2208,6 +2207,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/artifacts/{artifact_id}/content": "artifact.read",
     "GET /api/artifacts/{artifact_id}/cover": "exempt:ui_support",
     "GET /api/artifacts/{artifact_id}/data/{name}": "artifact.read",
+    "GET /api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /api/admin/artifacts/usage": "artifact.usage",
     # The switch's state + the configured provider/model name (never a key).
     "GET /api/admin/artifacts/summaries": "exempt:ui_support",
@@ -2218,6 +2218,7 @@ READ_POSTURE: dict[str, str] = {
     # by every signed-in user (spec section 12) with nothing sensitive in a
     # listing, so these are UI-support reads rather than a new action.
     "GET /api/design-systems": "exempt:ui_support",
+    "GET /api/artifact-starters/{kind}": "exempt:ui_support",
     "GET /api/content-systems": "exempt:ui_support",
     "GET /api/content-systems/{ref:path}": "content_system.read",
     "GET /api/design-systems/{ref}": "exempt:ui_support",
@@ -2261,7 +2262,9 @@ READ_POSTURE: dict[str, str] = {
     # exception: it carries no data, only a state word.
     "GET /_pub/p/{share_id}/data": "artifact.read",
     "GET /_pub/p/{share_id}/data/{name}": "artifact.read",
+    "GET /_pub/p/{share_id}/data/{name}/runs/{run_key}": "artifact.read",
     "GET /_pub/p/{share_id}/data/jobs/{job_id}": "exempt:noise",
+    "GET /_pub/p/{share_id}/numbers": "artifact.read",
     # The design-system gallery and its machine endpoints are brand
     # presentation, public on the host by design (spec §12).
     "GET /_pub/ds": "exempt:noise",
@@ -2543,6 +2546,7 @@ JOB_POSTURE: dict[str, str] = {
     # `llm_calls` ledger.
     "artifacts-code-review": "artifact.code_review.complete",
     "artifacts-refresh": "job.run",
+    "artifacts-filtered-run": "job.run",
     "knowledge-packaging": "job.run",
     "conversation-export": "conversations.export",
     # Chat-corpus facet extraction (design 2026-09-14, Task 9) writes no
@@ -2604,6 +2608,7 @@ JOB_POSTURE: dict[str, str] = {
     # Expiry reminders (spec 2026-09-26 §1): content-free sends to the owner
     # (and Editors), URL webhooks and the chosen agent; no row of its own.
     "artifacts-expiry-reminders": "job.run",
+    "certified-queries-check": "job.run",
     # Workspace usage telemetry (spec 2026-09-26 §2): drains the outbox to the
     # admin-configured OTLP endpoint / queues the daily summary. Content-free.
     "artifacts-usage-telemetry-flush": "job.run",
@@ -2644,6 +2649,11 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "glossary_get": "exempt:ui_support",
     "metrics_list": "exempt:ui_support",
     "metric_get": "exempt:ui_support",
+    "certification_request_suggest": "exempt:ui_support",
+    "certification_request_file": "certification_request.file",
+    "certification_request_list": "exempt:ui_support",
+    "certified_queries_list": "exempt:ui_support",
+    "certified_query_get": "exempt:ui_support",
     "wallet_overview": "wallet.overview.read",
     "wallet_purchases": "wallet.purchases.read",
     "wallet_purchase": "wallet.purchase.read",
@@ -2904,6 +2914,7 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "artifact_share": "artifact.share.update",
     "design_system_list": "exempt:ui_support",
     "design_system_get": "exempt:ui_support",
+    "artifact_starter_get": "exempt:ui_support",
     "content_system_list": "exempt:ui_support",
     "content_system_get": "exempt:ui_support",
     "content_system_check": "exempt:ui_support",

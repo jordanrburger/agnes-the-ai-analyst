@@ -1,14 +1,19 @@
-# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3)
+# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3, M5a, M5b)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b and M3 ship. Nothing is imported from the legacy
-corporate-memory store (knowledge items, duplicate candidates, the
-`/api/memory` admin surface, `agnes admin memory tree/edit/approve/...`): the
-new store starts empty and fills only through reviewed proposals. Turning
-`corporate_memory_v2.enabled` on stops the legacy jobs, and the legacy store
-is deleted in the clean-up right after M2.
+page covers what M2a, M2b, M3, M5a and M5b ship. It is the only corporate memory: the
+legacy store (`knowledge_items` with its votes, Required flag, dismissals,
+contradictions, relations, verification evidence, item↔domain junction and
+follow-ups, the `/api/memory` CRUD and admin surface, `agnes admin memory
+tree/edit/approve/...`, and the `corporate_memory:` settings section) was
+deleted in M7 part B (#3838). Nothing was imported from it: the store starts
+empty and fills only through reviewed proposals. While
+`corporate_memory_v2.enabled` is off, or on the DuckDB backend, no corporate
+memory is delivered at all. Its design record is archived in
+[`archive/corporate-memory-governance.md`](archive/corporate-memory-governance.md)
+and [`archive/ADR-corporate-memory-v1.md`](archive/ADR-corporate-memory-v1.md).
 
 ## What M2a ships
 
@@ -53,8 +58,10 @@ corporate_memory_v2:
   min_distinct_users: 2        # under auto only, 1-50
 ```
 
-- **`enabled`** (default `false`) — gates memory signal capture and
-  auto-apply.
+- **`enabled`** (default `false`) — gates memory signal capture,
+  auto-apply and delivery: while it is off, `GET /api/memory/bundle` is
+  empty, `agnes pull` writes empty domain bundles, the chat sandbox gets no
+  `km_*.md` items, and memory domain pages and counts show no items.
   `get_memory_config()` returns `None` while off, and those callers treat
   `None` as "the feature does not exist here." It does not gate the review
   and item routes: they are always mounted on Postgres (`501` on the DuckDB
@@ -230,6 +237,210 @@ agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
 profile to git. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
 
+## Explicit capture (M5a)
+
+A fact a person states in chat can reach the review queue within minutes,
+without waiting for the hourly session-analysis pass. It is written as a
+**direct signal**: a `memory_signals` row with `origin = 'explicit_capture'`,
+`source = 'chat'` and `thread_id` set to the chat session id, so the
+proposal's evidence links to the conversation and purging the conversation
+deletes the capture. Direct signals carry `prompt_version = 0` and
+`signal_ordinal = 0`; `capture_id` is the server's id for the call (migration
+`0258_memory_explicit_capture`).
+
+**The line path.** `remember` with `scope: "organization"` and a confirm line
+writes the same pending row in `agent_memories` that the personal line writes
+(forced to `pending` in `auto` notebook mode) and no signal. The chat line then
+offers **Save for me** and **Suggest for everyone**. Suggest for everyone calls
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` with
+`{"action": "suggest"}` (`agnes agent memory suggest`), which in one
+transaction writes the signal with `confirmed_by_user = true`, `capture_id` =
+the note id and the note's own session and turn, and moves the note to the
+status `suggested` (`archived_at` set). `suggested` is a code-only value:
+`status` has no CHECK constraint, `/me/memories` shows only `pending`,
+`active` and `archived`, and materialisation reads only `active`, so a
+suggested note leaves the person's own notebook and is used nowhere until a
+reviewer approves the proposal. A second suggest for the same note answers
+`409 memory_not_pending`. Until the person chooses, nothing is in
+`memory_signals`.
+
+**The REST path.** The same `remember` call with no confirm line (an agent in
+a sandbox, no person to ask) writes the signal directly with
+`confirmed_by_user = false`, a fresh UUID as `capture_id`, and the open turn
+when there is one, and answers `queued_for_review`. Both paths are counted
+against `agent_memory_writes_per_hour` per user, answer `501
+organization_scope_unavailable` while corporate memory or session analysis is
+off or the backend is DuckDB (the improvement job that turns a signal into a
+proposal runs only with session analysis on), and refuse an `observed` or replacing note (`400
+invalid_organization_note`). Contact details are masked in the signal's
+statement before it is stored.
+
+**`confirmed_by_user` and support.** `improvement_proposal_evidence` gains
+`confirmed_by_user`. Evidence from an unconfirmed capture is kept and shown to
+the reviewer, but `_refresh_support` counts only rows where it is not `false`,
+so an agent's suggestion on its own never raises `support_distinct_users`
+toward `min_distinct_users`, and never counts toward auto-approval.
+
+**The per-signal drain.** Session analysis is consumed per conversation;
+direct signals are consumed per signal (`consumed_at`,
+`consumed_by_proposal_id`). The improvement agent claims them with
+`claim_direct`: `FOR UPDATE SKIP LOCKED`, a 300-second lease
+(`claimed_until`), at most three attempts (`attempts`), oldest first. A claim
+a run abandons because of its deadline, a rate limit or an account-level model
+error is released with its attempt refunded; one that fails inside a decision
+is released at the end of the run without a refund, and is retried until the
+third attempt; a release that leaves a signal at its third attempt is logged
+as a warning and counted in the run's `direct_exhausted`. Two runs never decide
+the same signal: consuming or releasing a signal is fenced on the
+`claimed_until` its claim returned, so a run whose lease expired cannot touch a
+signal another run has claimed since. An unconfirmed capture never hides a
+later confirmed capture or session-analysis signal of the same statement in the
+same conversation: it attaches to the same proposal and counts as support. Two facts stated in one
+turn have two `capture_id`s, so they are two signals and two proposals.
+M1's session-analysis uniqueness key now covers only `origin =
+'session_analysis'` rows, and re-analysing a conversation never deletes a
+capture made in it.
+
+**`{"only": "direct"}` jobs.** Writing a signal enqueues one
+`corporate-memory-improve` job with payload `{"only": "direct"}`, deduplicated
+by lock key `corporate-memory-improve:direct` and skipped while one is already
+queued. It drains direct signals only, within a 120-second budget, and does
+not run the conversation pass; the hourly job still drains everything. When the
+queue is unreachable the write still succeeds and the hourly job picks the
+signal up.
+
+**Checks.** After each run, `request_memory_checks(proposal_ids)` in
+`src/corporate_memory/checks.py` is called with the proposals the run wrote
+and its answer is returned as the job's `checks`. M4 (#3836) does not exist
+yet, so the hook answers `{"status": "not_available", "milestone": "M4"}`, and
+a captured fact reaches the queue `unverified`. M4 replaces this one function;
+no caller changes. The criterion 9 test is
+`tests/db_pg/test_explicit_capture_end_to_end.py`.
+
+## Kai's approved notes (M5b)
+
+A note a Keboola Kai admin approved is a signal source. It reaches the review
+queue as a proposal, like a captured fact, and is never applied without a
+review unless the instance opts in (see below).
+
+**Where it runs.** `sync_kai_memory(connection_id)` in
+`src/corporate_memory/external_kb.py` is called from the semantic-sources
+sweep (`app/api/semantic_sources_refresh.py`) for each enabled Keboola Metastore
+semantic source that names a `connection_id` (not legacy credentials), right
+after that source's import succeeds. A connection with no such source never
+syncs Kai's notes, and a sweep where the import fails skips the Kai read for
+that source. There is no separate schedule; the sweep's per-source result carries a `kai_memory` entry with the
+counts (`approved`, `created`, `changed`, `unchanged`, `withdrawn`,
+`returned`, `restored`, `superseded`, `retire_proposals`, `update_proposals`,
+`recheck_items`, `unreadable_ids`, `schema_missing`). A created or changed note
+enqueues the same `{"only": "direct"}` improvement job as an explicit capture.
+
+**Read-only.** `connectors/keboola/kai_memory.py` lists the `kai-memory`
+objects of the connection's Keboola Metastore with the connection's master
+token (`semantic_source_credentials`). Only objects with `status = approved`
+count. Nothing is ever written back to Kai.
+
+**One signal per note and connection.** The signal has `origin =
+'external_kb'`, `source = 'keboola_kai_memory'`, `source_ref = <connection id>`,
+`external_id = <note uuid>` and `thread_id = <connection_id>/<note uuid>`
+(migration `0264_memory_external_signals`). The key is per connection: if a
+different connection becomes the one that syncs a project, its notes form a new
+evidence trail and never overwrite the old one. The sweep imports a project
+through one source only (`skipped_duplicate_project`), so one connection reads a
+given project per sweep. The signal is marked `approved_upstream`.
+
+**Idempotent.** `upsert_external` stores a SHA-256 of the statement. Reading an
+unchanged note again changes nothing. A changed note updates the signal and
+makes it drainable again (`consumed_at`, the lease and `attempts` are reset),
+so the improvement agent decides it as a new fact. The note text goes through
+`prepare_statement`, as a captured fact does, so contact details are masked.
+
+**What the Metastore can answer.**
+
+- `404 Schema not found`: the project has no `kai-memory` type. No notes, and
+  `schema_missing` is true. Nothing is failing.
+- An empty list: no notes. Nothing is withdrawn. A list that holds objects but
+  no approved note is a real answer: the notes it no longer approves are
+  withdrawn. So a note deleted while it was the last object in the schema is
+  not seen until another object exists.
+- Any other error (network, auth, a non-list answer): the connection's entry is
+  `error`, and **nothing is withdrawn**. A failed read is never read as "every
+  note was deleted".
+- An object that does not parse (no id, a missing or mistyped field, blank
+  content, content over 4000 characters): skipped, named in `unreadable_ids`
+  and logged. The other notes are still synced, and a note already synced
+  whose object turns unreadable is never withdrawn on that account.
+
+**Absent, not failing.** With corporate memory off, on the DuckDB backend, or
+for a connection that is not a usable Keboola connection (no credentials), the
+sync answers `absent` and does nothing. An instance without a Keboola
+connection never runs it.
+
+**Domains.** A proposal made from a Kai note takes the memory domain tagged to
+its connection (a `resource_source_tags` row of type `memory_domain`) instead
+of the model's pick. A connection with no tagged domain leaves the proposal
+with no domain, and it waits for a reviewer.
+
+**A note deleted in Kai.** A note the connection no longer lists as approved
+(deleted, or no longer `approved`) is withdrawn
+(`withdraw_external` sets `withdrawn_at`), and `withdraw_evidence` in
+`src/corporate_memory/withdrawal.py` marks the evidence rows of its thread
+withdrawn. Withdrawn evidence stops counting as support. For each active item
+that evidence reached:
+
+- no revision of the item has any live evidence left: Agnes opens a **retire**
+  proposal, with the withdrawal as its evidence. It proposes retirement only
+  when the deleted note was the item's only support;
+- the item's current revision lost its support but an earlier one still has
+  some: Agnes opens an **update** proposal that returns the item to that
+  revision;
+- the current revision keeps other support, or the earlier revision reads the
+  same: nothing is proposed, and the item is listed in the run's
+  `recheck_items`. M4's memory checks will act on that list; until then it is
+  only reported.
+
+Withdrawal never retires or changes an item by itself. Both proposals go to a
+reviewer, are opened once per item, and are asked for checks through
+`request_memory_checks` like any other. The sweep skips withdrawal when the
+read listed no objects at all.
+
+**A note edited in Kai.** When a live note's text changes, the evidence
+recorded for its old text is withdrawn first, by the same rules as a deletion
+(`withdraw_evidence(..., changed=True)` withdraws only the rows whose
+normalised statement is the old text), and a retire or update proposal it
+opens gives the reason that the note "was changed upstream". Only then is the
+signal rewritten with the new text and queued again, so the new text is
+decided fresh. If the withdrawal fails, the signal still holds the old text and
+the next sync retries. A change that only touches whitespace or letter case
+withdraws nothing.
+
+**A restored note.** When a withdrawn note is approved again, or a note's
+text changes, the signal's `withdrawn_at` is cleared and only the evidence
+rows that match its current text are restored (`restore_evidence` with a
+statement filter); the machine-opened retire or update proposals that this
+note alone triggered for that text and that are still open are rejected with
+a note that the Kai note was read again. So a note edited away and back again
+gets its first text's evidence back and closes the retire the first edit
+opened. Evidence for any other text stays withdrawn: a note that returns with
+text no earlier evidence carries restores nothing, and that text is decided
+fresh. A proposal that also carries a withdrawal from another note, and a
+proposal a person opened, is never touched.
+
+**`trust_upstream_approval`.** `corporate_memory_v2.trust_upstream_approval`
+(the `memory_trust_upstream_approval` switch, default `false`, editable in
+`/admin/server-config`, read on every call) lets a note that Kai
+already approved skip the person: `policy_decision` answers `auto` when the
+proposal is an `approved_upstream` create or update, is `verified`, has no
+directive findings, names exactly one domain, has no conflict items and has an
+audience hint of `org-wide` or none. Neither `approval_policy` nor
+`min_distinct_users` is consulted for it. Everything else still waits for a
+person. The setting is inert until M4: only `verified` proposals qualify and
+nothing sets `verified` before memory checks exist. A Kai note that arrives
+while a proposal with the same statement is already open only adds evidence to
+that proposal, whether the same-statement attach or the model's own `attach`
+decision made it. The payload is unchanged, so the proposal carries no
+`approved_upstream` mark and trust never applies to an attached proposal.
+
 ## What is out of scope here
 
 - **M4** — memory checks, the only path that can ever mark a proposal
@@ -242,8 +453,10 @@ agent builds memory proposals from.
 
 With `corporate_memory_v2.enabled` on and the Postgres app-state backend, every
 delivery surface reads `memory_items` through one selection
-(`src/corporate_memory/delivery.py`); with it off, or on the DuckDB backend,
-they read the legacy store exactly as before.
+(`src/corporate_memory/delivery.py`). There is no legacy fallback: with it
+off, or on the DuckDB backend, nothing is delivered — the bundle is empty,
+the per-domain bundles carry no items and `knowledge_search` returns no
+memory hits.
 
 **Who receives an item.** Every active item whose audience includes the
 caller: its audience is `all` or a group the caller belongs to, and it sits in
@@ -252,7 +465,7 @@ domain but still need group membership for a group audience. An item with no
 domain reaches every unrestricted caller in its audience. A scoped agent or a
 co-session receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
-no "required" flag and no `distribution_mode` on this path: approved means
+no "required" flag, no dismissal and no `distribution_mode`: approved means
 delivered.
 
 **Where it arrives.**
@@ -277,6 +490,18 @@ agent session, natively or in the engine workspace; co-sessions are not
 recorded) and retrieved (when it calls `knowledge_search` from the
 sandbox). Analyst sessions on a laptop are not attributed yet.
 
-**Not in M3.** Dismissing an item (no dismissal store exists yet for memory
-items), the user-facing `/memory` view, Library and overview counts, and the
-analyst corpus's attribution arrive with M6.
+**Domain views and counts.** `/memory/d/<slug>`, `GET
+/api/memory/domains/{slug}` and `GET /api/library/memory_domain/{id}` list the
+active items in the domain that reach the caller (an admin sees every active
+item), each as `{id, title, content, status, revision, audience}`; `GET
+/api/memory/overview` counts the same per domain. The Library's and the
+agent builder's domain counts are every active item in the domain. All of
+them read `src/corporate_memory/domain_items.py`, which is empty while the
+switch is off. There are no votes, tags, categories, confidence,
+contributors or follow-ups on an item, and the memory-sourced suggested-action
+chips under chat answers were removed with the legacy store; the chat model's
+own `next_actions` suggestions stay.
+
+**Not yet.** Dismissing an item (no dismissal store exists for memory items),
+a web page for reviewing proposals (review is the CLI and REST surface
+above), and the analyst corpus's attribution.

@@ -297,7 +297,7 @@ function AgentSchedulesRoute() {
         title={openRunsFor?.name ?? ''}
         subtitle={openRunsFor?.prompt ?? undefined}
       >
-        {runs.isPending ? <div>Loading…</div> : null}
+        {runs.isPending ? <StateView state="loading" message="Loading run history…" /> : null}
         {runs.isError ? <div>Failed to load run history.</div> : null}
         {runs.data && runs.data.older.length > 0 ? (
           <>

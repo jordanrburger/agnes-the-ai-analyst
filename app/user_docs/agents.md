@@ -81,6 +81,13 @@ While the agent works on an answer, Preview says what it is doing and lists
 the tools it has already used in this answer, for example
 "Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
 your next message.
+If the agent asks you a question, Preview shows it as a card: pick an option
+or type your own answer and choose **Answer**, or choose **Skip**, and the
+agent carries on from there. A tool the agent may only run with your
+permission shows an approval card instead, with **Allow once**, **Allow for
+this session** and **Deny**. If your answer cannot be delivered because too
+many of your conversations are open, the card stays, says so, and keeps what
+you picked, so you can close a conversation and answer again.
 
 Preview and the builder's own conversation run as chats whenever you have
 chat access, and then count against **your daily AI spend limit** — one limit
@@ -342,6 +349,7 @@ agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
 agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
 agnes agent memory archive <slug> <memory-id>
+agnes agent memory suggest <slug> <memory-id>   # suggest a pending note to everyone, for a reviewer to decide
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now
@@ -390,6 +398,7 @@ already took is not repeated.
 already have and exits with the answer. It never opens a new conversation and never
 closes the existing one, whatever happens. If the agent is still working on an earlier
 message in that conversation, the command says so and exits without sending.
+Resuming a conversation interactively with `agnes chat --session <id>` prints its web link under the banner.
 
 **When an agent cannot be found.** If `agnes chat <slug>` or `agnes agent ask <slug>`
 answers `agent_not_found`, the agent may not exist, or you may not have access to it.

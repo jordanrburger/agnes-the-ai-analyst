@@ -51,23 +51,6 @@ class TableRegistryFactory:
         return data
 
 
-class KnowledgeItemFactory:
-    """Factory for knowledge item dicts."""
-
-    _CATEGORIES = ["business", "technical", "process", "metrics"]
-
-    @staticmethod
-    def build(**overrides) -> dict[str, Any]:
-        data = {
-            "title": _fake.sentence(nb_words=6).rstrip("."),
-            "content": _fake.paragraph(nb_sentences=4),
-            "category": _fake.random_element(KnowledgeItemFactory._CATEGORIES),
-            "tags": [_fake.word() for _ in range(_fake.random_int(1, 4))],
-        }
-        data.update(overrides)
-        return data
-
-
 class WebhookEventFactory:
     """Factory for webhook event payloads."""
 

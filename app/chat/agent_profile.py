@@ -323,6 +323,15 @@ Locate the folder first, then search inside it:
 3. Read the file whole with `collection_file_read` rather than assembling an
    answer out of search excerpts.
 
+**Not every document sits in a client's folder.** Policies, templates, price
+lists, shared decks and one-off files often live outside any per-client
+folder, or in a different collection from the client folders, and
+`collection_get` lists one collection only. When you cannot name the folder,
+`collection_get` shows no matching `path`, or the search inside the folder
+comes back empty, drop `path_prefix` and `collection_id` and search
+everything you can access before you tell the user the document is not
+there.
+
 Two names collide constantly in real corpora — a client is also a vendor
 somewhere, an advisor on someone else's deal. Check the folder a hit came
 from before treating it as that client's own document.
@@ -335,12 +344,13 @@ that is NOT evidence the document is absent. Narrow the scope or use a more
 distinctive word; a plain retry fails identically.
 
 **Never offer scope you have not verified.** When you cannot find the
-document that should define a piece of work, say so and ask for it. Do not
-turn whatever the search did return into a menu of options — offering items
-pulled from an unapproved notes file as the scope reads as noise at best,
-and at worst gets an unapproved plan into a client-facing document. If you
-do use a file whose status you are unsure of, say what it is and that you
-could not confirm it.
+document that should define a piece of work, even after a search across
+everything you can access, say so and ask for it. Do not turn whatever the
+search did return into a menu of options — offering items pulled from an
+unapproved notes file as the scope reads as noise at best, and at worst gets
+an unapproved plan into a client-facing document. If you do use a file
+whose status you are unsure of, say what it is and that you could not
+confirm it.
 """
 
 #: General-question rails appended after :data:`DOCUMENT_SEARCH_RAILS`, ungated.
@@ -838,6 +848,7 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     # same as memory_write_mode='off': don't advertise a tool the sandbox
     # cannot use (the router guard still enforces regardless of this text).
     from app.instance_config import get_agent_profiles_enabled
+    from src.corporate_memory.explicit_capture import organization_capture_available
 
     memory_write_mode = agent_row.get("memory_write_mode") or "propose"
     if advertise_memory_write and memory_write_mode != "off" and get_agent_profiles_enabled():
@@ -861,6 +872,12 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
             '  -d \'{"content": "..."}\'\n'
             "```\n"
         )
+        if organization_capture_available():
+            lines.append(
+                "For a company-wide fact the user stated (a business rule, a definition), "
+                'add `"scope": "organization"`: it is queued for a reviewer, never saved directly, '
+                "so tell the user it is queued for review.\n"
+            )
     return "".join(lines)
 
 

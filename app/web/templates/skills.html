@@ -315,7 +315,7 @@
      disabled chrome and get skipped; the blue info vocabulary + an ⓘ badge
      in the gutter files them as "something you want to know" instead. */
   .sk-note { position: relative; font-size: 12.5px; line-height: 1.55; color: var(--ds-info-ink); background: var(--ds-info-bg); border: 1px solid color-mix(in srgb, var(--ds-info-line) 32%, transparent); border-left: 3px solid var(--ds-info-line); border-radius: 9px; padding: 9px 12px 9px 33px; margin: 14px 0 0; }
-  .sk-note::before { content: "i"; position: absolute; left: 11px; top: 10px; width: 15px; height: 15px; border-radius: 50%; background: var(--ds-info-line); color: var(--ds-surface); font-size: 11px; font-weight: 700; line-height: 15px; text-align: center; }
+  .sk-note::before { content: "i"; position: absolute; left: 11px; top: 10px; width: 15px; height: 15px; border-radius: 50%; background: var(--ds-info-ink); color: var(--ds-surface); font-size: 11px; font-weight: 700; line-height: 15px; text-align: center; }
   .sk-note a { color: var(--ds-info-ink); text-decoration: underline; }
   .sk-note strong { color: var(--ds-info-ink); font-weight: 650; }
   .sk-note code { background: color-mix(in srgb, var(--ds-info-line) 16%, transparent); color: var(--ds-info-ink); padding: 1px 5px; border-radius: 4px; }
@@ -374,7 +374,7 @@
 
   /* The attached file, once there is one. A solid card, not the dashed box:
      dashes mean "empty slot", and this slot is full. */
-  .sk-filecard { border: 1px solid var(--ds-border); border-radius: 12px; overflow: hidden; background: var(--ds-surface); margin: 14px 0 0; }
+  .sk-filecard { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); overflow: hidden; background: var(--ds-surface); margin: 14px 0 0; }
   .sk-filecard-hd { display: flex; align-items: center; gap: 11px; padding: 12px 14px; }
   .sk-filecard-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex-shrink: 0; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); }
   .sk-filecard-ico svg { width: 17px; height: 17px; }
@@ -392,7 +392,7 @@
   /* Preview aside. */
   .sk-preview { position: sticky; top: 18px; display: flex; flex-direction: column; gap: 14px; }
   .sk-preview h3 { font-size: 14px; margin: 0 0 10px; }
-  .sk-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); overflow: hidden; }
+  .sk-pv-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); overflow: hidden; }
   .sk-pv-hd { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid var(--ds-border); }
   .sk-pv-hd .sk-ava { width: 32px; height: 32px; border-radius: 9px; }
   .sk-pv-name { font-size: 14px; font-weight: 650; color: var(--ds-text-primary); word-break: break-word; }
@@ -736,6 +736,7 @@
      conversation over while the DRAFT survives, which is the honest split
      (the draft is the work; the conversation is how you got there). */
   var builderTab = 'create';
+  var pvQSel = { rid: null, selected: {}, other: {} };
   var convs = { skill: [], plugin: [], agent: [] };
   var convBusy = false, convErr = null, convDraft = '';
   var justSaved = null;       // {id, label} — set once a save actually landed
@@ -1663,8 +1664,11 @@
      banner here — this page opens a new session when the draft changes
      (`sessionKey`), and no greeting, which is an agent's, not a draft's. */
   function previewParts() {
+    var q = preview.state.question;
+    if (q && pvQSel.rid !== q.request_id) pvQSel = { rid: q.request_id, selected: {}, other: {} };
     return BuilderShell.previewPane({
       pv: preview.state,
+      qSel: pvQSel,
       id: 'sk-pv-conv',
       icon: ICONS[type],
       emptyText: type === 'skill'
@@ -4597,11 +4601,31 @@
                              '[data-ag-back],[data-ag-toggle-sec],[data-sk-noreview-dismiss],' +
                              '[data-ag-tab],[data-ag-send],[data-ag-stop],[data-ag-restart],[data-ag-chip],' +
                              '[data-ag-attach],[data-ag-attach-rm],[data-sk-offer],[data-sk-diff],[data-sk-peek],' +
+                             '[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],' +
                              '#sk-check,#sk-save,#sk-draft,#sk-discard');
     if (!t) {
       // Outside the card but inside the overlay — the standard way out of a
       // modal, and the only one a pointer user reaches for first.
       if (pickerOpen && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) closePicker();
+      return;
+    }
+    var pvQ = preview.state.question, pvAppr = preview.state.approval;
+    if (t.hasAttribute('data-ag-qopt') && pvQ) {
+      BuilderShell.pickOption(pvQ, pvQSel, t.getAttribute('data-ag-qopt'), t.getAttribute('data-ag-qlabel'));
+      renderPreviewUpdate();
+      return;
+    }
+    if (t.hasAttribute('data-ag-qsubmit') && pvQ) {
+      var answers = BuilderShell.questionAnswers(pvQ, pvQSel);
+      if (Object.keys(answers).length) preview.answerQuestion(pvQ.request_id, { answers: answers });
+      return;
+    }
+    if (t.hasAttribute('data-ag-qdismiss') && pvQ) {
+      preview.answerQuestion(pvQ.request_id, { dismissed: true });
+      return;
+    }
+    if (t.hasAttribute('data-ag-approve') && pvAppr) {
+      preview.decideApproval(pvAppr.request_id, t.getAttribute('data-ag-approve'));
       return;
     }
     if (t.hasAttribute('data-ag-tab')) {
@@ -4990,6 +5014,8 @@
   });
 
   function handleFieldInput(e) {
+    var qo = e.target.getAttribute && e.target.getAttribute('data-ag-qother');
+    if (qo !== null && qo !== undefined) { pvQSel.other[qo] = e.target.value; return; }
     if (e.target.getAttribute && e.target.getAttribute('data-ag-search') === 'components') {
       poolQuery = e.target.value;
       renderPickerRows();

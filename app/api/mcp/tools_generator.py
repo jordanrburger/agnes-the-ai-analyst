@@ -32,11 +32,12 @@ from mcp.types import Tool as MCPTool
 
 from app.api.mcp_policy import (
     SourceUrlRefused,
+    credential_read_refusal,
     source_unavailable_text,
     tool_error_text,
     upstream_failure_text,
 )
-from connectors.mcp.client import call_tool_async, exc_summary
+from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, exc_summary
 from src.mcp_tool_shape import passthrough_schema_problem
 from src.repositories import mcp_sources_repo, tool_registry_repo
 from src.repositories.tool_registry import PASSTHROUGH
@@ -193,6 +194,8 @@ def _authorize_call(
         raise PassthroughRefusal(str(exc)) from exc
     except AgentCredentialUnavailable as exc:
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
@@ -255,6 +258,8 @@ async def _forward_with_gates(
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise PassthroughRefusal(credential_read_refusal(call.source)) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc
@@ -440,6 +445,19 @@ def _admin_hidden_tool_names(caller_user_id: Optional[str]) -> set[str]:
     return set(ADMIN_TOOL_NAMES)
 
 
+def _delegation_hidden_tool_names(in_artifact_conversation_fn: Optional[Callable[[], bool]]) -> set[str]:
+    from app.chat.artifact_delegation_guard import AGENT_DELEGATION_TOOL_NAMES
+
+    if in_artifact_conversation_fn is None:
+        return set()
+    try:
+        if not in_artifact_conversation_fn():
+            return set()
+    except Exception:
+        logger.exception("delegation tools/list filtering failed; hiding the delegation tools")
+    return set(AGENT_DELEGATION_TOOL_NAMES)
+
+
 def current_admin_hidden_tool_names() -> set[str]:
     try:
         from app.api.mcp_streamable import _admin_gate_closed, _current_caller_id
@@ -502,6 +520,7 @@ def _foundation_visible(
     caller_id_fn: Optional[Callable[[], Optional[str]]],
     caller_may_remember_fn: Optional[Callable[[], bool]],
     admin_closed_fn: Optional[Callable[[], bool]],
+    caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
 ) -> list[Any]:
     try:
         caller_user_id = caller_id_fn() if caller_id_fn else None
@@ -519,6 +538,7 @@ def _foundation_visible(
     if _admin_gate_is_closed(admin_closed_fn):
         hidden |= _admin_hidden_tool_names(None)
     hidden |= _chat_session_hidden_tool_names(caller_may_remember_fn)
+    hidden |= _delegation_hidden_tool_names(caller_in_artifact_chat_fn)
     if hidden:
         return [tool for tool in all_tools if tool.name not in hidden]
     return all_tools
@@ -529,6 +549,7 @@ def install_passthrough(
     caller_id_fn: Optional[Callable[[], Any]] = None,
     caller_agent_fn: Optional[Callable[[], Optional[str]]] = None,
     caller_may_remember_fn: Optional[Callable[[], bool]] = None,
+    caller_in_artifact_chat_fn: Optional[Callable[[], bool]] = None,
     admin_closed_fn: Optional[Callable[[], bool]] = None,
     passthrough_caller_fn: Optional[Callable[[], Any]] = None,
 ) -> Callable[[], Any]:
@@ -559,7 +580,9 @@ def install_passthrough(
             return []
 
     def _list(all_tools: list[Any]) -> list[Any]:
-        return _foundation_visible(all_tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn) + (
+        return _foundation_visible(
+            all_tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+        ) + (
             _passthrough_tools()
         )
 
@@ -608,7 +631,9 @@ def install_passthrough(
             return result
 
         def _hide(tools: list[Any]) -> list[Any]:
-            return _foundation_visible(tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn)
+            return _foundation_visible(
+                tools, caller_id_fn, caller_may_remember_fn, admin_closed_fn, caller_in_artifact_chat_fn
+            )
 
         if isinstance(result, ListToolsResult):
             return result.model_copy(update={"tools": await asyncio.to_thread(_hide, result.tools)})

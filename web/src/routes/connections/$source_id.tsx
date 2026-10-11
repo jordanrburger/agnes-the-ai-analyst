@@ -51,7 +51,7 @@ function ConnectionDetailRoute() {
       notes={connectionNotes}
       sections={mainSections}
       aside={asideSections}
-      loading={<StateView state="loading" message="Loading connection…" />}
+      loading="Loading connection…"
       failed={<StateView state="failed" message="Failed to load this connection." />}
       notFound={<StateView state="not_found" message="This connection no longer exists." />}
     />

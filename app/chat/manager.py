@@ -46,6 +46,7 @@ from app.chat.artifact_companion import (
     CompanionRefused,
     CompanionResolution,
 )
+from app.chat.artifact_selection import grounded_target_of
 from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
@@ -1313,6 +1314,19 @@ STOP_RECONNECT_CLOSE_CODE = 1012
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+
+
+def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | None:
+    users = [m for m in recent_messages if getattr(m, "role", None) == "user"]
+    if not users:
+        return None
+    if turn_id:
+        for m in users:
+            if getattr(m, "turn_id", None) == turn_id:
+                return m.content
+    if all(getattr(m, "turn_id", None) is None for m in users):
+        return users[0].content
+    return None
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -6042,8 +6056,10 @@ class ChatManager:
                     if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
                         session_row = self._repo.get_session(live.chat_id)
                         subject_ref = getattr(session_row, "profile_subject_id", None)
+                    turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
                     if (
                         subject_ref
+                        or grounded_target_of(turn_user_text) is not None
                         or declares_artifacts(frame["sources"])
                         or has_artifact_uses(turn_parts)
                         or any(has_artifact_uses(p) for p in prior_parts)
@@ -6055,7 +6071,16 @@ class ChatManager:
                         identity: Any = content_principal(session_row, owner) if owner else None
                         if identity is not None:
                             cache = ArtifactResolver(identity)
-                            attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                            attach_artifact_sources(
+                                frame["sources"],
+                                turn_parts,
+                                identity,
+                                cache=cache,
+                                user_text=turn_user_text,
+                                prior_parts=prior_parts,
+                                content=frame.get("content"),
+                                subject_ref=subject_ref,
+                            )
                             frame["artifacts"] = conversation_artifacts(
                                 [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
                             )
@@ -8105,7 +8130,7 @@ class ChatManager:
                 "message": "The delegating session is no longer live.",
             }
 
-        if _artifact_bound(live):
+        if _artifact_bound(live) or is_artifact_profile(getattr(live, "profile", None)):
             # B2: a delegated child runs the TARGET agent's owner-derived
             # authority, budget and memories (see the docstring) — an
             # identity escape from a conversation that must stay the

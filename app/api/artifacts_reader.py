@@ -39,6 +39,7 @@ import logging
 import mimetypes
 import re
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote
@@ -100,7 +101,7 @@ from app.artifacts.reader_auth import (
     view_as_read_only_error,
     view_as_refresh_refused,
 )
-from src.artifacts import covers, usage_telemetry
+from src.artifacts import covers, usage_telemetry, verified_metrics
 from src.artifacts.errors import ArtifactError, NotFound, StoreUnavailable
 from src.artifacts.secrets import (
     DEFAULT_COOKIE_TTL_SECONDS,
@@ -147,6 +148,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
     "respond.js": ("artifacts/respond.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
+    "agnes-components.js": ("artifacts/agnes-components.js", "application/javascript; charset=utf-8"),
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
     "embed-gate.js": ("artifacts/embed-gate.js", "application/javascript; charset=utf-8"),
     "embed-diff.js": ("artifacts/embed-diff.js", "application/javascript; charset=utf-8"),
@@ -1232,6 +1234,7 @@ def context(request: Request) -> Response:
                 "/p/{share_id}/data",
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
+                "/p/{share_id}/data/auto-refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
                 "/p/{share_id}/data/token",
             ],
@@ -1342,7 +1345,7 @@ def context(request: Request) -> Response:
                     "POST /api/artifacts/{id}/comments/{thread_id}/replies",
                     "PATCH /api/artifacts/{id}/comments/{thread_id} (Editors: addressed / dismissed / open)",
                     "GET /api/artifacts/by-share/{share_id} (reader link -> artifact id)",
-                    "GET /api/artifacts/design-systems",
+                    "GET /api/design-systems",
                 ],
             },
             "mcp_tools": [
@@ -1779,7 +1782,8 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
             # a page that would answer `artifact_chat_disabled`. Same-tab,
             # same share-id addressing as Discuss.
             if pub.get("chat_enabled") and artifact_chat_enabled():
-                ask_url = origin + pages.ask_page_path(str(pub["share_id"]))
+                asked_version = number if number is not None and number != pub.get("head_version") else None
+                ask_url = origin + pages.ask_page_path(str(pub["share_id"]), asked_version)
     # The per-artifact deny-list (spec §8.5 v2): read tolerantly -- an
     # unknown key (a row retired since the row was saved, or a stray value
     # from direct DB access) is simply never matched by the menu script, not
@@ -1815,8 +1819,26 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         hidden=hidden,
         manage_url=manage_url,
         brand=get_instance_brand_short(),
+        numbers=_has_verifiable_numbers(ctx),
     )
     return ("\n" + tag).encode("utf-8")
+
+
+def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+    from app.instance_config import get_metric_governance_enabled
+
+    if not get_metric_governance_enabled():
+        return False
+    pub = ctx.artifact
+    if ctx.actor is None or (pub.get("data_mode") or "none") != "shared":
+        return False
+    head = pub.get("head_version")
+    if head is None:
+        return False
+    from src.repositories import artifacts_repo
+
+    version = artifacts_repo().get_version(ctx.artifact_id, int(head))
+    return bool((version or {}).get("queries_metrics"))
 
 
 def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
@@ -3102,6 +3124,8 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         # page whose viewer data is held.
         manifest["can_refresh"] = False
         manifest["next_allowed_at"] = None if hold else manifest.get("next_allowed_at")
+        for entry in manifest["queries"]:
+            entry["auto_refresh_due"] = False
     manifest["held"] = hold
     return _data_json(manifest)
 
@@ -3175,6 +3199,11 @@ def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Respo
         if (ctx.artifact.get("data_mode") or "none") == "viewer":
             raise ArtifactError("refresh_required", 409, "this query has not been run for you yet")
         raise ArtifactError("no_snapshot", 404, "no snapshot for this query yet")
+    if ctx.user is None and isinstance(snapshot.get("verification"), dict):
+        snapshot = {
+            **snapshot,
+            "verification": {**snapshot["verification"], "approved_by_email": None, "certified_by_email": None},
+        }
     return _data_json(snapshot)
 
 
@@ -3239,6 +3268,201 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
         },
         status_code=202,
     )
+
+
+@router.post("/p/{share_id}/data/auto-refresh", dependencies=[Depends(_require_host_scope)])
+def data_auto_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
+    """Refresh, when a reader opens the report, only the verified-metric entries whose owner allows it.
+
+    Selects the head's metric entries whose pinned approval is current, whose
+    metric's live policy has refresh-on-open on, and whose own snapshot is
+    older than the artifact's refresh floor. Free-SQL entries and ineligible
+    metric entries are never touched. ``202`` with the job id when a worker
+    job was queued (one per artifact, deduplicated), ``200 {enqueued: false}``
+    when nothing is due or the artifact is not in ``shared`` mode.
+    """
+    from src.artifacts.filtered_runs import require_governance
+
+    require_governance()
+    if (ctx.artifact.get("data_mode") or "none") != "shared":
+        return _data_json({"enqueued": False})
+    names = live.auto_refresh_candidates(ctx.artifact)
+    if not names:
+        return _data_json({"enqueued": False})
+    job_id = live.enqueue_auto_refresh(ctx.artifact_id, ctx.user_id, names)
+    log_safe(
+        user_id=ctx.user_id,
+        action="artifact.data.refresh",
+        resource=f"artifact:{ctx.artifact['share_id']}",
+        params={"job": job_id, "mode": "shared", "surface": "reader_host", "auto": True, "entries": len(names)},
+    )
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
+    return _data_json(
+        {
+            "enqueued": True,
+            "job_id": job_id,
+            "generation": live.data_repo.latest_generation(ctx.artifact_id),
+            "max_wait_s": _artifacts_refresh_lease_ttl_s(),
+        },
+        status_code=202,
+    )
+
+
+def filtered_runs_dependency(live=_LIVE):
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    return FilteredRuns(live)
+
+
+_RUNS = Depends(filtered_runs_dependency)
+
+
+def _run_result_url(ctx: DataContext, name: str, run_key: str) -> str:
+    return f"/p/{ctx.artifact['share_id']}/data/{quote(name, safe='')}/runs/{run_key}"
+
+
+@router.post("/p/{share_id}/data/{name}/runs", dependencies=[Depends(_require_host_scope)])
+async def data_filtered_run(request: Request, name: str, ctx: DataContext = _DATA, runs=_RUNS) -> Response:
+    """Run a verified-metric entry with the reader's own filters.
+
+    Body `{filters?, time_range?}`. `200` with the result when an identical
+    run is cached, `202 {run_key, result_url}` when it was queued (`shared`)
+    or is already in flight; `viewer` mode runs inline as the reader. Every
+    filter must be one the entry, the approved contract and the metric
+    owner's live policy all allow.
+    """
+    from starlette.concurrency import run_in_threadpool
+
+    body = await _json_body(request)
+    if view_as_refresh_refused(ctx.artifact, ctx.claims):
+        raise ArtifactError("view_as_read_only", 403, "a view-as session on a shared report cannot run filters")
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    status, payload, plan = await run_in_threadpool(
+        runs.admit,
+        ctx.artifact,
+        name,
+        body.get("filters"),
+        body.get("time_range"),
+        viewer=ctx.user,
+        requested_by=ctx.user_id,
+        http_request=request,
+    )
+    log_safe(
+        user_id=ctx.user_id,
+        action="artifact.data.filtered_run",
+        resource=f"artifact:{ctx.artifact['share_id']}",
+        params={
+            "query": name,
+            "filter_keys": list(plan.filter_keys),
+            "time_range": plan.used_range,
+            "run_key": plan.run_key,
+            "status": payload["status"],
+            "surface": "reader_host",
+        },
+    )
+    return _data_json({**payload, "result_url": _run_result_url(ctx, name, plan.run_key)}, status_code=status)
+
+
+@router.get("/p/{share_id}/data/{name}/runs/{run_key}", dependencies=[Depends(_require_host_scope)])
+def data_filtered_run_result(
+    request: Request, name: str, run_key: str, ctx: DataContext = _DATA, runs=_RUNS
+) -> Response:
+    """One filtered run's state and, when ready, its rows and verification projection."""
+    hold = _viewer_hold(ctx)
+    if hold:
+        from src.artifacts.code_review import hold_error
+
+        raise hold_error(hold)
+    payload = runs.result(ctx.artifact, name, run_key, viewer=ctx.user, http_request=request)
+    return _data_json(
+        {**payload, "result_url": _run_result_url(ctx, name, run_key)},
+        status_code=202 if payload["status"] == "running" else 200,
+    )
+
+
+NUMBERS_ROW_LIMIT = 20
+NUMBERS_COLUMN_LIMIT = 8
+
+
+def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
+    from src.source_access.refusals import SourceAccessRefusal
+
+    artifact = ctx.artifact
+    item: dict[str, Any] = {"name": query.name, "columns": [], "rows": [], "total_rows": 0}
+    try:
+        snapshot = live.snapshot(artifact, query.name)
+    except (ArtifactError, SourceAccessRefusal) as exc:
+        message = exc.message if isinstance(exc, ArtifactError) else "these numbers cannot be shown to you"
+        item["error"] = message
+        item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
+        return item
+    if snapshot is None:
+        item["error"] = "no result yet"
+        item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
+        return item
+    item["verification"] = snapshot["verification"]
+    item["error"] = snapshot.get("last_error")
+    columns = list(snapshot.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
+    rows = snapshot.get("rows") or []
+    item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
+    item["rows"] = [list(row)[:NUMBERS_COLUMN_LIMIT] for row in rows[:NUMBERS_ROW_LIMIT]]
+    item["total_rows"] = len(rows)
+    metric_id = item["verification"].get("metric_id")
+    origin = main_origin()
+    if metric_id and origin:
+        item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
+    item["detail"] = live.verification_detail(
+        artifact, query.name, ctx.user, item["verification"].get("result_id")
+    )
+    return item
+
+
+@router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
+def numbers(
+    request: Request,
+    ctx: ReaderContext = _READ,
+    live=_LIVE,
+    runs=_RUNS,
+    result: str | None = Query(default=None, min_length=1, max_length=64),
+) -> Response:
+    """The trusted inspection page for verified numbers (Agnes-rendered, no author content).
+
+    Needs a signed-in reader session: an anonymous caller, and the data
+    token the document's own script holds, are refused. SQL and the tables it
+    read are shown only to a reader who may read every one of those tables."""
+    from app.instance_config import get_metric_governance_enabled
+    from src.artifacts.audience import require_audience
+
+    if not get_metric_governance_enabled():
+        raise ArtifactError("not_found", 404, "no such page")
+    headers = request.headers
+    if (
+        headers.get("sec-fetch-mode") != "navigate"
+        or headers.get("sec-fetch-dest") != "document"
+        or "origin" in headers
+    ):
+        raise ArtifactError("navigation_required", 403, "open this page from the document menu; scripts cannot read it")
+    if ctx.actor is None or ctx.user is None:
+        raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
+    artifact = ctx.artifact
+    items: list[dict] = []
+    if (artifact.get("data_mode") or "none") == "shared":
+        require_audience(artifact)
+        if result:
+            items = [runs.numbers_item(artifact, result, ctx.user)]
+        else:
+            items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+    response = HTMLResponse(
+        pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
+    )
+    apply_chrome_headers(response)
+    response.headers["cache-control"] = "private, no-store"
+    return response
 
 
 # ---------------------------------------------------------------------------

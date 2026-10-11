@@ -1,9 +1,10 @@
 import { Alert } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Note } from '../../patterns'
+import { Note, StateView } from '../../patterns'
 import type { metricsApi } from './api'
 import { ApprovalEditor } from './ApprovalEditor'
 import { OwnerAdmin } from './OwnerAdmin'
+import { RefreshPolicy } from './RefreshPolicy'
 import { SavedApproval } from './SavedApproval'
 import type { ApprovalBlock, Capabilities, EditorMetric } from './types'
 
@@ -61,10 +62,22 @@ export function ApprovalSection({
     />
   ) : null
 
+  const policy = (
+    <RefreshPolicy
+      client={client}
+      metricId={metric.id}
+      approval={approval}
+      canManage={canManage}
+      onChanged={refresh}
+      toast={toast}
+    />
+  )
+
   if (!canManage) {
     return (
       <div className="tw:flex tw:flex-col tw:gap-4">
         <SavedApproval approval={approval} />
+        {policy}
         {owner}
       </div>
     )
@@ -75,7 +88,7 @@ export function ApprovalSection({
     editor = previewQuery.isError ? (
       <Alert variant="error">{`Failed to load the proposal: ${previewQuery.error.message}`}</Alert>
     ) : (
-      <p>Loading…</p>
+      <StateView state="loading" message="Loading the proposal…" />
     )
   } else {
     editor = (
@@ -101,6 +114,7 @@ export function ApprovalSection({
     <div className="tw:flex tw:flex-col tw:gap-4">
       {owner}
       {editor}
+      {policy}
     </div>
   )
 }

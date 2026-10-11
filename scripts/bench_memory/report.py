@@ -106,6 +106,7 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
     owners = {item.item_id: (item.owner, item.partner) for item in items if item.dataset == "locomo"}
     item_ids = {item.item_id for item in items}
+    current_rows: dict[str, list[dict]] = {}
     result: dict[str, Any] = {
         "tier": settings.tier,
         "answerer_model": settings.answerer_model,
@@ -167,6 +168,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
                 entry["outcomes"] = dict(outcomes)
             arm_result[dataset] = entry
         result["arms"][arm] = arm_result
+        current_rows[arm] = judged
     for arm in NOTEBOOK_ARMS:
         summary = _ingest_summary(settings, items, arm)
         if summary:
@@ -175,7 +177,51 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
     if e2e:
         result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
     result["harness_llm_cost"] = _harness_cost(settings, ledger)
+    result["spend"] = measured_spend(settings, items)
+    if settings.tier == "dev":
+        result["vs_previous"] = _vs_previous(settings, current_rows)
     return result
+
+
+def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
+    item_ids = {item.item_id for item in items}
+    instance = 0.0
+    for arm in NOTEBOOK_ARMS:
+        for item in items:
+            instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(_item_dir(settings, arm, item) / "ingest.jsonl"))
+    instance += sum(
+        (r.get("cost") or {}).get("cost_usd", 0.0)
+        for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl")
+        if r["item_id"] in item_ids
+    )
+    harness = sum(
+        row.get("cost_usd", 0.0)
+        for snapshot in read_jsonl(settings.run_dir / "harness_cost.jsonl")
+        for row in snapshot.values()
+    )
+    return {
+        "instance_usd": round(instance, 4),
+        "harness_usd": round(harness, 4),
+        "total_usd": round(instance + harness, 4),
+    }
+
+
+def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dict[str, Any] | None:
+    from scripts.bench_memory import dev
+
+    previous = dev.previous_run(settings.run_dir)
+    if previous is None:
+        return None
+    before = {
+        arm: latest([r for r in read_jsonl(previous / arm / "judged.jsonl") if r["j"]["label"] != "ERROR"])
+        for arm in NOTEBOOK_ARMS
+    }
+    now = {
+        arm: [r for r in rows if r["j"]["label"] != "ERROR"]
+        for arm, rows in current_rows.items()
+        if arm in NOTEBOOK_ARMS
+    }
+    return {"run": previous.name, "arms": dev.deltas(before, now)}
 
 
 def _cell(score: dict | None) -> str:
@@ -183,6 +229,10 @@ def _cell(score: dict | None) -> str:
         return "—"
     interval = f" [{score['ci95'][0]}–{score['ci95'][1]}]" if score.get("ci95") else ""
     return f"{score['j']}{interval} (n={score['n']})"
+
+
+def settings_tier_is_dev(result: dict[str, Any]) -> bool:
+    return result.get("tier") == "dev"
 
 
 def markdown(result: dict[str, Any]) -> str:
@@ -258,6 +308,38 @@ def markdown(result: dict[str, Any]) -> str:
                 )
     if result.get("e2e_cost_usd") is not None:
         lines += ["", f"End-to-end answers, instance-side: ${result['e2e_cost_usd']}."]
+    spend = result.get("spend") or {}
+    if spend:
+        lines += [
+            "",
+            (
+                f"**Measured spend this run: ${spend['total_usd']:.2f}** "
+                f"(instance-side ${spend['instance_usd']:.2f}, harness-side ${spend['harness_usd']:.2f})."
+            ),
+        ]
+    comparison = result.get("vs_previous")
+    if comparison and comparison["arms"]:
+        lines += [
+            "",
+            f"## Change against the previous dev run ({comparison['run']})",
+            "",
+            (
+                "Paired over the same questions. With this few questions most moves are noise: read a change only "
+                "when its 95% interval excludes zero."
+            ),
+            "",
+            "| Arm | Dataset | n | Change (points) | 95% interval | Verdict |",
+            "|---|---|---|---|---|---|",
+        ]
+        for arm, datasets in comparison["arms"].items():
+            for dataset, d in datasets.items():
+                verdict = "noise" if d["noise"] else ("better" if d["delta"] > 0 else "worse")
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {d['n']} | {d['delta']:+.1f} | "
+                    f"{d['ci95'][0]:+.1f} to {d['ci95'][1]:+.1f} | {verdict} |"
+                )
+    elif settings_tier_is_dev(result):
+        lines += ["", "No previous dev run to compare with; this run is the baseline for the next one."]
     if result.get("harness_llm_cost"):
         lines += ["", "## Harness LLM cost", "", "| Purpose | Calls | Cost (USD) |", "|---|---|---|"]
         for purpose, row in sorted(result["harness_llm_cost"].items()):

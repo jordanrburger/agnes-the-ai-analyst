@@ -13,64 +13,69 @@ interface Seen {
   chip: string
   noResults: string
   headerCells: number
-  /** `data-single-cat` of the open menu, '' when the menu is closed or full. */
   single: string
-  /** Categories visible in the open menu; 0 when it is closed. */
   cats: number
 }
 
-// Everything is scoped to the first section: the packages list.
 async function walk(page: Page, path: string): Promise<Seen[]> {
   await gotoSettled(page, path, entry)
+  const toolbar = page.locator('.index-toolbar')
   const pkg = page.locator('.adp-section').first()
   const seen: Seen[] = []
   const read = async () =>
     seen.push({
-      count: (await pkg.locator('.fbar__count').textContent())?.trim() ?? '',
-      badge: (await pkg.locator('.fbar-filter__n').isVisible())
-        ? ((await pkg.locator('.fbar-filter__n').textContent())?.trim() ?? '')
+      count: (await pkg.locator('.fbar-group__n').textContent())?.trim() ?? '',
+      badge: (await toolbar.locator('.fbar-filter__n').isVisible())
+        ? ((await toolbar.locator('.fbar-filter__n').textContent())?.trim() ?? '')
         : '',
-      chip: (await pkg.locator('.fbar-chip').count())
-        ? ((await pkg.locator('.fbar-chip__edit').first().getAttribute('aria-label')) ?? '')
+      chip: (await page.locator('.fbar-chip').count())
+        ? ((await page.locator('.fbar-chip__edit').first().getAttribute('aria-label')) ?? '')
         : '',
       noResults: (await pkg.locator('.adp-noresults').isVisible())
         ? ((await pkg.locator('.adp-noresults').textContent())?.trim() ?? '')
         : '',
       headerCells: await pkg.locator('thead th').count(),
-      single: (await pkg.locator('.fbar-menu').isVisible())
-        ? ((await pkg.locator('.fbar-menu').getAttribute('data-single-cat')) ?? '')
+      single: (await page.locator('.fbar-menu').isVisible())
+        ? ((await page.locator('.fbar-menu').getAttribute('data-single-cat')) ?? '')
         : '',
-      cats: (await pkg.locator('.fbar-menu').isVisible())
-        ? await pkg.locator('.fbar-cat:visible').count()
+      cats: (await page.locator('.fbar-menu').isVisible())
+        ? await page.locator('.fbar-cat:visible').count()
         : 0,
     })
 
-  await pkg.getByRole('button', { name: /^Filter/ }).click()
-  await pkg.getByRole('button', { name: /^Sharing/ }).dispatchEvent('click')
-  await page.getByRole('checkbox', { name: 'Shared', exact: true }).check()
-  await pkg.getByRole('button', { name: 'Done' }).click()
-  await read() // filtered: badge 1, one chip, "V of N packages"
+  await expect(page.locator('.index-toolbar')).toHaveCount(1)
+  await expect(page.locator('.adp-section .fbar')).toHaveCount(0)
 
-  await pkg.locator('.fbar-chip__edit').first().click()
-  await read() // chip edit: single-category menu, only Sharing visible
+  await toolbar.getByRole('button', { name: /^Filter/ }).click()
+  await page.getByRole('button', { name: /^Sharing/ }).dispatchEvent('click')
+  await page.getByRole('checkbox', { name: 'Shared', exact: true }).check()
+  await page.getByRole('button', { name: 'Done' }).click()
+  await read()
+
+  await page.locator('.fbar-chip__edit').first().click()
+  await read()
   await page.keyboard.press('Escape')
 
-  await pkg.getByRole('button', { name: 'Clear Sharing filter' }).click()
-  await read() // cleared: no badge, no chip, menu closed
+  await page.getByRole('button', { name: 'Clear Sharing filter' }).click()
+  await read()
 
-  await pkg.getByRole('searchbox', { name: 'Search data packages' }).fill('zzz')
-  await read() // nothing found: header kept, .adp-noresults shown
+  await toolbar
+    .getByRole('searchbox', { name: 'Search data packages and memory domains' })
+    .fill('zzz')
+  await read()
   return seen
 }
 
-test('/admin/data-packages filters walk through their states', async ({ page }) => {
+test('/admin/data-packages shared toolbar walks through its states', async ({ page }) => {
   await installClock(page, entry, manifest)
   const path = await runSeed(page, entry, manifest)
   const react = await walk(page, path)
   expect(react[0]!.badge).toBe('1')
   expect(react[0]!.chip).toBe('Edit filter — Sharing: Shared')
+  expect(react[0]!.count).toMatch(/^\d+ of \d+ data packages?$/)
   expect(react[1]!.single).toBe('shared')
   expect(react[1]!.cats).toBe(1)
-  expect(react[3]!.noResults).toBe('No packages match these filters.')
+  expect(react[2]!.chip).toBe('')
+  expect(react[3]!.noResults).toBe('No data packages match your search or filters.')
   expect(react[3]!.headerCells).toBeGreaterThan(0)
 })

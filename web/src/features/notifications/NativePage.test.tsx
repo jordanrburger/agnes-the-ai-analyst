@@ -93,7 +93,7 @@ describe('NativePage route failures', () => {
     await screen.findByText('Fine')
     go(path)
     expect(await screen.findByText(UNAVAILABLE_TEXT)).toBeInTheDocument()
-    expect(onUnavailable).toHaveBeenLastCalledWith(true)
+    await waitFor(() => expect(onUnavailable).toHaveBeenLastCalledWith(true))
   })
 
   it('leaves any other route failure to the generic error', async () => {
@@ -158,7 +158,7 @@ describe('NativePage preflight', () => {
     preflight.mockImplementation(async () => answer(403))
     const { onUnavailable } = mountSetup()
     expect(await screen.findByText(UNAVAILABLE_TEXT)).toBeInTheDocument()
-    expect(onUnavailable).toHaveBeenLastCalledWith(true)
+    await waitFor(() => expect(onUnavailable).toHaveBeenLastCalledWith(true))
     expect(mounted).not.toHaveBeenCalled()
     expect(preflight).toHaveBeenCalledWith('/wallet')
   })

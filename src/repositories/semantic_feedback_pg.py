@@ -93,7 +93,7 @@ class SemanticFeedbackPgRepository:
         reshuffles between two page loads reads as if rows appeared and
         vanished.
         """
-        clause = "WHERE status = :status" if status else ""
+        clause = "WHERE kind = 'issue' AND status = :status" if status else "WHERE kind = 'issue'"
         with self._engine.connect() as conn:
             rows = (
                 conn.execute(
@@ -131,6 +131,7 @@ class SemanticFeedbackPgRepository:
                            resolution_note = :resolution_note,
                            resolved_at = current_timestamp
                      WHERE id = :id
+                       AND kind = 'issue'
                        AND status <> 'resolved'
                     """
                 ),

@@ -95,8 +95,10 @@ to remove it, delete the file from its collection and the table goes with it.
 ## 3. Group tables into data packages
 
 A data package is the thing people receive. You share packages, not
-individual tables. Open [Data packages](/admin/data-packages) to create a
-package, add tables to it and describe it.
+individual tables. Open [Data packages](/admin/data-packages) and choose **New** → **New
+package** to create one, then add tables to it and describe it. The page lists
+data packages and memory domains together, grouped by kind; **Display** can
+group them by sharing instead, and search and **Filter** cover both.
 
 Build packages around a job or a team, for example "Sales pipeline" or
 "Finance close". Don't build one package per source. A clear name and
@@ -217,7 +219,11 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
-  Pick the groups that may use it before saving: **Register and sign in**
+  It is shared with **Everyone** as soon as it is registered: everyone sees it
+  under My connections, can sign in with their own account, and gets its tools
+  as they are added, except tools that change data, which stay off until you
+  allow them. Pick groups before saving to share it with those groups
+  instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
   you to the service's sign-in page. When you come back, Agnes lists its
   tools and gives them to those groups; tools that change data stay off until
@@ -236,7 +242,8 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
   and a short message with credentials removed). It is a record of the last
   call, not a live health check, so the age is always shown; **Test
   connection** (`agnes admin mcp source test`) makes a fresh one, and says
-  "not checked" when the URL policy, a disabled source or a missing sign-in
+  "not checked" when the URL policy, a disabled source, a missing sign-in or
+  your own sign-in that could not be read just then (try again in a moment)
   stopped it before it dialed. A failure on one person's own sign-in or on an
   agent's own credential does not count against the source. Changing the
   URL, the credential or the OAuth client starts the record afresh. The same
@@ -457,8 +464,11 @@ and `/api/admin/telemetry/identities`.
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): review and approve
-  knowledge before it reaches everyone.
+- [Corporate memory](/admin/corporate-memory): create the memory domains
+  that group corporate memory, and share each one with the groups that
+  should receive it. Proposals for new knowledge are reviewed with
+  `agnes admin memory proposals`, see
+  [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices
 

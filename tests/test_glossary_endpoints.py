@@ -142,8 +142,6 @@ def test_unified_search_drops_glossary_hits_the_principal_cannot_read(seeded_app
         hits = unified_search(
             "churn",
             corpus_ids=[],
-            user_groups=None,
-            granted_domains=None,
             tables=[],
             glossary_visible=visible,
             k=50,
@@ -300,8 +298,6 @@ def test_unified_search_hides_upstream_keyed_terms_from_a_principal_without_mode
         hits = unified_search(
             "churn",
             corpus_ids=[],
-            user_groups=None,
-            granted_domains=None,
             tables=[],
             glossary_visible=glossary_term_filter(principal),
             k=50,
@@ -359,8 +355,6 @@ def test_hidden_terms_cannot_crowd_a_visible_term_out_of_unified_search(seeded_a
     hits = unified_search(
         "churn",
         corpus_ids=[],
-        user_groups=None,
-        granted_domains=None,
         tables=[],
         glossary_visible=glossary_term_filter(_agent_principal(set())),
         k=5,

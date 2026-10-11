@@ -466,9 +466,12 @@ def test_set_title_if_unset_survives_a_failing_count_read(repo: ChatRepository, 
     """If DuckDB's affected-row read raises, the answer comes from re-reading
     the row instead of crashing the auto-title task."""
     s = repo.create_session(user_email="u@x", surface=Surface.WEB)
-    real_conn = repo._conn
+    real_conn = repo._shared_conn
 
     class _FlakyConn:
+        def cursor(self):
+            return self
+
         def execute(self, sql, params=None):
             if sql.lstrip().upper().startswith("UPDATE CHAT_SESSIONS SET TITLE"):
                 real_conn.execute(sql, params)  # the write itself lands...

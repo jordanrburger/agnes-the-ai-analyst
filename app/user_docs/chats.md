@@ -448,8 +448,9 @@ you found:
   with what it was given and what came back (or the error it hit); a very
   long result is shortened and says how long it was. `agnes chat transcript
   <id>` prints the same. Token, cookie, API-key and payment values in the
-  request and response headers of a step are masked in the copied text, as
-  they are on screen; what is stored for the conversation is unchanged.
+  request and response headers of a step — including header lines in
+  `curl -v` output and `-H` arguments in a command — are masked in the
+  copied text, as they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

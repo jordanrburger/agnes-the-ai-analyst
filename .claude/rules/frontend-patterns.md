@@ -5,7 +5,13 @@ paths: ["web/src/**"]
 # Frontend patterns
 
 Answered frontend questions live in `.claude/rules/frontend-decisions.md`;
-read it before asking one.
+read it before asking one. The quick map from what a page needs to the pattern
+that does it is `web/src/patterns/README.md`: read it before planning a page,
+and look a need up there before writing any markup of your own.
+
+These rules win over generic Keboola UI skills (for example a design-system
+skill that says to import `@keboola/design` components into a page): in Agnes
+the page's layout comes from an archetype and its slots from these patterns.
 
 ## Find the archetype first
 
@@ -48,7 +54,9 @@ schedule only some rows use) is `EditableRows` from the barrel: `choice` and
 `text` columns, `enabledWhen` per cell, and a `validate` that sees every row so
 a clash between rows is caught before `onSubmit`; a disabled cell is sent
 as an empty string, edits reset when `rows` changes (pass query data, not a
-fresh array per render), and `onDirtyChange` feeds the page's leave warning. A `FormPage` section inside
+fresh array per render), and `onDirtyChange` feeds the page's leave warning. A list whose rows are chosen and then acted on together (archive, delete) passes `selection` to
+`IndexBody` (a checkbox column, "Select all shown", `selectable` per row)
+and renders `BulkBar` from the barrel with the chosen count and actions. A `FormPage` section inside
 another archetype (a settings form in a `DetailPage` section body) comes from
 `useFormSections()` in `patterns/FormPage`: `body(section, recordKey)` renders the form
 (a new `recordKey` starts it over from the new record's values), `onDirtyChange`
@@ -79,8 +87,9 @@ plain result; only a passing test may read as working. It can hold several
 keys under one status (`keyFields`), starts compact unless something needs
 fixing, and the feature's `TrackedConnectionCard` keeps the last test result. Import each from its own file.
 `/admin/server-config` is the reference consumer; reach for `FormPage`
-first and these only when the settings outgrow it. Both sit in `SideNavPage`
-(`patterns/SideNavPage`), the layout for any page with a secondary sidebar: a
+first and these only when the settings outgrow it. Both render `SideNavPage`
+(`patterns/SideNavPage`) themselves; it is not an archetype a route can root
+in. It is the layout for a surface with a secondary sidebar: a
 `SideNav` column of sections that is part of the app chrome (full height, flush
 with the main menu, never scrolling with the content, a dropdown on phones), with
 the site footer moved into the content column while the page is shown. Use it for
@@ -91,17 +100,43 @@ under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
 component imported directly into a route.
 
+## Lists use one toolbar: views, find, display, act
+
+A list splits its controls by job, one control per job, in this order:
+
+1. **Views** (`ViewTabs`, `IndexPage` `views`): which set of records. Stat cards, segmented controls and standalone Selects that pick records become view tabs, with a count when the list already knows it (never add a query just to count).
+2. **Find**: the search box, then one Filter menu (`IndexPage` `facets`), with the applied chips, "Clear all" and an "N of M" count under it.
+3. **Display** (`DisplayMenu`, `IndexPage` `display`): how results look, never which records. Layout, Ordering (sort lives only here), Grouping, fields shown.
+4. **Act**: in the page header, never the toolbar. The same header rule holds on every page type: at most one `secondaryAction`, then `primaryAction`, then the ⋯ `menu`. Several things to create become one `New` menu (`PrimaryActionButton` with `menu`). The free-form `PageHeader` `actions` slot and hand-built `h1.page-title` heads are frozen by `web/src/patterns/header-actions-guard.test.ts`; a list title's count goes in `PageHeader` `count`, an explainer button in `help` (it explains the page in a dialog; a docs link goes in the ⋯ `menu`).
+
+Show only what the list needs; a short list may have only search. The list state (view, search, filters, ordering) lives in the URL. The legacy `IndexPage` `filter` slot and `ExclusiveFacetFilter` are frozen by `web/src/patterns/list-toolbar-guard.test.ts` and `list-toolbar-baseline.json` (it only shrinks). The full rules, with a live example, are the `Rules` story at `Patterns/ListToolbar`; the reasoning is D22 in `frontend-decisions.md`.
+
 ## A missing element is a pattern change
 
 If a page needs something `web/src/patterns/` does not offer yet — a new
 column type, a new state, a new dialog shape — that element is added to
-`web/src/patterns/` in its own PR, with its own story, never
-copied into a local, one-off component next to the route. The story is
-enforced by `web/src/patterns/stories-coverage.test.ts` and published at
+`web/src/patterns/` in its own PR, with its own story and a row in the
+catalogue (`web/src/patterns/README.md`), never copied into a local, one-off
+component next to the route. The catalogue row is enforced by
+`web/src/patterns/catalogue-coverage.test.ts`, the story by
+`web/src/patterns/stories-coverage.test.ts` and published at
 <https://agnes-patterns.vercel.app> (`docs/frontend-spa.md` → *Patterns
 Storybook*). Changing an
 existing archetype re-verifies every page already built on it in the same
 change, since every consumer shares the one implementation.
+
+## Filters come from the patterns
+
+A list's filters go in `IndexPage`'s `filter` slot (or `IndexSection`'s
+`facets`) and are built only from the shared filter patterns: at most one
+`ExclusiveFacetFilter` for an always-on scope or status, every optional filter
+in one `FacetFilter` menu (an on/off filter is a facet in that menu;
+`FacetToggle` has no page styles yet). `IndexSection`'s `facets` lays out the
+menu, the applied `FacetChips` and the count; a single-list `IndexPage` has no
+chips row yet, so a list that needs one grows `IndexPage` as a pattern change
+instead of placing the chips itself. A feature does not build its own filter bar, and a
+design-system `Select` is not a list filter. The filter bars already in
+`web/src/features/` predate this rule; do not copy them.
 
 ## Design-system components, not page CSS
 
@@ -112,6 +147,32 @@ components (`Card`, `Button`, `field.SelectField`, `TextInput`, `Textarea`,
 `web/pages/`. ESLint and `web/src/design-system-baseline.test.ts`
 enforce this; `web/design-system-baseline.json` holds the pages that predate
 the rule and only shrinks.
+
+## Loading is the archetype's job
+
+A page's or a list's first load is a skeleton, never a spinner, a `DotsLoader`
+or "Loading…" text. Pass the archetype its query and a short `loading` string
+("Loading package…"); the archetype draws the skeleton while `query.isPending`
+and the string is what a screen reader hears. `IndexPage` keeps its real header
+and toolbar and fills the table or card grid with skeleton rows; `DetailPage`,
+`FormPage`, `ProseView`, `SettingsOverview` and `SettingsArea` draw their own
+skeleton kind (`PageSkeleton`, `web/src/patterns/`). A part that loads after the
+page is shown (a panel, a sheet, a section's own query) renders
+`<StateView state="loading" message="…" />` in its slot, which is a skeleton
+too. While data is pending a page shows no counts or totals ("0 packages" reads
+as an empty list); `IndexSection` holds back its `meta` and count. A button's own
+busy label ("Saving…") is not a page load and stays. `agnes/no-loading-text`
+(`web/eslint.config.js`) fails hand-written "Loading…" text in routes and
+features.
+
+Before the bundle runs, the SPA shell serves the skeleton of the route's own
+archetype: the build reads each route's archetype (the same reading the
+archetype guard uses) and renders the matching skeleton to HTML. A bespoke
+screen gets the generic one unless the build plugin
+(`web/src/build-plugins/page-skeleton.ts`) names its own, as the inbox does.
+The router shows `PageSkeleton` while a page's code loads; a route whose layout
+outlives the page (a secondary nav) sets its own `pendingComponent` that keeps
+that layout, as `/admin/server-config` does.
 
 ## Spacing belongs to the pattern
 

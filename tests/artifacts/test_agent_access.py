@@ -183,10 +183,13 @@ class FakeManifest:
 
         if self._description is None:
             return None
-        return SimpleNamespace(name=name, description=self._description)
+        return SimpleNamespace(name=name, description=self._description, metric=None, certified=None)
 
 
 class FakeLive:
+    def verification_detail(self, artifact, name, user, result_id):
+        return None
+
     def __init__(self) -> None:
         self.snapshots: dict[str, dict | None] = {}
         self.viewer_snapshots: dict[str, dict | None] = {}

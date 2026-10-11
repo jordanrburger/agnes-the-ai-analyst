@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
+import { pageSkeletonHtml } from './src/build-plugins/page-skeleton'
 import { scopeDesignTokensPostcss } from './src/build-plugins/scope-design-tokens'
 
 // `base` matches SPA_PUBLIC_BASE in app/web/spa.py. It applies in dev too, so the
@@ -10,10 +11,9 @@ export default defineConfig({
     tanstackRouter({
       target: 'react',
       autoCodeSplitting: true,
-      routesDirectory: './src/routes',
-      generatedRouteTree: './src/routeTree.gen.ts',
     }),
     react(),
+    pageSkeletonHtml(),
   ],
   base: '/static/spa/',
   css: { postcss: { plugins: [scopeDesignTokensPostcss()] } },
