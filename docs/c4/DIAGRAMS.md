@@ -1268,8 +1268,8 @@ flowchart LR
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
-  e_apiKnowledgeApi -->|"Proposal review, item retirement, moving a semantic proposal to memory and…"| e_wkMemoryCapture
-  e_apiKnowledgeApi -->|"memory_items, memory_item_usage, proposals, memory_open_questions, memory…"| e_appState
+  e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction and facts jobs [job queue]"| e_wkRuntime
@@ -2819,7 +2819,7 @@ flowchart LR
     end
   end
   e_apiManifest -->|"Lists packaged Collection files in the manifest [in-process]"| e_wkKnowledgePackaging
-  e_apiKnowledgeApi -->|"Proposal review, item retirement, moving a semantic proposal to memory and…"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Stores explicit-capture memory signals from remember and a suggested note…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Queues a direct-only corporate-memory-improve run [job queue]"| e_wkMemoryCapture
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs

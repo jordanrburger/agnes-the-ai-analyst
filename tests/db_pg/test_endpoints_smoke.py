@@ -528,6 +528,23 @@ class TestMemoryOpenQuestionsSmoke:
         assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
+class TestMemoryReceivedSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/received", headers=h),
+            c.put("/api/memory/received/mem_x/dismissal", headers=h),
+            c.delete("/api/memory/received/mem_x/dismissal", headers=h),
+            c.post("/api/memory/received/mem_x/reports", json={"note": "wrong"}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert responses[0].status_code == 200 and responses[0].json() == {"items": []}
+        assert [r.status_code for r in responses[1:]] == [404] * 3, [r.text for r in responses]
+
+
 class TestMemoryChecksSmoke:
     def test_every_route_answers_on_both_backends(self, seeded_app_both):
         c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)

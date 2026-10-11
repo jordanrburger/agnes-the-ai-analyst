@@ -691,6 +691,9 @@ POSTURE: dict[str, str] = {
     "POST /api/memory/open-questions/{question_id}/answer": "memory.open_question_answered",
     "PUT /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_dismissed",
     "DELETE /api/memory/open-questions/{question_id}/dismissal": "memory.open_question_reopened",
+    "PUT /api/memory/received/{item_id}/dismissal": "memory.item_dismissed",
+    "DELETE /api/memory/received/{item_id}/dismissal": "memory.item_restored",
+    "POST /api/memory/received/{item_id}/reports": "memory.item_reported",
     # -- app.api.memory_domain_suggestions -------------------------------------
     "POST /api/admin/memory-domain-suggestions/{sid}/approve": "memory_domain_suggestion.approve",
     "POST /api/admin/memory-domain-suggestions/{sid}/reject": "memory_domain_suggestion.reject",
@@ -1787,6 +1790,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/open-questions": "memory.signals_browse",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
+    "GET /api/memory/received": "exempt:self",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
@@ -2164,6 +2168,7 @@ READ_POSTURE: dict[str, str] = {
     # as /library either way.
     "GET /memory": "exempt:ui_support",
     "GET /memory/d/{slug}": "exempt:ui_support",
+    "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
     "GET /_legacy/privacy": "exempt:ui_support",

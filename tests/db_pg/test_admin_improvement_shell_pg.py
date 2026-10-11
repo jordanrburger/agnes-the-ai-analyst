@@ -14,7 +14,7 @@ def shell(pg_engine_with_schema, monkeypatch, tmp_path):
     from tests.db_pg._parity_sweep_util import build_seeded_client
 
     client, admin_token = build_seeded_client("pg", tmp_path, monkeypatch, pg_engine_with_schema)
-    monkeypatch.setattr("src.corporate_memory.curation.get_memory_config", lambda: {"enabled": True})
+    monkeypatch.setattr("src.corporate_memory.delivery.get_memory_config", lambda: {"enabled": True})
     from app.auth.jwt import create_access_token
     from src.repositories import (
         memory_domains_repo,

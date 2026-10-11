@@ -76,6 +76,14 @@ class MemorySignal(Base):
             postgresql_where=text("origin = 'explicit_capture'"),
         ),
         Index(
+            "uq_memory_signals_item_report",
+            "source",
+            "thread_id",
+            "capture_id",
+            unique=True,
+            postgresql_where=text("origin = 'item_report'"),
+        ),
+        Index(
             "uq_memory_signals_external",
             "source",
             "source_ref",

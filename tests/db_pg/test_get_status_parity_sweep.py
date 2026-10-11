@@ -264,6 +264,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/memory/open-questions": (
         "open questions group memory_signals, a Postgres-only table; DuckDB answers the typed 501"
     ),
+    "GET /api/memory/received": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
     # Issue reporting (step 1) — both parameter-free and reach
     # issue_reports_repo() before any other validation: DuckDB -> typed 501,
     # Postgres -> 200 (empty envelope, nothing filed).

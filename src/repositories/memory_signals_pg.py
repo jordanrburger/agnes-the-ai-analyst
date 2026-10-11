@@ -21,6 +21,9 @@ ORIGIN_SESSION_ANALYSIS = "session_analysis"
 ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
 ORIGIN_EXTERNAL_KB = "external_kb"
 ORIGIN_OPEN_QUESTION = "open_question"
+ORIGIN_ITEM_REPORT = "item_report"
+ITEM_REPORT_SOURCE = "memory_item"
+NOTE_THREAD_PREFIX = "note:"
 KAI_MEMORY_SOURCE = "keboola_kai_memory"
 DIRECT_PROMPT_VERSION = 0
 EXPLICIT_SIGNAL_KIND = "user_taught"
@@ -28,9 +31,14 @@ _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
     ORIGIN_OPEN_QUESTION: (("source", "thread_id", "capture_id"), "origin = 'open_question'"),
+    ORIGIN_ITEM_REPORT: (("source", "thread_id", "capture_id"), "origin = 'item_report'"),
 }
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
+
+
+class DirectCapReached(Exception):
+    pass
 
 
 def external_thread_id(source_ref: str, external_id: str) -> str:
@@ -200,9 +208,11 @@ class MemorySignalsPgRepository:
         turn_id: str | None = None,
         capture_id: str | None = None,
         conversation_end: datetime | None = None,
+        signal_kind: str = EXPLICIT_SIGNAL_KIND,
     ) -> dict[str, Any] | None:
         values = self._direct_values(
             origin=origin,
+            signal_kind=signal_kind,
             source=source,
             thread_id=thread_id,
             user_id=user_id,
@@ -215,6 +225,23 @@ class MemorySignalsPgRepository:
             conversation_end=conversation_end,
         )
         with self._engine.begin() as conn:
+            return self._insert_direct(conn, values)
+
+    def record_direct_capped(self, *, cap: int, since: datetime, **fields: Any) -> dict[str, Any] | None:
+        values = self._direct_values(**fields)
+        table = self._table
+        counted = sa.select(sa.func.count()).where(
+            table.c.origin == values["origin"],
+            table.c.user_id == values["user_id"],
+            table.c.created_at >= since,
+        )
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+                {"key": f"direct-cap:{values['origin']}:{values['user_id']}"},
+            )
+            if int(conn.execute(counted).scalar() or 0) >= cap:
+                raise DirectCapReached(values["origin"])
             return self._insert_direct(conn, values)
 
     def suggest_note(
@@ -242,7 +269,7 @@ class MemorySignalsPgRepository:
                 self._direct_values(
                     origin=ORIGIN_EXPLICIT_CAPTURE,
                     source="chat",
-                    thread_id=note.source_session_id or f"note:{note.id}",
+                    thread_id=note.source_session_id or f"{NOTE_THREAD_PREFIX}{note.id}",
                     user_id=note.owner_user_id,
                     subject=subject,
                     statement=statement,
