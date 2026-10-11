@@ -1771,6 +1771,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
     "GET /api/memory/items": "memory.items_browse",
     "GET /api/memory/items/{item_id}": "memory.items_browse",
+    "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     # -- app.api.memory_domain_suggestions --

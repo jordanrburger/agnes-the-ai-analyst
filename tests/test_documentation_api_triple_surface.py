@@ -3063,6 +3063,7 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
+    "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
     "/api/memory/checks": "agents never run or read memory checks (spec §7)",
     "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
     "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",

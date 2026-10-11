@@ -8,6 +8,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Engine
 
 from src.models.memory_items import MemoryItem, MemoryItemUsage
+from src.models.session_facets import SessionFacet
 
 DELIVERED = "delivered"
 RETRIEVED = "retrieved"
@@ -19,6 +20,7 @@ class MemoryItemUsagePgRepository:
         self._engine = engine
         self._usage = MemoryItemUsage.__table__
         self._items = MemoryItem.__table__
+        self._facets = SessionFacet.__table__
 
     def record(
         self,
@@ -92,3 +94,43 @@ class MemoryItemUsagePgRepository:
         )
         with self._engine.connect() as conn:
             return [dict(row._mapping) for row in conn.execute(stmt)]
+
+    def _with_facets(self) -> sa.FromClause:
+        usage, facets = self._usage, self._facets
+        return usage.outerjoin(
+            facets, sa.and_(facets.c.source == usage.c.source, facets.c.thread_id == usage.c.thread_id)
+        )
+
+    def usage_for_item(self, item_id: str, *, limit: int) -> list[dict]:
+        usage, facets = self._usage, self._facets
+        stmt = (
+            sa.select(usage, facets.c.task_succeeded, facets.c.outcome_type)
+            .select_from(self._with_facets())
+            .where(usage.c.item_id == item_id)
+            .order_by(usage.c.first_seen_at.desc(), usage.c.source, usage.c.thread_id, usage.c.kind)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(row._mapping) for row in conn.execute(stmt)]
+
+    def usage_totals(self, item_id: str) -> dict[str, int]:
+        usage, facets = self._usage, self._facets
+        conversation = sa.func.concat(usage.c.source, ":", usage.c.thread_id)
+
+        def distinct(*where: sa.ColumnElement) -> sa.ColumnElement:
+            counted = sa.func.count(sa.distinct(conversation))
+            return counted.filter(*where) if where else counted
+
+        stmt = (
+            sa.select(
+                distinct().label("conversations"),
+                distinct(usage.c.kind == DELIVERED).label("delivered"),
+                distinct(usage.c.kind == RETRIEVED).label("retrieved"),
+                distinct(facets.c.task_succeeded.is_(True)).label("succeeded"),
+                distinct(facets.c.thread_id.is_not(None)).label("with_facets"),
+            )
+            .select_from(self._with_facets())
+            .where(usage.c.item_id == item_id)
+        )
+        with self._engine.connect() as conn:
+            return {key: int(value or 0) for key, value in conn.execute(stmt).mappings().one().items()}

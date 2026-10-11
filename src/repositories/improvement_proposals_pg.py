@@ -352,6 +352,20 @@ class ImprovementProposalsPgRepository:
         out["evidence"] = self._evidence_rows(conn, proposal_id)
         return out
 
+    def evidence_for_proposals(self, proposal_ids: Sequence[str], *, limit: int) -> list[dict]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return []
+        evidence = self._evidence
+        stmt = (
+            sa.select(evidence)
+            .where(evidence.c.proposal_id.in_(wanted))
+            .order_by(evidence.c.created_at.desc(), evidence.c.id)
+            .limit(limit)
+        )
+        with self._engine.connect() as conn:
+            return [dict(r._mapping) for r in conn.execute(stmt)]
+
     def get(self, proposal_id: str) -> dict | None:
         with self._engine.connect() as conn:
             return self._get(conn, proposal_id)
@@ -364,6 +378,8 @@ class ImprovementProposalsPgRepository:
         domain_ids: Sequence[str] | None = None,
         include_unassigned: bool = True,
         limit: int | None = 50,
+        action: str | None = None,
+        include_admin_only: bool = True,
     ) -> list[dict]:
         proposals = self._proposals
         stmt = (
@@ -374,6 +390,10 @@ class ImprovementProposalsPgRepository:
         )
         if status is not None:
             stmt = stmt.where(proposals.c.status == status)
+        if action is not None:
+            stmt = stmt.where(proposals.c.action == action)
+        if not include_admin_only:
+            stmt = stmt.where(proposals.c.payload["admin_only"].astext.is_distinct_from("true"))
         if domain_ids is not None:
             domains = proposals.c.payload["domain_ids"]
             is_array = sa.func.jsonb_typeof(domains) == "array"

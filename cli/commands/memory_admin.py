@@ -89,6 +89,7 @@ def signals_list(
 
 
 _PROPOSAL_TARGETS = ("memory", "semantic_model")
+_PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 
 
 def _fail_volatile_count(resp) -> None:
@@ -116,16 +117,22 @@ def proposals_list(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
+    action: Optional[str] = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""
     if target is not None and target not in _PROPOSAL_TARGETS:
         typer.echo(f"Unknown target {target!r} — expected one of {', '.join(_PROPOSAL_TARGETS)}", err=True)
+        raise typer.Exit(2)
+    if action is not None and action not in _PROPOSAL_ACTIONS:
+        typer.echo(f"Unknown action {action!r} — expected one of {', '.join(_PROPOSAL_ACTIONS)}", err=True)
         raise typer.Exit(2)
     params: dict = {"limit": limit}
     if status:
         params["status"] = status
     if target:
         params["target_kind"] = target
+    if action:
+        params["action"] = action
     resp = api_get("/api/memory/proposals", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory proposals")
@@ -260,6 +267,33 @@ def items_show(item_id: str, as_json: bool = typer.Option(False, "--json")):
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     for revision in row["revisions"]:
         typer.echo(f"  r{revision['revision']}: {_plain_excerpt(revision['statement'])}")
+
+
+@items_app.command("usage")
+def items_usage(
+    item_id: str,
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the conversations that received or retrieved a memory item, with their outcome."""
+    resp = api_get(f"/api/memory/items/{item_id}/usage", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp, "show memory item usage")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    totals = data["totals"]
+    typer.echo(
+        f"{totals['conversations']} conversations: {totals['delivered']} delivered, {totals['retrieved']} retrieved; "
+        f"{totals['succeeded']} of {totals['with_facets']} analysed succeeded"
+    )
+    for row in data["usage"]:
+        outcome = {True: "succeeded", False: "failed", None: "not analysed"}[row.get("task_succeeded")]
+        typer.echo(
+            f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  r{row['revision']}  "
+            f"{row['kind']:<9}  {outcome}  {row.get('first_seen_at') or '-'}"
+        )
 
 
 @items_app.command("retire")

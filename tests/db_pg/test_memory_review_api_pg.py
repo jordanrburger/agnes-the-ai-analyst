@@ -733,3 +733,57 @@ def test_a_curator_never_sees_a_semantic_proposal_even_in_their_domain(api, pg_e
     assert c.get("/api/memory/proposals", params={"target_kind": "semantic_model"}, headers=api["admin"]).json()[
         "proposals"
     ][0]["id"] == proposal["id"]
+
+
+def _record_usage(item_id, thread_id, kind, succeeded):
+    from datetime import UTC, datetime
+
+    from src.repositories import memory_item_usage_repo, session_facets_repo
+
+    memory_item_usage_repo().record(source="chat", thread_id=thread_id, kind=kind, refs=[(item_id, 1)], user_id="u1")
+    if succeeded is not None:
+        now = datetime.now(UTC)
+        session_facets_repo().upsert(
+            {
+                "source": "chat",
+                "thread_id": thread_id,
+                "conversation_start": now,
+                "conversation_end": now,
+                "extracted_at": now,
+                "model": "claude-haiku-4-5",
+                "prompt_version": 1,
+                "task_succeeded": succeeded,
+                "outcome_type": "answered",
+            }
+        )
+
+
+def test_item_usage_lists_conversations_with_their_outcome(api):
+    item_id = api["approve"](["md_finance"])
+    _record_usage(item_id, "t-1", "delivered", True)
+    _record_usage(item_id, "t-2", "retrieved", None)
+    response = api["client"].get(f"/api/memory/items/{item_id}/usage", headers=api["curator"])
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["totals"] == {"conversations": 2, "delivered": 1, "retrieved": 1, "succeeded": 1, "with_facets": 1}
+    outcomes = {row["thread_id"]: row["task_succeeded"] for row in body["usage"]}
+    assert outcomes == {"t-1": True, "t-2": None}
+
+
+def test_a_curator_of_another_domain_cannot_read_item_usage(api):
+    item_id = api["approve"](["md_data"])
+    response = api["client"].get(f"/api/memory/items/{item_id}/usage", headers=api["curator"])
+    assert response.status_code == 403
+
+
+def test_proposals_filter_by_action(api):
+    api["propose"]()
+    conflict = api["propose"](action="resolve_conflict", target_id="mem_x", conflicts=("mem_y",))
+    rows = api["client"].get("/api/memory/proposals?action=resolve_conflict", headers=api["admin"]).json()
+    assert [r["id"] for r in rows["proposals"]] == [conflict["id"]]
+
+
+def test_an_item_carries_the_evidence_of_the_proposals_behind_it(api):
+    item_id = api["approve"](["md_finance"])
+    detail = api["client"].get(f"/api/memory/items/{item_id}", headers=api["curator"]).json()
+    assert [e["evidence_quote"] for e in detail["evidence"]] == ["bench is the is_bench flag"]

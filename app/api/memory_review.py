@@ -12,9 +12,14 @@ from app.auth.access import is_user_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
 from src.audit_helpers import log_safe
-from src.corporate_memory.curation import curated_domain_ids
+from src.corporate_memory.curation import curated_domain_ids, sees_domains, sees_proposal
 from src.corporate_memory.review import ReviewError, decide, retire_item
-from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_checks_repo,
+    memory_item_usage_repo,
+    memory_items_repo,
+)
 from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED
 from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
 from src.semantic.annotation_review import volatile_counts_for
@@ -27,6 +32,8 @@ CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
 TargetKind = Literal["memory", "semantic_model"]
+ProposalAction = Literal["create", "update", "retire", "resolve_conflict"]
+ITEM_EVIDENCE_SHOWN = 50
 
 
 class MemoryEvidenceOut(BaseModel):
@@ -56,6 +63,14 @@ class SemanticEditOut(BaseModel):
     supersedes_memory_item_ids: list[str]
 
 
+class MemoryEvaluationSummaryOut(BaseModel):
+    status: str
+    reason: str | None
+    baseline_rate: float | None
+    candidate_rate: float | None
+    finished_at: str | None
+
+
 class MemoryProposalSummaryOut(BaseModel):
     id: str
     target_kind: str
@@ -77,6 +92,8 @@ class MemoryProposalSummaryOut(BaseModel):
     decision_note: str | None
     created_at: str | None
     semantic: SemanticEditOut | None = None
+    evaluation: MemoryEvaluationSummaryOut | None = None
+    retargeted_from: str | None = None
 
 
 class MemoryVerificationOut(BaseModel):
@@ -129,6 +146,31 @@ class MemoryRevisionOut(BaseModel):
 
 class MemoryItemDetailOut(MemoryItemOut):
     revisions: list[MemoryRevisionOut]
+    evidence: list[MemoryEvidenceOut]
+
+
+class MemoryItemUsageOut(BaseModel):
+    source: str
+    thread_id: str
+    revision: int
+    kind: str
+    user_id: str | None
+    first_seen_at: str | None
+    task_succeeded: bool | None
+    outcome_type: str | None
+
+
+class MemoryItemUsageTotalsOut(BaseModel):
+    conversations: int
+    delivered: int
+    retrieved: int
+    succeeded: int
+    with_facets: int
+
+
+class MemoryItemUsageResponse(BaseModel):
+    usage: list[MemoryItemUsageOut]
+    totals: MemoryItemUsageTotalsOut
 
 
 class MemoryItemListResponse(BaseModel):
@@ -208,7 +250,10 @@ class _Reviewer:
         return str(self.user["id"])
 
     def sees(self, domain_ids: Sequence[str]) -> bool:
-        return self.curated is None or bool(set(domain_ids) & self.curated)
+        return sees_domains(self.curated, domain_ids)
+
+    def sees_proposal(self, row: dict[str, Any]) -> bool:
+        return sees_proposal(self.curated, row)
 
 
 def _forbidden() -> HTTPException:
@@ -228,7 +273,19 @@ def _iso(value: Any) -> str | None:
     return value.isoformat() if isinstance(value, datetime) else value
 
 
-def _summary(row: dict[str, Any]) -> dict[str, Any]:
+def _evaluation(row: dict[str, Any] | None) -> dict[str, Any] | None:
+    if row is None:
+        return None
+    return {
+        "status": row["status"],
+        "reason": row.get("reason"),
+        "baseline_rate": row.get("baseline_rate"),
+        "candidate_rate": row.get("candidate_rate"),
+        "finished_at": _iso(row.get("finished_at")),
+    }
+
+
+def _summary(row: dict[str, Any], evaluation: dict[str, Any] | None = None) -> dict[str, Any]:
     payload = row.get("payload") or {}
     return {
         "id": row["id"],
@@ -251,6 +308,8 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "decision_note": row.get("decision_note"),
         "created_at": _iso(row.get("created_at")),
         "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
+        "evaluation": _evaluation(evaluation),
+        "retargeted_from": payload.get("retargeted_from"),
     }
 
 
@@ -268,31 +327,32 @@ def _semantic(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _proposal_domains(row: dict[str, Any]) -> list[str]:
-    return list((row.get("payload") or {}).get("domain_ids") or [])
-
 
 def _fields(model: type[BaseModel], row: dict[str, Any], timestamp: str) -> dict[str, Any]:
     return {**{k: row.get(k) for k in model.model_fields}, timestamp: _iso(row.get(timestamp))}
 
 
-def _verification(proposal_id: str) -> MemoryVerificationOut | None:
-    row = memory_checks_repo().latest_evaluation(proposal_id)
+def _verification(row: dict[str, Any] | None) -> MemoryVerificationOut | None:
     if row is None:
         return None
     fields = {**_fields(MemoryVerificationOut, row, "started_at"), "finished_at": _iso(row.get("finished_at"))}
     return MemoryVerificationOut.model_validate({**fields, "evaluation_id": row["id"]})
 
 
+def _evidence(row: dict[str, Any]) -> MemoryEvidenceOut:
+    return MemoryEvidenceOut.model_validate(
+        {**_fields(MemoryEvidenceOut, row, "conversation_end"), "withdrawn_at": _iso(row.get("withdrawn_at"))}
+    )
+
+
 def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
-    evidence = [
-        MemoryEvidenceOut.model_validate(
-            {**_fields(MemoryEvidenceOut, e, "conversation_end"), "withdrawn_at": _iso(e.get("withdrawn_at"))}
-        )
-        for e in row.get("evidence") or []
-    ]
+    latest = memory_checks_repo().latest_evaluation(row["id"])
     return MemoryProposalOut.model_validate(
-        {**_summary(row), "evidence": evidence, "verification": _verification(row["id"])}
+        {
+            **_summary(row, latest),
+            "evidence": [_evidence(e) for e in row.get("evidence") or []],
+            "verification": _verification(latest),
+        }
     )
 
 
@@ -304,22 +364,20 @@ def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
     return MemoryCheckRunOut.model_validate(_fields(MemoryCheckRunOut, row, "created_at"))
 
 
-def _check_sources(row: dict[str, Any]) -> list[list[str]]:
-    sources: list[list[str]] = []
-    if row.get("proposal_id"):
-        proposal = improvement_proposals_repo().get(row["proposal_id"])
-        sources.append(_proposal_domains(proposal) if proposal else [])
-    if row.get("item_id"):
-        item = memory_items_repo().get(row["item_id"])
-        sources.append(list(item["domain_ids"]) if item else [])
-    return sources
-
-
 def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
     if reviewer.curated is None:
         return True
-    sources = _check_sources(row)
-    return bool(sources) and all(reviewer.sees(domains) for domains in sources)
+    if not row.get("proposal_id") and not row.get("item_id"):
+        return False
+    if row.get("proposal_id"):
+        proposal = improvement_proposals_repo().get(row["proposal_id"])
+        if proposal is None or not reviewer.sees_proposal(proposal):
+            return False
+    if row.get("item_id"):
+        item = memory_items_repo().get(row["item_id"])
+        if item is None or not reviewer.sees(item["domain_ids"]):
+            return False
+    return True
 
 
 def _item(row: dict[str, Any]) -> MemoryItemOut:
@@ -365,10 +423,13 @@ def list_memory_proposals(
     limit: int = Query(50, ge=1, le=200),
     reviewer: _Reviewer = Depends(_reviewer),
     target_kind: TargetKind = Query("memory"),
+    action: ProposalAction | None = Query(None),
 ) -> MemoryProposalListResponse:
-    """Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.
+    """Proposals waiting for or past review, newest first, each with its latest check evaluation.
 
-    `target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.
+    Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
+    the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
+    instead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
     """
     if target_kind != "memory" and reviewer.curated is not None:
         raise _forbidden()
@@ -378,15 +439,20 @@ def list_memory_proposals(
         domain_ids=None if reviewer.curated is None else sorted(reviewer.curated),
         include_unassigned=reviewer.curated is None,
         limit=limit,
+        action=action,
+        include_admin_only=reviewer.curated is None,
     )
-    return MemoryProposalListResponse(proposals=[MemoryProposalSummaryOut.model_validate(_summary(r)) for r in rows])
+    evaluations = memory_checks_repo().latest_evaluations([r["id"] for r in rows])
+    return MemoryProposalListResponse(
+        proposals=[MemoryProposalSummaryOut.model_validate(_summary(r, evaluations.get(r["id"]))) for r in rows]
+    )
 
 
 @router.get("/proposals/{proposal_id}", response_model=MemoryProposalOut)
 def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryProposalOut:
     """One memory proposal with its evidence. Admins, or a curator of one of its domains."""
     row = _proposal_or_404(proposal_id)
-    if not reviewer.sees(_proposal_domains(row)) or (row["target_kind"] != "memory" and reviewer.curated is not None):
+    if not reviewer.sees_proposal(row):
         raise _forbidden()
     return _proposal(row)
 
@@ -474,16 +540,59 @@ def list_memory_items(
 
 @router.get("/items/{item_id}", response_model=MemoryItemDetailOut)
 def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryItemDetailOut:
-    """One memory item with its revision history. Admins, or a curator of one of its domains.
+    """One memory item with its revision history and evidence. Admins, or a curator of one of its domains.
 
     An admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.
+    `evidence` is the evidence of the proposals behind those revisions, newest first, at most 50 rows; a curator
+    never sees the evidence of a proposal an admin moved over from the semantic layer.
     """
     row = _item_or_404(item_id)
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
     revisions = [r for r in memory_items_repo().list_revisions(item_id) if reviewer.sees(r["domain_ids"])]
     return MemoryItemDetailOut.model_validate(
-        {**_item(row).model_dump(), "revisions": [_revision(r) for r in revisions]}
+        {
+            **_item(row).model_dump(),
+            "revisions": [_revision(r) for r in revisions],
+            "evidence": [_evidence(e) for e in _item_evidence(reviewer, revisions)],
+        }
+    )
+
+
+def _item_evidence(reviewer: _Reviewer, revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    proposals = improvement_proposals_repo()
+    proposal_ids = list(dict.fromkeys(r["proposal_id"] for r in revisions if r.get("proposal_id")))
+    if reviewer.curated is not None:
+        proposal_ids = [pid for pid in proposal_ids if _readable_proposal(reviewer, proposals.get(pid))]
+    return proposals.evidence_for_proposals(proposal_ids, limit=ITEM_EVIDENCE_SHOWN)
+
+
+def _readable_proposal(reviewer: _Reviewer, row: dict[str, Any] | None) -> bool:
+    return row is not None and not (row.get("payload") or {}).get("admin_only")
+
+
+@router.get("/items/{item_id}/usage", response_model=MemoryItemUsageResponse)
+def get_memory_item_usage(
+    item_id: str,
+    limit: int = Query(50, ge=1, le=200),
+    reviewer: _Reviewer = Depends(_reviewer),
+) -> MemoryItemUsageResponse:
+    """Conversations that received or retrieved this memory item, with session analysis's outcome for each.
+
+    Admins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,
+    those that were delivered or retrieved the item, those session analysis judged successful, and those it has
+    analysed at all. Only chat conversations are recorded.
+    """
+    row = _item_or_404(item_id)
+    if not reviewer.sees(row["domain_ids"]):
+        raise _forbidden()
+    usage_repo = memory_item_usage_repo()
+    usage = [
+        MemoryItemUsageOut.model_validate(_fields(MemoryItemUsageOut, r, "first_seen_at"))
+        for r in usage_repo.usage_for_item(item_id, limit=limit)
+    ]
+    return MemoryItemUsageResponse(
+        usage=usage, totals=MemoryItemUsageTotalsOut.model_validate(usage_repo.usage_totals(item_id))
     )
 
 
@@ -516,6 +625,10 @@ def list_memory_checks(
     reviewer: _Reviewer = Depends(_reviewer),
 ) -> MemoryCheckListResponse:
     """Memory checks, oldest first; a domain curator sees those whose proposal and item are each in their domains."""
+    if proposal_id is not None and reviewer.curated is not None:
+        proposal = improvement_proposals_repo().get(proposal_id)
+        if proposal is not None and not reviewer.sees_proposal(proposal):
+            raise _forbidden()
     rows = memory_checks_repo().list_checks(
         proposal_id=proposal_id,
         item_id=item_id,
@@ -545,7 +658,7 @@ def request_memory_proposal_evaluation(
 ) -> MemoryEvaluationQueuedOut:
     """Queue an unverified or verified memory proposal so the next check tick evaluates it again."""
     row = _proposal_or_404(proposal_id)
-    if not reviewer.sees(_proposal_domains(row)):
+    if not reviewer.sees_proposal(row):
         raise _forbidden()
     requeued = row["status"] in REEVALUABLE_STATUSES and improvement_proposals_repo().requeue_for_evaluation(
         proposal_id, statuses=REEVALUABLE_STATUSES
