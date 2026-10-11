@@ -61,3 +61,9 @@ def client_secret() -> str | None:
     from src.repositories import system_secrets_repo
 
     return system_secrets_repo().get(VAULT_KEY)
+
+
+def client_secret_present() -> bool:
+    from src.repositories import system_secrets_repo
+
+    return system_secrets_repo().has(VAULT_KEY)

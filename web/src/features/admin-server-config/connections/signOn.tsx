@@ -1013,7 +1013,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
           label: 'Group name prefix',
           value: s.group_prefix,
           placeholder: 'agnes-',
-          hint: 'Optional. Only groups whose mail or name starts with this are copied.',
+          hint: 'Optional. Only groups whose mail (or name, for a group without mail) starts with this are copied.',
           onSave: (v) => saveConfig({ group_prefix: v }),
         },
       ]}
@@ -1046,7 +1046,8 @@ function EntraConnection({ api }: { api: ApiClient }) {
                 await refresh()
                 return 'Secret removed. Group sync is off until a new one is added.'
               },
-              removeNote: 'Group sync switches off until a new secret is added.',
+              removeNote:
+                'Group sync switches off until a new secret is added. Memberships already copied stay until you switch group sync off.',
             }
       }
       test={{

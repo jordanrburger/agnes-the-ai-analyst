@@ -242,7 +242,8 @@ source name would have left the sign-in rows standing after the directory
 said the group was gone, which is the problem this source exists to close.
 The SharePoint ACL mirror keys the same Entra groups identically
 (`src/entra_identity.py`), so all three writers converge on one row per
-group; a group row another writer created is adopted, never duplicated.
+group; a group row the sign-in sync or the ACL mirror created is adopted,
+never duplicated, and a row with that key created by anyone else is skipped.
 
 ### Set it up
 
@@ -266,7 +267,10 @@ one. The client secret is stored encrypted in the vault, so the server needs
 `AGNES_VAULT_KEY` before it can be saved; it is never returned by any
 endpoint. Rotating it does not turn the source off (the new secret is already
 valid at Entra); removing it does. Changing the tenant or client ID turns the
-source off until the next passing test.
+source off until the next passing test; nothing is removed meanwhile, so
+memberships read from the previous tenant stand until **Switch off** removes
+them (accounts bound to the previous tenant are then `other_tenant` and
+untouched until an admin unlinks them or the source is turned off).
 
 Other commands: `agnes admin group-source entra status`, `disable`,
 `clear-secret`, `bindings` and `unlink`.

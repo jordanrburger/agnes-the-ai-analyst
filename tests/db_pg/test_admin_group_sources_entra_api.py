@@ -49,10 +49,6 @@ def test_admin_gate_and_unconfigured_status(env):
     body = client.get(BASE, headers=_h(admin_token)).json()
     assert (body["enabled"], body["secret_present"], body["tenant_id"]) == (False, False, "")
     assert "GroupMember.Read.All" in body["it_request"] and "User.Read.All" in body["it_request"]
-
-
-def test_bad_ids_are_refused(env):
-    client, admin_token, _, _ = env
     resp = client.put(f"{BASE}/config", json={"tenant_id": "contoso", "client_id": CLIENT_ID}, headers=_h(admin_token))
     assert resp.status_code == 422 and "tenant_id" in resp.text
 

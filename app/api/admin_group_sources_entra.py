@@ -133,7 +133,7 @@ def _status() -> EntraSourceStatus:
         tenant_id=cfg.tenant_id,
         client_id=cfg.client_id,
         group_prefix=cfg.group_prefix,
-        secret_present=entra_config.client_secret() is not None,
+        secret_present=entra_config.client_secret_present(),
         vault_ready=can_store_secrets(),
         it_request=_it_request(cfg),
         entra_memberships=repo.membership_count(entra.SOURCE),
@@ -216,7 +216,7 @@ def set_entra_client_secret(body: EntraSecretBody, user: dict = Depends(require_
 
 @router.delete("/client-secret", status_code=204)
 def clear_entra_client_secret(user: dict = Depends(require_admin)) -> None:
-    """Remove the stored client secret and turn the source off. Memberships, groups and bindings stay."""
+    """Remove the stored client secret and turn the source off. Memberships, groups and bindings stay until the source is turned off with `PUT /state`."""
     from src.repositories import system_secrets_repo
 
     _repo()

@@ -172,39 +172,25 @@ def test_password_account_gets_nothing(tenant, pg_instance):
     assert _groups("u-carol") == {}
 
 
-def test_prefix_filters_by_mail_or_display_name(tenant, alice, settings):
+def test_prefix_and_paging_shape_what_is_mirrored(tenant, alice, settings):
     settings["group_prefix"] = "agnes-"
+    tenant.page_size = 2
     tenant.set_groups(
-        "oid-alice", [("g1", "agnes-finance@example.com", "x"), ("g2", "", "Agnes-Sales"), ("g3", "", "Other")]
+        "oid-alice",
+        [(f"g{i}", f"agnes-{i}@example.com", "") for i in range(5)]
+        + [("g-s", "", "Agnes-Sales"), ("g-x", "", "Other")],
     )
     assert _refresh(alice) == "applied"
-    assert set(_groups(alice["id"])) == {"entra:g1", "entra:g2"}
+    assert set(_groups(alice["id"])) == {f"entra:g{i}" for i in range(5)} | {"entra:g-s"}
 
 
-def test_groups_are_read_across_pages(tenant, alice):
-    tenant.page_size = 2
-    tenant.set_groups("oid-alice", [(f"g{i}", "", f"Group {i}") for i in range(5)])
+def test_a_microsoft_sign_in_binds_the_token_identity_and_another_tenant_is_left_alone(tenant, alice):
+    from app.auth.group_sources import entra
+
+    entra.note_sign_in(alice["id"], {"oid": "OID-ALICE", "tid": TENANT_ID.upper()}, alice["email"])
+    assert (_state(alice["id"])["external_id"], _state(alice["id"])["external_tenant"]) == ("oid-alice", TENANT_ID)
     assert _refresh(alice) == "applied"
-    assert len(_groups(alice["id"])) == 5
-
-
-def test_note_sign_in_binds_the_token_identity(tenant, pg_instance):
-    from app.auth.group_sources import entra
-    from src.repositories import users_repo
-
-    users_repo().create(id="u-dave", email="dave@example.com", name="Dave")
-    entra.note_sign_in("u-dave", {"oid": "OID-DAVE", "tid": TENANT_ID.upper()}, "dave@example.com")
-    assert (_state("u-dave")["external_id"], _state("u-dave")["external_tenant"]) == ("oid-dave", TENANT_ID)
-    tenant.add_user("oid-dave", "dave@example.com")
-    tenant.set_groups("oid-dave", [("g-finance", "finance@example.com", "Finance")])
-    assert _refresh({"id": "u-dave", "email": "dave@example.com"}) == "applied"
-    assert set(_groups("u-dave")) == {"entra:g-finance"}
-
-
-def test_a_sign_in_through_another_tenant_keeps_its_own_groups(tenant, alice):
-    from app.auth.group_sources import entra
-
-    _refresh(alice)
+    assert "GET graph.microsoft.com/v1.0/users" not in tenant.calls
     entra.note_sign_in(
         alice["id"], {"oid": "oid-alice-b", "tid": "99999999-8888-7777-6666-555555555555"}, alice["email"]
     )
@@ -212,3 +198,13 @@ def test_a_sign_in_through_another_tenant_keeps_its_own_groups(tenant, alice):
     assert _refresh(alice) == "other_tenant"
     assert set(_groups(alice["id"])) == {"entra:g-finance"}
     assert _state(alice["id"])["last_outcome"] == "other_tenant"
+
+
+def test_group_rows_from_the_acl_mirror_are_adopted_and_others_skipped(tenant, alice):
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure("entra:g-acl", description="acl", created_by="system:sharepoint-acl-sync")
+    user_groups_repo().ensure("entra:g-admin", description="hand made", created_by="admin")
+    tenant.set_groups("oid-alice", [("g-acl", "", "Acl"), ("g-admin", "", "Hand"), ("g-new", "", "New")])
+    assert _refresh(alice) == "applied"
+    assert set(_groups(alice["id"])) == {"entra:g-acl", "entra:g-new"}

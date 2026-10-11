@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 
 SOURCE = "microsoft_sync"
 ADDED_BY = MICROSOFT_SYNC_SENTINEL
+ADOPTED_CREATORS = frozenset({MICROSOFT_SYNC_SENTINEL, "system:sharepoint-acl-sync"})
 SSO_PROVIDER_TYPE = "entra_oidc"
 
 _lock = threading.Lock()
@@ -198,7 +199,11 @@ def _ensure_group(group: ExternalGroup) -> dict | None:
     from src.repositories import user_groups_repo
 
     groups = user_groups_repo()
-    return groups.get_by_name(group.key) or groups.ensure(group.key, description=group.label, created_by=ADDED_BY)
+    row = groups.get_by_name(group.key) or groups.ensure(group.key, description=group.label, created_by=ADDED_BY)
+    if row.get("created_by") not in ADOPTED_CREATORS:
+        logger.warning("entra group source: group %s was not created by a directory sync; skipped", group.key)
+        return None
+    return row
 
 
 def _apply(user_id: str, email: str) -> str:

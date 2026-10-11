@@ -476,9 +476,9 @@ FIELDS: dict[str, _Field] = {
         "area": "access",
         "group": "Group sync",
         "tier": "basic",
-        "help": "Shows which Entra groups are mirrored: only those whose mail or display "
-        "name starts with this text, or all if empty. Edit Entra in the Group sync "
-        "card instead.",
+        "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
+        "name, for a group without mail) starts with this text, or all if empty. Edit "
+        "Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {

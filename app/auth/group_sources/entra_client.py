@@ -220,7 +220,12 @@ class GraphClient:
                 return groups
             url = str(next_link)
             target = urlparse(url)
-            if target.scheme != "https" or target.hostname != GRAPH_HOST or target.path != path:
+            if (
+                target.scheme != "https"
+                or target.hostname != GRAPH_HOST
+                or target.port not in (None, 443)
+                or target.path != path
+            ):
                 raise GraphUnavailable("bad_response")
             params = None
         raise GraphUnavailable("too_many_groups")

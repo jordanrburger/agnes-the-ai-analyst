@@ -3460,7 +3460,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "group_prefix": {
                     "kind": "string",
                     "default": "",
-                    "hint": "Only Entra groups whose mail or display name starts with this are mirrored. Empty mirrors all.",
+                    "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
                 },
             },
         },
