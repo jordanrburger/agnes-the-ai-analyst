@@ -681,6 +681,9 @@ POSTURE: dict[str, str] = {
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
     "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
+    "PUT /api/memory/received/{item_id}/dismissal": "memory.item_dismissed",
+    "DELETE /api/memory/received/{item_id}/dismissal": "memory.item_restored",
+    "POST /api/memory/received/{item_id}/reports": "memory.item_reported",
     # -- app.api.memory_domain_suggestions -------------------------------------
     "POST /api/admin/memory-domain-suggestions/{sid}/approve": "memory_domain_suggestion.approve",
     "POST /api/admin/memory-domain-suggestions/{sid}/reject": "memory_domain_suggestion.reject",
@@ -1773,6 +1776,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
+    "GET /api/memory/received": "exempt:self",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",

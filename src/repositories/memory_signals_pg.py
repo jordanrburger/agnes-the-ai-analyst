@@ -20,12 +20,15 @@ _CHUNK = 500
 ORIGIN_SESSION_ANALYSIS = "session_analysis"
 ORIGIN_EXPLICIT_CAPTURE = "explicit_capture"
 ORIGIN_EXTERNAL_KB = "external_kb"
+ORIGIN_ITEM_REPORT = "item_report"
+ITEM_REPORT_SOURCE = "memory_item"
 KAI_MEMORY_SOURCE = "keboola_kai_memory"
 DIRECT_PROMPT_VERSION = 0
 EXPLICIT_SIGNAL_KIND = "user_taught"
 _CONFLICT_KEYS = {
     ORIGIN_EXPLICIT_CAPTURE: (("source", "thread_id", "turn_id", "capture_id"), "origin = 'explicit_capture'"),
     ORIGIN_EXTERNAL_KB: (("source", "source_ref", "external_id"), "origin = 'external_kb'"),
+    ORIGIN_ITEM_REPORT: (("source", "thread_id", "capture_id"), "origin = 'item_report'"),
 }
 
 _JSON_FIELDS = ("evidence_turn_ids", "entities", "pii_findings")
@@ -198,9 +201,11 @@ class MemorySignalsPgRepository:
         turn_id: str | None = None,
         capture_id: str | None = None,
         conversation_end: datetime | None = None,
+        signal_kind: str = EXPLICIT_SIGNAL_KIND,
     ) -> dict[str, Any] | None:
         values = self._direct_values(
             origin=origin,
+            signal_kind=signal_kind,
             source=source,
             thread_id=thread_id,
             user_id=user_id,

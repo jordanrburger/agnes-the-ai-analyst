@@ -1981,6 +1981,21 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer retired a memory item.",
     ),
+    "memory.item_dismissed": AuditEvent(
+        "memory.item_dismissed",
+        "mutation",
+        "A person dismissed a memory item they receive; it stops reaching them and no one else.",
+    ),
+    "memory.item_restored": AuditEvent(
+        "memory.item_restored",
+        "mutation",
+        "A person restored a memory item they had dismissed.",
+    ),
+    "memory.item_reported": AuditEvent(
+        "memory.item_reported",
+        "mutation",
+        "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
+    ),
     "memory_check.browse": AuditEvent(
         "memory_check.browse",
         "read",
