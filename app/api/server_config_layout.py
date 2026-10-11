@@ -1931,6 +1931,15 @@ FIELDS: dict[str, _Field] = {
         "asks for extra permission that needs admin consent in Entra, "
         "and a restart.",
     },
+    "auth.sso.group_sync_enabled": {
+        "label": "Sync Entra groups at SSO sign-in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Syncs Microsoft Entra groups when people sign in through "
+        "external SSO with Microsoft Entra ID. Off by default. Grant the "
+        "GroupMember.Read.All permission in Entra first, or sign-in fails.",
+    },
     "ai.base_url": {
         "label": "OpenAI-compatible endpoint",
         "area": "ai",
