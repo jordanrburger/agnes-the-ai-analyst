@@ -1,5 +1,7 @@
 import json
 
+import pytest
+
 from cli.main import app
 from tests._cli import CliRunner
 
@@ -64,7 +66,7 @@ def test_headers_without_a_server_refuses(tmp_path, monkeypatch):
     assert "t0k" not in r.stderr
 
 
-def test_headers_when_signed_out_refuses(tmp_path, monkeypatch):
+def test_headers_answers_when_the_cli_login_is_signed_out(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_SERVER", "https://a.example.com")
     monkeypatch.delenv("AGNES_TOKEN", raising=False)
@@ -72,9 +74,20 @@ def test_headers_when_signed_out_refuses(tmp_path, monkeypatch):
 
     telemetry_token.save(RECORD)
     r = CliRunner().invoke(app, ["telemetry", "headers"])
+    assert r.exit_code == 0
+    assert json.loads(r.stdout) == {"Authorization": "Bearer t0k"}
+
+
+def test_headers_signed_out_still_refuses_another_server(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_SERVER", "https://b.example.com")
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    from cli.lib import telemetry_token
+
+    telemetry_token.save(RECORD)
+    r = CliRunner().invoke(app, ["telemetry", "headers"])
     assert r.exit_code == 1
     assert r.stdout.strip() == "{}"
-    assert "signed out" in r.stderr
     assert "t0k" not in r.stderr
 
 
@@ -85,3 +98,75 @@ def test_clear_removes_the_record(tmp_path, monkeypatch):
     telemetry_token.save(RECORD)
     telemetry_token.clear()
     assert telemetry_token.load() is None
+
+
+def test_headers_refuse_after_an_explicit_logout(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_SERVER", "https://a.example.com")
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    from cli.lib import telemetry_token
+
+    telemetry_token.save(RECORD)
+    sign_in(tmp_path)
+    deleted = []
+
+    def fake_delete(path, **kw):
+        deleted.append((path, kw["headers"]))
+        return type("R", (), {"status_code": 204})()
+
+    monkeypatch.setattr("cli.client.api_delete", fake_delete)
+    assert CliRunner().invoke(app, ["auth", "logout"]).exit_code == 0
+    assert ("/auth/tokens/1", {"Authorization": "Bearer pat"}) in deleted
+    assert telemetry_token.load() is None
+    r = CliRunner().invoke(app, ["telemetry", "headers"])
+    assert r.exit_code == 1
+    assert r.stdout.strip() == "{}"
+
+
+@pytest.fixture
+def logout_env(tmp_path, monkeypatch):
+    import httpx
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_SERVER", "https://a.example.com")
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    state = {"status": 204, "requests": []}
+
+    def handler(request):
+        state["requests"].append(request)
+        return httpx.Response(state["status"])
+
+    def fake_client(timeout=30.0):
+        return httpx.Client(base_url="https://a.example.com", transport=httpx.MockTransport(handler), timeout=timeout)
+
+    monkeypatch.setattr("cli.client.get_client", fake_client)
+    return state
+
+
+@pytest.mark.parametrize(
+    "login,record_server,status,kept,state_name",
+    [
+        (True, "https://a.example.com", 204, False, "revoked"),
+        (True, "https://a.example.com", 404, False, "revoked"),
+        (True, "https://a.example.com", 500, True, "kept_unrevoked"),
+        (False, "https://a.example.com", 204, True, "kept_unrevoked"),
+        (True, "https://other.example.com", 204, True, "kept_other_server"),
+    ],
+)
+def test_logout_keeps_the_telemetry_record_unless_the_revoke_is_confirmed(
+    tmp_path, logout_env, login, record_server, status, kept, state_name
+):
+    from cli.lib import telemetry_token
+
+    telemetry_token.save({**RECORD, "server": record_server})
+    if login:
+        sign_in(tmp_path)
+    logout_env["status"] = status
+    r = CliRunner().invoke(app, ["auth", "logout", "--json"])
+    assert r.exit_code == 0
+    assert json.loads(r.stdout)["telemetry_token"] == state_name
+    assert (telemetry_token.load() is not None) is kept
+    telemetry_revokes = [q for q in logout_env["requests"] if q.url.path == "/auth/tokens/1"]
+    assert bool(telemetry_revokes) is (login and record_server == "https://a.example.com")
+    if state_name == "kept_other_server":
+        assert "https://other.example.com" in r.stderr
