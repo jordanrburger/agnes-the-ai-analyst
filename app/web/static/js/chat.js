@@ -1120,6 +1120,7 @@ let _wsReconnectGen = 0;
 const WS_HEARTBEAT_INTERVAL_MS = 20000;
 const WS_HEARTBEAT_STALL_MS = 45000;
 const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
+const WS_HEARTBEAT_IDLE_PONGS = 2;
 
 function _wsStallDeadline(confirmed, frameSeen) {
   if (confirmed) return WS_HEARTBEAT_STALL_MS;
@@ -7703,6 +7704,10 @@ function _stopTurnWatcher() {
 
 document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
 
+function _awaitingSubmitAnswer(chatId) {
+  return _pendingSubmitsFor(chatId).some(([, p]) => !p.unsent);
+}
+
 /** Open (or resume) a chat session.
  *
  * For an existing ``chatId`` we POST ``/sessions/{id}/ticket`` to mint a
@@ -8011,17 +8016,24 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
     _journeyRetag("chat_first_token", prevSock, sock);
   }
-  const heartbeat = _armWsHeartbeat(sock, () => {
+  const dropSocket = () => {
     const reportClose = sock.onclose;
     sock.onmessage = null;
     sock.onclose = null;
     try { sock.close(); } catch (_) {}
     if (reportClose) reportClose({ code: 1006, reason: "" });
-  });
+  };
+  const heartbeat = _armWsHeartbeat(sock, dropSocket);
+  let idlePongs = 0;
   sock.onmessage = (ev) => {
     const frame = JSON.parse(ev.data);
     heartbeat.heard(frame);
-    if (frame && frame.type === "pong") return;
+    if (frame && frame.type === "pong") {
+      idlePongs = frame.turn_in_flight === false && _turnInFlight && !_awaitingSubmitAnswer(chatId) ? idlePongs + 1 : 0;
+      if (idlePongs >= WS_HEARTBEAT_IDLE_PONGS) dropSocket();
+      return;
+    }
+    idlePongs = 0;
     handleFrame(frame);
   };
   sock.onclose = (ev) => {
