@@ -496,8 +496,72 @@ _name_reference_re = name_reference_re
 
 
 def _bigquery_name_reading(sql_lower: str):
+    names = _table_reference_names(sql_lower)
+    if names is None:
+        masked = _mask_backticks(sql_lower)
+        return lambda name: _name_reference_re(name).search(masked) is not None
+    return names.__contains__
+
+
+def _table_reference_names(sql_lower: str) -> frozenset[str] | None:
+    from src.source_access.catalog_names import table_position_entries
+    from src.sql_gate import Refusal
+    from src.sql_gate.parse import parse_sql
+    from src.sql_length import max_inspected_sql_bytes
+    from src.sql_masking import mask_engine_sql
+
+    parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
+    if not isinstance(parsed, Refusal):
+        return frozenset(r.name.lower() for r in parsed.relations)
+    try:
+        entries = table_position_entries(sql_lower)
+    except Exception:
+        return None
+    if not entries:
+        return None
+    scopes = _googlesql_cte_scopes(mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False))
     masked = _mask_backticks(sql_lower)
-    return lambda name: _name_reference_re(name).search(masked) is not None
+    names: set[str] = set()
+    for offset, end, parts in entries:
+        name = parts[-1].lower()
+        if len(parts) == 1 and any(
+            visible_from < offset <= block_end for visible_from, block_end in scopes.get(name, ())
+        ):
+            continue
+        occurrences = _name_reference_re(name).finditer(sql_lower, offset, end)
+        if not any(masked[m.start() : m.end()] == name for m in occurrences):
+            continue
+        names.add(name)
+    return frozenset(names)
+
+
+def _googlesql_cte_scopes(masked: str) -> dict[str, list[tuple[int, int]]]:
+    structure = _mask_backticks(masked)
+    closing, enclosing = _paren_structure(structure)
+    recursive = _GOOGLESQL_RECURSIVE.search(masked) is not None
+    scopes: dict[str, list[tuple[int, int]]] = {}
+    for match in _GOOGLESQL_CTE.finditer(masked):
+        body_end = closing.get(match.end() - 1)
+        if body_end is None:
+            continue
+        block_open = enclosing[match.start()]
+        block_end = len(structure) if block_open is None else closing.get(block_open, len(structure))
+        visible_from = match.start() if recursive else body_end
+        scopes.setdefault(match.group(2).lower(), []).append((visible_from, block_end))
+    return scopes
+
+
+def _paren_structure(text: str) -> tuple[dict[int, int], list[int | None]]:
+    closing: dict[int, int] = {}
+    enclosing: list[int | None] = [None] * len(text)
+    stack: list[int] = []
+    for index, char in enumerate(text):
+        enclosing[index] = stack[-1] if stack else None
+        if char == "(":
+            stack.append(index)
+        elif char == ")" and stack:
+            closing[stack.pop()] = index
+    return closing, enclosing
 
 
 def _relation_names_test(parsed):
