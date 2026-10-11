@@ -1328,8 +1328,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Metric approvals, the Metrics catalog and verified numbers in "
-        "Artifacts. Off by default.",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -2619,6 +2618,31 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "unit": "files",
         "help": "How many uploads one person can have waiting for conversion at once.",
+    },
+    "chat.sidecar_max_parts": {
+        "label": "Parts a large document may arrive in",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "A document too large for one message arrives in numbered parts over several automatic turns. "
+        "Text past this many parts is not sent.",
+    },
+    "chat.sidecar_continuation_streak_cap": {
+        "label": "Stop a delivery that gets nowhere after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "turns",
+        "help": "How many automatic turns in a row may deliver nothing new before the delivery stops.",
+    },
+    "chat.sidecar_progress_ttl_hours": {
+        "label": "Forget an unfinished delivery after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
     },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
