@@ -4028,8 +4028,6 @@ def get_session_analysis_clustering_config() -> dict | None:
 
 def chat_message_max_chars() -> int:
     raw = get_value("chat", "max_message_chars", default=100000)
-    try:
-        limit = int(raw)
-    except (TypeError, ValueError, OverflowError):
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
         return 100000
-    return limit if limit > 0 else 100000
+    return raw

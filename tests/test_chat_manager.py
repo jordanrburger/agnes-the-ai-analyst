@@ -7703,6 +7703,10 @@ def test_message_length_refusal_preserves_history_and_reads_live_limit(manager, 
 
     settings = {"chat": {"max_message_chars": 5}}
     monkeypatch.setattr(instance_config, "_instance_config", settings)
+    for invalid_limit in (True, 1.5):
+        settings["chat"]["max_message_chars"] = invalid_limit
+        assert instance_config.chat_message_max_chars() == 100000
+    settings["chat"]["max_message_chars"] = 5
 
     async def _run():
         handle = FakeHandle()
