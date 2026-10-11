@@ -11,7 +11,12 @@ import {
 } from '../../../features/improvement/conflict-columns'
 import { CONFLICTS_PATH, improvementTabs, proposalPath } from '../../../features/improvement/paths'
 import { matchesProposal } from '../../../features/improvement/proposal-columns'
-import { listSearch, useListState, type ListSearch } from '../../../features/improvement/listState'
+import {
+  listSearch,
+  useListState,
+  viewHref,
+  type ListSearch,
+} from '../../../features/improvement/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
 
 const SUBTITLE =
@@ -77,7 +82,7 @@ function ConflictsRoute() {
             id: v.id,
             label: v.label,
             count: conflicts.data?.filter((row) => inConflictView(row, v.id)).length,
-            href: v.id === 'open' ? CONFLICTS_PATH : `${CONFLICTS_PATH}?view=${v.id}`,
+            href: viewHref(CONFLICTS_PATH, search, v.id === 'open' ? undefined : v.id),
           }))}
           activeId={view}
           onSelect={(id) =>

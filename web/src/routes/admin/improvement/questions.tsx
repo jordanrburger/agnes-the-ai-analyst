@@ -14,7 +14,12 @@ import {
   questionActions,
   type QuestionView,
 } from '../../../features/improvement/question-columns'
-import { listSearch, useListState, type ListSearch } from '../../../features/improvement/listState'
+import {
+  listSearch,
+  useListState,
+  viewHref,
+  type ListSearch,
+} from '../../../features/improvement/listState'
 import type { OpenQuestion } from '../../../features/improvement/types'
 
 const SUBTITLE =
@@ -98,7 +103,7 @@ function QuestionsRoute() {
             id: v.id,
             label: v.label,
             count: all?.filter((row) => row.status === v.id).length,
-            href: v.id === 'open' ? QUESTIONS_PATH : `${QUESTIONS_PATH}?view=${v.id}`,
+            href: viewHref(QUESTIONS_PATH, search, v.id === 'open' ? undefined : v.id),
           }))}
           activeId={view}
           onSelect={(id) =>
