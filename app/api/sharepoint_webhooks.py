@@ -45,6 +45,7 @@ import asyncio
 import hmac
 import json
 import logging
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
@@ -90,7 +91,11 @@ _AUDIT_FIELD_MAX_CHARS = 200
 _AUDIT_LIST_MAX_ITEMS = 10
 _LAST_WEBHOOK_RUN_AFTER_KEY = "webhook_last_run_after"
 _LAST_WEBHOOK_JOB_KEY = "webhook_last_job_id"
-_CURSOR_PERSIST_LOCK = asyncio.Lock()
+_CURSOR_PERSIST_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+
+
+def _cursor_persist_lock() -> asyncio.Lock:
+    return _CURSOR_PERSIST_LOCKS.setdefault(asyncio.get_running_loop(), asyncio.Lock())
 
 
 async def _read_bounded_body(request: Request) -> bytes:
@@ -346,7 +351,7 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         resource=f"source_connection:{connection_id}",
         params=params,
     )
-    async with _CURSOR_PERSIST_LOCK:
+    async with _cursor_persist_lock():
         await run_in_threadpool(_persist_cursors, connection_id, assessments, hold_unsettled=cursor_held)
     logger.info(
         "sharepoint webhook: connection %s decision=%s job=%s",
