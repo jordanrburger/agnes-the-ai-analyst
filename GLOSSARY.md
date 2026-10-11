@@ -382,7 +382,7 @@ What a memory check's run sees instead of the delivered memory: the same bundle 
 _Avoid_: Preview, sandbox memory; not the Effective Document (a semantic model with its annotations applied)
 
 **Memory Notebook**:
-An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
+An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly. Each note records whose run wrote it. The owner's runs use every note; a person the agent is shared with gets only the notes their own runs wrote and the notes the owner shared.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
 
 **Memory Note**:
