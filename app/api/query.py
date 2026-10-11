@@ -495,14 +495,14 @@ _name_reference_re = name_reference_re
 
 
 def _bigquery_name_reading(sql_lower: str):
-    names = _unqualified_table_names(sql_lower)
+    names = _table_reference_names(sql_lower)
     if names is None:
         masked = _mask_backticks(sql_lower)
         return lambda name: _name_reference_re(name).search(masked) is not None
     return names.__contains__
 
 
-def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
+def _table_reference_names(sql_lower: str) -> frozenset[str] | None:
     from src.source_access.catalog_names import table_position_entries
     from src.sql_gate import Refusal
     from src.sql_gate.parse import parse_sql
@@ -511,7 +511,7 @@ def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
 
     parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
     if not isinstance(parsed, Refusal):
-        return frozenset(r.name for r in parsed.relations if not r.catalog and not r.schema)
+        return frozenset(r.name.lower() for r in parsed.relations)
     try:
         entries = table_position_entries(sql_lower)
     except Exception:
@@ -519,12 +519,15 @@ def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
     if not entries:
         return None
     scopes = _googlesql_cte_scopes(mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False))
+    masked = _mask_backticks(sql_lower)
     names: set[str] = set()
     for offset, parts in entries:
-        if len(parts) != 1:
+        name = parts[-1].lower()
+        if len(parts) == 1 and any(
+            visible_from < offset <= block_end for visible_from, block_end in scopes.get(name, ())
+        ):
             continue
-        name = parts[0].lower()
-        if any(visible_from < offset <= block_end for visible_from, block_end in scopes.get(name, ())):
+        if _name_reference_re(name).search(masked) is None:
             continue
         names.add(name)
     return frozenset(names)

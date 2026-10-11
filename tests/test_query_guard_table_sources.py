@@ -234,6 +234,7 @@ def test_real_references_spelled_like_keywords_still_match():
         "with recursive orders as (select 1 as n union all select n + 1 from orders where n < 3 and x in unnest(@arr)) select n from orders",
         "select * from (with orders as (select 1 as n) select n from orders) c where x in unnest(@arr)",
         "with orders as (select `x(y` from juno where x in unnest(@arr)) select * from orders",
+        "select * from `my-prj.sales.orders` where x in unnest(@arr)",
     ],
 )
 def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
@@ -251,6 +252,9 @@ def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
         "with a as (select * from orders where x in unnest(@arr)), orders as (select 1 as n) select n from orders join a on 1 = 1",
         "with orders as (select * from orders where x in unnest(@arr)) select * from orders",
         "select * from (with orders as (select 1 as n) select n from orders) c join orders o on true where x in unnest(@arr)",
+        "select * from sales.orders",
+        "select * from `my-prj`.sales.orders where x in unnest(@arr)",
+        'select * from bq."sales"."orders"',
     ],
 )
 def test_a_real_table_reference_still_matches(sql):
