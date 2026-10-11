@@ -1408,3 +1408,61 @@ def test_status_reports_plugin_owner(acme_env):
     rows = {r["artifact"]: r for r in json.loads(result.stdout)["artifacts"]}
     assert rows["plugins-owner"]["detail"] == "user-scope plugins come from profile 'default'"
     assert rows["plugins"]["state"] == "disabled"
+
+
+def test_probe_and_command_timeouts_are_generous():
+    assert gs_module._MCP_PROBE_TIMEOUT_S >= 120
+    assert gs_module._MCP_CMD_TIMEOUT_S >= 120
+
+
+def test_probe_retries_once_after_a_timeout(monkeypatch, env):
+    calls = []
+
+    def flaky(cmd, *a, **k):
+        calls.append(list(cmd))
+        if len(calls) == 1:
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+        return subprocess.CompletedProcess(args=[], returncode=1, stdout='No MCP server named "agnes".', stderr="")
+
+    monkeypatch.setattr(gs_module.subprocess, "run", flaky)
+    assert gs_module._mcp_entry_info() == ("absent", None)
+    assert len(calls) == 2
+
+
+def test_probe_gives_up_after_the_second_timeout(monkeypatch, env):
+    calls = []
+
+    def hung(cmd, *a, **k):
+        calls.append(list(cmd))
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", hung)
+    assert gs_module._mcp_entry_info() == ("unknown", None)
+    assert len(calls) == 2
+
+
+def test_add_is_retried_once_after_a_timeout(monkeypatch, env):
+    rec = env["rec"]
+    adds = []
+    real = rec.run
+
+    def flaky(cmd, *a, **k):
+        if list(cmd[1:3]) == ["mcp", "add"]:
+            adds.append(list(cmd))
+            if len(adds) == 1:
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", flaky)
+    result = CliRunner().invoke(gs_module.global_app, ["enable"])
+    assert result.exit_code == 0, result.output
+    assert len(adds) == 2
+
+
+def test_unverifiable_entry_is_a_failed_stage_and_a_nonzero_exit(monkeypatch, env):
+    monkeypatch.setattr(gs_module, "_mcp_entry_info", lambda: ("unknown", None))
+    result = CliRunner().invoke(gs_module.global_app, ["enable", "--json"])
+    assert result.exit_code == 1, result.output
+    stage = next(r for r in json.loads(result.output)["report"] if r["stage"] == "mcp")
+    assert stage["status"] == "error"
+    assert "left untouched" in stage["detail"]

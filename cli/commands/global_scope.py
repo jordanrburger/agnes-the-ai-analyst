@@ -50,8 +50,9 @@ MCP_HTTP_PATH = "/api/mcp/http"
 # a tight one. What it protects is the convergence lock: the probe runs from
 # the user-level SessionStart hook in every repository, inside `agnes update`,
 # and an unbounded wait would hold that lock for the life of the process.
-_MCP_PROBE_TIMEOUT_S = 30.0
-_MCP_CMD_TIMEOUT_S = 30
+_MCP_PROBE_TIMEOUT_S = 120.0
+_MCP_CMD_TIMEOUT_S = 120
+_MCP_TIMEOUT_RETURNCODE = 124
 
 
 def _profile() -> str:
@@ -118,17 +119,8 @@ def _mcp_get(name: str) -> tuple[str, dict[str, str]]:
     base = _claude_cmd()
     if base is None:
         return "unknown", {}
-    try:
-        result = subprocess.run(
-            [*base, "mcp", "get", name],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=_MCP_PROBE_TIMEOUT_S,
-        )
-    except (subprocess.TimeoutExpired, OSError):
+    result = _run_claude_mcp([*base, "mcp", "get", name], timeout=_MCP_PROBE_TIMEOUT_S)
+    if result.returncode == _MCP_TIMEOUT_RETURNCODE:
         return "unknown", {}
     if result.returncode != 0:
         combined = f"{result.stdout or ''}\n{result.stderr or ''}"
@@ -263,22 +255,32 @@ def _http_mcp_info() -> tuple[str, str | None]:
     return ("ours" if _recorded_http_mcp_is_ours() else "foreign"), url
 
 
+def _run_claude_mcp(argv: list[str], *, timeout: float = _MCP_CMD_TIMEOUT_S) -> subprocess.CompletedProcess:
+    for attempt in range(2):
+        try:
+            return subprocess.run(
+                argv,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            continue
+        except OSError as exc:
+            return subprocess.CompletedProcess(args=argv, returncode=127, stdout="", stderr=str(exc))
+    return subprocess.CompletedProcess(
+        args=argv,
+        returncode=_MCP_TIMEOUT_RETURNCODE,
+        stdout="",
+        stderr=f"`claude mcp {argv[argv.index('mcp') + 1]}` timed out after {timeout:g}s",
+    )
+
+
 def _http_mcp_run(base: list[str], *args: str) -> subprocess.CompletedProcess:
-    argv = [*base, "mcp", *args]
-    try:
-        return subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            timeout=_MCP_CMD_TIMEOUT_S,
-        )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(
-            args=argv, returncode=124, stdout="", stderr=f"`claude mcp {args[0]}` timed out after {_MCP_CMD_TIMEOUT_S}s"
-        )
+    return _run_claude_mcp([*base, "mcp", *args])
 
 
 def _recorded_http_mcp_is_ours() -> bool:
@@ -338,7 +340,7 @@ def _converge_http_mcp(*, force: bool, report: list[dict]) -> None:
         report.append(
             {
                 "stage": "mcp_server",
-                "status": "unknown",
+                "status": "error",
                 "detail": f"`claude mcp get {http_mcp_server_name()}` did not answer — entry left untouched",
             }
         )
@@ -823,20 +825,8 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
         if base is None:
             report.append({"stage": "mcp", "status": "error", "detail": "`claude` CLI not on PATH"})
         else:
-            subprocess.run(
-                [*base, "mcp", "remove", mcp_server_name(), "-s", "user"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            result = subprocess.run(
-                _mcp_add_argv(base),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
+            result = _run_claude_mcp(_mcp_add_argv(base))
             report.append(
                 {
                     "stage": "mcp",
@@ -878,7 +868,7 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
         report.append(
             {
                 "stage": "mcp",
-                "status": "unknown",
+                "status": "error" if _claude_cmd() is not None else "unknown",
                 "detail": "`claude mcp get` did not answer — entry left untouched",
             }
         )
@@ -900,20 +890,8 @@ def _converge_claude_code(*, want_hook: bool, force: bool, report: list[dict]) -
             # the operator asked for. It stays unconditional because a
             # `claude` that refuses to add an existing name would otherwise
             # turn a stale entry into an error on every convergence.
-            subprocess.run(
-                [*base, "mcp", "remove", mcp_server_name(), "-s", "user"],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            result = subprocess.run(
-                _mcp_add_argv(base),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
+            result = _run_claude_mcp(_mcp_add_argv(base))
             report.append(
                 {
                     "stage": "mcp",
