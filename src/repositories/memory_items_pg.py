@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -14,6 +15,29 @@ from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevi
 
 ITEM_ACTIVE = "active"
 ITEM_RETIRED = "retired"
+VERIFICATION_VERIFIED = "verified"
+VERIFICATION_UNVERIFIED = "unverified"
+VERIFICATION_FAILING = "failing"
+_OPEN_PROPOSAL_STATUSES = "('drafted', 'evaluating', 'unverified', 'verified')"
+_DUE_FOR_RECHECK = sa.text(
+    "SELECT i.id, i.current_revision AS revision, r.audience, i.recheck_requested_at IS NOT NULL AS requested "
+    "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
+    "WHERE i.status = 'active' "
+    "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
+    "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
+    "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
+)
+_STALE_CANDIDATES = sa.text(
+    "SELECT i.id, i.current_revision AS revision FROM memory_items i "
+    "WHERE i.status = 'active' AND i.updated_at < :cutoff "
+    "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.status = 'verified' AND e.finished_at >= :cutoff) "
+    "AND NOT EXISTS (SELECT 1 FROM improvement_proposals p WHERE p.target_kind = 'memory' AND p.target_id = i.id "
+    f"AND p.action = 'retire' AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff)) "
+    "ORDER BY i.updated_at, i.id LIMIT :limit"
+)
 
 
 def new_item_id() -> str:
@@ -190,6 +214,8 @@ class MemoryItemsPgRepository:
             items.c.created_at,
             items.c.updated_at,
             items.c.retired_at,
+            items.c.recheck_requested_at,
+            items.c.last_checked_at,
             revisions.c.title,
             revisions.c.statement,
             revisions.c.entities,
@@ -298,3 +324,40 @@ class MemoryItemsPgRepository:
         )
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def request_recheck(self, item_ids: Sequence[str]) -> int:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return 0
+        items = self._items
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.update(items)
+                .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
+                .values(recheck_requested_at=sa.func.now())
+            ).rowcount
+
+    def due_for_recheck(self, *, interval_days: int, limit: int, now: datetime) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_DUE_FOR_RECHECK, {"interval": int(interval_days), "now": now, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
+    def mark_checked(self, item_id: str, *, verification: str | None, now: datetime) -> None:
+        requested = self._items.c.recheck_requested_at
+        values: dict[str, Any] = {
+            "last_checked_at": now,
+            "recheck_requested_at": sa.case((requested <= now, sa.null()), else_=requested),
+        }
+        if verification is not None:
+            values["verification"] = verification
+        with self._engine.begin() as conn:
+            conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(**values))
+
+    def set_verification(self, item_id: str, verification: str, *, conn: Connection) -> None:
+        conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(verification=verification))
+
+    def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime) -> list[dict]:
+        cutoff = now - timedelta(days=stale_after_days)
+        with self._engine.connect() as conn:
+            rows = conn.execute(_STALE_CANDIDATES, {"cutoff": cutoff, "limit": limit})
+            return [dict(r._mapping) for r in rows]

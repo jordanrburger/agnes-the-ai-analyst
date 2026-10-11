@@ -21,6 +21,7 @@ CHECK_ACTIVE = "active"
 CHECK_SUPERSEDED = "superseded"
 CHECK_RETIRED = "retired"
 EVALUATION_RUNNING = "running"
+TRIGGER_RECHECK = "recheck"
 EVALUATION_CLOSING_STATUSES = frozenset({"verified", "unverified", "abandoned"})
 ATTEMPT_RUNNING = "running"
 ATTEMPT_ERROR = "error"
@@ -43,6 +44,10 @@ def _lease_is_free(evaluations: Any) -> sa.ColumnElement:
 
 def _advisory_key(name: str) -> int:
     return int.from_bytes(hashlib.sha256(name.encode()).digest()[:8], "big", signed=True)
+
+
+def _not_recheck(evaluations: Any) -> sa.ColumnElement:
+    return evaluations.c.trigger != TRIGGER_RECHECK
 
 
 def _lease_expiry(seconds: int) -> sa.ColumnElement:
@@ -241,6 +246,81 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
 
+    def open_recheck(
+        self,
+        *,
+        item_id: str,
+        item_revision: int,
+        runs_per_arm: int,
+        margin: float,
+        leased_by: str,
+        lease_seconds: int,
+    ) -> dict:
+        evaluation_id = _new_id("meval")
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.insert(evaluations).values(
+                    id=evaluation_id,
+                    item_id=item_id,
+                    item_revision=item_revision,
+                    trigger=TRIGGER_RECHECK,
+                    status=EVALUATION_RUNNING,
+                    runs_per_arm=runs_per_arm,
+                    margin=margin,
+                    leased_by=leased_by,
+                    lease_expires_at=_lease_expiry(lease_seconds),
+                )
+            )
+            return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
+
+    def record_recheck(self, *, item_id: str, item_revision: int, status: str, reason: str) -> dict:
+        if status not in EVALUATION_CLOSING_STATUSES:
+            raise ValueError(f"not_an_evaluation_status:{status}")
+        evaluation_id = _new_id("meval")
+        evaluations = self._evaluations
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.insert(evaluations).values(
+                    id=evaluation_id,
+                    item_id=item_id,
+                    item_revision=item_revision,
+                    trigger=TRIGGER_RECHECK,
+                    status=status,
+                    reason=reason,
+                    runs_per_arm=0,
+                    margin=0.0,
+                    finished_at=sa.func.now(),
+                )
+            )
+            return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
+
+    def latest_recheck(self, item_id: str) -> dict | None:
+        evaluations = self._evaluations
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(evaluations)
+                .where(evaluations.c.item_id == item_id, evaluations.c.trigger == TRIGGER_RECHECK)
+                .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
+                .limit(1)
+            ).first()
+        return _row(row) if row is not None else None
+
+    def stale_rechecks(self, *, idle_before: datetime) -> list[dict]:
+        evaluations = self._evaluations
+        stmt = (
+            sa.select(evaluations)
+            .where(
+                evaluations.c.trigger == TRIGGER_RECHECK,
+                evaluations.c.status == EVALUATION_RUNNING,
+                _lease_is_free(evaluations),
+                sa.func.coalesce(evaluations.c.lease_expires_at, evaluations.c.started_at) < idle_before,
+            )
+            .order_by(evaluations.c.started_at, evaluations.c.id)
+        )
+        with self._engine.connect() as conn:
+            return [_row(r) for r in conn.execute(stmt)]
+
     def get_evaluation(self, evaluation_id: str) -> dict | None:
         evaluations = self._evaluations
         with self._engine.connect() as conn:
@@ -308,14 +388,18 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.select(evaluations).where(
-                    evaluations.c.proposal_id == proposal_id, evaluations.c.status == EVALUATION_RUNNING
+                    evaluations.c.proposal_id == proposal_id,
+                    evaluations.c.status == EVALUATION_RUNNING,
+                    _not_recheck(evaluations),
                 )
             ).first()
         return _row(row) if row is not None else None
 
     def leasable_evaluations(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
         evaluations = self._evaluations
-        stmt = sa.select(evaluations).where(evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations))
+        stmt = sa.select(evaluations).where(
+            evaluations.c.status == EVALUATION_RUNNING, _lease_is_free(evaluations), _not_recheck(evaluations)
+        )
         if proposal_ids is not None:
             stmt = stmt.where(evaluations.c.proposal_id.in_(list(proposal_ids)))
         stmt = stmt.order_by(evaluations.c.started_at, evaluations.c.id).limit(limit)
@@ -370,6 +454,7 @@ class MemoryChecksPgRepository:
                 evaluations.c.status == EVALUATION_RUNNING,
                 _lease_is_free(evaluations),
                 sa.func.coalesce(evaluations.c.lease_expires_at, evaluations.c.started_at) < idle_before,
+                _not_recheck(evaluations),
             )
             .order_by(evaluations.c.started_at, evaluations.c.id)
         )
@@ -381,7 +466,7 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.select(evaluations)
-                .where(evaluations.c.proposal_id == proposal_id)
+                .where(evaluations.c.proposal_id == proposal_id, _not_recheck(evaluations))
                 .order_by(evaluations.c.started_at.desc(), evaluations.c.id.desc())
                 .limit(1)
             ).first()
@@ -406,7 +491,9 @@ class MemoryChecksPgRepository:
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
-                    sa.select(sa.func.count()).select_from(evaluations).where(evaluations.c.proposal_id == proposal_id)
+                    sa.select(sa.func.count())
+                    .select_from(evaluations)
+                    .where(evaluations.c.proposal_id == proposal_id, _not_recheck(evaluations))
                 ).scalar()
                 or 0
             )

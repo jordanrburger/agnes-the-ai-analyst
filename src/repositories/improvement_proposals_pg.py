@@ -18,7 +18,9 @@ from src.models.memory_checks import MemoryCheckEvaluation
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
-EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL)
+EVIDENCE_KIND_RECHECK = "recheck"
+EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
+NOT_SUPPORT_KINDS = (EVIDENCE_KIND_WITHDRAWAL, EVIDENCE_KIND_RECHECK)
 STATUS_DRAFTED = "drafted"
 STATUS_EVALUATING = "evaluating"
 STATUS_UNVERIFIED = "unverified"
@@ -122,6 +124,7 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.user_id.is_not(None),
                 self._evidence.c.confirmed_by_user.is_not(False),
                 self._evidence.c.withdrawn_at.is_(None),
+                self._evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
             )
             .scalar_subquery()
         )
@@ -182,7 +185,7 @@ class ImprovementProposalsPgRepository:
         matching = sa.and_(
             evidence.c.source == source,
             evidence.c.thread_id == thread_id,
-            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
             state,
         )
         with self._conn(conn) as c:
@@ -261,7 +264,7 @@ class ImprovementProposalsPgRepository:
         stmt = sa.select(sa.distinct(evidence.c.proposal_id)).where(
             evidence.c.proposal_id.in_(wanted),
             evidence.c.withdrawn_at.is_(None),
-            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
         )
         return {row[0] for row in conn.execute(stmt)}
 
@@ -310,7 +313,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
-                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
             )
         )
@@ -326,7 +329,7 @@ class ImprovementProposalsPgRepository:
             .join(proposals, proposals.c.id == evidence.c.proposal_id)
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
-                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+                evidence.c.evidence_kind.notin_(NOT_SUPPORT_KINDS),
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
                 proposals.c.status.in_(OPEN_STATUSES),
             )
