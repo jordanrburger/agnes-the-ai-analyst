@@ -84,7 +84,7 @@ _UNIFIED_UNION_SQL = """
 
     UNION ALL
 
-    SELECT id, created_at AS timestamp, json_extract_string(effective_scope, '$.caller_user_id') AS user_id,
+    SELECT id, created_at AS timestamp, CASE WHEN json_valid(effective_scope) THEN json_extract_string(effective_scope, '$.caller_user_id') END AS user_id,
            'agent.spawn.scope' AS action,
            'agent:' || agent_id AS resource,
            json_object('session_id', session_id, 'effective_scope', effective_scope) AS params,

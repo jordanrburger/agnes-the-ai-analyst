@@ -975,6 +975,16 @@ def test_query_unified_folds_in_all_trails(audit_repo):
     assert scope_row["user_id"] == "u3"
 
 
+def test_query_unified_snapshot_without_a_readable_caller_has_no_user(audit_repo):
+    repo, _, _ = audit_repo
+    for id_, scope in (("ss-legacy", '{"tables":"all"}'), ("ss-array", "[1]"), ("ss-bad", "not json"), ("ss-empty", "")):
+        _insert_agent_scope_snapshot(audit_repo, id_=id_, session_id="s", agent_id="a1", effective_scope=scope)
+
+    rows, _ = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=50, trail="agent_scope")
+
+    assert {r["id"]: r["user_id"] for r in rows} == {"ss-legacy": None, "ss-array": None, "ss-bad": None, "ss-empty": None}
+
+
 def test_query_unified_orders_across_trails_newest_first(audit_repo):
     repo, _, _ = audit_repo
     base = datetime(2026, 1, 1, tzinfo=timezone.utc)

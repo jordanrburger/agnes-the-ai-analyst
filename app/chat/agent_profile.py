@@ -30,17 +30,6 @@ the user is waiting on. All internals are wrapped in try/except with
 ``logger.exception`` so a repo error (or a malformed agent row) is logged
 and swallowed.
 
-**Snapshot growth note:** ``record_snapshot`` skips the write entirely for
-the default agent when all four scope modes are ``'all'`` — the seeded
-default agent's baseline shape. That row's effective scope is fully
-derivable from its ``*_mode`` columns alone (``{"plugins": "all", ...}``),
-so persisting one identical snapshot per web-chat spawn would otherwise
-accrue an unbounded, redundant `agent_scope_snapshots` row per session for
-every single user — O(spawns), not O(scope changes) — with zero audit
-value. Any deviation from that all-'all' shape (a non-default agent, or a
-defensively-possible 'selected' mode on a default row) still gets a row,
-since that *does* carry information worth auditing.
-
 3. ``materialize_memories`` (V1c Task 3) writes an agent's active memories
    into the session workdir *before* spawn — the same host-dir-then-
    uploaded seam ``build_profile``'s persona takes (``ChatManager.
@@ -1030,9 +1019,6 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
 
 
 def _is_default_all_scope(agent_row: dict) -> bool:
-    """True for the (only) default-agent shape that carries no audit
-    information: ``is_default`` truthy and every ``*_mode`` column is
-    ``'all'``. See the module docstring's snapshot-growth note."""
     if not agent_row.get("is_default"):
         return False
     return all(agent_row.get(mode_field) == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
@@ -1040,10 +1026,6 @@ def _is_default_all_scope(agent_row: dict) -> bool:
 
 def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None = None) -> None:
     """Compute + persist an audit-only scope snapshot for this spawn.
-
-    Skips the write for the default agent when its scope is fully-'all'
-    (see the module docstring's snapshot-growth note) — that case is
-    intentionally not an audit gap, just nothing worth recording.
 
     Never raises — see the module docstring. A failure here (repo error,
     coordination hiccup, malformed row) is logged and swallowed so it can
