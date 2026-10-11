@@ -7,7 +7,7 @@ group "Core" {
 group "Data" {
     cliPull = component "Pull and distribution sync" "agnes pull: reads the RBAC-filtered manifest, downloads only parquet whose md5 changed (signed URL first, the app route as fallback), rebuilds local DuckDB views and syncs the server-managed km_* and ka_* rule files. A dry run writes nothing, and the km_* namespace belongs to the server." "Python, DuckDB"
     cliQuery = component "Query, catalog and snapshots" "agnes query, catalog, schema, describe, sample, explore, search and snapshot. scope=auto runs read-only on the local DuckDB and falls back to the server with a [scope] note; snapshots materialize filtered remote subsets locally; local runs stay read-only and are spooled as audit events for push. Also searches pulled knowledge packages with the server's retrieval code." "Python, DuckDB"
-    cliKnowledge = component "Knowledge, semantics and sources commands" "Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed." "Python"
+    cliKnowledge = component "Knowledge, semantics and sources commands" "Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed." "Python"
 }
 
 group "Workspace convergence" {

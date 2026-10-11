@@ -3884,6 +3884,7 @@ MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
 MEMORY_CHECK_RUNS_BOUNDS = (3, 1, 10)
 MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
+MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
 
 
 def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
@@ -3900,6 +3901,7 @@ def _memory_check_config() -> dict:
     budget, budget_lo, budget_hi = MEMORY_CHECK_BUDGET_BOUNDS
     runs, runs_lo, runs_hi = MEMORY_CHECK_RUNS_BOUNDS
     margin, margin_lo, margin_hi = MEMORY_CHECK_MARGIN_BOUNDS
+    parallel, parallel_lo, parallel_hi = MEMORY_CHECK_PARALLEL_BOUNDS
     return {
         "check_daily_budget_usd": _clamped_float(
             get_value("corporate_memory_v2", "check_daily_budget_usd", default=budget),
@@ -3915,6 +3917,12 @@ def _memory_check_config() -> dict:
             default=margin,
             lo=margin_lo,
             hi=margin_hi,
+        ),
+        "check_parallel_attempts": _clamped_int(
+            get_value("corporate_memory_v2", "check_parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
         ),
     }
 

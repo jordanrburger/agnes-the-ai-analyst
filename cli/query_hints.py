@@ -28,6 +28,7 @@ __all__ = [
     "graph_not_found_hint",
     "library_not_found_hint",
     "memory_check_not_found_hint",
+    "memory_item_not_received_hint",
     "memory_proposal_not_found_hint",
     "missing_table",
     "passthrough_copies_removed_notice",
@@ -127,6 +128,10 @@ def memory_check_not_found_hint() -> str:
 
 def memory_proposal_not_found_hint() -> str:
     return "No such memory proposal. List them: agnes admin memory proposals list"
+
+
+def memory_item_not_received_hint() -> str:
+    return "Not an item you receive. List them: agnes memory items list --include-dismissed"
 
 
 def artifact_not_found_hint(ref: str) -> str:
