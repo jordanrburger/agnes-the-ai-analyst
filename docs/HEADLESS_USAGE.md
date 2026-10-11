@@ -100,8 +100,13 @@ signed in, as which account, until when — and never fails on a "no" answer
 ```bash
 agnes auth status --json
 # {"signed_in": true, "credential": "user_pat", "account_id": "u_123",
-#  "instance_id": "i_1", "expires_at": "2026-12-01T00:00:00+00:00"}
+#  "instance_id": "i_1", "expires_at": "2026-12-01T00:00:00+00:00",
+#  "verified": true}
 ```
+
+`verified` is `true` when the server accepted the stored token on this call,
+`false` when it rejected it (`signed_in` is then `false` too), and `null` when
+the server could not be reached, so the token is only stored, not verified.
 
 Reach for `agnes auth whoami [--json]` instead when you need the fuller
 identity payload (name, features, onboarding journey) or want a non-zero

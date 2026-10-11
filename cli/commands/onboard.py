@@ -56,6 +56,7 @@ from pathlib import Path
 import typer
 
 from cli.config import get_token, resolve_server_url
+from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.v2_client import V2ClientError, api_get_json
 
 onboard_app = typer.Typer(
@@ -290,12 +291,42 @@ def _saved_credential_email_for(server_url: str) -> str | None:
     return str(email) if email else "you"
 
 
+class CredentialRejected(Exception):
+    pass
+
+
+def _set_rejected_token_aside() -> bool:
+    from cli.config import _config_dir, _read_token_file
+
+    saved = _read_token_file()
+    if saved is None or saved.get("access_token") != get_token():
+        return False
+    path = _config_dir() / "token.json"
+    os.replace(path, path.with_name("token.json.rejected"))
+    return True
+
+
+def _saved_credential_verdict(server_url: str) -> bool | None:
+    from cli.commands.doctor import probe_auth
+
+    previous = os.environ.get("AGNES_SERVER")
+    os.environ["AGNES_SERVER"] = server_url.rstrip("/")
+    try:
+        return probe_auth().get("verified")
+    finally:
+        if previous is None:
+            os.environ.pop("AGNES_SERVER", None)
+        else:
+            os.environ["AGNES_SERVER"] = previous
+
+
 def _resolve_onboard_credential(
     *,
     setup_code: str | None,
     server_url: str,
     quiet: bool,
     no_browser: bool = False,
+    login_timeout: int = DEFAULT_LOGIN_TIMEOUT,
 ) -> str:
     """Ensure a credential exists before `agnes init` runs; return its source.
 
@@ -362,16 +393,26 @@ def _resolve_onboard_credential(
     if _bootstrap_token_path().is_file():
         return AUTH_TOKEN_FILE
 
+    rejected = False
     if _saved_credential_email_for(server_url) is not None:
-        return AUTH_SAVED
+        if _saved_credential_verdict(server_url) is not False:
+            return AUTH_SAVED
+        rejected = True
+        if no_browser or not _set_rejected_token_aside():
+            raise CredentialRejected(
+                f"{server_url} rejected the saved token (401). Run `agnes auth login --server {server_url}` "
+                "to sign in again, then re-run `agnes onboard`."
+            )
 
     if not quiet:
         typer.echo(
-            "No credential found (no --setup-code, no bootstrap token, no saved token) "
+            "The saved token was rejected by the server (moved to token.json.rejected) — signing in again."
+            if rejected
+            else "No credential found (no --setup-code, no bootstrap token, no saved token) "
             "— falling back to browser sign-in."
         )
     with _quiet_stdout(quiet):
-        browser_login(server_url, no_browser=no_browser)
+        browser_login(server_url, no_browser=no_browser, login_timeout=login_timeout)
     return AUTH_BROWSER_LOGIN
 
 
@@ -443,7 +484,7 @@ def _is_default_clients(clients: list[str]) -> bool:
     return list(clients) == [DEFAULT_CLIENT]
 
 
-def _run_init(*, workspace: Path, server_url: str, clients: list[str] | None = None) -> None:
+def _run_init(*, workspace: Path, server_url: str, clients: list[str] | None = None, yes: bool = False) -> None:
     """Call the `agnes init` callback directly with its FULL keyword set.
 
     Typer callbacks carry `OptionInfo` sentinels as defaults, so an omitted
@@ -475,6 +516,7 @@ def _run_init(*, workspace: Path, server_url: str, clients: list[str] | None = N
         force=False,
         as_admin=False,
         trust_marketplace_host=None,
+        yes=yes,
         workspace_str=str(workspace),
         skip_materialize=True,
         no_shortcut=False,
@@ -541,7 +583,9 @@ def _add_clients_to_workspace(workspace: Path, *, server_url: str, clients: list
     return "added " + ", ".join(c for c in clients if c not in have), problems
 
 
-def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[str] | None = None) -> list[dict]:
+def _step_init(
+    workspace: Path, *, server_url: str, quiet: bool, clients: list[str] | None = None, yes: bool = False
+) -> list[dict]:
     """Bootstrap or converge the workspace. Returns one or two report rows.
 
     Raises on failure — this is the one step whose failure aborts the run.
@@ -598,8 +642,10 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[s
             return [_row("init", "warning", detail)]
         return [_row("init", "already-configured", detail)]
 
-    with _quiet_stdout(quiet):
-        _run_init(workspace=workspace, server_url=server_url, clients=clients)
+    from cli.commands.init import collect_trust_outcomes
+
+    with _quiet_stdout(quiet), collect_trust_outcomes() as trust_outcomes:
+        _run_init(workspace=workspace, server_url=server_url, clients=clients, yes=yes)
 
     from cli.lib.content_export import describe as describe_export_policy
     from cli.lib.content_export import read_policy
@@ -607,6 +653,7 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[s
     rows = [
         _row("init", "ok", f"workspace initialized at {workspace}; {describe_export_policy(read_policy(workspace))}")
     ]
+    rows.extend(trust_outcomes)
 
     # The bootstrap token is a plaintext, long-lived credential on disk;
     # `agnes init` deletes it once the credential is saved. If it survived,
@@ -631,6 +678,24 @@ def _step_init(workspace: Path, *, server_url: str, quiet: bool, clients: list[s
 # --------------------------------------------------------------------------- #
 # Step 2 — catalog smoke
 # --------------------------------------------------------------------------- #
+def _step_telemetry(*, quiet: bool) -> list[dict]:
+    from cli.commands.telemetry import CLIENT_IDS, OK_STATUSES, TelemetryFailure, enable_telemetry
+
+    try:
+        with _quiet_stdout(quiet):
+            report, _trailer, _ok = enable_telemetry(list(CLIENT_IDS), force=False, replace=False, as_json=None)
+    except TelemetryFailure as exc:
+        return [_row("telemetry", "failed", exc.message)]
+    return [
+        _row(
+            "telemetry",
+            row["status"] if row["status"] in OK_STATUSES else "failed",
+            f"{row['stage']}: {row['detail']}" if row["detail"] else str(row["stage"]),
+        )
+        for row in report
+    ]
+
+
 def _step_catalog(*, quiet: bool) -> dict:
     try:
         with _quiet_stdout(quiet):
@@ -689,8 +754,19 @@ def _step_global(*, clients: list[str], workspace: Path) -> dict:
     args = ["global", "enable"]
     for cid in clients:
         args += ["--client", cid]
-    rc, _out = _run_cli(args, cwd=workspace)
+    rc, out = _run_cli([*args, "--json"], cwd=workspace)
     cmd = "agnes " + " ".join(args)
+    try:
+        report = json.loads(out).get("report") or []
+    except (ValueError, AttributeError):
+        report = []
+    broken = [r for r in report if r.get("stage") in ("mcp", "mcp_server") and r.get("status") == "error"]
+    if broken:
+        return _row(
+            "global",
+            "error",
+            "; ".join(f"{r['stage']}: {r.get('detail') or 'could not be verified'}" for r in broken),
+        )
     if rc == 0:
         return _row("global", "ok", f"`{cmd}` completed")
     return _row("global", "failed", f"`{cmd}` exited {rc} — run it on its own to see the error")
@@ -1008,6 +1084,23 @@ def onboard(
             "of auto-opening a browser (headless hosts). Ignored otherwise."
         ),
     ),
+    login_timeout: int = typer.Option(
+        DEFAULT_LOGIN_TIMEOUT,
+        "--login-timeout",
+        min=MIN_LOGIN_TIMEOUT,
+        max=MAX_LOGIN_TIMEOUT,
+        help="Seconds to wait for the browser sign-in to finish (30 to 3600).",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        help="Never prompt: take the default answer to every question. Implied by --json or a non-terminal stdin.",
+    ),
+    telemetry: bool = typer.Option(
+        False,
+        "--telemetry",
+        help="After sign-in, run `agnes telemetry enable` for Claude Code and Codex (per-person token).",
+    ),
     client: list[str] | None = typer.Option(
         None,
         "--client",
@@ -1137,7 +1230,14 @@ def onboard(
             server_url=resolved_server,
             quiet=quiet,
             no_browser=no_browser,
+            login_timeout=login_timeout,
         )
+    except CredentialRejected as exc:
+        rows.append(_row("auth", "failed", str(exc)))
+        if not as_json:
+            typer.echo(f"  [failed] auth: {exc}", err=True)
+        _emit_init_failure(as_json=as_json, workspace=workspace, verdict=verdict, rows=rows)
+        raise typer.Exit(EXIT_INIT_FAILED) from exc
     except typer.Exit as exc:
         rows.append(_row("init", "failed", "no usable credential — see the message above"))
         _emit_init_failure(as_json=as_json, workspace=workspace, verdict=verdict, rows=rows)
@@ -1145,7 +1245,7 @@ def onboard(
 
     # --- Step 1: init (the only other fatal step) ---------------------------
     try:
-        rows.extend(_step_init(workspace, server_url=resolved_server, quiet=quiet, clients=clients))
+        rows.extend(_step_init(workspace, server_url=resolved_server, quiet=quiet, clients=clients, yes=yes or as_json))
     except Exception as exc:
         detail = f"{type(exc).__name__}: {exc}"
         rows.append(_row("init", "failed", detail))
@@ -1155,6 +1255,8 @@ def onboard(
         raise typer.Exit(EXIT_INIT_FAILED) from exc
 
     # --- Steps 2-5: reported, never fatal ---------------------------------
+    if telemetry:
+        rows.extend(_step_telemetry(quiet=quiet))
     rows.append(_guarded("catalog", lambda: _step_catalog(quiet=quiet)))
     rows.append(_guarded("preflight", lambda: _step_preflight(clients)))
     if not _is_default_clients(clients):
@@ -1164,6 +1266,9 @@ def onboard(
 
     connectors = _fetch_connectors()
     overall = "degraded" if any(r["status"] in ("failed", "warning") for r in rows) else "ok"
+    fatal = any(r["status"] == "error" for r in rows)
+    if fatal:
+        overall = "failed"
     if overall == "ok":
         _mark_onboarded(quiet=quiet)
 
@@ -1183,6 +1288,8 @@ def onboard(
                 indent=2,
             )
         )
+        if fatal:
+            raise typer.Exit(EXIT_INIT_FAILED)
         return
 
     _render_summary(
@@ -1194,3 +1301,5 @@ def onboard(
         overall=overall,
         clients=clients,
     )
+    if fatal:
+        raise typer.Exit(EXIT_INIT_FAILED)

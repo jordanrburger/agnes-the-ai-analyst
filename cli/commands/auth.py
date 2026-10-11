@@ -17,6 +17,7 @@ from cli.config import (
     save_config,
     save_token,
 )
+from cli.lib.loopback import DEFAULT_LOGIN_TIMEOUT, MAX_LOGIN_TIMEOUT, MIN_LOGIN_TIMEOUT
 from cli.server_moved import is_redirect, moved_server_message
 
 auth_app = typer.Typer(help="Authentication commands")
@@ -196,7 +197,13 @@ def exchange_cli_auth_code(code: str, *, server_url: str, token_name: str) -> di
     return data
 
 
-def browser_login(server_url: str, *, no_browser: bool = False, token_name: str | None = None) -> dict:
+def browser_login(
+    server_url: str,
+    *,
+    no_browser: bool = False,
+    token_name: str | None = None,
+    login_timeout: float = DEFAULT_LOGIN_TIMEOUT,
+) -> dict:
     """Capture a browser-loopback code and exchange it for a PAT.
 
     The interactive half of ``agnes auth login``'s default (non-``--password``)
@@ -223,7 +230,7 @@ def browser_login(server_url: str, *, no_browser: bool = False, token_name: str 
         typer.echo("Sign in and approve the request — waiting for it to complete.")
 
     try:
-        code = capture_code_via_browser(server_url, open_browser=not no_browser)
+        code = capture_code_via_browser(server_url, open_browser=not no_browser, timeout=login_timeout)
     except TimeoutError as e:
         typer.echo(f"Login timed out: {e}", err=True)
         _manual_token_hint()
@@ -266,6 +273,13 @@ def login(
         "--no-browser",
         help="Print the sign-in URL instead of auto-opening a browser (headless hosts).",
     ),
+    login_timeout: int = typer.Option(
+        DEFAULT_LOGIN_TIMEOUT,
+        "--login-timeout",
+        min=MIN_LOGIN_TIMEOUT,
+        max=MAX_LOGIN_TIMEOUT,
+        help="Seconds to wait for the browser sign-in to finish (30 to 3600).",
+    ),
 ):
     """Sign in via your browser and store a personal access token.
 
@@ -294,7 +308,7 @@ def login(
         _persist_server(server, server_url)
         return
 
-    data = browser_login(server_url, no_browser=no_browser)
+    data = browser_login(server_url, no_browser=no_browser, login_timeout=login_timeout)
     _persist_server(server, server_url)
     expires = data.get("expires_at") or "never"
     typer.echo(f"Logged in as {data['email']} (token valid until {expires}).")
@@ -651,6 +665,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": None,
+            "verified": None,
         }
 
     expires_at = decode_expiry(token)
@@ -666,6 +681,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": expires_at_iso,
+            "verified": False,
         }
     except Exception:
         # Unreachable (timeout, DNS failure, connection refused) or some
@@ -677,6 +693,7 @@ def _auth_status_payload() -> dict:
             "account_id": None,
             "instance_id": None,
             "expires_at": expires_at_iso,
+            "verified": None,
         }
 
     return {
@@ -686,6 +703,7 @@ def _auth_status_payload() -> dict:
         "instance_id": (body.get("instance") or {}).get("id"),
         "expires_at": expires_at_iso,
         "conversations": body.get("conversations"),
+        "verified": True,
     }
 
 
@@ -708,7 +726,10 @@ def auth_status(as_json: bool = typer.Option(False, "--json", help="Machine-read
     if not payload["signed_in"]:
         typer.echo("Signed in: no   (run: agnes auth login)")
         return
-    typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
+    if payload.get("verified") is None:
+        typer.echo("Signed in : yes (stored token, not verified: the server could not be reached)")
+    else:
+        typer.echo(f"Signed in : yes ({payload['credential'] or 'unknown'})")
     typer.echo(f"Account   : {payload['account_id'] or 'unknown'}")
     typer.echo(f"Instance  : {payload['instance_id'] or 'unknown'}")
     typer.echo(f"Expires   : {payload['expires_at'] or 'never'}")

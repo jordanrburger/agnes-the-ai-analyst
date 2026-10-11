@@ -59,7 +59,15 @@ agnes onboard --server-url {{ server_url }} --workspace .
 downloads your data, installs your marketplace plugins and checks everything
 works. It's safe to run again if something was interrupted. On a machine with
 no browser, use `agnes auth login --no-browser` to get a link you can open
-somewhere else.
+somewhere else. The sign-in waits 180 seconds by default; if a first login on a
+new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
+`agnes auth login` or `agnes onboard`.
+
+`agnes onboard` never prompts when it runs without a terminal or with `--json`;
+`--yes` does the same in a terminal and takes the default answer to every
+question. If the saved sign-in has been rejected by the server, onboarding
+signs you in again (or stops with a hint when you passed `--no-browser`).
+`agnes onboard --telemetry` also turns on session telemetry after sign-in.
 
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.

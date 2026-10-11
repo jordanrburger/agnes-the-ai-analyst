@@ -283,6 +283,7 @@ def test_auth_status_payload_no_token_is_signed_out_with_no_http_call(monkeypatc
         "account_id": None,
         "instance_id": None,
         "expires_at": None,
+        "verified": None,
     }
 
 
@@ -301,6 +302,7 @@ def test_auth_status_payload_success_reads_real_api_me_fields(monkeypatch):
         mock_get.return_value = _json_response(200, server_body, "http://example.test/api/me")
         payload = _auth_status_payload()
     assert payload["signed_in"] is True
+    assert payload["verified"] is True
     assert payload["credential"] == "user_pat"
     assert payload["account_id"] == "u_42"
     assert payload["instance_id"] == "i_9"
@@ -322,6 +324,7 @@ def test_auth_status_payload_rejected_credential_is_signed_out(monkeypatch):
         mock_get.return_value = _json_response(401, {"detail": "Token revoked"}, "http://example.test/api/me")
         payload = _auth_status_payload()
     assert payload["signed_in"] is False
+    assert payload["verified"] is False
     assert payload["credential"] is None
     assert payload["account_id"] is None
     assert payload["instance_id"] is None
@@ -343,10 +346,27 @@ def test_auth_status_payload_unreachable_server_stays_signed_in(monkeypatch):
         mock_get.side_effect = httpx.ConnectError("refused")
         payload = _auth_status_payload()
     assert payload["signed_in"] is True
+    assert payload["verified"] is None
     assert payload["credential"] is None
     assert payload["account_id"] is None
     assert payload["instance_id"] is None
     assert payload["expires_at"] is not None
+
+
+def test_status_text_says_the_stored_token_was_not_verified_when_offline(monkeypatch):
+    monkeypatch.setattr(
+        "cli.commands.auth._auth_status_payload",
+        lambda: {
+            "signed_in": True,
+            "credential": None,
+            "account_id": None,
+            "instance_id": None,
+            "expires_at": None,
+            "verified": None,
+        },
+    )
+    out = runner.invoke(app, ["auth", "status"]).stdout
+    assert "not verified" in out
 
 
 def test_auth_status_payload_expires_at_is_none_without_an_exp_claim(monkeypatch):
