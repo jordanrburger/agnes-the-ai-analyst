@@ -16,6 +16,7 @@ from tests.db_pg._memory_check_util import (
     RecordedTurnExecutor,
     check_world,
     grant_everyone,
+    use_check_config,
 )
 
 pytestmark = pytest.mark.pg
@@ -412,6 +413,63 @@ def test_a_decision_racing_the_close_leaves_the_evaluation_abandoned_not_verifie
     assert _status(proposal["id"]) == "rejected"
     assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
     assert applied == []
+
+
+def _in_flight_counter(parties):
+    together = threading.Barrier(parties, timeout=60)
+    lock = threading.Lock()
+    flight = {"now": 0, "peak": 0}
+
+    def meet(call, session_id):
+        with lock:
+            flight["now"] += 1
+            flight["peak"] = max(flight["peak"], flight["now"])
+        together.wait()
+        with lock:
+            flight["now"] -= 1
+
+    return flight, meet
+
+
+@pytest.mark.parametrize("parallel", [2, 3])
+def test_attempts_run_concurrently_up_to_the_setting_and_each_position_once(world, monkeypatch, parallel):
+    from src.repositories import memory_checks_repo
+
+    use_check_config(world, monkeypatch, check_runs_per_arm=3, check_parallel_attempts=parallel)
+    proposal, _ = _update_proposal(world)
+    flight, meet = _in_flight_counter(parallel)
+    executor = _executor(on_call=meet)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    attempts = _attempts(latest["id"])
+    assert flight["peak"] == parallel
+    assert (latest["status"], latest["reason"]) == ("verified", "verified")
+    assert executor.calls == 6 and len(attempts) == 6
+    assert len({(a["run_id"], a["ordinal"]) for a in attempts}) == 6
+    assert memory_checks_repo().get_evaluation(latest["id"])["leased_by"] is None
+
+
+def test_a_decision_while_attempts_are_in_flight_lets_them_finish_then_abandons_once(world, monkeypatch):
+    from src.corporate_memory.review import decide
+    from src.repositories import memory_checks_repo
+
+    use_check_config(world, monkeypatch, check_parallel_attempts=2)
+    proposal, _ = _update_proposal(world)
+    _, meet = _in_flight_counter(2)
+
+    def reject_while_both_run(call, session_id):
+        meet(call, session_id)
+        if call == 1:
+            decide(proposal["id"], decision="reject", actor_id="admin1")
+
+    executor = _executor(on_call=reject_while_both_run)
+    _run(executor)
+    latest = _latest(proposal["id"])
+    attempts = _attempts(latest["id"])
+    assert (latest["status"], latest["reason"]) == ("abandoned", "decided")
+    assert executor.calls == 2
+    assert sorted(a["status"] for a in attempts) == ["failed", "passed"]
+    assert memory_checks_repo().get_evaluation(latest["id"])["leased_by"] is None
 
 
 def test_a_tick_while_another_holds_the_run_skips_without_touching_anything(world):

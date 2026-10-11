@@ -82,8 +82,8 @@ This is the fail-closed rule: with no configuration, `approval_policy` is
 `review`, and an unknown value falls back to `review` too, so every proposal
 waits for a person until an admin opts in to `auto`.
 
-Three more keys, `check_daily_budget_usd`, `check_runs_per_arm` and
-`check_margin`, tune the memory checks; they are described under
+Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
+`check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
 [Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
 
 ## Who can decide a proposal
@@ -562,12 +562,15 @@ runner's everyone scope reaches, the same in both arms.
 
 ### Settings
 
-Three keys under `corporate_memory_v2`, read on every call:
+Four keys under `corporate_memory_v2`, read on every call:
 
 - `check_daily_budget_usd` (default `5.0`, `0` to `1000`) — the day's spend cap, UTC.
   `0` turns checks off, and every proposal then waits for a person.
 - `check_runs_per_arm` (default `3`, `1` to `10`) — attempts per arm.
 - `check_margin` (default `0.5`, `0.1` to `1.0`) — the pass-rate lift a proposal must show.
+- `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
+  proposal's evaluation run at the same time, each in its own chat session. `1`
+  runs them one after another.
 
 ### Cost
 
@@ -578,6 +581,10 @@ row whose session is a check attempt's session, so a missing label can only
 over-count, never under-count. The runner is also bound by the chat per-sender
 cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
 check budget above that cap has no effect until the chat cap is raised too.
+
+Both caps are checked before each attempt starts, so attempts already running
+when a cap is reached finish and are counted: a day's check spend can exceed
+`check_daily_budget_usd` by up to `check_parallel_attempts - 1` attempts.
 
 When either cap is reached the job claims no new proposals; they stay
 `drafted` for the next day. The evaluation running when a cap is reached ends
@@ -592,6 +599,24 @@ needs a restricted table therefore fails in both arms and leaves the proposal
 to a person. The runner's sessions never appear in session analysis, memory
 signals, usage (`memory_item_usage`) or anyone's history, and a check
 runner's sandbox is closed after every attempt.
+
+The runner may hold `check_parallel_attempts` chat sessions at once. For this
+identity only, the per-user chat cap (`chat.concurrency_per_user`) is raised to
+`check_parallel_attempts` when that is higher; every other user keeps
+`chat.concurrency_per_user`.
+
+An evaluation's attempts run in parallel on the chat loop, one thread per
+attempt position. Each position runs at most one live attempt (a unique index
+on the run and ordinal), and the lease is renewed before every attempt. When
+one position has to stop the evaluation (its lease was taken, the proposal was
+decided, the budget ran out, two errors at one position, or the tick's time ran
+out), no new attempt starts anywhere; the attempts already running finish and
+are recorded, and only then is the evaluation paused or closed, once. A
+proposal has one to four checks (up to two drafted and up to two regression
+checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
+an explicit capture's proposal then finishes in a few rounds of parallel
+attempts rather than one attempt at a time, which is what spec §10
+criterion 9's five-minute target needs.
 
 ### The job and re-queues
 

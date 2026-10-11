@@ -454,6 +454,19 @@ def test_concurrency_cap_reads_an_admin_save_without_a_restart(tmp_path, monkeyp
     assert concurrency_cap(ChatConfig(concurrency_per_user=3)) == 9
 
 
+def test_the_check_runner_alone_may_hold_as_many_sessions_as_parallel_check_attempts(tmp_path, monkeypatch):
+    from app.auth.system_users import MEMORY_CHECK_RUNNER_USER_EMAIL
+    from app.chat.config import ChatConfig, concurrency_cap_for
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    _write_overlay(tmp_path, "corporate_memory_v2:\n  enabled: true\n  check_parallel_attempts: 8\n")
+    _reset_instance_config_cache()
+
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=3), MEMORY_CHECK_RUNNER_USER_EMAIL) == 8
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=3), "analyst@example.com") == 3
+    assert concurrency_cap_for(ChatConfig(concurrency_per_user=12), MEMORY_CHECK_RUNNER_USER_EMAIL) == 12
+
+
 def test_concurrency_cap_ignores_a_value_that_would_refuse_everything(tmp_path, monkeypatch):
     """0 or a negative number would 429 every new conversation on the
     instance, reading like a quota bug rather than a setting. Turning chat off

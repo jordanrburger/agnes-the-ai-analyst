@@ -58,7 +58,13 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import (
+    ChatConfig,
+    concurrency_cap,
+    concurrency_cap_for,
+    foundation_mcp_enabled,
+    sandbox_rails_url,
+)
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -2877,7 +2883,7 @@ class ChatManager:
             # raises the cap in /admin/server-config must not have to restart the
             # app (which kills every running conversation) to hand out the slot.
             # See app/chat/config.concurrency_cap.
-            cap = concurrency_cap(self._config)
+            cap = concurrency_cap_for(self._config, user_email)
             if active >= cap:
                 raise ConcurrencyCapHit(
                     f"user {user_email} has {active} active sessions; cap = {cap}",
@@ -7238,7 +7244,7 @@ class ChatManager:
             open_ids, _ = self._open_session_ids(sender)
             active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
-            cap = concurrency_cap(self._config)
+            cap = concurrency_cap_for(self._config, sender)
             if active >= cap:
                 message = f"user {sender} has {active} active sessions; cap = {cap}"
                 for entry in [e for e in list(live.sinks) if e.participant_email == sender]:

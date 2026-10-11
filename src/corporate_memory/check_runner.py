@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import logging
+import threading
 import time
 import uuid
 from collections.abc import Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -68,6 +71,9 @@ _LOST = "lost"
 _ERROR = "error"
 _UNRECORDED = "unrecorded"
 _BUDGET = "budget_exhausted"
+_DECIDED = "decided"
+_DEADLINE = "deadline"
+_STOP_PRECEDENCE = (_LOST, _DECIDED, _BUDGET, _ERROR, _DEADLINE)
 
 
 @dataclass(frozen=True)
@@ -365,16 +371,16 @@ def _hold_lease(evaluation: Mapping, owner: str) -> bool:
     return memory_checks_repo().lease_evaluation(evaluation["id"], owner=owner, seconds=LEASE_SECONDS)
 
 
-def _before_attempt(evaluation: Mapping, proposal_id: str, config: Mapping, deadline: float, owner: str) -> str | None:
+def _gate(evaluation: Mapping, proposal_id: str, config: Mapping, deadline: float, owner: str) -> str | None:
     if not _hold_lease(evaluation, owner):
-        return PAUSED
+        return _LOST
     if not _room_for_an_attempt(deadline):
-        return PAUSED
+        return _DEADLINE
     if budget_left(config) <= 0:
-        return _exhaust(evaluation, proposal_id)
+        return _BUDGET
     proposal = improvement_proposals_repo().get(proposal_id)
     if proposal is None or proposal["status"] != STATUS_EVALUATING:
-        return _abandon(evaluation)
+        return _DECIDED
     return None
 
 
@@ -496,6 +502,67 @@ def _auto_apply(proposal_id: str) -> None:
         logger.exception("memory checks: auto-apply of verified proposal %s failed; it waits for review", proposal_id)
 
 
+def _parallel_attempts(config: Mapping) -> int:
+    return max(1, int(config.get("check_parallel_attempts") or 1))
+
+
+def _run_position(
+    step: Step,
+    run: Mapping,
+    evaluation: Mapping,
+    proposal_id: str,
+    *,
+    executor,
+    config: Mapping,
+    deadline: float,
+    owner: str,
+    stop: threading.Event,
+) -> str | None:
+    check, _, ordinal, arm = step
+    repo = memory_checks_repo()
+    unrecorded = 0
+    while not stop.is_set():
+        here = [a for a in repo.attempts_for_run(run["id"]) if a["ordinal"] == ordinal]
+        if any(a["status"] in RESULT_STATUSES for a in here):
+            return None
+        if sum(1 for a in here if _counts_as_error(a)) + unrecorded >= MAX_ERRORS_PER_POSITION:
+            return _ERROR
+        stopped = _gate(evaluation, proposal_id, config, deadline, owner)
+        if stopped is not None:
+            return stopped
+        result = _run_attempt(executor, check, run, ordinal, arm, proposal_id)
+        if result in (_LOST, _BUDGET):
+            return result
+        if result == _UNRECORDED:
+            unrecorded += 1
+    return None
+
+
+def _run_positions(
+    plan: Sequence[Step], runs: Mapping[tuple[str, str], dict], evaluation: Mapping, proposal_id: str, **kwargs
+) -> set[str]:
+    stop = threading.Event()
+
+    def position(step: Step) -> str | None:
+        try:
+            reason = _run_position(step, runs[(step[0]["id"], step[3])], evaluation, proposal_id, stop=stop, **kwargs)
+        except BaseException:
+            stop.set()
+            raise
+        if reason is not None:
+            stop.set()
+        return reason
+
+    with ThreadPoolExecutor(
+        max_workers=_parallel_attempts(kwargs["config"]), thread_name_prefix="memory-check-attempt"
+    ) as pool:
+        futures = [pool.submit(contextvars.copy_context().run, position, step) for step in plan]
+    failures = [exc for future in futures if (exc := future.exception()) is not None]
+    if failures:
+        raise failures[0]
+    return {reason for future in futures if (reason := future.result()) is not None}
+
+
 def _execute(
     evaluation: Mapping,
     proposal_id: str,
@@ -507,27 +574,18 @@ def _execute(
     deadline: float,
     owner: str,
 ) -> str:
-    repo = memory_checks_repo()
-    unrecorded: dict[tuple[str, int], int] = {}
-    for check, _, ordinal, arm in plan:
-        run = runs[(check["id"], arm)]
-        position = (run["id"], ordinal)
-        while True:
-            here = [a for a in repo.attempts_for_run(run["id"]) if a["ordinal"] == ordinal]
-            if any(a["status"] in RESULT_STATUSES for a in here):
-                break
-            if sum(1 for a in here if _counts_as_error(a)) + unrecorded.get(position, 0) >= MAX_ERRORS_PER_POSITION:
-                return _finish(evaluation, proposal_id, "error")
-            gate = _before_attempt(evaluation, proposal_id, config, deadline, owner)
-            if gate is not None:
-                return gate
-            result = _run_attempt(executor, check, run, ordinal, arm, proposal_id)
-            if result == _LOST:
-                return PAUSED
-            if result == _BUDGET:
-                return _exhaust(evaluation, proposal_id)
-            if result == _UNRECORDED:
-                unrecorded[position] = unrecorded.get(position, 0) + 1
+    reasons = _run_positions(
+        plan, runs, evaluation, proposal_id, executor=executor, config=config, deadline=deadline, owner=owner
+    )
+    reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
+    if reason in (_LOST, _DEADLINE):
+        return PAUSED
+    if reason == _DECIDED:
+        return _abandon(evaluation)
+    if reason == _BUDGET:
+        return _exhaust(evaluation, proposal_id)
+    if reason == _ERROR:
+        return _finish(evaluation, proposal_id, "error")
     return _close(evaluation, proposal_id, plan, runs)
 
 

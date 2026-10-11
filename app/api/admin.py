@@ -4044,6 +4044,11 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.5,
             "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
         },
+        "check_parallel_attempts": {
+            "kind": "int",
+            "default": 4,
+            "hint": "How many memory-check attempts of one proposal run at the same time. The check runner may hold this many chat sessions at once, above chat.concurrency_per_user. Clamped 1-16.",
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,
