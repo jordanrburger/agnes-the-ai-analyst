@@ -87,12 +87,12 @@ def test_vision_builds_correct_request_and_parses(monkeypatch, tmp_path):
             return _Resp()
 
     class _Client:
-        def __init__(self, api_key=None):
+        def __init__(self, api_key=None, **kwargs):
             self.messages = _Messages()
 
     import anthropic
 
-    monkeypatch.setattr(anthropic, "Anthropic", lambda api_key=None: _Client())
+    monkeypatch.setattr(anthropic, "Anthropic", lambda api_key=None, **kwargs: _Client())
 
     from src.ingest.vision import extract_image_text
 
@@ -109,20 +109,32 @@ def test_vision_builds_correct_request_and_parses(monkeypatch, tmp_path):
     assert any(b.get("type") == "text" for b in content)
 
 
-def test_vision_available_with_vertex_only(monkeypatch):
-    """No static key, but the instance runs on Vertex → vision is available."""
+def test_vision_available_with_vertex_only(monkeypatch, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda: ("p", "global"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "instance.yaml").write_text(
+        "ai:\n  provider: vertex\n  vertex:\n    project_id: example-project\n    region: global\n"
+    )
+    import anthropic
+
+    monkeypatch.setattr(anthropic, "AnthropicVertex", lambda **kwargs: object())
     from src.ingest.vision import vision_available
 
     assert vision_available() is True
 
 
 def test_extract_image_text_vertex_path(monkeypatch, tmp_path):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "stale-static-key")
     monkeypatch.delenv("LLM_API_KEY", raising=False)
-    monkeypatch.setattr("connectors.llm.factory.vertex_config_or_none", lambda: ("proj-1", "global"))
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "instance.yaml").write_text(
+        "ai:\n  provider: vertex\n  vertex:\n    project_id: example-project\n    region: global\n"
+    )
     captured = {}
 
     class _Msgs:
@@ -144,5 +156,23 @@ def test_extract_image_text_vertex_path(monkeypatch, tmp_path):
 
     out = extract_image_text(str(img), ext="png")
     assert out == "hello table"
-    assert captured["ctor"]["project_id"] == "proj-1"
-    assert "@" in captured["model"]  # vertex id form
+    assert captured["ctor"]["project_id"] == "example-project"
+    assert "@" in captured["model"]
+    monkeypatch.setenv("AGNES_VISION_MODEL", "claude-sonnet-4-5-20250929")
+    assert extract_image_text(str(img), ext="png") == "hello table"
+    assert captured["model"] == "claude-sonnet-4-5@20250929"
+
+
+def test_sr_m06_disabled_images_are_not_read_and_switch_is_live(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    state = tmp_path / "state"
+    state.mkdir()
+    overlay = state / "instance.yaml"
+    overlay.write_text("extraction:\n  image_transcription:\n    enabled: false\n")
+    from src.ingest.vision import transcribe_image, vision_available
+
+    assert transcribe_image("/not-an-image.png", ext="png").outcome == "disabled"
+    assert vision_available() is False
+    overlay.write_text("extraction:\n  image_transcription:\n    enabled: true\n")
+    assert transcribe_image("/not-an-image.bmp", ext="bmp").outcome == "unsupported"

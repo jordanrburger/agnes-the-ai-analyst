@@ -91,9 +91,7 @@ per run; see :func:`ScanTranscriber._ensure_client`). The model is resolved
 from configuration (``extraction.scan_ocr.model`` → ``extraction.model`` →
 the existing ``AGNES_VISION_MODEL`` knob → :data:`FALLBACK_MODEL`) through
 ``connectors.llm.factory.resolve_model_tier``, so ``haiku``/``sonnet``/``opus``
-work as well as a pinned id. (``src/ingest/vision.py::extract_image_text``
-walks a similar-looking but INDEPENDENT ladder for ad hoc image ingest — it
-still resolves a static key ahead of Vertex, and is out of scope here.)
+work as well as a pinned id.
 
 A provider refusal Agnes recognizes as PERMANENT — a 400/401/403, or the
 closed-set ``workspace_limit``/``quota_exceeded``/``billing_disabled``
