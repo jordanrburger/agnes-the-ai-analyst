@@ -113,7 +113,7 @@ def preview_limits(kind: str) -> dict[str, int]:
     the one excerpt (``PREVIEW_TEXT_MAX_CHARS``). Pinned to the constants
     by ``tests/test_chat_approval_preview.py``."""
     if kind not in _limits_cache:
-        from app.api.artifact_comments import _MAX_BODY_CHARS, CommentCreate, CommentStatusUpdate, ReplyCreate
+        from app.api.artifact_comments import _MAX_BODY_CHARS, CommentCreate, ReplyCreate
         from app.api.artifacts import VersionSubmit
         from src.artifacts.selectors import MAX_CONTEXT_CHARS, MAX_QUOTE_CHARS
         from src.artifacts.summaries import MAX_KEYWORD_CHARS, MAX_KEYWORDS, MAX_SUMMARY_CHARS
@@ -127,7 +127,6 @@ def preview_limits(kind: str) -> dict[str, int]:
                     "context": MAX_CONTEXT_CHARS,
                 },
                 "reply": {"body": _field_max_length(ReplyCreate, "body")},
-                "status": {"note": _field_max_length(CommentStatusUpdate, "note")},
                 "version": {
                     "body": PREVIEW_TEXT_MAX_CHARS,
                     "markdown_source": PREVIEW_TEXT_MAX_CHARS,
@@ -155,7 +154,6 @@ def preview_limits(kind: str) -> dict[str, int]:
 PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
     "comment": frozenset({"artifact_id", "body", "quote", "version", "title", "prefix", "suffix"}),
     "reply": frozenset({"artifact_id", "thread_id", "body"}),
-    "status": frozenset({"artifact_id", "thread_id", "status", "addressed_in_version", "note"}),
     "version": frozenset(
         {
             "artifact_id",
@@ -181,7 +179,6 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
 GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {
     "comment": frozenset({"mentions"}),
     "reply": frozenset({"mentions"}),
-    "status": frozenset(),
     "version": frozenset(),
 }
 
@@ -198,7 +195,6 @@ _KINDS = {
     "artifact_comment": "comment",
     "artifact_comment_reply": "reply",
     "artifact_update": "version",
-    "artifact_comment_status": "status",
 }
 
 
@@ -323,14 +319,6 @@ def _load_thread(artifact: dict, user: Any, level: str | None, thread_id: str) -
         logger.debug("artifact approval preview: thread lookup failed", exc_info=True)
         return None
 
-
-
-def _status_note_max() -> int:
-    from annotated_types import MaxLen
-
-    from app.api.artifact_comments import CommentStatusUpdate
-
-    return next(m.max_length for m in CommentStatusUpdate.model_fields["note"].metadata if isinstance(m, MaxLen))
 
 def _thread_label(thread: dict | None) -> str | None:
     if not thread:
@@ -895,8 +883,6 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "head_pinned": (artifact.get("head_mode") == "pinned") if artifact else None,
         "thread_id": None,
         "thread_label": None,
-        "status": None,
-        "addressed_in_version": None,
         "title": None,
         "title_truncated": False,
         "title_changed": None,
@@ -987,27 +973,6 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
         preview["refusals"] = _reply_refusals(args.get("body"))
-    elif kind == "status":
-        preview["version"] = head
-        preview["thread_id"], _ = _text(args.get("thread_id"), EXTRA_VALUE_MAX_CHARS)
-        if artifact and preview["thread_id"]:
-            preview["thread_label"] = _thread_label(_load_thread(artifact, user, level, preview["thread_id"]))
-        wanted = args.get("status")
-        preview["status"] = wanted if wanted in ("addressed", "dismissed", "open") else None
-        preview["addressed_in_version"] = _int(args.get("addressed_in_version"))
-        if wanted == "open":
-            if isinstance(args.get("note"), str) and args["note"].strip():
-                preview["ignored"].append({"name": "note", "reason": "reopening a comment stores no note"})
-        else:
-            preview["note"], preview["note_truncated"] = _text(args.get("note"), limits["note"])
-        refusals = []
-        if wanted == "addressed" and preview["addressed_in_version"] is None:
-            refusals.append("addressed_in_version is required: send the version number that incorporated it")
-        note_max = _status_note_max()
-        if isinstance(args.get("note"), str) and len(args["note"]) > note_max:
-            refusals.append(f"note is longer than {note_max} characters")
-        if refusals:
-            preview["refusals"] = refusals
     elif kind == "version":
         # The numbers are the ARTIFACT's: the service publishes
         # `next_version` and only checks `base_version` is servable, so

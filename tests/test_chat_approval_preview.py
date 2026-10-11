@@ -1984,43 +1984,6 @@ def test_a_blank_or_unknown_design_system_is_refused_on_the_card(readable, monke
     assert version("acme@9") == ["acme@9 has no version 9"]
 
 
-def test_a_comment_status_change_gets_a_readable_preview(readable, monkeypatch):
-    assert ap.artifact_write_kind("mcp__agnes__artifact_comment_status") == "status"
-    monkeypatch.setattr(ap, "_load_thread", lambda *a: {"id": "pct_1", "title": "Round 1", "body": "long"})
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment_status",
-        {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1", "status": "addressed", "addressed_in_version": 3},
-        USER,
-    )
-    assert preview["kind"] == "status" and preview["readable"] is True
-    assert preview["status"] == "addressed" and preview["addressed_in_version"] == 3
-    assert preview["thread_label"] == "Round 1" and preview["extra"] == []
-    frame = {
-        "type": "approval_request",
-        "tool": "mcp__agnes__artifact_comment_status",
-        "arguments": {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1", "status": "dismissed", "note": "dup"},
-        "reason": "engine reason",
-    }
-    ap.attach_artifact_preview(frame, USER)
-    assert frame["preview"]["status"] == "dismissed" and frame["preview"]["note"] == "dup"
-    assert "arguments" not in frame and frame["reason"] == ap.ARTIFACT_APPROVAL_REASON
-
-
-def test_a_comment_status_change_is_refused_or_ignored_as_the_service_does(readable, monkeypatch):
-    monkeypatch.setattr(ap, "_load_thread", lambda *a: {"id": "pct_1", "title": "Round 1", "body": "x"})
-
-    def preview(**args):
-        return ap.build_artifact_preview(
-            "mcp__agnes__artifact_comment_status", {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1", **args}, USER
-        )
-
-    assert preview(status="addressed")["refusals"]
-    assert preview(status="addressed", addressed_in_version=3)["refusals"] == []
-    reopened = preview(status="open", note="dup")
-    assert reopened["note"] is None and [i["name"] for i in reopened["ignored"]] == ["note"]
-    assert preview(status="open", note="x" * 501)["refusals"]
-
-
 def test_the_writing_style_is_previewed_as_inherited_replaced_or_cleared(monkeypatch):
     from tests.content_systems.style_fixtures import install_fake_styles
 
