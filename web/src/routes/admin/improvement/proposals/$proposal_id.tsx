@@ -122,14 +122,16 @@ function ProposalRoute() {
             onCancel={() => setDialog(null)}
             onApprove={(body) => decide.mutate(body)}
           />
-          <RetargetDialog
-            open={dialog === 'retarget'}
-            proposal={proposal.data}
-            domains={domains.data ?? []}
-            busy={retarget.isPending}
-            onCancel={() => setDialog(null)}
-            onMove={(body) => retarget.mutate(body)}
-          />
+          {proposal.data.target_kind === 'semantic_model' && (
+            <RetargetDialog
+              open={dialog === 'retarget'}
+              proposal={proposal.data}
+              domains={domains.data ?? []}
+              busy={retarget.isPending}
+              onCancel={() => setDialog(null)}
+              onMove={(body) => retarget.mutate(body)}
+            />
+          )}
         </>
       )}
       <ConfirmAction
