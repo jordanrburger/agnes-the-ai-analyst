@@ -715,7 +715,7 @@ handing it over — the same self-review habit as the charts and documents
 above.
 
     rm -rf /tmp/slide-preview && mkdir -p /tmp/slide-preview
-    soffice --headless --convert-to pdf --outdir /tmp/slide-preview deck.pptx
+    soffice --headless --convert-to pdf --outdir /tmp/slide-preview outputs/deck.pptx
     pdftoppm -png -r 100 /tmp/slide-preview/deck.pdf /tmp/slide-preview/slide
 
 Always clear the preview directory first, as above — `pdftoppm` overwrites
@@ -741,7 +741,7 @@ Give it its own scratch directory and clear it first, for the same
 stale-page reason as slides:
 
     rm -rf /tmp/doc-preview && mkdir -p /tmp/doc-preview
-    soffice --headless --convert-to pdf --outdir /tmp/doc-preview report.docx
+    soffice --headless --convert-to pdf --outdir /tmp/doc-preview outputs/report.docx
     pdftoppm -png -r 100 /tmp/doc-preview/report.pdf /tmp/doc-preview/page
 
 Then look at the PNGs and fix what looks wrong in the source before you
