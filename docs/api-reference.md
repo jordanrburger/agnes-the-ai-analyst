@@ -4005,6 +4005,23 @@ Reads each user's groups from the Okta API with a service app. Admin only; Postg
 - /api/admin/group-sources/okta/bindings
 - /api/admin/group-sources/okta/bindings/{user_id}
 
+### `/api/admin/group-sources/entra` — Microsoft Entra ID group source (runtime-configured)
+
+Reads each user's transitive Entra group memberships from Microsoft Graph with an app registration
+(client credentials), independently of how the user signs in, and writes the same `microsoft_sync`
+rows and `entra:<object id>` groups the Microsoft sign-in sync writes, so a removal in Entra lands
+within 15 minutes whichever door the person used. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). The client secret is a write-only vault row
+(`PUT`/`DELETE /client-secret`) and is never returned. Reference: `docs/auth-group-sources.md`.
+
+- /api/admin/group-sources/entra
+- /api/admin/group-sources/entra/config
+- /api/admin/group-sources/entra/client-secret
+- /api/admin/group-sources/entra/test
+- /api/admin/group-sources/entra/state
+- /api/admin/group-sources/entra/bindings
+- /api/admin/group-sources/entra/bindings/{user_id}
+
 ### `/api/admin/db` — Database state and migration
 
 - /api/admin/db/cancel/{job_id}

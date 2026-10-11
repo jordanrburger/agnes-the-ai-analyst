@@ -337,8 +337,10 @@ async def microsoft_callback(request: Request):
         # to pass it in and immediately discard it would be pointless work on
         # every sign-in AND a new backend-split-guard violation
         # (tests/test_backend_split_guard.py) on a Postgres instance.
+        from app.auth.group_sources import entra
         from app.auth.microsoft_group_sync import apply_user_groups
 
+        entra.note_sign_in(user["id"], user_info, email)
         access_token = str(token.get("access_token") or "")
         sync_result = apply_user_groups(user["id"], email, access_token, None)
 

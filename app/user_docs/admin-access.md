@@ -51,8 +51,12 @@ labels each member with its source:
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its key with the Okta name as its
-  description, and search finds it by either. Microsoft group sync is off
-  unless your instance turns it on.
+  description, and search finds it by either. Microsoft Entra groups can
+  also be read in the background the same way, with an app registration an
+  admin connects on [Server configuration](/admin/server-config); then a
+  change in Entra reaches {{ brand }} within about 15 minutes whichever way
+  the person signs in. Microsoft group sync is off unless your instance
+  turns it on.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
