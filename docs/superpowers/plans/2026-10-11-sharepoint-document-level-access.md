@@ -85,16 +85,21 @@ is ready, without adding a wider path:
 - **Switching to `document` is refused** unless: the schema is at head, the origin classification has finished,
   every drive of every SharePoint connection has completed its first walk (slice 2) and has `delta_synced_at` within
   the staleness limit (slice 5 keeps it fresh), and every process seen in the last 5 minutes reports a release that
-  knows `ReadScope` (the process registry of slice 1). Switching back to
+  includes slice 7, the last slice that converts a surface (the process registry of slice 1). Switching back to
   `collection` is allowed, audited, and is the rollback. One guard function decides this; the server-config save
   and the admin endpoint both call it.
 - **Runs keep the identity tables give them** (N3, N4): schedules, "run now", inbound triggers and Slack channels
   bound to an agent read as the agent owner, artifact-watch runs as the watcher, a system job with no user as nobody.
   `resolve_human_caller` (slice 1) returns exactly the identity `src/access_policy.py` binds for tables, so the two
   sources cannot drift apart.
-- **When to switch:** after slices 3, 4 and 5 (search, collections, graph, freshness). The content of slices 6 and 7
-  (digests, new memories, chat marks, Folder Reindex) then shows no SharePoint content until it ships, which fails
-  closed and is announced (D18). Corporate memory items made before the release are delivered as today (N8).
+- **When to switch:** once, after all slices 0–7 are deployed and Run B of the whole test plan passes on the test
+  tenant. No surface is then left without the document check, so nothing is hidden in the meantime; the only
+  announced gap (D18) is the backfill before the first walk completes. Slices 3–5 (search, collections, graph,
+  freshness) are the least that makes `document` mode meaningful, but switching earlier is not planned: the slices
+  are built quickly, so a gap for slices 6 and 7 would last days and is not worth a split rollout. The switch stays
+  because it lets the code reach the customer instance before the consents arrive and the first walk completes, and
+  because switching back is the rollback. Corporate memory items made before the release are delivered as today
+  (N8).
 
 The design's §7 text is updated in v6 to point here.
 
@@ -546,7 +551,8 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
    below the scope root disappear from the scope's collection even in `collection` mode (§2): announce it, it closes
    today's S21 leak. Consent: Graph full control (or read-only, O2), `GroupMember.Read.All`,
    `User.Read.All`, SharePoint REST `Sites.Read.All` with a certificate.
-3. Slices 3–5 deployed; Run B of the test plan on the test tenant passes for their scenarios.
+3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
+   tenant.
 4. Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
    there with `p-none`-like users, read-only.
-5. Slices 6a, 6b, 7 as they land; slice 8 after two weeks on `document` without a rollback.
+5. Slice 8 after two weeks on `document` without a rollback.

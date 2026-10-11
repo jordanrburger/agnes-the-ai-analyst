@@ -845,8 +845,9 @@ database statements, including binding writes.
 3. **Two-release rollout.** (v6: refined by the implementation plan's §2. Instead of hiding all SharePoint content
    from the day Release A deploys, an instance setting `sharepoint.read_model` stays `collection`, today's rule, until
    the document model is ready; switching to `document` is refused until the preconditions below hold, and in
-   `document` mode every surface not yet converted denies SharePoint content, to admins too. The original text
-   follows.) Old code cannot be told to refuse reads, so the cut-over is split into two releases:
+   `document` mode every surface not yet converted denies SharePoint content, to admins too. v7: the switch to
+   `document` happens once, after every slice that converts a surface is deployed and the whole test plan passes, so
+   in practice no surface is left unconverted. The original text follows.) Old code cannot be told to refuse reads, so the cut-over is split into two releases:
    1. **Release A (deny gate).** It ships `corpus_files.sp_origin` and the classification backfill. It denies
       SharePoint-origin content on every read surface, to admins too, while a gate flag `sharepoint.read_gate` is
       `closed`. It is deployed to every replica and worker before anything else changes.
@@ -1052,6 +1053,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | D19 superseded: a continued chat is not filtered | D19, §4 | N7. |
 | Corporate memory: same approval rule as any source, manifest written before apply; old items delivered as today | §4 | N6, N8. |
 | An unmapped or unexpandable entry grants nobody, counted and logged | §2, §3.2, §4 | N9; E10. |
+| `document` mode is switched on once, after all converting slices and the whole test plan | §7 | Product owner, 2026-10-11: the slices are built in days, so a partial switch after slices 3–5 would hide derived content for a short time and is not worth a split rollout. |
 | Redeemed organization links grant nobody but are counted on the connection page and logged | §0.1, §3.2 | N1 (option A). |
 | Redeemed organization links: SharePoint search does not return the file to the redeemer after 9.5 h | §3.2, §9 | Validation G2 recheck; supports N1. |
 
