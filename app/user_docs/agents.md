@@ -298,8 +298,9 @@ chat, the agent's card and the connection rows on [Agents](/agents),
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. A tool or connection your groups may not see at all is counted, not
-named. If the check itself fails, every one of those places says so; that is
+tools. Tools held back for the same reason on the same connection are listed
+as one line with a count. A tool or connection your groups may not see at all
+is counted, not named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 
 On an unattended run (the API, a schedule or a trigger) nobody can approve a

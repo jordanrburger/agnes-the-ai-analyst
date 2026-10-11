@@ -460,8 +460,10 @@ body.chat-page-body main { margin: 0; padding: 0; }
   gap: var(--space-2);
   padding: var(--space-2) var(--space-6);
   font-size: var(--text-sm);
+  max-height: 30vh;
+  overflow-y: auto;
   color: var(--ds-accent-warn-ink);
-  background: var(--ds-accent-warn-bg);
+  background: linear-gradient(var(--ds-accent-warn-bg), var(--ds-accent-warn-bg)), var(--ds-surface);
   border-bottom: 1px solid var(--ds-accent-warn-line);
 }
 .cloud-chat-tools-note[hidden] { display: none; }
@@ -473,6 +475,8 @@ body.chat-page-body main { margin: 0; padding: 0; }
   color: inherit;
   font-size: var(--text-base);
   cursor: pointer;
+  position: sticky;
+  top: 0;
 }
 .cloud-chat-subject-label { flex: 0 0 auto; }
 .cloud-chat-subject-link {
@@ -4788,7 +4792,7 @@ html[data-ui-layout="rail"] .cloud-chat-thread-action:focus-visible {
    still tint it via the base rules; a leading dot in currentColor reads
    the state at a glance. Long text ellipsizes. */
 html[data-ui-layout="rail"] .cloud-chat-status {
-  position: absolute; top: 72px; right: var(--space-6); z-index: 6;
+  position: absolute; top: calc(72px + var(--chat-thread-top-h, 0px)); right: var(--space-6); z-index: 6;
   display: inline-flex; align-items: center; gap: 6px;
   width: auto; max-width: 320px; min-height: 0;
   padding: 5px 12px 5px 10px;
@@ -4975,6 +4979,9 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .clo
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifact-questions {
   position: relative; z-index: 3;
   background: var(--ds-surface);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-tools-note {
+  position: relative; z-index: 3;
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
   bottom: 0; height: min(120px, 17vh);
