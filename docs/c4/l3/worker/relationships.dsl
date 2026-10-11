@@ -141,7 +141,8 @@ wkMemoryCapture -> wkLlmClient "Catalog refresh, signal extraction, tagging and 
 wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal references" "in-process"
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
 wkMemoryCapture -> stateDisk "Uploaded CLAUDE.local.md files and refresh hashes" "File"
-wkMemoryCapture -> appState "knowledge_items, memory_signals and detection runs" "SQL"
+wkMemoryCapture -> appState "knowledge_items, memory_signals with their claim leases, improvement proposals and detection runs" "SQL"
+wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
 
 wkMemoryChecks -> gwChatManager "Runs each check attempt as a headless one-shot turn on the live ChatManager" "in-process"
 wkMemoryChecks -> apiBroker "Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger" "in-process"

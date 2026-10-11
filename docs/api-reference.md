@@ -277,6 +277,10 @@ Runs a table's stored access policy — or a **candidate** policy, checked befor
 ever saved — as a chosen persona, and reports what that persona would see. A policy is
 attached/replaced/cleared via `PUT /api/admin/registry/{table_id}` (`access_policy_sql`
 + mandatory `access_policy_note`, `policy_mapping`); this endpoint never writes anything.
+Setting or changing a policy returns `data_app_share_warnings` (slug, `kind`, group ids, package ids) plus a
+`hint` when a shared hosted data app in `owner` data identity (`kind: "hosted"`), or a shared linked app
+(`kind: "linked"`, which Agnes does not run, so its data identity is not Agnes's to switch), declares a package containing the table;
+each one is audited as `data_app.broad_share_risk_on_policy`. Nothing is changed automatically.
 Every call is recorded to the audit log (`access_policy.preview`) — it shows one admin
 another person's data slice.
 
@@ -756,6 +760,11 @@ Platform-wide settings live here, including the data source connection configura
 | `GET` | `/api/admin/server-config` | Return current config + `known_fields` self-documentation |
 | `POST` | `/api/admin/server-config` | **Partial-patch** (preferred) — only the sections you send are changed |
 | `GET` | `/api/admin/server-config/overlay` | Raw, editable-section-only instance.yaml overlay (unresolved, secrets stripped) — the `agnes admin config export`/`apply` round-trip projection |
+| `GET` | `/api/admin/server-config/overview` | Home view of the redesigned page: items needing attention, one status per area, setup progress, restart state and settings still waiting for a restart (all from real checks and the audit log) |
+| `GET` | `/api/admin/server-config/history` | Plain-language list of recent configuration changes (`area`, `limit` query params), newest first, read from the audit log; secrets only as "updated" |
+| `GET` | `/api/admin/server-config/connection-tests` | Latest recorded test result of each connection card on the redesigned page (`ok`, plain result, when, by whom), read from the audit log |
+| `POST` | `/api/admin/server-config/connection-tests` | Record a connection test the page just ran (`connection`, `ok`, plain `text`); audited as `connection.test`, never a key |
+| `GET` | `/api/admin/server-config/settings` | Typed flat list of every setting on the redesigned page: label, area, group, kind, value in force, source, env lock, effect, danger flag (secrets never returned) |
 | `POST` | `/api/admin/configure` | Full wizard-style setup; missing fields get nulled. Prefer the partial-patch above. |
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
@@ -1088,6 +1097,10 @@ fabricated one is dropped rather than corrected.
 
 - /api/admin/server-config
 - /api/admin/server-config/overlay
+- /api/admin/server-config/overview
+- /api/admin/server-config/history
+- /api/admin/server-config/connection-tests
+- /api/admin/server-config/settings
 - /api/admin/configure
 
 ### `/api/admin/processes` — Restart Agnes's own processes (spec 2026-09-29)
@@ -1316,7 +1329,10 @@ records the outcome; a failure of a personal or agent credential, a refusal
 before dialing, and a cancelled call do not. `available` is `false` on the
 DuckDB app-state backend, never a 501. `POST …/mcp-sources/{source_id}/test`
 returns `checked`, `blocked_reason` (`url_policy`, `disabled`,
-`missing_credential`) and the fresh `last_check`.
+`missing_credential`, `credential_unreadable`) and the fresh `last_check`.
+When the calling admin's own credential for a per-user source cannot be read,
+the test is not run (`credential_unreadable`), and introspect and classify
+answer `403` instead of probing under the source's shared credential.
 
 `POST …/mcp-sources/{source_id}/grants` grants a group **every** tool registered
 under one source, and `DELETE …/grants/{group_id}` revokes the set. Per-tool
@@ -1353,6 +1369,16 @@ written. Postgres only (typed 501 on the DuckDB app-state backend). CLI:
 `agnes admin mcp source member-access show|set|clear <src>`. Not MCP-exposed,
 for the same reason as the source-wide grant.
 
+`POST /api/admin/mcp-sources` gives a new source Member Access as it is
+created, with write tools off. An OAuth source gets it for **Everyone**; the
+optional body field `member_access_group_ids` names the groups instead and
+also works for a source that is not OAuth. The groups are checked before the
+source is written, so an unknown group (404 `user_group_not_found`) creates
+nothing, and the field answers the typed 501 on the DuckDB app-state backend.
+Without the field, a source that is not OAuth, a Purchased Access source, or
+any source on the DuckDB backend gets only the default Everyone `mcp_source`
+grant. Sources registered earlier are not changed.
+
 ### `/api/admin/memory-domains` — Knowledge domain management (admin)
 
 - /api/admin/memory-domains
@@ -1388,21 +1414,12 @@ The Studio is **hidden by default** since the admin cleanup (`studio.enabled` /
 - /api/admin/authoring-suggestions/{sid}/approve
 - /api/admin/authoring-suggestions/{sid}/reject
 
-### `/api/studio/memory-mining` — Corporate-memory mining (privacy-gated)
-
-Opt-in (per design spec §4.4): a user consents to having their session
-transcripts mined into shared corporate memory; an admin triggers a run that
-PII-scans candidates, tags provenance, and routes them through the
-authoring-suggestions queue (never an admin-direct write).
-
-- /api/studio/memory-mining/consent
-- /api/admin/memory-mining/run
-
 ### `/api/admin/metrics` — Metric definitions (admin)
 
 - /api/admin/metrics
 - /api/admin/metrics/import
 - /api/admin/metrics/{metric_id}
+- /api/admin/metric-owners/{metric_id}
 
 `POST /api/admin/metrics` never accepts `source`: it stamps `manual`, and a
 request carrying the field is refused with 422. `POST /api/admin/metrics/import`
@@ -1413,6 +1430,12 @@ rule as `agnes admin metrics import`. `mode=upload` (default) stamps
 `<dir>/<file>.yml` parts and is the only mode that accepts `prune` and
 `source_ref`. `dry_run` writes nothing. The response lists `added`, `updated`,
 `adopted`, `deleted`, `unreadable` and `skipped` metric ids and filenames.
+
+`PUT /api/admin/metric-owners/{metric_id}` takes `{"owner": "<email or user id>"}`
+and assigns (or replaces) the metric's owner, an active user; `DELETE` removes
+it and keeps existing approvals. Both audit as `metric.owner_assign` /
+`metric.owner_remove`. Postgres app-state only: on the DuckDB backend they answer
+a typed `501 requires_postgres_backend`.
 
 ### `/api/admin/recipes` — Recipe management (admin)
 
@@ -3210,6 +3233,19 @@ Admin-only, write-only vault for datasource secrets (`KEBOOLA_STORAGE_TOKEN`, `B
 
 - /api/admin/validate-gws-credentials
 
+### `/api/admin/ai/key` — AI key
+
+Admin-only, write-only vault secret `ai/api_key`. `GET` → `{set}` (presence
+only), `PUT {value}` → `204` (`422` empty, `409 vault_key_not_configured` or
+`vault_key_invalid`), `DELETE` → `204`. The AI features read the row on every
+call and prefer it over `ai.api_key` in the configuration; after a `DELETE`
+that configured key, if any, applies again. The value is never returned or
+audited (`ai.key.update`, `ai.key.read`). CLI: `agnes admin ai-key
+status|set|clear` (`set` reads the key from a hidden prompt or one line of
+stdin, never argv); no MCP tool (vault writes are never MCP-exposed).
+
+- /api/admin/ai/key
+
 ### `/api/admin/slack-secrets` — Slack secret management
 
 - /api/admin/slack-secrets
@@ -4000,6 +4036,24 @@ refuse a submission whose review is in flight with `409`
 `{"code": "review_state_unavailable"}` when the coordination backend cannot
 say.
 
+The same list, retry and override routes back `agnes admin store submissions
+list|retry|override`. Override takes a required `reason` of 4-2000 characters
+and always force-publishes; there is no publish-or-not choice. The CLI
+exposes no MCP counterpart on purpose: forcing past a guardrail verdict stays
+a deliberate human action.
+
+`GET /api/store/entities/{entity_id}/status` (owner or admin) returns, on
+`submission`, the reviewer's `findings` (`severity`, `category`, `file`,
+`message`, `fix_hint`) and `content_quality` (`verdict` plus `issues` with
+`file`, `field`, `issue`, `hint`). A submission without recorded findings
+returns `findings: []` and `content_quality: null`.
+
+Creating an entity, or renaming one, onto a name its owner already uses
+answers `409` with
+`{"code": "conflict_owner_name", "entity_id", "name", "type", "status",
+"message", "hint"}` naming the conflicting entity. It only ever names the
+caller's own entity.
+
 - /api/admin/store/lint-audit
 - /api/admin/store/lint-dismiss
 - /api/admin/store/lint-findings
@@ -4533,10 +4587,9 @@ page.
 
 Postgres-only (typed `501 requires_postgres_backend` on DuckDB), person-only
 (`403 person_required` for an agent or co-session credential), gated by the
-`features.artifacts_list_preview` switch (`404 preview_disabled`; an unknown
-key is `404 unknown_preview` and wins). The keys are `artifacts-list` (the sidebar
-version at `/artifacts-preview`) and `artifacts-filters` (the search and filters
-version at `/artifacts-filters`); both follow the same switch and keep separate votes.
+switch its key names in `app/api/ui_previews.py` `PREVIEW_SWITCHES`
+(`404 preview_disabled`; an unknown key is `404 unknown_preview` and wins). No
+preview is registered at the moment, so every key answers `404 unknown_preview`.
 
 `GET /api/ui-previews/{key}` is read-only and returns
 `{key, enabled, my_feedback}`. `POST /api/ui-previews/{key}/visit` records the
@@ -4718,6 +4771,8 @@ browser-only routes are `embed-codes` (the compare modal's visual side-by-side a
 - /api/artifacts/{artifact_id}/data-settings
 - /api/artifacts/{artifact_id}/data
 - /api/artifacts/{artifact_id}/data/refresh
+- /api/artifacts/{artifact_id}/data/{name}/runs — `POST {filters?, time_range?}` (read level): run a verified-metric entry with the caller's own filters. `filters` is `{dimension: value | [values]}` with typed values (string, number, boolean, `{"date": "YYYY-MM-DD"}`; one type per key, no null, no repeated value, at most 8 keys / 100 values per key / 4 KiB) and `time_range` is `{from, to}` (UTC, half-open) or `{last_days}` within the entry's own range. The entry must opt in (`reader_filters`, `reader_time_range`) and the approved contract and the metric owner's live policy must allow each filter (`403 filter_not_allowed`, `403 time_range_not_allowed`, `422 time_range_outside_entry`, `422 invalid_filters`, `422 not_filterable`). Reader filters intersect the entry's own filters; an empty intersection returns zero rows. `200` with the result when an identical run is cached (or `viewer` mode, which runs inline), `202 {run_key, status: running, result_url}` when queued (`shared`, an `artifacts-filtered-run` job) or already in flight. Reserved against `artifacts.limits.max_filtered_runs_per_hour`, `max_filtered_runs_per_identity_per_hour` and the daily refresh cap before it is enqueued (`429 filtered_runs_quota_exhausted` / `refresh_quota_exhausted`, `429 filtered_cache_full`); a failed run is charged, a cache hit or a waiter is not. Audited `artifact.data.filtered_run`. CLI `agnes artifact query --filter/--from/--to`, MCP `artifact_query(filters, time_range)`.
+- /api/artifacts/{artifact_id}/data/{name}/runs/{run_key} — `GET` (read level): `202` while the run is in flight, `200 {run_key, status: ready|failed, columns, rows, row_count, truncated, computed_at, expires_at, result_id, filters, error, verification, verification_detail?}`. Only the principal that started the run can read it; an expired run is `404 run_not_found`. Every serve re-checks the approval, the live policy and the identity's table grants; a shared result is `verified` with evidence bound to its effective filters, a `viewer` result stays `unverified` (`viewer_mode`).
 - /api/artifacts/{artifact_id}/content — `GET [?version=N&representation=agent|source&offset=&limit=]` (read level): one version's text, paged — Ask Agnes in Artifacts phase 1's read surface. `representation=agent` (default) is the author's own Markdown when there is one, else a Markdown/plain-text conversion — never raw markup to execute; `source` is the retained source verbatim and needs at least Editor (`manage`) access (`403 insufficient_level` otherwise), same bar as the export/source routes. Returns `{artifact_id, title, share_id, url, version, representation, sha256, total_chars, offset, truncated, next_offset, content}` — `title` is the author-written title (untrusted text, the MCP/CLI notice says so) and `url` the reader-host link (`null` without a configured `artifacts.host`), so an agent can cite the document as `[title](url)` instead of the id it was handed (#2983); `limit` default 40000, max 200000. `content` is RAW here (REST callers are programs); `next_offset` is where the next page starts on the original text, `null` on the last page — page with it, never with `offset + len(content)`, because the model-facing surfaces (MCP `artifact_read`, CLI `agnes artifact read` by default) hand the same page over fenced as untrusted content (`<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` … `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`, `src/artifacts/agent_access.py::fence_untrusted`) with `untrusted: true` and a `notice`; `sha256`/`total_chars` always describe the original text. Charges the per-artifact-per-client hourly export counter under the caller's id — one unit per (version, representation) per UTC hour, whatever the `offset`, and only once the version is known to exist (a `404` spends nothing). `version` omitted pins the head once; the returned `version` names the version the text came from. `{artifact_id}` may be the internal id or the share id. Besides a grant, a signed-in person may read a `public` artifact they hold the link to, as on the reader host — only when addressed by its CURRENT share id (the internal id opens only what a grant opens, so "Rotate link" cuts link-holders off here too), never while `artifacts.external_access` is `deny`, never a password-protected link, never for an agent or shared-session credential (`app/artifacts/access.py::agent_read_level`).
 - /api/artifacts/{artifact_id}/data/{name} — `GET` (read level, or a signed-in person holding a public link, same id-or-share-id rule as `.../content`; such a link-only caller gets data exactly when the reader host would honour their data token — its `reader_level` and the backing account's audience, `403 audience_exceeded`): one published query's current result, as the CALLER would see it — the per-query counterpart of `.../data`. `data_mode == "none"` is `409 data_disabled`; an unknown query `name` is `404 no_such_query`. A `shared` artifact answers only while its backing account's audience still covers the current sharing (`409 audience_exceeded`). A `viewer`-mode query refuses with `409` while the security check holds the version's data (`src/artifacts/code_review.py::hold_error`); otherwise a caller's FIRST read computes their own rows on the spot (as a manual refresh would), subject to the artifact's refresh cadence and daily refresh cap (`409` once the cap is exhausted) — it never answers 404 just for being uncached. `404 no_snapshot` is a known query with genuinely no result after that. Returns `{artifact_id, title, share_id, url, name, mode, columns, rows, row_count, truncated, refreshed_at, description, error, stale_seconds?}` — `title`/`url` as on `.../content` — (the MCP tool adds `untrusted: true` and a `notice`: description, column names and every cell are author-controlled data; the CLI prints that notice on stderr) — `error` carries a failed or entitlement-denied query's message (still `200`, rows emptied), so that state never reads as "ran and found nothing".
 - /api/artifacts/{artifact_id}/code-review — `GET [?version=N]` (manage): the security check `viewer`-mode data waits for, for one version (head by default): `{version, state: pending|approved|flagged|needs_admin|error|null, data_released, findings: [{severity, where, trace, why, source: scan|llm}], reviewer (model id, `scan`, or `admin:<id>`), note, policy, requested_at, reviewed_at, automatic (a model is configured and the check is on), author: {user_id, approved, group}}`. `404` for a version that is not live. CLI `agnes artifact code-review`, MCP `artifact_code_review`.
@@ -4846,7 +4901,7 @@ validates a local store root without creating it, so a root the process
 cannot create reaches this 503 at request time.
 
 **Live data on the reader host** (wave 2, spec §2.3). An artifact whose
-`data_mode` is `shared` or `viewer` serves five extra routes on the reader
+`data_mode` is `shared` or `viewer` serves six extra routes on the reader
 host, all of them for **signed-in readers only**:
 
 - `GET /p/{share_id}/data` — the manifest: `mode`, `queries` (each with
@@ -4861,8 +4916,20 @@ host, all of them for **signed-in readers only**:
   worker job under the artifact's backing account, or `200` with the last
   result when the call is inside the author's cadence; `viewer`: `200` with
   the rows, computed as the caller.
+- `POST /p/{share_id}/data/auto-refresh` — `shared`: `202 {enqueued, job_id,
+  generation, max_wait_s}` after queueing a refresh of only the verified-metric
+  entries whose metric allows refresh on open and whose snapshot is due, or
+  `200 {enqueued: false}` when none is. Each manifest query carries
+  `auto_refresh_due`.
+- `POST /p/{share_id}/data/{name}/runs` — run a verified-metric entry with the reader's filters, body `{filters?, time_range?}`; `200` with the result when cached (or `viewer` mode), `202 {run_key, status, result_url}` when queued or already in flight. `GET /p/{share_id}/data/{name}/runs/{run_key}` — that run's state and, when ready, its rows and verification projection. Same rules as `POST /api/artifacts/{id}/data/{name}/runs`; a view-as session on a `shared` report is refused.
 - `GET /p/{share_id}/data/jobs/{job_id}` — that job's status (this
   artifact's jobs only).
+- `GET /p/{share_id}/numbers[?result=<result_id>]` — the trusted inspection page for verified
+  numbers (with `result`, one filtered run instead of the published snapshots) (HTML written by Agnes, no author content). Needs a signed-in reader
+  session; the data token is not accepted (`403 sign_in_required`). Lists per
+  query the verification status, the metric, approver, data-as-of, expiry and
+  result id, a bounded sample of values, and the compiled SQL and tables read
+  only for a reader who may read every one of those tables.
 - `POST /p/{share_id}/data/token` — trade a still-valid data token for a
   fresh one: `200 {token, expires_in}`. Every check a data call makes is
   re-run, plus the password gate; the new token keeps the same binding.
@@ -4946,6 +5013,18 @@ after `agent_api.webhook_max_failures` (default 5, shared knob with agent
 webhooks) consecutive delivery failures; the owner's own `DELETE` is the
 only way to remove the row.
 
+### `/api/artifact-starters` — Artifact starters
+
+What a new artifact begins from. `GET /api/artifact-starters/{kind}` (any
+signed-in person; the only kind is `report`) returns `{kind, design_system,
+content_system, notes, skeleton_html, skeleton_markdown, queries}`: the
+recommended design system and document type the caller can use, a skeleton with
+no queries, and a note for each recommendation that was not available.
+`POST /api/artifacts` with `"starter": "report"` creates from it; explicit
+fields win.
+
+- /api/artifact-starters/{kind}
+
 ### `/api/design-systems` — Design systems (spec §12)
 
 Versioned design-token bundles (DTCG tokens, role aliases, a small
@@ -4986,9 +5065,9 @@ shipped starter (digest listed in
 `src/artifacts/design_system_shipped_digests.json`) gets the current starter
 as a new version (`upgraded`); any other existing slug is a `conflict` and is
 never touched, so re-running it after a new starter file lands imports only
-that one. It is the Import-starter-systems button on
-`/artifacts/design-systems` and has no CLI or MCP sibling (`agnes
-design-system version` already covers pushing any single bundle).
+that one. It is the Add-starter-design-systems button on the Artifacts
+page's Design systems tab (`/artifacts?view=design-systems`), `agnes
+design-system import-examples` and the MCP tool `design_system_import_examples`.
 
 **Postgres-only** (A3 ratchet), same posture as `/api/artifacts` above.
 
@@ -5053,7 +5132,8 @@ bundle document with no wrapper.
 Admin CRUD over canonical Apache Ossie semantic-model documents, plus a
 public, resource-gated export and search surface. The stored `document` is
 the source of truth — export returns it byte-for-byte, never re-serialized,
-so comments and key order survive.
+so comments and key order survive, unless approved semantic annotations
+apply to the model (see *Semantic annotations* below).
 
 - /api/admin/semantic-models
 - /api/admin/semantic-models/{model_id}
@@ -5116,16 +5196,21 @@ more than one the caller can read. `GET /api/semantic-models/{slug}/overview`
 is the same tier for the `/semantic-layer/{slug}` page: provenance and sync
 state, per-type counts and the object list of the active `tab` narrowed by `q`.
 
-The export response body is the stored document byte-for-byte, unchanged;
-provenance rides response HEADERS instead (issue #2153) — `ETag` is the
-row's own `content_hash` (sha256 of the document), quoted per RFC 7232,
-and `X-Semantic-Model-Updated-At` is `updated_at` in ISO-8601, the only
-two fields the row carries that identify *which* revision this is. No
-If-None-Match / conditional GET. MCP `semantic_model_get` folds both into
-its response dict (`content_hash`, and `updated_at` when the header is
-present) — read from the `ETag` header when present, or computed by
-hashing the response body on an older server that sends none (export is
-byte-for-byte, so the two are always equal).
+The export response body is the stored document byte-for-byte, unchanged,
+when no semantic annotation applies to the model; when one does, the body is
+the effective document re-serialized as YAML. The optional `layer` query
+param picks which: `effective` (the default) or `source`, the stored bytes
+even when annotations apply. `layer=source` is admin-only and answers any
+other caller `403` with `{"detail": {"error": "source_layer_restricted"}}`.
+Provenance rides response HEADERS instead (issue #2153) — `ETag` is the
+served document's `content_hash`, quoted per RFC 7232: the row's own sha256
+of the stored document, or, when annotations apply, a hash of it together
+with the applied annotation ids. `X-Semantic-Model-Updated-At` is
+`updated_at` in ISO-8601. No If-None-Match / conditional GET. MCP
+`semantic_model_get` folds both into its response dict (`content_hash`, and
+`updated_at` when the header is present) — read from the `ETag` header when
+present, or computed by hashing the response body on an older server that
+sends none.
 
 CLI: `agnes semantic-model search <term>` and `agnes semantic-model
 show|export <slug>` are the any-user reads against these two public
@@ -5230,12 +5315,132 @@ agent to trust the file against before falling back to a live
 delivery channels; an agent's live read path is `get_semantic_context`/
 `get_semantic_schema` above.
 
+### `/api/semantic-layer/overview` — the Definitions page payload
+
+- /api/semantic-layer/overview
+
+`GET /api/semantic-layer/overview` returns what the `/semantic-layer`
+(Definitions) page shows: the models, the flattened metric and glossary
+lists, the facet options and the tab labels, filtered by the caller's
+access. `?source_ref=<id>` narrows the models to one source and echoes the
+resolved source as `source_filter`. Any signed-in user; the same rows the
+page renders. No CLI or MCP analogue — the agent's read path is
+`get_semantic_context` / `get_semantic_schema`, the CLI's is `agnes catalog
+--metrics`.
+
+### `/api/admin/semantic-findings`, `/api/admin/semantic-annotations` and `/api/semantic-models/{slug}/annotations` — Semantic annotations
+
+A semantic annotation is an admin's reviewed caveat or correction to one
+attribute of one object in a semantic model a source owns. It is kept apart
+from the stored document, which is never edited, and merged into what every
+reader of the model receives. Off by default behind the `semantic_annotations`
+switch (`semantic_layer.annotations_enabled`, see
+[`feature-flags.md`](feature-flags.md)), and Postgres-only. Design:
+[`docs/superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`](superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md).
+
+- /api/admin/semantic-findings
+- /api/admin/semantic-annotations
+- /api/admin/semantic-annotations/{annotation_id}
+- /api/semantic-models/{slug}/annotations
+
+The three admin routes need `require_admin`. On the DuckDB app-state backend
+they answer the typed `501 requires_postgres_backend`; on Postgres with the
+switch off they answer `409` with `{"detail": {"error": "feature_disabled"}}`.
+Every other error is `{"detail": {"error": <code>, ...}}`.
+
+`POST /api/admin/semantic-findings` submits a finding and opens an
+improvement proposal (`target_kind=semantic_model`) in the memory review
+queue below; nothing reaches a reader until that proposal is approved. Body
+(an unknown field is a `422`): `address` (required), `statement` (required,
+what was found, up to 2000 characters), `action` (`create` (default),
+`update` or `retire`), `op` (`append_caveat` or `replace_text`; required
+for `create`, taken from the annotation for `update` and `retire`),
+`new_text` (the caveat, up to 2000 characters, or the whole replacement
+text, up to 4000 characters), `annotation_id` (the live annotation an `update` or `retire`
+acts on) and `supersedes_memory_item_ids` (memory items the finding
+replaces, at most 50). An address is
+`<model id>#<path>/<attribute>`, where the path is `model`,
+`dataset:<name>`, `dataset:<name>/field:<name>`, `metric:<name>`,
+`relationship:<name>` or `glossary:<term>`, names percent-encoded, and the
+attribute is `description` or `ai_context` (`ai_context` only on a
+relationship, `definition` only on a glossary term) — for example
+`git/repo-a/retail#dataset:orders/field:status/ai_context`.
+`append_caveat` adds a line to an `ai_context`; `replace_text` replaces a
+`description`, a plain-text `ai_context` or a glossary `definition`.
+Returns `201` with `{proposal_id, status, action, address,
+directive_findings}`, the address in its canonical spelling. Errors:
+`404 model_not_found` (no valid model with that id); `422
+model_not_source_owned` (a hand-authored or detached model is edited
+directly instead); `422 invalid_address`,
+`op_not_allowed_for_attribute`, `op_required`, `empty_text` or
+`text_too_long`; an `action` or `op` outside its vocabulary, or a field over
+its length, is FastAPI's standard `422` validation body, not a typed code;
+`404 address_not_found` (the object or
+attribute is not in the document); `422 volatile_count` with `counts` (the
+text states a row or object count that goes stale, such as "12 datasets";
+each entry names the matched phrase); `409 annotation_not_live` (the
+`annotation_id` of an `update`/`retire` is not active or suspended) and
+`422 address_mismatch` (it belongs to another address, compared in canonical
+spelling so an upstream change of letter case alone is not a mismatch); `409
+duplicate_open_proposal` (an open `replace_text` proposal already exists for
+the address).
+
+`GET /api/admin/semantic-annotations` (`model_id`, `status` — one of
+`active`, `suspended`, `orphaned`, `retired`, `superseded`, `landed` —
+and `limit`, 1-500, default 200) lists annotations newest first as
+`{annotations: [...]}`, and `GET
+/api/admin/semantic-annotations/{annotation_id}` returns one, or `404
+annotation_not_found`. Each carries `id`, `model_id`, `address`, `op`,
+`text`, `base_text` (the source's text it was drafted against), `status`,
+`status_reason`, `proposal_id`, `supersedes_id`, `created_by`, `created_at`
+and `status_changed_at`.
+
+`GET /api/semantic-models/{slug}/annotations` is the any-user read of the
+annotations a model's readers currently receive, as `{annotations:
+[{address, op, text, proposal_id}]}` — never the source's text. Same RBAC
+tier, `404` and `403` as the YAML export. While the switch is off, and on
+the DuckDB backend, it is `200` with an empty list.
+
+What readers receive. Every content reader serves the effective document:
+the stored document with its active annotations applied. That covers the
+YAML export (`layer` above), search, context, validate-query, the bundle,
+the semantic-layer pages and CLAUDE.md. Every object that carries an applied
+annotation gains an `AGNES` `custom_extensions` entry listing them (`id`,
+`address`, `op`, `proposal_id`, and the `text` of an `append_caveat`). A row
+in `GET /api/semantic-models/search` carries two more keys:
+`document_content_hash` (the stored document's own hash) and
+`annotation_ids` (the annotations applied, `[]` when none). Its
+`content_hash`, like the bundle's and context's `model_hashes`, is the
+effective hash, so a cache keyed on it refreshes when an annotation changes.
+A compact entry in `GET /api/semantic-models/context` carries `caveats`, a
+list of the `append_caveat` texts applied to the object (for a dataset, also
+its fields' caveats, each prefixed `<field>: `); the key is absent when there
+are none. Projected metric and column descriptions follow at
+each source's next sync. An annotation on a glossary term is never projected
+into `glossary_terms` (`GET /api/glossary*` and `glossary_search` have no
+per-model grant); it reaches only the model's readers, through the effective
+document.
+
+Drift. A sync never deletes an annotation. At each sync, whatever the
+switch, an active annotation whose source text has changed is suspended
+(`base_changed`), one whose object is gone is orphaned
+(`address_not_found`), and one whose model is missing from two syncs in a
+row is orphaned (`model_removed`). A suspended or orphaned annotation is not
+served. An `update` finding re-states a suspended one against the new text,
+and a `retire` finding ends it.
+
+CLI: `agnes admin semantic findings submit <address> --statement ...
+[--text --op --action --annotation --supersedes]`, `agnes admin semantic
+annotations list|show`, `agnes semantic-model annotations <slug>` and
+`agnes semantic-model export <slug> --layer effective|source`. No MCP tool:
+agents receive annotations already merged into `semantic_model_get` and
+`get_semantic_context`, and an agent never files a finding.
+
 ### `/api/admin/run-*` — Background job triggers
 
 - /api/admin/run-audit-prune
 - /api/admin/run-blocked-purge
 - /api/admin/run-bq-metadata-refresh
-- /api/admin/run-corporate-memory
 - /api/admin/run-jira-consistency-check
 - /api/admin/run-jira-sla-poll
 - /api/admin/run-knowledge-digests
@@ -5311,19 +5516,108 @@ credential-provisioning exemption in CONTRIBUTING.md.
   403 `not_shared:table:<name>` on no access, 404 on an unknown id.
   `exempt:ui_support` audit posture — web-page-only, no CLI/MCP surface.
 
+### `/api/certified-queries` — Certified queries
+
+- /api/certified-queries
+- /api/certified-queries/{query_id}
+- /api/certified-queries/{query_id}/certification
+- /api/certified-queries/{query_id}/certification/revoke
+- /api/admin/certified-query-owners/{query_id}
+- /api/admin/certified-queries/{query_id}/check
+
+A certified query is a parameterised SELECT with the `question` it answers and an
+owner who has checked it against a reference result. `{query_id}` is the query's id
+or its slug. Writes need a person's own session or personal access token (sandbox and
+agent credentials get 403); reads work for any credential. Postgres app-state only: on
+the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
+
+- `POST /api/certified-queries` takes `slug`, `title`, `question`, `sql`, `parameters`
+  and an optional `metric_id`. The creator is recorded; the owner starts unset and the
+  query starts `uncertified`. The caller must be able to read every table the SQL reads
+  (403 otherwise). `PATCH` and `DELETE` on `/api/certified-queries/{query_id}` are for
+  the owner or an admin; a changed `sql`, `parameters` or `metric_id` changes the
+  `definition_hash`; delete revokes the certifications and keeps them as history.
+- Placeholders are `$name`, declared in `parameters` as `{name, type, required, default,
+  allowed | min/max}` with `type` one of `string`, `int`, `float`, `bool`, `date`. A
+  placeholder stands for a value only: a comparison operand, an IN list item, a BETWEEN
+  bound or a scalar function argument. In a table, column, alias, type, ORDER BY,
+  GROUP BY or LIMIT position it is refused (`422 placeholder_position`), as are SQL
+  comments, `?`, `$1`, dollar quotes and `E'...'` strings. Every placeholder must be
+  declared and every declared parameter used. Values are type-strict (a boolean is not
+  an integer, a date is `YYYY-MM-DD`), checked against `allowed` or `min`/`max`, and
+  rendered as literals; the bound statement must equal the template with those
+  literals substituted, and passes the same SELECT-only checks as `POST /api/query`.
+  Remote-engine tables are not accepted.
+- `GET /api/certified-queries` (`owner=all|mine`, `state`, `limit`, `cursor`) lists the queries
+  whose every table the caller can read, oldest first: metadata and `certification` only,
+  as `{data, has_more, next_cursor}`.
+  `GET /api/certified-queries/{query_id}` adds `sql` and, to an admin or the account the certification ran as (a new owner sees it only after certifying again),
+  the `reference` (params, expected
+  result, tolerance). A query the caller cannot read answers 404.
+- `PUT /api/certified-queries/{query_id}/certification` (owner or admin) takes
+  `reference_params`, `expected_result` (`{columns, rows}`, at most 1000 rows and 1 MiB),
+  `tolerance` (`{abs, rel}`, default 0) and `expected_definition_hash`. The query runs
+  as its assigned owner (never the admin who certifies; `admin_override` records the
+  difference) with a 60 second limit. `409 owner_required` / `owner_unavailable` mean
+  no active owner; `409 definition_changed` means the definition or the owner moved
+  before or while the check ran; `422 reference_mismatch` carries a bounded `diff`;
+  `422 reference_execution_failed` means the run itself failed; `422 result_too_large`
+  means the result was truncated or over the caps.
+- `POST /api/certified-queries/{query_id}/certification/revoke` (owner or admin) takes
+  a `reason` and revokes the non-revoked certifications.
+- `PUT /api/admin/certified-query-owners/{query_id}` takes `{"owner": "<email or user
+  id>"}` (an active user); `DELETE` removes the owner. Admin only.
+
+`certification.state` is `certified` only when the newest non-revoked certification
+holds the query's current `definition_hash` and was run as its current owner; otherwise
+`stale` (`reason` is `definition_changed` or `owner_changed`) or, with none, `uncertified`.
+An older certification never takes over.
+
+The result comparison: the columns must match by name and order and be unique; NULL
+equals only NULL; a boolean is not a number; strings compare exactly. A column is
+numeric when every non-NULL cell on both sides is a finite number (or a numeric
+string); its cells compare as exact decimals, within `max(abs, rel x |expected|)`.
+With an outermost ORDER BY the rows compare position by position; otherwise as a
+multiset that keeps duplicates. A tolerance above 0 on a result of several rows
+needs an outermost ORDER BY (`422 order_by_required`).
+
+Daily check. A certification of a query an artifact uses (rows in
+`artifact_certified_query_usage`, filled by the artifact integration) is re-run every day at
+02:30 UTC by the `certified-queries-check` job: the reference parameters run as the
+certification's owner, freshly resolved and active, with the same limits as certifying, and the
+result is compared with the stored expected result. The outcome (`ok`, `mismatch` or `error`,
+with a reason code and counts, never cell values) is recorded only while that certification is
+still the query's current one and only if the run started after the last recorded check, so an
+older job never overwrites a newer outcome. `GET /api/certified-queries/{query_id}` returns it as
+`check`: `health` is `healthy`, `missing` (no check yet) or `lapsed` with `reason` `mismatch`,
+`error`, `overdue` (last check older than 26 hours), `revoked` or `stale`; `status` and
+`last_check_at` are the last recorded check. The owner gets an inbox notification when the status
+changes to `mismatch` or `error` and when it recovers, not on repeats.
+`POST /api/admin/certified-queries/{query_id}/check` (admin) answers `202` after queueing an
+immediate check of the current certification (`404 no_active_certification` when there is none).
+
+Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`,
+`.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
+results. The CLI is `agnes certified-query`; agents read through the MCP tools
+`certified_queries_list` and `certified_query_get` (the reference result is not returned).
+
 ### `/api/chat` — Chat sessions
 
 `GET /api/chat/suggestions` (spec §5.4) returns `{"items": [{"id", "label",
 "icon", "description", "action": {"kind", "text"}, "sources"}]}` — the chat
 empty state's "Suggested for you" starters, computed fresh per caller (never
 cached across users). `sources` is `[]` on every item today: the migration
-off `chat_dashboard.js` (the capture-and-compare contract,
-`tests/test_chat_suggestions_parity.py`) pins the SELECTION exactly, and
+off `chat_dashboard.js` kept the SELECTION exactly as it was, and
 that retired JS never carried per-source items either, so there is nothing
 to populate it from yet — do not key a cache or a refresh trigger on this
 field ever being non-empty.
 
 - /api/chat/citation
+- /api/chat/overview — `GET`. The `/chats` page payload: the caller's own
+  conversations (archived included) and the co-drive conversations shared
+  with them, each with its agent, surface and lifecycle state, plus the
+  tallies (`counts`, `agent_options`, `surface_options`) the page's filters
+  offer.
 - /api/chat/journey
 - /api/chat/sessions — `GET`. `profile` + `subject` find a builder's own
   conversation instead of the history; with `profile=artifact-companion`
@@ -5456,15 +5750,34 @@ field ever being non-empty.
   view-as gets `404`. The ticket response carries the same value as `turn_status`.
   With `chat_durable_turns` on, the answer also carries `turns`: every pending
   turn plus the ones named in `turn_ids` (comma separated, at most 20, more is
-  `422`), each `{turn_id, seq, state, exec_state, evidence}`. `state` is
+  `422`), each `{turn_id, seq, state, exec_state, evidence, stop}`. `state` is
   `queued`, `running`, `stale`, `quiescing` or the turn's outcome (`completed`,
-  `failed`, `interrupted`, `not_answered`); the list is empty otherwise. A
+  `failed`, `interrupted`, `not_answered`, `stopped`); `stop` is `requested`
+  once a Stop was asked for, `confirmed` only when the turn's execution is
+  proven over and `unconfirmed` once the bounded retries ran out without proof
+  (later proof can still confirm it), else absent. The list is empty otherwise and `durable` is
+  absent. `durable` is `true` only for a conversation the server tracks (it has an
+  owner record or turns); a conversation started before the switch was enabled
+  reports `false` and keeps the plain socket Stop. A
   conversation another server runs, or one whose interrupted sandbox is still
   being stopped, answers `503 chat_owned_elsewhere` or `503 chat_turn_quiescing`
   (with `Retry-After`) wherever a session has to be made live, and closes the
   chat socket with code 1013 and that reason.
 - /api/chat/sessions/{chat_id}/ticket
 - /api/chat/sessions/{chat_id}/title
+- /api/chat/sessions/{chat_id}/turns/cancel — `POST {turn_ids: [1..8 ids]}`
+  (`agnes chat stop <chat_id>`), the Stop button for a conversation that may have
+  no live socket. Each turn answers `requested` (recorded and signalled, the
+  server has no proof yet that its execution is over), `stopped` (proof exists),
+  `finished` (it had already ended with proof), `unconfirmed` (the bounded retries ran out without proof; the outcome is kept and later proof can still confirm it) or `not_found` (not a turn of this
+  conversation); `202` when any is `requested`, else `200`, plus `poll_url`
+  (`GET .../status`, whose `turns[].stop` turns `confirmed`). An executing turn
+  that ignores the signal has its sandbox torn down, but only the sandbox it was
+  dispatched into and only while the request, the turn and the sandbox still
+  match; turns of that sandbox queued behind it end as not answered. With
+  `chat_durable_turns` off the signal is sent and nothing is recorded
+  (`durable: false`). Owner or live participant only; anyone else, any
+  restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions
 - /api/chat/status/ticket — `POST`, mints the one-shot ticket for the per-user
@@ -6603,7 +6916,7 @@ metered server-side.
   (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
-  citations, RBAC fail-closed per source (the glossary is public, no RBAC).
+  citations, RBAC fail-closed per source (an agent or session sees only glossary terms of semantic models it can read).
   With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
   carry `revision`.
   Params: `q` (required), `k` (1–50,
@@ -7000,7 +7313,6 @@ the page is `/me/profile`.
 - /api/memory/admin/bulk-update
 - /api/memory/admin/contradictions
 - /api/memory/admin/contradictions/{contradiction_id}/resolve
-- /api/memory/admin/detection-dry-run
 - /api/memory/admin/detection-runs
 - /api/memory/admin/duplicate-candidates
 - /api/memory/admin/duplicate-candidates/resolve
@@ -7122,10 +7434,103 @@ item answers `409 target_not_active` on a second retire, and an unknown one
 `404 item_not_found`. All nine routes are
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
+The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
+opened by `POST /api/admin/semantic-findings` above). `GET /api/memory/proposals`
+lists memory proposals unless `target_kind=semantic_model` is passed, and a
+summary of a semantic proposal carries a `semantic` object: `model_id`,
+`address`, `op`, `base_text` (the source's text), `current_text` (what readers
+receive now), `new_text`, `probe_verdict`, `probe_reason` and
+`supersedes_memory_item_ids`. Semantic proposals are admin-only: a curator
+gets `403 not_a_curator` for the list, one proposal or a decision. A PATCH that
+approves one may edit only `new_text`; any other edit field is `422
+fields_not_editable`. An approval needs a `note` saying how the finding was
+verified (`422 verification_note_required`), re-checks the text (`422
+volatile_count` with `counts`, `empty_text`, `text_too_long`), the proposal
+(`404 model_not_found` when its model is gone or no longer valid, `422
+model_not_source_owned` when the model is no longer owned by a source, `422
+unsupported_action`, `422 invalid_payload` when its stored address or `op` is
+malformed) and the source (`409 base_changed` when the source's text under the address changed since
+submission, `409 address_not_found` when it is gone, `409
+duplicate_live_annotation` when another `replace_text` annotation is live at
+the address, ignoring letter case, `409 annotation_not_live` when the annotation an `update` or
+`retire` targets is no longer live, `422 effective_document_invalid` when the
+result would not validate), and answers `409 feature_disabled` while the
+switch is off. The response's `annotation` is the annotation written (or
+retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
+`item` is null. A rejection writes nothing to the model.
+
 ### `/api/metrics` — Metric catalog (user-facing)
 
 - /api/metrics
 - /api/metrics/{metric_id}
+- /api/metric-approvals/{metric_id}
+- /api/metric-approvals/{metric_id}/preview
+- /api/metric-approvals/{metric_id}/revoke
+
+Everything on this family that concerns approvals sits behind the `metric_governance` switch
+(`features.metric_governance_enabled`, off by default): while it is off,
+`/api/metric-approvals/*` and `/api/admin/metric-owners/*` answer `404 feature_disabled`, and
+`GET /api/metrics` and `GET /api/metrics/{metric_id}` carry no `approval` or `capabilities`.
+
+`GET /api/metrics` keeps its default envelope (`{metrics, count}` with full rows).
+Two opt-ins turn it into the catalog the Metrics page reads: `view=summary` drops SQL
+and contract from each row, adds `domain` (empty for a metric projected from a semantic
+model, whose `category` is the model's name) and `model` (the declaring model with its
+object link, only when the caller can read it) and returns `facets` counted over the
+readable metrics matching `q`; `include=approval` adds each row's `approval` block and
+`capabilities` (`can_manage`: the owner or an admin with a person's own credential;
+`can_assign_owner`: an admin with one). `q` searches name, display name, synonyms,
+description and exact id; `domain`, `source`, `owner` (`mine`, `unassigned`, `all`)
+and `state` (`approved`, `lapsed`, `none`) narrow the rows; `preset=attention` keeps
+the metrics the caller must act on: their own `none` or `lapsed` metrics and, for an
+admin, also unassigned and every `lapsed` one. On the DuckDB app-state backend the
+catalog still answers: rows carry `approval.state` `unavailable`, capabilities are
+false, `governance` is false and the governance filters are ignored.
+
+`GET /api/metrics/{metric_id}` also carries `capabilities`, `domain` and `model`, and an `approval` block: `state` is `approved`
+(the live definition still hashes to a non-revoked approval), `lapsed` (an
+approval exists but the definition changed since) or `none`, with `approval_id`,
+`definition_hash`, `owner`, `approved_by`, `approved_at`, `admin_override`,
+`max_age_s` and the approved `contract`. `scope` is always `contract`: the approval certifies the contract's
+calculation, which is what verified numbers use, not the metric's canonical `sql`
+text. The contract `aggregate` must equal the metric's own `expression` when it has
+one (`422 aggregate_mismatch`); predicates, dimensions and grains are the approver's
+explicit additions. Deleting a metric through `DELETE /api/admin/metrics/{metric_id}`
+revokes its approvals and removes its owner. On the DuckDB app-state backend `state`
+is `unavailable`.
+
+A metric is approved under an explicit contract: one registered `table`, one
+`aggregate` expression, the `required_predicates` that always apply, the
+`time_column`, `timezone` (`UTC` only), the `dimensions` a caller may break down
+or filter by and the `grains` (`day`, `week`, `month`). Only column references,
+literals, arithmetic, CASE/COALESCE/NULLIF/CAST, comparisons, IN, BETWEEN,
+IS NULL and the aggregates SUM, COUNT, COUNT(DISTINCT), AVG, MIN, MAX are
+accepted; anything else is refused with `422 metric_not_eligible` and a list of
+`findings`. Every column the contract references must exist in the table's
+profiled columns (`unknown_column`); a table with no column metadata yet is not
+eligible (`columns_unknown`). Approval mutations need a person's own session or
+personal access token; sandbox and agent credentials get 403.
+
+- `GET /api/metric-approvals/{metric_id}/preview` (owner or admin) returns a
+  contract prefilled from the metric row, its `definition_hash`, the
+  `metric_definition_hash` of the row alone, `eligible`/`findings`, the metric's
+  `canonical_sql` and warnings: the prefilled predicates come from the metric's
+  `filters` and must be checked against `canonical_sql`.
+- `PUT /api/metric-approvals/{metric_id}` (owner or admin) takes `contract`,
+  `max_age_s` (at least 60) and `expected_definition_hash` and creates a new
+  immutable approval. `409 definition_changed` (with `current_definition_hash`)
+  means the metric changed since it was reviewed; `409 owner_required` means no
+  owner is assigned yet; `422` carries the contract findings. An admin who is
+  not the owner approves with `admin_override` recorded.
+- `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
+  `reason` and revokes the metric's non-revoked approvals.
+
+- `PUT /api/metric-approvals/{metric_id}/policy` (owner or admin) takes
+  `refresh_on_open` and sets whether reports may refresh the metric's verified
+  numbers when a reader opens them. It returns the `approval` block, which
+  carries `refresh_on_open`. The policy is outside the definition hash.
+
+Audited as `metric.approve`, `metric.revoke` and `metric.policy_update`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 
@@ -7818,7 +8223,7 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 `GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
-`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve`: the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`.
+`PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "suggest", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve` and `suggest`. With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
 
 `POST /api/v1/agents/{agent_id}/memories` — `{content: string}` → `201` (the new memory, same shape as a `GET` row). The owner adds a note that is `active` at once, with `origin: "stated"`. The same size limit and `flags` apply as for any note: blank text is `400 empty_content`, text over the limit is `413 memory_too_large`. Audited as `agent.memory.create` (with `content_length`, never the text).
 
@@ -7826,7 +8231,7 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
-Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
+Mirrored by `agnes agent memory list [--status pending|active|archived] [--json]`, `agnes agent memory approve [--content TEXT]/suggest [--content TEXT]/archive/revert/restore <slug> <memory_id>`, `agnes agent memory add <slug> <text>`, `agnes agent memory edit <slug> <memory_id> <text>`, and `agnes agent memory delete <slug> <memory_id> [--yes]` (V1c Task 7). No MCP analogue, permanently — see `tests/test_documentation_api_triple_surface.py`'s `_AGENT_MEMORY_ADMIN_REASON`.
 
 - /api/v1/agents/{agent_id}/memories
 - /api/v1/agents/{agent_id}/memories/{memory_id}
@@ -8164,7 +8569,7 @@ The chat sandbox is a separate per-session environment (a container under the do
 
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
-In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` is reserved and answers `501 {"code": "organization_scope_unavailable"}` before anything is written, and any other value is `400 {"code": "invalid_scope"}`.
+In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` records the fact as an unconfirmed signal for a reviewer (`status` is `queued_for_review`) and answers `501 {"code": "organization_scope_unavailable"}` before anything is written while corporate memory or session analysis is off or the backend is DuckDB, `400 {"code": "invalid_organization_note"}` for an `observed` or replacing note, and `429 {"code": "memory_rate_limited"}` past the hourly per-user cap; any other scope value is `400 {"code": "invalid_scope"}`.
 
 Behavior is governed by the CALLING agent's `memory_write_mode`:
 

@@ -160,6 +160,19 @@ answer has really stopped, and then lets you continue. Only one server runs a
 conversation at a time, so a page that reaches the wrong server waits and
 retries for up to two minutes before it asks you to reload.
 
+### Stopping an answer
+
+Press **Stop** while an answer is being written. When your administrator has
+turned on durable answers, Stop also works after you reload the page or lose the
+connection. {{ brand }} first says "Stop requested" and keeps checking; it says
+"Stopped" only once it has proof the answer is no longer running. If the answer
+had already finished by then, the page says "Stopped — the answer had already
+finished" and keeps the answer. Questions you had sent that were waiting behind
+the stopped answer are marked "Not answered — send again". If {{ brand }} cannot
+get that proof after several tries, the page says "Stop not confirmed" and the
+answer may still be running; it never claims the answer stopped. Proof that
+arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
 ### If you send messages very quickly
 
 Sending several messages within a few seconds trips a short burst limit.
@@ -337,8 +350,8 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   conversation). When you come back to a conversation, the chips return on
   the answer that made each file. Helper scripts an agent leaves next to a
   document do not get a chip, and {{ brand }} asks the assistant to save
-  deliverables directly in `outputs/`: a file in a subfolder of it cannot be
-  restored once the session has ended. Every file of the conversation, scripts
+  deliverables directly in `outputs/`: a file in a subfolder of it is not listed
+  and cannot be restored once the session has ended. Every file of the conversation, scripts
   included, is in the **Files** panel, opened with the **Files** button at the top
   of the conversation. On a phone, tap the "N files" link under the
   conversation title, or **Session files** in the ⋮ menu. Click a file's name
@@ -431,8 +444,9 @@ you found:
   with what it was given and what came back (or the error it hit); a very
   long result is shortened and says how long it was. `agnes chat transcript
   <id>` prints the same. Token, cookie, API-key and payment values in the
-  request and response headers of a step are masked in the copied text, as
-  they are on screen; what is stored for the conversation is unchanged.
+  request and response headers of a step — including header lines in
+  `curl -v` output and `-H` arguments in a command — are masked in the
+  copied text, as they are on screen; what is stored for the conversation is unchanged.
 - **Share the result, not the chat.** Save a file to your
   [Library](/library) and share it from there (see
   [Finding and adding data](/documentation/finding-data)), or publish it as

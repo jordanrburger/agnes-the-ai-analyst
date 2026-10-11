@@ -133,7 +133,6 @@ __all__ = [
     # Data packages / memory / recipes / subscriptions
     "data_packages_repo",
     "authoring_suggestions_repo",
-    "memory_mining_consent_repo",
     "memory_domain_suggestions_repo",
     "memory_domains_repo",
     "recipes_repo",
@@ -212,6 +211,10 @@ __all__ = [
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
     "semantic_feedback_repo",
+    "metric_owners_repo",
+    "certified_queries_repo",
+    "metric_approvals_repo",
+    "metric_execution_policies_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
@@ -221,6 +224,7 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "semantic_annotations_repo",
     "memory_items_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
@@ -555,10 +559,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         DUCKDB: ("src.repositories.authoring_suggestions", "AuthoringSuggestionsRepository"),
         PG: ("src.repositories.authoring_suggestions_pg", "AuthoringSuggestionsPgRepository"),
     },
-    "memory_mining_consent": {
-        DUCKDB: ("src.repositories.memory_mining_consent", "MemoryMiningConsentRepository"),
-        PG: ("src.repositories.memory_mining_consent_pg", "MemoryMiningConsentPgRepository"),
-    },
     "recipes": {
         DUCKDB: ("src.repositories.recipes", "RecipesRepository"),
         PG: ("src.repositories.recipes_pg", "RecipesPgRepository"),
@@ -824,6 +824,18 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Scopes which
     # chat(s) an uploaded file is delivered into; see
     # src/repositories/chat_uploads_pg.py.
+    "metric_owners": {
+        PG: ("src.repositories.metric_owners_pg", "MetricOwnersPgRepository"),
+    },
+    "certified_queries": {
+        PG: ("src.repositories.certified_queries_pg", "CertifiedQueriesPgRepository"),
+    },
+    "metric_approvals": {
+        PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
+    },
+    "metric_execution_policies": {
+        PG: ("src.repositories.metric_execution_policies_pg", "MetricExecutionPoliciesPgRepository"),
+    },
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
@@ -878,6 +890,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
+    },
+    "semantic_annotations": {
+        PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
     },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
@@ -1181,6 +1196,22 @@ def metric_repo() -> Any:
     return _build("metric")
 
 
+def metric_owners_repo() -> Any:
+    return _build("metric_owners")
+
+
+def metric_approvals_repo() -> Any:
+    return _build("metric_approvals")
+
+
+def metric_execution_policies_repo() -> Any:
+    return _build("metric_execution_policies")
+
+
+def certified_queries_repo() -> Any:
+    return _build("certified_queries")
+
+
 def glossary_repo() -> Any:
     return _build("glossary")
 
@@ -1331,10 +1362,6 @@ def memory_domain_suggestions_repo() -> Any:
 
 def authoring_suggestions_repo() -> Any:
     return _build("authoring_suggestions")
-
-
-def memory_mining_consent_repo() -> Any:
-    return _build("memory_mining_consent")
 
 
 def recipes_repo() -> Any:
@@ -1646,6 +1673,10 @@ def memory_detection_runs_repo() -> Any:
 
 def memory_signals_repo() -> Any:
     return _build("memory_signals")
+
+
+def semantic_annotations_repo() -> Any:
+    return _build("semantic_annotations")
 
 
 def memory_items_repo() -> Any:

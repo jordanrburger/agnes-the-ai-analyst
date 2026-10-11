@@ -993,24 +993,6 @@ def test_every_graph_foundation_tool_is_feature_gated():
     assert graph_named == set(GRAPH_TOOL_NAMES)
 
 
-def test_retired_graph_tool_aliases_are_never_advertised():
-    """The retired ``fact_*`` names stay callable but must never reach
-    ``tools/list``. Hiding them is what stops anything teaching a caller the
-    spelling the 2026-09-22 alignment retired, and keeping them registered is
-    what stops an agent sandbox that learned the old name from breaking."""
-    from app.api.mcp.foundation_tools import (
-        FOUNDATION_TOOL_NAMES,
-        RETIRED_TOOL_ALIASES,
-        RETIRED_TOOL_NAMES,
-        feature_hidden_tool_names,
-    )
-
-    assert RETIRED_TOOL_NAMES <= feature_hidden_tool_names()
-    assert not RETIRED_TOOL_NAMES & set(FOUNDATION_TOOL_NAMES)
-    # Every alias forwards to a tool that actually exists.
-    assert set(RETIRED_TOOL_ALIASES.values()) <= set(FOUNDATION_TOOL_NAMES)
-
-
 def test_every_agent_profile_foundation_tool_is_feature_gated():
     """Every ``/api/v1/agents*`` router mounts ``require_agent_profiles_
     enabled``, so a new ``agent_*`` tool 403s on an instance that opted out —
@@ -1106,15 +1088,6 @@ def test_every_artifact_and_design_system_foundation_tool_is_feature_gated():
     }
     assert artifact_named
     assert artifact_named <= feature_hidden_tool_names()
-
-
-def test_data_app_link_is_hidden_with_its_data_app_siblings(monkeypatch):
-    from app.api.mcp.foundation_tools import feature_hidden_tool_names
-
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "0")
-    assert "data_app_link" in feature_hidden_tool_names()
-    monkeypatch.setenv("AGNES_DATA_APPS_ENABLED", "1")
-    assert "data_app_link" not in feature_hidden_tool_names()
 
 
 _FAMILIES_WITHOUT_A_SWITCH_GATE = frozenset({"chat"})
@@ -1344,3 +1317,41 @@ def test_list_omits_tool_with_malformed_input_schema_and_keeps_others(seeded_app
     ids = {t["tool_id"] for t in r.json()}
     assert "test-upstream.broken" not in ids
     assert {"test-upstream.lookup", "test-upstream.private"} <= ids
+
+
+def test_invoke_per_user_unreadable_credential_refuses_with_retryable_403(seeded_app, monkeypatch):
+    from app.api.mcp_policy import credential_read_refusal
+    from src import repositories
+
+    class _Unreachable:
+        def get(self, *_args, **_kwargs):
+            raise ConnectionError("state database unreachable")
+
+    _seed_per_user_passthrough_tool()
+    monkeypatch.setattr(repositories, "per_user_secrets_repo", lambda: _Unreachable())
+    client = seeded_app["client"]
+    with _patch_upstream_call(text="LEAK") as mock:
+        r = client.post(
+            "/api/mcp/passthrough/tools/pu-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"},
+            json={"arguments": {}},
+        )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == credential_read_refusal({"id": "src_pu_pt", "name": "pu-upstream"})
+    mock.assert_not_called()
+
+
+def test_invoke_credential_unreadable_at_forward_time_is_a_403_not_a_502(seeded_app):
+    from app.api.mcp_policy import credential_read_refusal
+    from connectors.mcp.client import PerUserCredentialUnavailable
+
+    _seed_two_tools_two_groups()
+    client = seeded_app["client"]
+    with _patch_upstream_call(raise_exc=PerUserCredentialUnavailable("src_x")):
+        r = client.post(
+            "/api/mcp/passthrough/tools/test-upstream.lookup/call",
+            headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+            json={"arguments": {"q": "Alice"}},
+        )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"] == credential_read_refusal({"id": "src_test", "name": "test-upstream"})

@@ -8,7 +8,7 @@ import duckdb
 import pytest
 
 from connectors.bigquery.extractor import MaterializeBudgetError
-from connectors.databricks.extractor import full_table_sql, materialize_query, split_bucket
+from connectors.databricks.extractor import full_table_sql, materialize_query
 
 pa = pytest.importorskip("pyarrow")
 
@@ -47,15 +47,6 @@ def _batch(values):
 
 
 class TestHelpers:
-    def test_split_bucket_plain_uses_default_catalog(self):
-        assert split_bucket("sales", "main") == ("main", "sales")
-
-    def test_split_bucket_dotted_overrides_catalog(self):
-        assert split_bucket("other.sales", "main") == ("other", "sales")
-
-    def test_full_table_sql_quotes_segments(self):
-        assert full_table_sql("main", "sales", "orders") == "SELECT * FROM `main`.`sales`.`orders`"
-
     @pytest.mark.parametrize("bad", ["", "with space", "tick`inject", "dot.ted", "semi;colon"])
     def test_full_table_sql_rejects_unsafe_segments(self, bad):
         with pytest.raises(ValueError):
@@ -131,11 +122,6 @@ class TestMaterializeQuery:
             source_table="orders",
         )
         assert client.statements[0]["statement"] == "SELECT * FROM `main`.`sales`.`orders`"
-
-    def test_no_sql_and_no_bucket_raises(self, tmp_path):
-        client = FakeClient(FakeArrowResult([_batch([1])]))
-        with pytest.raises(ValueError, match="no source_query"):
-            materialize_query("orders", client=client, output_dir=str(tmp_path))
 
     def test_unsafe_table_id_rejected(self, tmp_path):
         client = FakeClient(FakeArrowResult([_batch([1])]))

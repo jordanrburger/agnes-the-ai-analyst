@@ -42,20 +42,25 @@ def agent_names() -> set[str]:
     return {p.stem for p in AGENTS_DIR.glob("*.md")}
 
 
-def test_parity_reviewer_has_valid_frontmatter():
-    path = AGENTS_DIR / "agnes-reviewer-parity.md"
-    assert path.exists(), "agnes-reviewer-parity.md must exist"
-    fm = read_frontmatter(path)
-    assert fm.get("name") == "agnes-reviewer-parity", "name must match filename"
-    assert "description" in fm, "agent must declare a description"
-    assert "tools" in fm, "agent must declare its tools"
+REQUIRED_AGENTS = [
+    "agnes-reviewer-rules",
+    "agnes-reviewer-adversarial",
+    "agnes-reviewer-architecture",
+    "agnes-reviewer-rbac",
+    "agnes-reviewer-parity",
+    "agnes-review-consolidator",
+    "agnes-builder",
+    "agnes-decomposer",
+    "agnes-integrator",
+]
 
 
-def test_consolidator_has_valid_frontmatter():
-    path = AGENTS_DIR / "agnes-review-consolidator.md"
-    assert path.exists(), "agnes-review-consolidator.md must exist"
+@pytest.mark.parametrize("agent", sorted(set(REQUIRED_AGENTS) | agent_names()))
+def test_every_agent_has_valid_frontmatter(agent):
+    path = AGENTS_DIR / f"{agent}.md"
+    assert path.exists(), f"{agent}.md must exist"
     fm = read_frontmatter(path)
-    assert fm.get("name") == "agnes-review-consolidator", "name must match filename"
+    assert fm.get("name") == agent, "name must match filename"
     assert "description" in fm, "agent must declare a description"
     assert "tools" in fm, "agent must declare its tools"
 
@@ -111,15 +116,6 @@ CONVENTIONS = SKILLS_DIR / "agnes-conventions"
 PLAYBOOKS = ["connector", "repo-parity", "migration", "endpoint-rbac", "web-page"]
 
 
-def test_builder_agent_has_valid_frontmatter():
-    path = AGENTS_DIR / "agnes-builder.md"
-    assert path.exists(), "agnes-builder.md must exist"
-    fm = read_frontmatter(path)
-    assert fm.get("name") == "agnes-builder", "name must match filename"
-    assert "description" in fm, "agent must declare a description"
-    assert "tools" in fm, "agent must declare its tools"
-
-
 def test_builder_references_conventions_and_sync_map():
     text = (AGENTS_DIR / "agnes-builder.md").read_text(encoding="utf-8")
     assert "agnes-conventions" in text, "builder must route to agnes-conventions"
@@ -150,15 +146,8 @@ def test_wayfinder_skill_exists_and_hands_off():
     assert "/agnes-build" in text, "wayfinder must hand off to /agnes-build"
 
 
-@pytest.mark.parametrize("pb", ["connector", "repo-parity", "migration"])
-def test_backend_playbooks_exist(pb):
-    path = CONVENTIONS / "references" / f"{pb}.md"
-    assert path.exists(), f"references/{pb}.md must exist"
-    assert path.read_text(encoding="utf-8").strip(), f"{pb}.md must not be empty"
-
-
-@pytest.mark.parametrize("pb", ["endpoint-rbac", "web-page"])
-def test_app_playbooks_exist(pb):
+@pytest.mark.parametrize("pb", PLAYBOOKS)
+def test_playbooks_exist(pb):
     path = CONVENTIONS / "references" / f"{pb}.md"
     assert path.exists(), f"references/{pb}.md must exist"
     assert path.read_text(encoding="utf-8").strip(), f"{pb}.md must not be empty"
@@ -177,16 +166,6 @@ def test_claude_md_router_lists_kit_components():
     ]
     missing = [t for t in required if t not in text]
     assert not missing, f"CLAUDE.md router must mention kit components: {missing}"
-
-
-@pytest.mark.parametrize("agent", ["agnes-decomposer", "agnes-integrator"])
-def test_buildteam_agents_have_valid_frontmatter(agent):
-    path = AGENTS_DIR / f"{agent}.md"
-    assert path.exists(), f"{agent}.md must exist"
-    fm = read_frontmatter(path)
-    assert fm.get("name") == agent, "name must match filename"
-    assert "description" in fm, "agent must declare a description"
-    assert "tools" in fm, "agent must declare its tools"
 
 
 def test_decomposer_uses_sync_map_coupling():

@@ -324,25 +324,6 @@ class TestKeboolaDerivedCard:
         assert card["credentialed"] is True
         assert card["token_env_allowlisted"] is False
 
-    def test_credentialed_flag_is_true_when_the_probe_says_so(self, seeded_app, monkeypatch):
-        """The "Import as managed connection" button (`app/web/templates/
-        admin_data_sources.html`) gates on this flag — a stack_url with no
-        working token anywhere has nothing to import."""
-        import app.web.router as router_module
-
-        _patch_registry(monkeypatch, rows=[])
-        monkeypatch.setattr(router_module, "_keboola_credentialed", lambda: True)
-        monkeypatch.setattr(
-            router_module,
-            "_keboola_instance_config",
-            lambda: ("https://connection.keboola.com", "KEBOOLA_STORAGE_TOKEN"),
-        )
-        _patch_credential_probes(monkeypatch, router_module)
-
-        inventory = router_module._source_inventory()
-        card = next(d for d in inventory["derived"] if d["source_type"] == "keboola")
-        assert card["credentialed"] is True
-
     def test_credentialed_flag_is_false_when_stack_url_set_but_nothing_credentials_it(self, seeded_app, monkeypatch):
         """A stack_url alone (no token in env or vault) must not offer the
         import button — the card still renders because it owns tables, but

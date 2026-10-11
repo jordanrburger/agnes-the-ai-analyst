@@ -175,6 +175,29 @@ uses the API whenever a server and token are configured. The same import is
 available to the API as `POST /api/admin/metrics/import` with
 `mode=directory`.
 
+### Owners and approval (technical)
+
+To mark a metric as verified, give it an owner and approve it under an explicit
+contract. Approval needs the Postgres app-state backend.
+
+```
+agnes admin metrics owner revenue/mrr owner@example.com
+agnes admin metrics approval-preview revenue/mrr
+agnes admin metrics approve revenue/mrr --contract contract.json --max-age 86400 --expected-hash <hash>
+agnes admin metrics revoke revenue/mrr --reason "definition under review"
+```
+
+Only admins assign owners. The owner or an admin can preview, approve and revoke.
+`approval-preview` prints a contract prefilled from the metric (its table, its
+aggregate expression, its filters as required predicates, its time column and
+dimensions) and the hash to pass as `--expected-hash`. The prefilled predicates
+come from the metric's filters, which can omit conditions that the metric's
+canonical SQL applies, so compare them with the SQL it prints before approving.
+The contract is a JSON file with `table`, `aggregate`, `required_predicates`,
+`time_column`, `dimensions` and `grains` (`day`, `week`, `month`; `timezone` is
+`UTC`). A definition change after approval lapses it until it is approved again;
+an owner may also be removed with `agnes admin metrics owner <id> --remove`.
+
 ## 7. Skills, plugins and tools
 
 - [Marketplaces](/admin/marketplaces): register the git repositories of
@@ -194,7 +217,11 @@ available to the API as `POST /api/admin/metrics/import` with
   **Server** in [Server config](/admin/server-config).
   A server added by URL that signs people in through OAuth is registered
   without a connection check, because it answers only to a signed-in account.
-  Pick the groups that may use it before saving: **Register and sign in**
+  It is shared with **Everyone** as soon as it is registered: everyone sees it
+  under My connections, can sign in with their own account, and gets its tools
+  as they are added, except tools that change data, which stay off until you
+  allow them. Pick groups before saving to share it with those groups
+  instead, or change them later on its edit page. **Register and sign in**
   (or **Save and sign in** when editing) registers its OAuth client and takes
   you to the service's sign-in page. When you come back, Agnes lists its
   tools and gives them to those groups; tools that change data stay off until
@@ -213,7 +240,8 @@ available to the API as `POST /api/admin/metrics/import` with
   and a short message with credentials removed). It is a record of the last
   call, not a live health check, so the age is always shown; **Test
   connection** (`agnes admin mcp source test`) makes a fresh one, and says
-  "not checked" when the URL policy, a disabled source or a missing sign-in
+  "not checked" when the URL policy, a disabled source, a missing sign-in or
+  your own sign-in that could not be read just then (try again in a moment)
   stopped it before it dialed. A failure on one person's own sign-in or on an
   agent's own credential does not count against the source. Changing the
   URL, the credential or the OAuth client starts the record afresh. The same

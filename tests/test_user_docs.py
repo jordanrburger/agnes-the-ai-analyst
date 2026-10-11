@@ -414,3 +414,16 @@ def test_the_voice_calls_gate_needs_the_switch_and_agents(monkeypatch, voice, ag
     monkeypatch.setattr(app.switches, "switch_value", lambda name: voice if name == "voice_calls" else None)
     monkeypatch.setattr(documentation, "_gate_agent_profiles", lambda: agents)
     assert documentation.FEATURE_GATES["voice_calls"]() is visible
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_semantic_annotations_page_follows_its_switch(monkeypatch, on):
+    import app.switches
+
+    monkeypatch.setattr(
+        app.switches, "switch_value", lambda name: on if name == "semantic_annotations" else None
+    )
+    pages = {p.slug: p for p in documentation.all_pages()}
+    assert pages["semantic-annotations"].requires == "semantic_annotations"
+    assert documentation.FEATURE_GATES["semantic_annotations"]() is on
+    assert ("semantic-annotations" in [p.slug for p in documentation.visible_pages()]) is on

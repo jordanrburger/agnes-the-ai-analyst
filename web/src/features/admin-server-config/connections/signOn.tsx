@@ -1,0 +1,787 @@
+import { Button } from '@keboola/design'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type ReactNode } from 'react'
+import type { ApiClient } from '../../../api/client'
+import { ApiError, unwrap } from '../../../api/errors'
+import type { components } from '../../../api/schema'
+import { ConfirmAction } from '../../../patterns/ConfirmAction'
+import type { ConnectionTone } from '../../../patterns/ConnectionCard'
+import { timeAgo, TrackedConnectionCard, type ConnectionModule } from './shared'
+import { StateView } from '../../../patterns/StateView'
+
+type SsoConfig = components['schemas']['SsoConfigStatus']
+type OktaStatus = components['schemas']['OktaSourceStatus']
+type OktaTest = components['schemas']['OktaTestResult']
+
+const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
+const CLASSIC = '/admin/server-config/classic'
+const NO_VAULT =
+  "The server can't store secrets yet. Ask whoever runs it to set up the secrets vault."
+
+export function isPostgresOnly(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 501 || /postgres/i.test(err.message))
+}
+
+function plain(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  if (/vault_key_not_configured/.test(raw)) return NO_VAULT
+  if (/^HTTP \d+$/.test(raw)) return 'The server could not do that. Try again.'
+  return raw.replace(/^[a-z][a-z_]*:\s+/, '')
+}
+
+type Msg = { ok: boolean; text: string } | null
+
+function Message({ msg }: { msg: Msg }) {
+  return (
+    <p className={msg?.ok === false ? 'settings__error' : 'connection__result'} role="status">
+      {msg?.text}
+    </p>
+  )
+}
+
+function Actions({ children }: { children: ReactNode }) {
+  return <div className="connection__test">{children}</div>
+}
+
+function CalmCard({ id, title, about }: { id: string; title: string; about: string }) {
+  return (
+    <TrackedConnectionCard
+      id={id}
+      ready={false}
+      title={title}
+      about={about}
+      status={{ tone: 'off', text: 'Not available on this server' }}
+      defaultOpen
+      note={<p>{POSTGRES_ONLY}</p>}
+    />
+  )
+}
+
+const SSO_ID = 'card-sso-section'
+const SSO_TITLE = 'Company sign-on (SSO)'
+const SSO_ABOUT =
+  "Let people sign in with your company's own login (Microsoft Entra, Okta or another OpenID Connect provider). Only people whose email is on the domains listed here can use it."
+const SSO_KEY = ['server-config', 'sso-config']
+
+const PRESETS = [
+  { id: 'entra', label: 'Microsoft Entra' },
+  { id: 'okta', label: 'Okta' },
+  { id: 'generic', label: 'Other (OpenID Connect)' },
+]
+
+interface SsoValues {
+  preset: string
+  tenant_id: string
+  issuer: string
+  client_id: string
+  display_name: string
+  domains: string
+}
+
+const parseDomains = (s: string) =>
+  s
+    .split(',')
+    .map((d) => d.trim())
+    .filter(Boolean)
+
+function valuesOf(cfg: SsoConfig): SsoValues {
+  return {
+    preset: cfg.preset ?? 'entra',
+    tenant_id: cfg.tenant_id ?? '',
+    issuer: cfg.issuer ?? '',
+    client_id: cfg.client_id ?? '',
+    display_name: cfg.display_name ?? '',
+    domains: cfg.allowed_email_domains.join(', '),
+  }
+}
+
+function missingOf(v: SsoValues): string[] {
+  const out: string[] = []
+  if (v.preset === 'entra') {
+    if (!v.tenant_id.trim()) out.push('the directory (tenant) ID')
+  } else if (!v.issuer.trim()) out.push('the issuer URL')
+  if (!v.client_id.trim()) out.push('the application (client) ID')
+  if (!v.display_name.trim()) out.push('the button label')
+  if (!parseDomains(v.domains).length) out.push('at least one allowed email domain')
+  return out
+}
+
+function ssoBody(v: SsoValues, enabled: boolean) {
+  return {
+    preset: v.preset,
+    tenant_id: v.preset === 'entra' ? v.tenant_id.trim() || null : null,
+    issuer: v.preset === 'entra' ? null : v.issuer.trim() || null,
+    client_id: v.client_id.trim(),
+    display_name: v.display_name.trim(),
+    allowed_email_domains: parseDomains(v.domains),
+    enabled,
+  }
+}
+
+function SsoConnection({ api }: { api: ApiClient }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: SSO_KEY,
+    queryFn: () => unwrap(api.GET('/api/admin/sso/config')),
+    retry: false,
+  })
+  const [draft, setDraft] = useState<Partial<SsoValues>>({})
+  const [msg, setMsg] = useState<Msg>(null)
+  const [asking, setAsking] = useState<'off' | 'delete' | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (query.isError && isPostgresOnly(query.error))
+    return <CalmCard id={SSO_ID} title={SSO_TITLE} about={SSO_ABOUT} />
+  const cfg = query.data
+  if (!cfg) {
+    return query.isError ? (
+      <p className="settings__error" role="alert">
+        Couldn't load company sign-on. Reload the page to try again.
+      </p>
+    ) : (
+      <StateView state="loading" message="Loading company sign-on…" />
+    )
+  }
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const base = valuesOf(cfg)
+  const shown: SsoValues = { ...base, ...draft }
+  const secretSet = cfg.has_client_secret
+  const vaultOk = cfg.vault_key_configured
+  const ready = cfg.configured && secretSet
+  const registration = cfg.idp_registration[shown.preset]
+
+  const commit = async (next: Partial<SsoValues>): Promise<string> => {
+    const merged = { ...draft, ...next }
+    const missing = missingOf({ ...base, ...merged })
+    if (missing.length) {
+      setDraft(merged)
+      return `Noted, but not saved yet. Still needed: ${missing.join(', ')}.`
+    }
+    try {
+      await unwrap(
+        api.PUT('/api/admin/sso/config', { body: ssoBody({ ...base, ...merged }, cfg.enabled) }),
+      )
+    } catch (err) {
+      throw new Error(plain(err), { cause: err })
+    }
+    setDraft({})
+    await refresh()
+    return 'Saved.'
+  }
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      setMsg({ ok: true, text: await action() })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setAsking(null)
+    }
+  }
+
+  const setOffered = (enabled: boolean) =>
+    run(async () => {
+      await unwrap(api.PUT('/api/admin/sso/config', { body: ssoBody(base, enabled) }))
+      await refresh()
+      return enabled
+        ? 'Switched on. The sign-in button now shows on the login page.'
+        : 'Switched off. The sign-in button no longer shows.'
+    })
+
+  let status: { tone: ConnectionTone; text: string }
+  if (!vaultOk) status = { tone: 'warn', text: "Can't be set up yet" }
+  else if (!cfg.configured) status = { tone: 'off', text: 'Not set up' }
+  else if (!secretSet)
+    status = cfg.enabled
+      ? { tone: 'bad', text: 'Secret missing, sign-in is down' }
+      : { tone: 'warn', text: 'Client secret missing' }
+  else if (cfg.enabled) status = { tone: 'off', text: 'On, not tested' }
+  else status = { tone: 'off', text: 'Saved, not switched on' }
+
+  const noteLines = [
+    !vaultOk &&
+      "This server can't store the client secret yet, so company sign-on can't work. Ask whoever runs Agnes to set up the secrets vault (AGNES_VAULT_KEY).",
+    vaultOk &&
+      cfg.configured &&
+      !secretSet &&
+      'Next: add the client secret you got from your identity provider.',
+    vaultOk &&
+      cfg.configured &&
+      secretSet &&
+      !cfg.enabled &&
+      'Next: run the test, then switch sign-in on.',
+    'This is your company\'s own login, set up here for your organisation. The "Microsoft" option under "How people sign in" in Essentials is Agnes\'s built-in Microsoft sign-in: a single Entra directory that is configured on the server itself.',
+  ].filter(Boolean) as string[]
+
+  const locator =
+    shown.preset === 'entra'
+      ? {
+          label: 'Directory (tenant) ID',
+          value: shown.tenant_id,
+          placeholder: 'A GUID or a verified domain, e.g. fabrikam.onmicrosoft.com',
+          key: 'tenant_id' as const,
+        }
+      : {
+          label: 'Issuer URL',
+          value: shown.issuer,
+          placeholder: 'https://example.okta.com',
+          key: 'issuer' as const,
+        }
+
+  return (
+    <TrackedConnectionCard
+      id={SSO_ID}
+      ready={ready}
+      title={SSO_TITLE}
+      about={SSO_ABOUT}
+      status={status}
+      note={
+        <>
+          {noteLines.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          {vaultOk && (
+            <>
+              <p className="settings__label tw:mt-3">Identity provider</p>
+              <Actions>
+                {PRESETS.map((p) => (
+                  <Button
+                    key={p.id}
+                    size="small"
+                    variant={shown.preset === p.id ? 'primary' : 'outline'}
+                    aria-pressed={shown.preset === p.id}
+                    disabled={busy}
+                    onClick={() => void run(() => commit({ preset: p.id }))}
+                  >
+                    {p.label}
+                  </Button>
+                ))}
+              </Actions>
+              <p className="settings__hint tw:mb-3">
+                Ask your identity provider's admin to register a web app with the redirect address
+                below, then send you its IDs and a client secret.
+              </p>
+              {cfg.configured && (
+                <Actions>
+                  {cfg.enabled ? (
+                    <Button
+                      size="small"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setAsking('off')}
+                    >
+                      Switch sign-in off
+                    </Button>
+                  ) : (
+                    <Button
+                      size="small"
+                      variant="outline"
+                      disabled={busy || !secretSet}
+                      onClick={() => void setOffered(true)}
+                    >
+                      Offer sign-in on the login page
+                    </Button>
+                  )}
+                  {ready && (
+                    <Button size="small" variant="outline" asChild>
+                      <a href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
+                        Try a real sign-in ↗
+                      </a>
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    variant="inline"
+                    disabled={busy}
+                    onClick={() => setAsking('delete')}
+                  >
+                    Delete these settings…
+                  </Button>
+                </Actions>
+              )}
+            </>
+          )}
+          <Message msg={msg} />
+          <ConfirmAction
+            open={asking === 'off'}
+            title="Switch sign-in off?"
+            body="The company sign-in button disappears from the login page. Settings and linked accounts stay."
+            confirmLabel="Switch off"
+            busyLabel="Switching off…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void setOffered(false)}
+          />
+          <ConfirmAction
+            open={asking === 'delete'}
+            title="Delete the company sign-on settings?"
+            body="The settings and the client secret are removed and the sign-in button disappears. Accounts that already signed in this way stay linked."
+            confirmLabel="Delete settings"
+            busyLabel="Deleting…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() =>
+              void run(async () => {
+                await unwrap(api.DELETE('/api/admin/sso/config'))
+                setDraft({})
+                await refresh()
+                return 'Deleted. Company sign-on is off.'
+              })
+            }
+          />
+        </>
+      }
+      facts={
+        registration
+          ? [
+              { label: 'Redirect address', value: <code>{registration.redirect_uri}</code> },
+              { label: 'App type', value: registration.app_type },
+              { label: 'Scopes', value: <code>{registration.scopes}</code> },
+            ]
+          : undefined
+      }
+      fields={
+        !vaultOk
+          ? undefined
+          : [
+              {
+                label: locator.label,
+                value: locator.value,
+                placeholder: locator.placeholder,
+                onSave: (v) =>
+                  commit(locator.key === 'tenant_id' ? { tenant_id: v } : { issuer: v }),
+              },
+              {
+                label: 'Application (client) ID',
+                value: shown.client_id,
+                onSave: (v) => commit({ client_id: v }),
+              },
+              {
+                label: 'Sign-in button label',
+                value: shown.display_name,
+                placeholder: 'Just the name, e.g. Okta, shown as "Sign in with Okta"',
+                onSave: (v) => commit({ display_name: v }),
+              },
+              {
+                label: 'Email domains this login is trusted for',
+                value: shown.domains,
+                placeholder: 'fabrikam.com, partners.fabrikam.com',
+                hint: 'A separate list from "Who can sign in" above. Only add domains your identity provider is entitled to vouch for.',
+                onSave: (v) => commit({ domains: v }),
+              },
+            ]
+      }
+      keyField={
+        !vaultOk
+          ? undefined
+          : {
+              label: 'Client secret',
+              stored: secretSet,
+              placeholder: secretSet
+                ? 'Paste a new secret to replace it'
+                : 'Paste the client secret',
+              hint: cfg.configured ? undefined : 'Save the settings above first.',
+              validate: () => (cfg.configured ? undefined : 'Save the settings above first.'),
+              onSave: async (value) => {
+                try {
+                  await unwrap(api.PUT('/api/admin/sso/client-secret', { body: { value } }))
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Saved. Testing it now…'
+              },
+              onRemove: async () => {
+                try {
+                  await unwrap(api.DELETE('/api/admin/sso/client-secret'))
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Secret removed.'
+              },
+              removeNote:
+                'The sign-in button disappears from the login page until a new secret is added.',
+            }
+      }
+      test={{
+        label: 'Test settings',
+        blockedReason: !vaultOk
+          ? 'Needs the secrets vault first.'
+          : !cfg.configured
+            ? 'Save the settings first.'
+            : !secretSet
+              ? 'Add the client secret first.'
+              : undefined,
+        run: async () => {
+          try {
+            const r = await unwrap(api.POST('/api/admin/sso/test-config'))
+            return r.ok
+              ? { ok: true, text: `Agnes reached your identity provider (${r.issuer ?? 'ok'}).` }
+              : { ok: false, text: plain(r.error ?? 'The test failed.') }
+          } catch (err) {
+            return { ok: false, text: plain(err) }
+          }
+        },
+      }}
+    />
+  )
+}
+
+const OKTA_ID = 'card-group-sources-section'
+const OKTA_TITLE = 'Okta group sync'
+const OKTA_ABOUT =
+  "Copy each person's groups from Okta into Agnes, so access follows the groups you already manage. Groups are refreshed every 15 minutes. Sign-in doesn't change."
+const OKTA_KEY = ['server-config', 'okta-group-source']
+
+function describeOktaTest(t: OktaTest): { ok: boolean; text: string } {
+  if (!t.ok)
+    return { ok: false, text: t.hint || 'Okta did not accept the test. Check the settings.' }
+  const n = t.groups.length
+  const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
+  const skipped = t.groups.filter((g) => !g.mirrored).length
+  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+}
+
+function OktaConnection({ api }: { api: ApiClient }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: OKTA_KEY,
+    queryFn: () => unwrap(api.GET('/api/admin/group-sources/okta')),
+    retry: false,
+  })
+  const [msg, setMsg] = useState<Msg>(null)
+  const [asking, setAsking] = useState<'off' | 'key' | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (query.isError && isPostgresOnly(query.error))
+    return <CalmCard id={OKTA_ID} title={OKTA_TITLE} about={OKTA_ABOUT} />
+  const s: OktaStatus | undefined = query.data
+  if (!s) {
+    return query.isError ? (
+      <p className="settings__error" role="alert">
+        Couldn't load Okta group sync. Reload the page to try again.
+      </p>
+    ) : (
+      <StateView state="loading" message="Loading Okta group sync…" />
+    )
+  }
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const ready = !!s.domain && !!s.client_id && s.key_present
+  const groupMode = s.membership_mode === 'group'
+
+  const saveConfig = async (patch: {
+    domain?: string
+    client_id?: string
+    group_prefix?: string
+    groups?: string[]
+    membership_mode?: string
+  }): Promise<string> => {
+    const body = {
+      domain: s.domain,
+      client_id: s.client_id,
+      group_prefix: s.group_prefix,
+      ...patch,
+    }
+    if (!body.domain.trim()) throw new Error('Enter the Okta domain first.')
+    try {
+      await unwrap(api.PUT('/api/admin/group-sources/okta/config', { body }))
+    } catch (err) {
+      throw new Error(plain(err), { cause: err })
+    }
+    await refresh()
+    return 'Saved.'
+  }
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      setMsg({ ok: true, text: await action() })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setAsking(null)
+    }
+  }
+
+  const turnOn = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/okta/state', { body: { enabled: true } }),
+      )
+      await refresh()
+      if (!r.enabled) {
+        throw new Error(
+          r.test
+            ? `Not switched on: ${describeOktaTest(r.test).text}`
+            : 'Not switched on. Run the test to see why.',
+        )
+      }
+      return 'Switched on. Groups are copied from Okta every 15 minutes.'
+    })
+
+  const turnOff = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/okta/state', { body: { enabled: false } }),
+      )
+      await refresh()
+      return `Switched off. ${r.removed_memberships} group membership${r.removed_memberships === 1 ? '' : 's'} that came from Okta removed.`
+    })
+
+  const newKey = () =>
+    run(async () => {
+      await unwrap(api.POST('/api/admin/group-sources/okta/key'))
+      await refresh()
+      return 'New signing key created. Copy the request for your Okta admin next.'
+    })
+
+  const copyRequest = () =>
+    run(async () => {
+      try {
+        await navigator.clipboard.writeText(s.it_request)
+      } catch {
+        throw new Error('The request could not be copied.')
+      }
+      return 'Request copied. Send it to your Okta admin.'
+    })
+
+  let status: { tone: ConnectionTone; text: string }
+  if (s.enabled && s.last_failure_outcome)
+    status = { tone: 'bad', text: 'Last group refresh failed' }
+  else if (s.enabled) status = { tone: 'ok', text: 'On' }
+  else if (s.domain || s.client_id || s.key_present)
+    status = ready
+      ? { tone: 'off', text: 'Ready, switched off' }
+      : { tone: 'warn', text: 'Setup unfinished' }
+  else status = { tone: 'off', text: 'Not set up' }
+
+  const noteLines = [
+    !s.vault_ready &&
+      "The server can't store secrets yet, so a signing key can't be created. Ask whoever runs it to set up the secrets vault.",
+    !s.domain && 'Start with your Okta domain, then create a signing key.',
+    !!s.domain &&
+      !s.key_present &&
+      'Next: create a signing key and send the request to your Okta admin.',
+    !!s.domain &&
+      s.key_present &&
+      !s.client_id &&
+      'Next: enter the client ID your Okta admin sends back.',
+    ready && !s.enabled && 'Next: run the test, then switch group sync on.',
+    !s.enabled &&
+      s.okta_memberships > 0 &&
+      `${s.okta_memberships} memberships that came from Okta remain. Removing them clears them out.`,
+    s.per_user_problems > 0 &&
+      `${s.per_user_problems} accounts could not be matched to one Okta user.`,
+    s.not_eligible_users > 0 &&
+      `${s.not_eligible_users} accounts get no Okta groups because they have not signed in with Google or company sign-on recently.`,
+  ].filter(Boolean) as string[]
+
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: 'Signing key', value: s.key_present ? 'Created' : 'None yet' },
+    { label: 'Linked accounts', value: String(s.bound_users) },
+  ]
+  if (s.last_failure_outcome)
+    facts.push({
+      label: 'Last failure',
+      value: s.last_failure_at
+        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
+        : s.last_failure_outcome,
+    })
+  else if (s.last_success_at)
+    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+
+  return (
+    <TrackedConnectionCard
+      id={OKTA_ID}
+      ready={ready}
+      title={OKTA_TITLE}
+      about={OKTA_ABOUT}
+      status={status}
+      facts={facts}
+      note={
+        <>
+          {noteLines.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          {s.conflicts > 0 && (
+            <p className="settings__error">
+              {s.conflicts} identity conflict{s.conflicts === 1 ? '' : 's'}: an Okta user is linked
+              to a different account.{' '}
+              <a href={`${CLASSIC}#group-sources-section`} target="_blank" rel="noopener">
+                Review them in classic settings ↗
+              </a>
+            </p>
+          )}
+          <p className="settings__label tw:mt-3">What to read from Okta</p>
+          <Actions>
+            {[
+              { id: 'user', label: "Each person's groups" },
+              { id: 'group', label: 'Groups starting with the prefix' },
+            ].map((m) => (
+              <Button
+                key={m.id}
+                size="small"
+                variant={s.membership_mode === m.id ? 'primary' : 'outline'}
+                aria-pressed={s.membership_mode === m.id}
+                disabled={busy || !s.domain}
+                onClick={() => {
+                  if (s.membership_mode !== m.id)
+                    void run(() => saveConfig({ membership_mode: m.id }))
+                }}
+              >
+                {m.label}
+              </Button>
+            ))}
+          </Actions>
+          <p className="settings__hint tw:mb-3">
+            {groupMode
+              ? 'Needs the group prefix below (or group IDs).'
+              : 'Needs the Okta app to read users.'}{' '}
+            Changing this switches group sync off until you switch it on again.
+          </p>
+          <Actions>
+            <Button
+              size="small"
+              variant="outline"
+              disabled={busy || !s.domain || !s.vault_ready}
+              onClick={() => (s.key_present ? setAsking('key') : void newKey())}
+            >
+              {s.key_present ? 'Create a new signing key…' : 'Create signing key'}
+            </Button>
+            <Button
+              size="small"
+              variant="outline"
+              disabled={busy || !s.key_present}
+              onClick={() => void copyRequest()}
+            >
+              Copy request for your Okta admin
+            </Button>
+            {s.enabled ? (
+              <Button
+                size="small"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setAsking('off')}
+              >
+                Switch group sync off…
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="small"
+                  variant="outline"
+                  disabled={busy || !ready}
+                  onClick={() => void turnOn()}
+                >
+                  Switch group sync on
+                </Button>
+                {s.okta_memberships > 0 && (
+                  <Button
+                    size="small"
+                    variant="inline"
+                    disabled={busy}
+                    onClick={() => setAsking('off')}
+                  >
+                    Remove Okta memberships…
+                  </Button>
+                )}
+              </>
+            )}
+          </Actions>
+          <Message msg={msg} />
+          <ConfirmAction
+            open={asking === 'key'}
+            title="Create a new signing key?"
+            body="Group sync switches off until your Okta admin has added the new public key to the Okta app."
+            confirmLabel="Create new key"
+            busyLabel="Creating…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void newKey()}
+          />
+          <ConfirmAction
+            open={asking === 'off'}
+            title="Switch group sync off?"
+            body="Every group membership that came from Okta is removed. The groups and the access they grant stay."
+            confirmLabel="Switch off"
+            busyLabel="Switching off…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void turnOff()}
+          />
+        </>
+      }
+      fields={[
+        {
+          label: 'Okta domain',
+          value: s.domain,
+          placeholder: 'acme.okta.com',
+          hint: 'Changing the domain switches group sync off.',
+          onSave: (v) => saveConfig({ domain: v }),
+        },
+        {
+          label: 'Okta client ID',
+          value: s.client_id,
+          hint: 'From your Okta admin, after they add the signing key.',
+          onSave: (v) => saveConfig({ client_id: v }),
+        },
+        {
+          label: 'Group name prefix',
+          value: s.group_prefix,
+          placeholder: 'agnes-',
+          hint: 'Optional. Only groups starting with this are copied.',
+          onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+        {
+          label: 'Group IDs',
+          value: s.groups.join(', '),
+          placeholder: '00g1abc, 00g2def',
+          hint: 'Optional fallback when Okta will not list groups. Comma separated.',
+          onSave: (v) =>
+            saveConfig({
+              groups: v
+                .split(',')
+                .map((g) => g.trim())
+                .filter(Boolean),
+            }),
+        },
+      ]}
+      test={{
+        label: 'Test with my login',
+        blockedReason: ready
+          ? undefined
+          : 'Enter the domain and client ID, and create a signing key first.',
+        run: async () => {
+          try {
+            return describeOktaTest(
+              await unwrap(api.POST('/api/admin/group-sources/okta/test', { body: {} })),
+            )
+          } catch (err) {
+            return { ok: false, text: plain(err) }
+          }
+        },
+      }}
+    />
+  )
+}
+
+export const signOnModules: ConnectionModule[] = [
+  {
+    area: 'access',
+    replaces: ['sso-section'],
+    render: ({ api }) => <SsoConnection api={api} />,
+  },
+  {
+    area: 'access',
+    replaces: ['group-sources-section'],
+    render: ({ api }) => <OktaConnection api={api} />,
+  },
+]

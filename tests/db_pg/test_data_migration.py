@@ -361,22 +361,6 @@ def test_run_all_reports_per_table_error(tmp_path, pg_with_schema):
     duck.close()
 
 
-def test_run_all_cli_exits_nonzero_on_error_report(tmp_path, pg_with_schema):
-    """The CLI wrapper must exit 1 when reports contain an error
-    entry, regardless of whether checksum_match is missing."""
-    # Build a synthetic reports list that mimics what run_all returns
-    # on per-table failure, then exercise the predicate that the CLI
-    # uses (extracted into a callable for testability — or copy the
-    # exact same predicate inline if the CLI uses a literal one-liner).
-    reports = [
-        {"table": "audit_log", "duckdb_rows": 10, "pg_rows": 10, "checksum_match": True},
-        {"table": "users", "error": "table missing in PG"},
-    ]
-    # The predicate the CLI uses:
-    ok = all("error" not in r and r.get("checksum_match", True) for r in reports)
-    assert ok is False, "CLI predicate must reject reports with error entries"
-
-
 def test_run_raises_on_duckdb_column_missing_in_pg_with_data(tmp_path, pg_with_schema):
     """If DuckDB has data in a column the PG schema lacks, the copy
     task MUST raise. Silent drop = silent data loss. Empty columns

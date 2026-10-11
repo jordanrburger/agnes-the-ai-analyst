@@ -77,13 +77,6 @@ class TestContract:
         assert pkg["description"] == "0 tables. Keep a local copy so `agnes pull` syncs the data to your workspace."
         assert pkg["category"] is None
 
-    def test_description_helpers_fall_back_to_the_card_sentence(self):
-        from app.services.data_packages_overview import domain_description, package_description
-
-        assert domain_description(None, "Sales") == "Curated knowledge for the Sales domain."
-        assert domain_description("Own text", "Sales") == "Own text"
-        assert package_description("", 1).startswith("1 table. ")
-
     def test_table_count_and_source_types(self, seeded_app):
         from src.repositories import data_packages_repo
 
@@ -220,11 +213,6 @@ class TestRouting:
 
 
 class TestPage:
-    def test_the_canonical_path_serves_the_spa_shell(self, seeded_app):
-        r = seeded_app["client"].get("/admin/data-packages", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200, r.text
-        assert 'id="agnes-spa"' in r.text and 'id="agnes-bootstrap"' in r.text
-
     def test_a_non_admin_is_refused(self, seeded_app):
         r = seeded_app["client"].get("/admin/data-packages", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 403

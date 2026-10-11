@@ -56,6 +56,7 @@ from app.instance_config import (
     get_instance_theme,
     get_knowledge_digests_ui_enabled,
     get_mcp_connector_ui_enabled,
+    get_metric_governance_enabled,
     get_named_browse_destinations_enabled,
     get_nav_style,
     get_news_enabled,
@@ -89,16 +90,16 @@ from app.services.data_packages_overview import domain_description
 from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
+from app.services.semantic_layer_list import build_semantic_layer_context
+from app.services.semantic_layer_list import can_author_semantic_model as _can_author_semantic_model
 from app.web import vocabulary
-from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
-from app.web.semantic_layer_view import newest_by_slug as newest_rows_by_slug
 from app.web.studio import get_domain as get_studio_domain
+from src.metric_urls import metric_link, metric_path
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
     data_packages_repo,
     file_corpora_repo,
-    glossary_repo,
     knowledge_repo,
     memory_domains_repo,
     metric_repo,
@@ -106,7 +107,6 @@ from src.repositories import (
     notifications_telegram_repo,
     resource_grants_repo,
     semantic_model_repo,
-    semantic_source_repo,
     store_entities_repo,
     store_lint_repo,
     store_submissions_repo,
@@ -424,6 +424,23 @@ def _pager_href(qs: dict[str, Any], page_param: str, page: int) -> str:
 
 
 templates.env.globals["pager_href"] = _pager_href
+
+_HTML_ATTR = re.compile(r"""([^\s="'>/]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?""")
+_MACRO_OWNED_ATTRS = frozenset({"type", "class"})
+
+
+def _ds_button_reject_owned_attrs(attrs: str) -> None:
+    for match in _HTML_ATTR.finditer(str(attrs)):
+        name = match.group(1).lower()
+        if name in _MACRO_OWNED_ATTRS:
+            param = "klass" if name == "class" else name
+            raise ValueError(
+                f"ds.button got {name}= inside attrs={attrs!r}; the macro writes {name} itself, "
+                f"so the browser ignores this one. Pass {param}=... as the macro argument."
+            )
+
+
+templates.env.globals["ds_button_reject_owned_attrs"] = _ds_button_reject_owned_attrs
 
 # Stateless asset helper — register as a global so EVERY template resolves CSS/JS
 # URLs even on routes that build a minimal context (e.g. the studio pages).
@@ -1437,6 +1454,7 @@ async def setup_wizard(request: Request):
     return templates.TemplateResponse(request, "setup.html", _build_context(request))
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/privacy", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/privacy", response_class=HTMLResponse)
 async def privacy_page(request: Request):
     """What this instance does with data — deliberately UNAUTHENTICATED.
@@ -3560,110 +3578,6 @@ async def skills_page(
     return templates.TemplateResponse(request, "skills.html", ctx)
 
 
-#: The Model facet's value for a row no document declares. A real option, not
-#: an absence: "which of these did nobody write a model for" is a question a
-#: reader genuinely asks, and it is how the flat registries stay legible next
-#: to the documents.
-_DIRECT_KEY = "direct"
-#: Imported, not restated: the chat citation panel says the same thing about
-#: the same rows, and two spellings of it would be two products.
-_DIRECT_LABEL = DIRECT_LABEL
-
-
-def _flat_facet(key: str, label: str, rows: list[dict], attr: str, labels: dict | None = None) -> tuple:
-    """One filter category for a flat registry, tallied off the ROWS.
-
-    Counting the rows rather than fetching a second list is what makes an
-    option's number the number of rows clicking it leaves on screen — the same
-    reason the Library builds its facets this way.
-
-    A row whose value is empty is in NO option: it is not a hidden "other"
-    bucket, it simply carries nothing on this axis (a metric declared by no
-    document has no Model, and one projected from a document has no Domain of
-    its own — its category IS the model's name).
-
-    Returns ``()`` for a facet with fewer than two values, because every row
-    then matches it and the control cannot change what is on screen. That rule
-    is why the glossary's provenance nav no longer renders on an instance where
-    no document declares a term: it was offering "All 12 / Defined directly 12".
-    """
-    counts: dict[str, int] = {}
-    for r in rows:
-        v = str(r.get(attr) or "")
-        if v:
-            counts[v] = counts.get(v, 0) + 1
-    if len(counts) < 2:
-        return ()
-    opts = sorted(
-        ((v, (labels or {}).get(v, v), n) for v, n in counts.items()),
-        key=lambda o: str(o[1]).lower(),
-    )
-    return (key, label, opts)
-
-
-def _definition_is_rich(html: str) -> bool:
-    """Whether a definition's rendered markdown carries markup its plain-text
-    preview cannot show — a link, emphasis, a list, code.
-
-    Tested by looking for residual markup, NOT by diffing the rendered text
-    against the plain projection: a link's visible text is identical either way
-    ("See the policy…"), so a diff would call the one case most worth expanding
-    — a definition imported verbatim from an external catalog, often rich HTML
-    — plain. Paragraph wrappers and line breaks do not count; they are how the
-    renderer returns a single sentence.
-    """
-    import re as _re
-
-    body = _re.sub(r"</?(?:p|br)\s*/?>", "", html or "", flags=_re.IGNORECASE)
-    return "<" in body
-
-
-def _document_metric_hrefs(readable_rows: list[dict]) -> dict[str, str]:
-    """``{metric_definitions id: object-page URL}`` for every metric of every
-    semantic model the caller can read (#1707).
-
-    The two views of one metric — the flat registry (the model list's "All
-    metrics" tab) and the document object at
-    ``/semantic-layer/{slug}/metric:{name}`` — had
-    no link between them. The join is the projector's own id formula
-    (``app/web/semantic_layer_view.py::projected_metric_ids`` →
-    ``src/semantic/projection.py::projected_metric_id``): a row whose id is a
-    key here came out of a document object and gets the link, a hand-authored
-    or ``yaml_import`` row has no object and gets none.
-
-    ``readable_rows`` is the caller's own ``_readable_semantic_model_rows``
-    sweep — taken as an argument rather than re-swept here, because the pages
-    that want these links also want the browse-link gate off the same list.
-
-    Built from the NEWEST readable row per slug — the row
-    ``_readable_model_by_slug`` resolves the link to — so a link this map
-    offers cannot land on a different row than the one it was computed from
-    (the same same-slug hazard the model list dedupes for, Devin #1398).
-
-    Best-effort by contract, like ``_has_readable_semantic_model``: every
-    caller renders LINKS off this, so a document that will not parse must
-    degrade to "no links" rather than 500 the page.
-    """
-    from urllib.parse import quote
-
-    try:
-        from app.web.semantic_layer_view import object_id, projected_metric_ids
-
-        newest_by_slug = newest_rows_by_slug(readable_rows)
-
-        hrefs: dict[str, str] = {}
-        for slug, row in newest_by_slug.items():
-            for metric_id, metric_name in projected_metric_ids(row).items():
-                # The NAME is percent-encoded, the `<type>:` prefix is not —
-                # the route splits `object_id` on its first literal colon, so
-                # encoding the composed segment whole would 404.
-                hrefs[metric_id] = f"/semantic-layer/{quote(slug)}/{object_id('metric', quote(metric_name))}"
-        return hrefs
-    except Exception as e:  # noqa: BLE001 - the links are best-effort
-        logger.warning("/semantic-layer: metric → document link resolution failed: %s", e)
-        return {}
-
-
 def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> str | None:
     """The flat-registry URL that lands on this document metric's projected
     row — the model list's "All metrics" tab — or ``None`` when the metric
@@ -3684,7 +3598,6 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
     Best-effort for the same reason as the forward map: a repository failure
     must cost the link, not the page.
     """
-    from urllib.parse import quote
 
     try:
         from app.api.metrics import _first_inaccessible_table
@@ -3700,20 +3613,7 @@ def _registry_href_for_metric(row: dict, metric_name: str, user: dict, conn) -> 
         visible = [r for r in rows if _first_inaccessible_table(r, allowed) is None]
         if not visible:
             return None
-        # The filter term is the REGISTRY row's own `name`, not the document's
-        # — identical today (the projector writes one from the other), but the
-        # row can be renamed through `POST /api/admin/metrics` under the same
-        # id, and this link has to match what the All-metrics tab indexes.
-        # `expected` is sorted so a document declaring the same metric name in
-        # two models resolves to the same row on every render.
-        #
-        # The CANONICAL target since the fold (#1707 N5): the flat registry is
-        # the model list's "All metrics" tab, and the term rides `q` in the
-        # query string rather than a `#metrics` fragment — a fragment never
-        # reaches the server, so it could never have chosen the tab. The old
-        # `/catalog/semantics?q=…#metrics` shape still lands, through the 308
-        # on that route; this emitter names where the page now IS.
-        return f"/semantic-layer?tab=all_metrics&q={quote(str(visible[0].get('name') or metric_name))}"
+        return metric_link(str(visible[0]["id"]), str(visible[0].get("name") or metric_name))
     except Exception as e:  # noqa: BLE001 - the link is best-effort
         logger.warning("/semantic-layer: registry back-link resolution failed: %s", e)
         return None
@@ -3746,9 +3646,11 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
     Still behind ``get_current_user``: the destination is authenticated, and
     an anonymous 308 into it would only move the login bounce one hop later.
     """
-    params: list[tuple[str, str]] = [("tab", request.query_params.get("tab") or "all_metrics")]
+    params: list[tuple[str, str]] = (
+        [("tab", request.query_params["tab"])] if request.query_params.get("tab") else [("legacy", "1")]
+    )
     params += [(k, v) for k, v in request.query_params.multi_items() if k != "tab"]
-    return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=308)
+    return RedirectResponse(url="/semantic-layer?" + urlencode(params), status_code=307)
 
 
 # ---------------------------------------------------------------------------
@@ -3769,6 +3671,7 @@ async def catalog_semantics(request: Request, user: dict = Depends(get_current_u
 # editing in place, which is why the list and object-detail pages below
 # still carry none of it.
 # ---------------------------------------------------------------------------
+
 
 def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict | None:
     """Resolve the row a detail link MEANT, preferring an explicit ``model_id``.
@@ -3792,14 +3695,16 @@ def _readable_model_for_link(slug: str, model_id: str, user: dict, conn) -> dict
     resolver's own fallback still waits on.
     """
     from app.api.semantic_models import _can_read_model
+    from src.semantic.effective import effective_row
 
     wanted = (model_id or "").strip()
     if not wanted:
-        return _readable_model_by_slug(slug, user, conn)
-    row = semantic_model_repo().get(wanted)
-    if row is None or str(row.get("slug") or "") != slug:
-        return None
-    return row if _can_read_model(user, row, conn) else None
+        row = _readable_model_by_slug(slug, user, conn)
+    else:
+        row = semantic_model_repo().get(wanted)
+        if row is None or str(row.get("slug") or "") != slug or not _can_read_model(user, row, conn):
+            row = None
+    return effective_row(row) if row is not None else None
 
 
 def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
@@ -3828,87 +3733,7 @@ def _readable_model_by_slug(slug: str, user: dict, conn) -> dict | None:
     return candidates[0]
 
 
-#: The model-list level's tabs (#1707 N5). ``models`` is the card view this
-#: page has always been; ``all_metrics`` and ``all_glossary`` are the flat
-#: ``metric_definitions`` / ``glossary_terms`` projections folded in from the
-#: retired ``/catalog/semantics``.
-#:
-#: "All", not "Metrics"/"Glossary": ONE model's tabs already carry those two
-#: names a level down, and these are a different
-#: collection — every row in the instance, including the many written by hand,
-#: by ``yaml_import`` or by a connector with no Ossie document behind them.
-#: Those rows appear on no model card, which is why folding the page in could
-#: not be deleting it.
-_SEMANTIC_LAYER_LIST_TABS = ("models", "all_metrics", "all_glossary")
-
-#: The tab KEYS stay `models` / `all_metrics` / `all_glossary` — they are in
-#: bookmarks, in the 308 from the retired /catalog/semantics, and in skill
-#: references. Only the labels changed.
-#:
-#: "All" went because it did no work beside a count badge that already says how
-#: many, and read as a filter state on tabs that have none. "Models" became
-#: "Semantic models" for the opposite reason — it was too little, not too much:
-#: on a page called Definitions, a bare "Models" names no particular kind of
-#: thing, while "semantic model" is the actual name of the document type this
-#: tab lists and the one piece of the old vocabulary worth keeping.
-_SEMANTIC_LAYER_LIST_TAB_LABELS = {
-    "models": "Semantic models",
-    "all_metrics": "All metrics",
-    "all_glossary": "All glossary",
-}
-
-
-#: The bound every glossary count reads under — the `/semantic-layer` tab
-#: strip, the list it heads, and `/library`'s Definitions card. 500 is
-#: `GET /api/glossary`'s own max `limit` and the repo has no unbounded mode
-#: (it bounds a full-table scan), comfortably above the tens-to-low-hundreds
-#: scale this feature targets — so an exact count in practice rather than a
-#: true cap. Named because those numbers are shown to the same caller one
-#: click apart: two literals that agree today are two literals that can
-#: disagree later. "In practice" is not "always", which is what
-#: :func:`_glossary_count_label` is for: a registry at or past the limit
-#: renders ``500+`` rather than stating this cap as an exact total.
-_GLOSSARY_COUNT_LIMIT = 500
-
-
-def _glossary_terms_count() -> int:
-    return len(glossary_repo().list(limit=_GLOSSARY_COUNT_LIMIT))
-
-
-def _glossary_count_label(count: int) -> str:
-    """The count as the page should SAY it — ``500+`` once it saturates.
-
-    The number itself stays an int for every caller that does arithmetic or a
-    truthiness check on it; only the rendered label changes."""
-    return f"{_GLOSSARY_COUNT_LIMIT}+" if count >= _GLOSSARY_COUNT_LIMIT else str(count)
-
-
-def _can_author_semantic_model(user: dict, conn: duckdb.DuckDBPyConnection) -> bool:
-    """Whether authoring a semantic model can actually SUCCEED for this caller.
-
-    One flag behind three affordances — the **+ New model** card, the empty
-    state's authoring CTA, and the builder page itself — so they can never
-    disagree about who is invited. The list's own empty state already holds
-    this rule for its import CTA ("the CTA must be a path that can actually
-    succeed"); this extends it to the authoring door.
-
-    The asymmetry it encodes is `POST /api/semantic-models/apply`'s: the admin
-    branch is a plain admin write and always available, while the non-admin
-    branch queues an `authoring_suggestions` row and therefore answers
-    `403 studio_disabled` while the Studio surface is off — which it is by
-    default. So a non-admin on a default instance is not offered a door that
-    would 403 on Save.
-
-    The Studio dependency is worth calling out as a seam rather than a design:
-    a moderation queue is not conceptually part of the retired Studio surface,
-    and if that gate is ever moved off the Studio flag this function is the one
-    place that has to change.
-    """
-    if is_user_admin(user["id"], conn):
-        return True
-    return get_studio_enabled()
-
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/semantic-layer", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/semantic-layer", response_class=HTMLResponse)
 async def semantic_layer_list(
     request: Request,
@@ -3917,460 +3742,17 @@ async def semantic_layer_list(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Level 1 — the semantic layer's front door, in three tabs.
-
-    **Models** (default) — every semantic model the caller can read, with its
-    object counts, SQL dialect(s) and validation status. A ``status='invalid'``
-    row still lists (an invalid import must be visible, not silent) and renders
-    its stored ``validation_errors`` instead of object counts, since an invalid
-    document's ``document_json`` may be stale or absent.
-
-    **All metrics** / **All glossary** — the flat ``metric_definitions`` and
-    ``glossary_terms`` projections, folded in from ``/catalog/semantics``
-    (#1707 N5, which is now a 308 onto this page). They are the SAME two
-    tables that page read, filtered by the SAME row predicate, and they hold
-    rows no model card can show.
-
-    ``q`` is the deep link's filter term, carried in the query string because
-    the fragment the old links used (``#metrics``) never reaches the server.
-    It is applied client-side over the rendered rows, exactly as it was on the
-    flat page — the scale is tens-to-low-hundreds and there is no search
-    endpoint to add.
-
-    ONE ``_can_read_model`` sweep serves all three tabs (the #1850 memo): the
-    model cards, the per-metric "Open in the model" links and the browse gate
-    are three answers off one list. The check resolves a model's Data Packages
-    per row, so a second sweep doubles the page's cost for an answer it has.
-    """
-    from app.web.semantic_layer_view import is_imported, model_dialects, model_of, object_counts, source_label
-
-    active_tab = tab if tab in _SEMANTIC_LAYER_LIST_TABS else "models"
-
-    # One card per slug — the newest readable row, matching what the
-    # drill-down (`_readable_model_by_slug`) resolves to. Two models can share
-    # a slug (unique only per source/source_ref); listing both would render a
-    # second card that silently opens the first, since every card links to the
-    # same `/semantic-layer/{slug}` (Devin #1398). Deduping loses no
-    # reachability — the older row is unreachable from this UI either way — and
-    # removes the misleading card. Full disambiguation (both reachable) needs a
-    # unique-per-row URL, the follow-up noted on `_readable_model_by_slug`.
-    readable_rows = readable_semantic_model_rows(user, conn, surface="/semantic-layer")
-    #: Unfiltered — every registry below (the flat metric/glossary tabs, and
-    #: the Model facet's labels) needs the FULL declaring-model index
-    #: regardless of `source_ref`, since a metric or term declared by a model
-    #: from a different source still has to attribute and link correctly even
-    #: while the Models tab itself is narrowed (Devin #2534: filtering this
-    #: set fed a half-populated index to `DeclaringModels`, so a metric from
-    #: the OTHER source silently lost its model link and read as "Defined
-    #: directly").
-    newest_by_slug = newest_rows_by_slug(readable_rows)
-
-    # `source_ref` (#2534) narrows the Models tab to one CONFIGURED semantic
-    # source — the admin's `/admin/semantic-sources` "N models" link, which
-    # otherwise lands on every source's models with no way to tell them apart.
-    # Applied strictly on top of the RBAC-filtered rows above: it can only
-    # narrow what the caller could already read, never widen it. An unknown
-    # or empty-provenance value simply matches nothing, rendering the page's
-    # existing empty state rather than erroring.
-    #
-    # Filtered BEFORE the slug dedupe, not after (Devin #2534): a slug is
-    # unique only per (source, source_ref), so two different sources can own
-    # a same-slug model. Deduping first and filtering second would let a
-    # NEWER row from another source win the slug and then get discarded by
-    # the filter, silently hiding the requested source's own (older) row even
-    # though its own count on `/admin/semantic-sources` says it owns one.
-    source_ref_filter = (source_ref or "").strip() or None
-    #: Looked up once, reused below for both the fallback match and the
-    #: banner's display name — a source whose id happens to equal the
-    #: filter value, which is the common (non-legacy) case.
-    src_row = None
-    if source_ref_filter:
-        try:
-            src_row = semantic_source_repo().get(source_ref_filter)
-        except Exception:
-            src_row = None
-
-    if source_ref_filter:
-        # Ownership is the FULL `(source, source_ref)` pair
-        # (`counts_by_provenance`) — `source_ref` alone is not a safe filter
-        # key once `source_ref_filter` names a CONFIGURED source, because a
-        # different provenance label can legitimately reuse the same ref (a
-        # migrated legacy source's own resolved ref, in particular, is
-        # whatever `config.provenance.source_ref` claims — a Keboola
-        # connection id, say — which nothing stops a different adapter from
-        # also using). When `source_ref_filter` resolves to a configured
-        # source, match its FULL resolved pair; only fall back to a bare
-        # `source_ref` match when it does not name one at all — the
-        # `TestSourceRefFilter` cases that filter directly by a model's own
-        # stored `source_ref`, with no `semantic_sources` row behind it
-        # (Devin review, #2534: a ref-only match here also mishandled a
-        # legacy source's own resolved `None` source_ref, which no request
-        # can name directly as a query value — the pair match folds that
-        # case in too, since `resolve_provenance` returns it verbatim).
-        pair = None
-        if src_row:
-            try:
-                from src.semantic.transports import resolve_provenance
-
-                pair = resolve_provenance(src_row)
-            except (ValueError, KeyError):
-                pair = None
-        if pair is not None:
-            label, ref = pair
-            filtered_rows = [
-                row for row in readable_rows if row.get("source") == label and row.get("source_ref") == ref
-            ]
-        else:
-            filtered_rows = [row for row in readable_rows if row.get("source_ref") == source_ref_filter]
-        models_by_slug = newest_rows_by_slug(filtered_rows)
-    else:
-        models_by_slug = newest_by_slug
-
-    #: The banner's display name — the source's own name when `source_ref`
-    #: still names a configured source, the raw value otherwise (the legacy
-    #: `config.provenance` override case, where `source_ref` is not a source
-    #: id at all).
-    source_ref_name = source_ref_filter
-    if source_ref_filter and src_row and src_row.get("name"):
-        source_ref_name = str(src_row["name"])
-
-    models = []
-    for row in models_by_slug.values():
-        model = model_of(row)
-        models.append(
-            {
-                "id": row.get("id"),
-                "slug": row["slug"],
-                "name": row.get("name") or model.get("name") or row["slug"],
-                "description": row.get("description") or model.get("description"),
-                "dialects": model_dialects(model),
-                "source": row.get("source"),
-                "source_label": source_label(row.get("source")),
-                # Through the shared helper, not a raw `!= 'manual'` in the
-                # template: `is_imported` treats a falsy source as NATIVE
-                # (`(source or "manual") != "manual"`), and the detail and object
-                # pages already route the decision through it. A raw comparison
-                # called an empty source imported and then labelled it
-                # "Imported from Native", contradicting the detail page for the
-                # same row.
-                "is_imported": is_imported(row.get("source")),
-                "status": row.get("status"),
-                "validation_errors": row.get("validation_errors") or [],
-                "counts": object_counts(model),
-            }
-        )
-
-    # Both flat counts are resolved on EVERY tab, because they are the tab
-    # strip's own labels: a tab that only knows its size once you are standing
-    # on it cannot tell you whether it is worth opening. Two bounded reads, the
-    # same pair the Library's own semantic section pays for.
-    #
-    # ``_first_inaccessible_table`` (#953) is the SAME predicate the retired
-    # ``/catalog/semantics`` applied and the same one ``GET /api/metrics``
-    # applies — reused, never re-derived: a metric bound to a table outside
-    # the caller's Data Package stack is dropped before anything is grouped
-    # or counted, so a category left with zero visible metrics never renders
-    # a header either. The glossary is deliberately NOT gated this way
-    # (business vocabulary, not data), so its count is instance-wide.
-    from app.api.metrics import _first_inaccessible_table
-    from src.rbac import get_accessible_tables
-
-    accessible_ids = get_accessible_tables(user, conn)
-    allowed = None if accessible_ids is None else set(accessible_ids)
-    visible_metrics = [m for m in metric_repo().list() if _first_inaccessible_table(m, allowed) is None]
-    #: Read ONCE. `_glossary_terms_count()` fetched these rows and threw them
-    #: away to return a length; the cross-tab index below needs the rows, and
-    #: the glossary tab needs them again. One read, three uses.
-    glossary_all = glossary_repo().list(limit=_GLOSSARY_COUNT_LIMIT)
-    glossary_count = len(glossary_all)
-
-    #: Which document declares what — read ONCE, for both registries and for
-    #: the Model facet's labels. It used to be two passes over the same
-    #: documents, one inside each tab's block, which quietly disagreed: the
-    #: glossary pass titled a model from its DOCUMENT while the metrics pass
-    #: titled it from the stored row, so the same model could be labelled two
-    #: ways depending on which tab you were looking at. Now one walk, shared
-    #: with the chat's citation panel (#2258), which asks the same question
-    #: about one row.
-    declaring = DeclaringModels(newest_by_slug.values())
-    model_titles = {slug: declaring.title(slug) for slug in declaring.slugs()}
-
-    #: The glossary, SERVER-rendered like the metrics beside it. It used to be
-    #: fetched on tab-open and drawn by a JS card builder — which is why the two
-    #: halves of one registry looked like different products (cards vs rows) and
-    #: why the glossary sidebar could only ever hold a search box: the server did
-    #: not know the terms at render time, so it had nothing to build a nav from.
-    #: One shape, one filter, one place that knows what a source badge looks
-    #: like (#1956 item 1).
-    glossary_terms: list[dict] = []
-    #: Every registry, every time — the tabs are BUCKETS of one filtered set
-    #: now, not three separate pages, so one search has to be able to see all
-    #: of it. The metrics tab already rendered its whole (unbounded) list, so
-    #: the marginal cost is the glossary (capped at 500) and the model cards
-    #: beside it, not three times anything.
-    if True:
-        from app.markdown_render import render_plain, render_safe
-
-        # NOTE: `model_title` is the #1955 branch's resolver (display_name →
-        # document-declared title → identifier) and does not exist here yet.
-        # Same fallback chain this page already uses for its model cards, so
-        # the two agree until that branch lands.
-
-        #: Which model DECLARES each term. The glossary projector does not stamp
-        #: `model_uuid`, so the document is the only place that knows — the same
-        #: join the metrics side gets for free from `category`, which the
-        #: projector sets to the model name.
-
-        for t in glossary_all:
-            term = str(t.get("term") or "")
-            slugs = declaring.slugs_for_term(term)
-            slug = slugs[0] if slugs else None
-            glossary_terms.append(
-                {
-                    **t,
-                    "letter": (term[:1] or "?").upper(),
-                    "definition_html": render_safe(t.get("definition")),
-                    "definition_text": render_plain(t.get("definition")),
-                    "facet_model": slug or _DIRECT_KEY,
-                    "facet_source": str(t.get("source") or "manual"),
-                    #: Names the first model alphabetically and SAYS when there
-                    #: are more, rather than presenting one of several as the
-                    #: only answer. The facet value stays single (the toolbar
-                    #: facet is single-valued here) but is now deterministic.
-                    "defined_in_label": (
-                        _DIRECT_LABEL
-                        if not slug
-                        else model_titles.get(slug, slug)
-                        if len(slugs) == 1
-                        else f"{model_titles.get(slug, slug)} +{len(slugs) - 1} more"
-                    ),
-                    #: Whether the rendered definition shows anything its
-                    #: plain-text preview cannot — a link, emphasis, a list.
-                    #: This is the ONLY thing that puts the definition inside
-                    #: the expansion panel too, because the row above it
-                    #: already carries the same sentence, wrapped and
-                    #: unclipped. Repeating it there was the duplication a
-                    #: reader has no reason to click twice for.
-                    "definition_rich": _definition_is_rich(render_safe(t.get("definition"))),
-                }
-            )
-        glossary_terms.sort(key=lambda t: (t.get("term") or "").lower())
-
-        #: Resolve every cross-reference against BOTH registries before drawing
-        #: it. A `see_also` value names another definition, and a definition is
-        #: as often a metric as a term — "Credit note → Net revenue" points at a
-        #: metric, which lives on the other tab. Three outcomes, and the third
-        #: is why this is resolved at all:
-        #:   term   → filters this list, no page load
-        #:   metric → the metrics tab, carrying the name as `?q=`
-        #:   neither→ rendered as plain text, NOT a link. A reference to
-        #:            something that no longer exists must not look clickable;
-        #:            a dead link is worse than an unlinked word.
-        _term_names = {(t.get("term") or "").casefold() for t in glossary_terms}
-        _metric_names = {n.casefold() for m in visible_metrics for n in (m.get("display_name"), m.get("name")) if n}
-        for t in glossary_terms:
-            refs = []
-            for ref in t.get("see_also") or []:
-                label = str(ref).strip()
-                if not label:
-                    continue
-                key = label.casefold()
-                kind = "term" if key in _term_names else ("metric" if key in _metric_names else "")
-                refs.append({"label": label, "kind": kind})
-            t["see_also_refs"] = refs
-            #: A row opens only when opening adds something: cross-references
-            #: to follow, or markup the preview flattened away. LENGTH is
-            #: deliberately not a third reason — it was, and it meant a
-            #: definition two words too long for the row's clamp opened a panel
-            #: repeating that same sentence. The clamp was the bug; a term's
-            #: definition wraps on the row now. (A metric row keeps its
-            #: one-line preview: its panel holds SQL, grain and tables, so
-            #: there is always something behind it.)
-            t["has_more"] = bool(refs) or bool(t.get("definition_rich"))
-
-    # The per-row rendering (markdown, SQL variants, document links) is paid
-    # for only by the tab that shows the rows.
-    metric_rows: list[dict] = []
-    if True:  # see the note on the glossary block above
-        from app.api.metrics import stores_html
-        from app.markdown_render import render_plain, render_safe
-
-        def _variants(raw) -> dict:
-            """``sql_variants`` as a mapping the template can iterate.
-
-            The repository serializes this column on write but does not
-            deserialize on read, so it arrives as a JSON *string* — on which
-            ``.items()`` silently yields nothing in Jinja, which is how the
-            variants stayed invisible. Parsed here rather than in the repo:
-            changing the read shape there would ripple through both backends
-            and their contract tests. Anything that is not an object is
-            dropped, since the template renders one labelled block per key.
-            """
-            if isinstance(raw, str):
-                try:
-                    raw = _json.loads(raw)
-                except ValueError:
-                    return {}
-            return raw if isinstance(raw, dict) else {}
-
-        # Two projections of the description: sanitized HTML for the expanded
-        # detail, plain text for the one-line row preview and the client-side
-        # filter index. Metric descriptions carry the business definition; the
-        # detail must show it, not just the SQL.
-        #
-        # This column holds two dialects, and ``stores_html`` decides per row
-        # which renderer applies (keyed on the writer recorded in ``source``,
-        # never on what the text looks like — see its docstring). Rendered as
-        # pure markdown, an HTML-dialect description escaped into entities and
-        # then unescaped back into visible `<p><strong>` characters in both
-        # projections.
-        #
-        # `model_href` is the per-row door into the document browser: set only
-        # for a row projected from a document object this caller can read,
-        # absent for a hand-authored or yaml_import metric that has no such
-        # object.
-        document_hrefs = _document_metric_hrefs(readable_rows)
-        rendered = [
-            {
-                **m,
-                "description_html": render_safe(m.get("description"), html_source=stores_html(m)),
-                "description_text": render_plain(m.get("description"), html_source=stores_html(m)),
-                #: Whether the panel's copy carries markup the row's plain
-                #: preview cannot show. `trimRedundantDescriptions` hides a
-                #: panel that only repeats the row, and it compares TEXT — so
-                #: without this a description whose markdown is a link would
-                #: match ("See the policy…" either way) and the link would be
-                #: hidden with it. `_definition_is_rich`'s own docstring names
-                #: that trap; the glossary side has carried the flag since, and
-                #: this is the metric half it was missing.
-                "description_rich": _definition_is_rich(render_safe(m.get("description"), html_source=stores_html(m))),
-                "sql_variants": _variants(m.get("sql_variants")),
-                "model_href": document_hrefs.get(m.get("id")),
-            }
-            for m in visible_metrics
-        ]
-        #: Which model DECLARES each metric, keyed on the id the PROJECTOR
-
-        #: The two axes `category` was carrying at once. A metric projected from
-        #: a document has `category` set to the MODEL's name; a hand-authored one
-        #: has it set to a business domain. One control offering
-        #: "commercial · delivery · finance · people · sales" therefore mixed
-        #: two kinds of thing under one unlabelled heading, and a reader could
-        #: not tell which was which. Split, each says one thing:
-        #:   Model  — which document declares it (or nothing)
-        #:   Domain — what its author filed it under, for the rows no document
-        #:            declares; a projected row has no domain of its own.
-        for m in rendered:
-            slug = declaring.slug_for_metric(str(m.get("id") or ""))
-            m["facet_model"] = slug or _DIRECT_KEY
-            #: Stated on the ROW, not only filterable. The glossary rows beside
-            #: these have carried it since they were built; a metric row that
-            #: hid it meant you could narrow by Model and still not see the
-            #: answer without opening something. It also separates the pairs
-            #: that share a display name — the same concept defined once in a
-            #: document and once by hand is a real state, and the row was giving
-            #: a reader nothing to tell them apart with.
-            m["defined_in_label"] = model_titles.get(slug, "") if slug else _DIRECT_LABEL
-            m["facet_domain"] = "" if slug else str(m.get("category") or "")
-            m["facet_source"] = str(m.get("source") or "manual")
-
-        #: One flat, alphabetical list. It used to be grouped by `category`
-        #: into `.sl-cat-group` wrappers with no heading of their own — the
-        #: grouping was invisible, existing only so the sidebar could show and
-        #: hide whole blocks. With the sidebar replaced by facets there is
-        #: nothing left for a group to be, and a reader scanning for a name
-        #: gets one A-Z list instead of five.
-        metric_rows = sorted(rendered, key=lambda m: str(m.get("display_name") or m.get("name") or "").lower())
-
-    #: ONE set of facets over every row on the page, because the tabs are
-    #: buckets of one filtered set rather than three pages. A facet a whole
-    #: bucket has no value for simply never matches those rows — a model card
-    #: has no Domain, a metric projected from a document has no Domain of its
-    #: own — which is the engine's existing behaviour for an empty attribute,
-    #: not a special case.
-    #: A model contributes its OWN values here, not a placeholder row. Every
-    #: model used to be tallied as `_DIRECT_KEY` with an empty source, while
-    #: the card markup declared neither attribute — so the menu and the rows
-    #: disagreed in both directions at once: "Defined directly" counted every
-    #: model into a slice none of them could match, and selecting ANY model
-    #: emptied the Semantic models tab, including the option naming that very
-    #: model. A model IS its model on this axis, and its `source` is real,
-    #: which is why models were absent from the Source facet entirely. Keep in
-    #: step with the card's own `data-*` in semantic_layer_list.html.
-    _all_rows = (
-        [dict(m, facet_kind="metric") for m in metric_rows]
-        + [dict(t, facet_kind="term") for t in glossary_terms]
-        + [
-            {
-                "facet_model": str(m.get("slug") or ""),
-                "facet_domain": "",
-                "facet_source": str(m.get("source") or "manual"),
-                "facet_kind": "model",
-            }
-            for m in models
-        ]
-    )
-    page_facets = [
-        f
-        for f in (
-            _flat_facet(
-                "model",
-                "Model",
-                _all_rows,
-                "facet_model",
-                {**model_titles, _DIRECT_KEY: _DIRECT_LABEL},
-            ),
-            _flat_facet("domain", "Domain", _all_rows, "facet_domain"),
-            _flat_facet("source", "Source", _all_rows, "facet_source"),
-        )
-        if f
-    ]
-
-    # NOTE (#1956 item 1): main's first pass at this bucketed the glossary by
-    # `source` and said so — "true per-model glossary attribution is tracked as
-    # a #1956 follow-up, not invented here". That follow-up is what the Model
-    # facet above now does: the term's owning model is read from the DOCUMENT
-    # (`model_glossary`), which is the one place that knows, rather than from a
-    # column the projector never stamps. So the source bucketing is gone with
-    # the sidebar it fed — `source` survives as its own facet, beside Model,
-    # where it is one axis rather than a stand-in for another.
-
-    tab_counts = {
-        "models": len(models),
-        "all_metrics": len(visible_metrics),
-        "all_glossary": glossary_count,
-    }
-    #: Buckets, not pages. The label and the count are separate now because the
-    #: count MOVES: everything in the toolbar narrows the whole page, and each
-    #: tab's badge reports what it would hold under the current search and
-    #: filters (`refreshTabCounts` in the template). `active` seeds the engine's
-    #: opening segment, so `?tab=` deep links and the 308 from the retired
-    #: /catalog/semantics still land where they name.
-    tabs = [
-        {
-            "key": key,
-            "label": _SEMANTIC_LAYER_LIST_TAB_LABELS[key],
-            "count": tab_counts[key],
-            "active": key == active_tab,
-        }
-        for key in _SEMANTIC_LAYER_LIST_TABS
-    ]
-
+    if tab == "all_metrics" and get_metric_governance_enabled():
+        carried: list[tuple[str, str]] = []
+        for key, value in request.query_params.multi_items():
+            if not value or key not in ("q", "model", "no_model", "domain", "source", "from_chat"):
+                continue
+            carried.append(("no_model", "true") if key == "model" and value == "direct" else (key, value))
+        return RedirectResponse(url="/metric-catalog" + ("?" + urlencode(carried) if carried else ""), status_code=307)
     ctx = _build_context(
         request,
         user=user,
-        models=models,
-        active_tab=active_tab,
-        tabs=tabs,
-        metric_rows=metric_rows,
-        page_facets=page_facets,
-        glossary_terms=glossary_terms,
-        metric_count=len(visible_metrics),
-        glossary_count=glossary_count,
-        glossary_count_label=_glossary_count_label(glossary_count),
-        can_author_model=_can_author_semantic_model(user, conn),
-        source_ref_filter=source_ref_filter,
-        source_ref_name=source_ref_name,
+        **build_semantic_layer_context(user, conn, tab=tab, source_ref=source_ref),
     )
     return templates.TemplateResponse(request, "semantic_layer_list.html", ctx)
 
@@ -5667,7 +5049,7 @@ def _chat_return(request: Request) -> dict[str, str] | None:
     raw = (params.get("from_chat") if params else None) or ""
     if not _CHAT_RETURN_ID_RE.match(raw):
         return None
-    return {"href": f"/chat?session={quote(raw)}", "label": "Back to the conversation"}
+    return {"href": f"/chat?session={quote(raw)}", "label": "Conversation"}
 
 
 def _wallet_nav_enabled(user: dict | None) -> bool:
@@ -5805,6 +5187,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # can_agent_profiles above — set independently here so it survives on
         # every _chrome_ctx page too.
         "can_mcp_connector_ui": get_mcp_connector_ui_enabled(),
+        "can_metric_governance": get_metric_governance_enabled(),
         # Marketplace / Data Packages / Memory rail rows — off by default:
         # the three sections are Library bands, not separate destinations,
         # and were rendering unconditionally for every signed-in caller.
@@ -6156,20 +5539,10 @@ async def corporate_memory_admin(
         Path(os.environ.get("DATA_DIR", "./data")) / "corporate-memory" / "knowledge.json"
     ).exists()
 
-    # "How detection works" panel (#1957 interim hotfix): read live so the
-    # panel names the two kill-switches' CURRENT state, the same
-    # corporate_memory.sources.session_transcripts config
-    # VerificationProcessor.process_session reads fresh on every run.
-    from app.instance_config import get_corporate_memory_config
-
-    _cm_config = get_corporate_memory_config() or {}
-    session_transcripts_config = (_cm_config.get("sources") or {}).get("session_transcripts") or {}
-
     ctx = _build_context(
         request,
         user=user,
         pending_items=pending,
-        session_transcripts_config=session_transcripts_config,
         stats={
             "total": len(all_items),
             "by_status": status_counts,
@@ -6439,6 +5812,7 @@ async def logout_submit(
 _SLACK_BIND_CSRF_COOKIE = "slack_bind_csrf"
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/slack/bind", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/slack/bind", response_class=HTMLResponse)
 async def slack_bind(
     request: Request,
@@ -6460,7 +5834,7 @@ async def slack_bind(
     An unauthenticated visitor is bounced to sign-in and lands back here (``next=``).
     """
     if user is None:
-        nxt = quote(f"/slack/bind?code={code}", safe="")
+        nxt = quote(f"/slack/bind?code={code}" if code else "/slack/bind", safe="")
         return RedirectResponse(url=f"/login?next={nxt}", status_code=302)
 
     if not code:
@@ -7357,8 +6731,6 @@ async def documentation_api(
     )
 
 
-
-
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,
@@ -7933,7 +7305,7 @@ async def admin_extraction_fleet_page(
     return templates.TemplateResponse(request, "admin_extraction.html", ctx)
 
 
-@router.get("/admin/server-config", response_class=HTMLResponse)
+@router.get("/admin/server-config/classic", response_class=HTMLResponse)
 async def admin_server_config_page(
     request: Request,
     user: dict = Depends(require_admin),
@@ -9499,6 +8871,11 @@ async def admin_ontology_page(
     return templates.TemplateResponse(request, "ontology_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/users",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/users", response_class=HTMLResponse)
 async def admin_users_page(
     request: Request,
@@ -10002,8 +9379,12 @@ async def admin_mcp_source_detail_page(
     from src import mcp_source_health
     from src.repositories import mcp_sources_repo
 
+    found = mcp_sources_repo().get(source_id)
+    if found is None:
+        ctx = _build_context(request, user=user, source_id=source_id, source_missing=True)
+        return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx, status_code=404)
     health = mcp_source_health.health_fields([source_id])[source_id]
-    row = mcp_sources_repo().get(source_id) or {}
+    row = found
     created_at = row.get("created_at")
     ctx = _build_context(
         request,
@@ -10028,9 +9409,7 @@ async def admin_mcp_source_detail_page(
 # those endpoints, add the matching action strings to this list.
 SCHEDULER_AUDIT_ACTIONS = [
     "run_session_collector",
-    "run_session_processor:verification",
     "run_session_processor:usage",
-    "run_corporate_memory",
     "marketplace.sync_all",
     "run_blocked_purge",
     # Initial Workspace Template nightly auto-sync (#622 Slice 3 PR-B) —
@@ -10713,43 +10092,49 @@ async def profile_sessions_redirect(request: Request):
 
 
 @router.get("/profile/sessions/{filename}")
-async def profile_session_download(
+def profile_session_download(
     filename: str,
     user: dict = Depends(get_current_user),
 ):
-    """Download a single jsonl session file owned by the caller.
+    """Download one of the caller's own sessions as JSONL.
 
-    Path safety: filename is single-component (no separators, no `..`,
-    must end in `.jsonl`); the served path is built under
-    `${DATA_DIR}/user_sessions/<current_user.id>/` and must resolve into
-    that directory. Any deviation yields 404 — never 403, so we don't
-    leak the existence of files belonging to other users.
+    An uploaded session is served from `${DATA_DIR}/user_sessions/<current_user.id>/`.
+    A session received over telemetry has no file; with the
+    `telemetry_session_download` switch on it is rebuilt from its stored events,
+    but only when the caller owns it. The filename is a single path
+    component ending in `.jsonl`; only a name without a leading `.` or a `..`
+    is looked up on disk. Anything else, including another person's
+    session, answers 404, never 403, so the existence of other people's
+    sessions does not leak.
     """
     import pathlib
 
-    if "/" in filename or "\\" in filename or filename.startswith(".") or ".." in filename:
-        raise HTTPException(status_code=404, detail="Not found")
-    if not filename.endswith(".jsonl"):
+    from app.switches import switch_value
+    from src.session_telemetry.stored import owned_stored_session, stored_session_turns
+
+    if "/" in filename or "\\" in filename or not filename.endswith(".jsonl"):
         raise HTTPException(status_code=404, detail="Not found")
 
-    user_id = user["id"]
-    data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
-    user_dir = (data_dir / "user_sessions" / user_id).resolve()
-    target = (user_dir / filename).resolve()
+    user_id = str(user["id"])
+    headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    if not filename.startswith(".") and ".." not in filename:
+        data_dir = pathlib.Path(os.environ.get("DATA_DIR", "/data")).resolve()
+        user_dir = (data_dir / "user_sessions" / user_id).resolve()
+        target = (user_dir / filename).resolve()
+        try:
+            target.relative_to(user_dir)
+        except ValueError:
+            raise HTTPException(status_code=404, detail="Not found")
+        if target.is_file():
+            return FileResponse(path=str(target), filename=filename, media_type="application/x-ndjson", headers=headers)
 
-    try:
-        target.relative_to(user_dir)
-    except ValueError:
+    session = None
+    if switch_value("telemetry_session_download"):
+        session = owned_stored_session((f"telemetry/{filename}", f"{user_id}/{filename}"), user_id)
+    if session is None:
         raise HTTPException(status_code=404, detail="Not found")
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Not found")
-
-    return FileResponse(
-        path=str(target),
-        filename=filename,
-        media_type="application/x-ndjson",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    payload = "".join(_json.dumps(turn, ensure_ascii=False) + "\n" for turn in stored_session_turns(session))
+    return Response(content=payload.encode("utf-8"), media_type="application/x-ndjson", headers=headers)
 
 
 @router.get("/_debug/error-surfaces", response_class=HTMLResponse, include_in_schema=False)
@@ -10807,231 +10192,7 @@ def _is_debug() -> bool:
     return os.environ.get("DEBUG", "").lower() in ("1", "true", "yes")
 
 
-def _chats_rows(request: Request, user: dict) -> tuple[list[dict], dict[str, int], list[tuple]]:
-    """Project the caller's conversations into Chats-page rows.
-
-    Returns ``(rows, bucket_counts, agent_options)``. Rows are what the template
-    renders and the client-side toolbar filters over; ``bucket_counts`` fills the
-    four segment badges; ``agent_options`` is the Filter menu's Agent category.
-
-    Scope is the caller's OWN sessions — archived ones included, because the page
-    is the only surface that can list and undo that state — plus co-drive
-    sessions someone else owns and shared with them (``shared_with_me``). Those
-    last ones are read-only here: pin / rename / archive / delete are all
-    owner-only server-side (404 for anyone else), so the row offers none of them
-    rather than showing four controls that would fail.
-    """
-    repo = getattr(request.app.state, "chat_repo", None)
-    if repo is None:
-        return [], {"all": 0, "pinned": 0, "shared": 0, "archived": 0}, []
-
-    email = user.get("email") or ""
-    try:
-        own = repo.list_sessions(email, include_archived=True)
-    except Exception:
-        logger.exception("/chats: listing own sessions failed")
-        own = []
-    # Co-drive sessions the caller takes part in. The owner is a participant of
-    # their own co-session too (see fork_session_as_co_session), so this list
-    # overlaps `own` — dedupe on id and keep the owned reading, which is the one
-    # that carries the row actions.
-    try:
-        shared_with_me = [s for s in repo.list_sessions_for_participant(email) if s.user_email != email]
-    except Exception:
-        logger.exception("/chats: listing shared sessions failed")
-        shared_with_me = []
-
-    # WHO answered, for each session's Agent column. Resolved through the shared
-    # `app.chat.agent_display` rather than a local read, because this page had
-    # the bug that module exists to prevent: it resolved names through
-    # `list_for_user`, which filters SOFT-DELETED agents out, so every
-    # conversation with a removed agent fell through to a "Default agent" label
-    # — a false claim about who answered, made out of a name the database still
-    # holds. `GET /api/chat/sessions` renders the same fact for the rail, and
-    # the two must not be able to disagree about it again.
-    from app.chat.agent_display import (
-        hidden_session_agent_ids,
-        resolve_agent_display,
-        unattended_session_ids,
-    )
-
-    # A /skills Preview's scratch session is machinery, not a conversation —
-    # its agent row is invisible everywhere else, and the session was the one
-    # place it leaked into the caller's own history. Resolved once for both
-    # lists rather than per row (this page reads archived sessions too, so the
-    # list is the longest one in the product).
-    # Which conversations nobody started — from the run's own trigger, not the
-    # surface. Empty where runs cannot be read, which is the honest answer.
-    _unattended = unattended_session_ids([s.id for s in own] + [s.id for s in shared_with_me])
-    _hidden = hidden_session_agent_ids(
-        user.get("id") or "",
-        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
-    )
-    if _hidden:
-        own = [s for s in own if s.agent_id not in _hidden]
-        shared_with_me = [s for s in shared_with_me if s.agent_id not in _hidden]
-
-    agent_display = resolve_agent_display(
-        user.get("id") or "",
-        [s.agent_id for s in own] + [s.agent_id for s in shared_with_me],
-    )
-    # What the DEFAULT agent is called here, matching the rail's own answer
-    # (`.rail[data-brand-short]`, read by js/components/agent_mark.js).
-    brand_short = get_instance_brand_short()
-
-    SURFACE_LABELS = {
-        "web": "Web",
-        "slack_dm": "Slack DM",
-        "slack_thread": "Slack thread",
-        "teams_dm": "Teams DM",
-        # The TRANSPORT, said plainly. It is emphatically not "Automated":
-        # `agnes chat <slug>` opens a session on this surface too, so the
-        # label would tell someone the conversation they were typing in their
-        # terminal was machine-generated. Whether nobody started it is a
-        # different question, answered per row below from the run's own
-        # trigger.
-        "api": "CLI / API",
-    }
-
-    rows: list[dict] = []
-    seen: set[str] = set()
-    for s, owned in [(s, True) for s in own] + [(s, False) for s in shared_with_me]:
-        if s.id in seen:
-            continue
-        seen.add(s.id)
-        archived = bool(s.archived)
-        # An archived conversation is never presented as pinned. `archive_session`
-        # clears `pinned_at` and the pin endpoint refuses a pin on an archived
-        # row, so the invariant holds at the source going forward — this is what
-        # makes it hold for rows written BEFORE it existed, on every instance, in
-        # place of a data migration the frozen DuckDB ladder could not carry.
-        pinned = owned and s.pinned_at is not None and not archived
-        shared = bool(s.is_co_session) or not owned
-        # The LIFECYCLE STATE the page's `Show` radios filter on — one
-        # `exclusive` facet over `data-status` (filter_toolbar.js), so exactly
-        # one of Active / Archived / All is ever chosen. A set rather than a
-        # single value only so that `all` can be a token every row carries and
-        # the option of that name can mean what it says.
-        #
-        # `active` is the facet's `whenEmpty` value — what the list rests on
-        # before anything is chosen — which is how archived conversations stay
-        # out of the default view without a special case in the engine.
-        #
-        # Pinned and Shared are NOT in here. They are ATTRIBUTES, not states: a
-        # conversation carries them on either side of the archive, they are
-        # independent of each other, and they are independent toggle facets over
-        # the `data-pinned` / `data-shared` the row already carries. Mixing the
-        # two dimensions into one OR-group is what made combinations like
-        # "All + Shared" mean nothing.
-        status = ["all", "archived" if archived else "active"]
-        # The default agent is called by the instance's own name — its row is
-        # literally named "Default", which answers "who am I talking to" with
-        # the mechanism. A REMOVED agent keeps the name its owner gave it and
-        # says that it is gone. A session with no agent at all (one predating
-        # the column, or a Preview's scratch identity) claims nothing rather
-        # than being attributed to the default agent, which is what it used to
-        # do and what made a deleted agent's chats lie about their author.
-        shown = agent_display.get(s.agent_id or "")
-        if shown is not None and not shown.name and not shown.is_default:
-            # Resolved and came back empty: we tried to read this agent and
-            # could not (`agent_display.UNRESOLVED`). Say so, rather than
-            # falling through to the default agent below — that would be a
-            # confident claim about who answered, assembled out of a failed
-            # query, which is the exact bug this resolver exists to prevent.
-            agent_label = "Agent unavailable"
-            agent_initials = ""
-            agent_kind = "none"
-        elif shown is None:
-            # No agent recorded. Before `chat_sessions.agent_id` existed there
-            # was one chat and it was this one, so "not recorded" and "the
-            # default agent" describe the same conversation — which is what
-            # this page said, deliberately, before the shared resolver existed.
-            # Saying "we do not know" instead is true of the COLUMN and false
-            # about the world, and it cost every pre-agents conversation its
-            # mark and grew a "Not recorded" bucket in the agent filter.
-            agent_label = brand_short
-            agent_initials = ""
-            agent_kind = "default"
-        elif shown.is_default:
-            agent_label = brand_short
-            agent_initials = ""
-            agent_kind = "default"
-        elif shown.deleted:
-            agent_label = f"{shown.name} · removed"
-            agent_initials = shown.initials
-            agent_kind = "gone"
-        else:
-            agent_label = shown.name
-            agent_initials = shown.initials
-            agent_kind = "named"
-        updated = s.last_message_at or s.started_at
-        title = (s.title or "").strip() or "Untitled chat"
-        rows.append(
-            {
-                "id": s.id,
-                "title": title,
-                "href": f"/chat?session={quote(s.id, safe='')}",
-                "agent_label": agent_label,
-                "agent_key": agent_label.lower(),
-                # The 20px mark, drawn here in Jinja and by
-                # js/components/agent_mark.js on the rail's copy of this list.
-                # `agent_initials` is empty for the default agent and for a name
-                # carrying no identity of its own — both render the glyph.
-                "agent_initials": agent_initials,
-                "agent_kind": agent_kind,
-                "surface": s.surface.value,
-                "surface_label": SURFACE_LABELS.get(s.surface.value, "Web"),
-                # Nobody was at the keyboard for this one. Its own fact, kept
-                # apart from the surface: the two answer different questions
-                # and conflating them mislabelled interactive CLI sessions.
-                "unattended": s.id in _unattended,
-                # No message count: it says nothing about WHICH conversation a
-                # row is, and as a column of small numbers it was the kind of
-                # furniture that made the list read as a table.
-                "updated_iso": updated.isoformat() if updated else "",
-                "pinned": pinned,
-                "archived": archived,
-                "shared": shared,
-                "owned": owned,
-                "status": "|".join(status),
-                # What the page's search box matches on — lowercased here so the
-                # engine's own lowercased query is a plain substring test.
-                "search": " ".join([title, agent_label, SURFACE_LABELS.get(s.surface.value, "")]).lower(),
-            }
-        )
-
-    # Pinned first, then most-recent-first — the same order the rail's list uses,
-    # so the page opens on the ordering the caller already knows. One `reverse`
-    # covers both keys because both want descending (True before False, and ISO
-    # 8601 sorts lexicographically). Archived rows keep their recency order
-    # inside their own segment.
-    rows.sort(key=lambda r: (r["pinned"], r["updated_iso"] or ""), reverse=True)
-
-    # The UNFILTERED tally per option — the same convention every other Filter
-    # menu in the app uses. `all` is the whole list, because that is what the
-    # option means now.
-    #
-    # `pinned` is live-only by construction (archiving unpins, and an archived
-    # row is never presented as pinned above), so the tally needs no `archived`
-    # clause. `shared` is genuinely orthogonal to the state — an archived
-    # co-session is coherent — so it spans the archive.
-    counts = {
-        "all": len(rows),
-        "active": sum(1 for r in rows if not r["archived"]),
-        "archived": sum(1 for r in rows if r["archived"]),
-        "pinned": sum(1 for r in rows if r["pinned"]),
-        "shared": sum(1 for r in rows if r["shared"]),
-    }
-
-    # Facet options carry the UNFILTERED tally per value, matching how every
-    # other Filter menu in the app counts (see the Library's categories).
-    agent_tally: dict[str, int] = {}
-    for r in rows:
-        agent_tally[r["agent_label"]] = agent_tally.get(r["agent_label"], 0) + 1
-    agent_options = [(label.lower(), label, n) for label, n in sorted(agent_tally.items())]
-    return rows, counts, agent_options
-
-
+@router.get(f"{LEGACY_MIRROR_PREFIX}/chats", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/chats", response_class=HTMLResponse)
 async def chats_page(
     request: Request,
@@ -11057,7 +10218,8 @@ async def chats_page(
     and the bulk bar are all client-side over those rows
     (static/js/chats_page.js).
     """
-    if not request.app.state.chat_config.enabled:
+    chat_config = getattr(request.app.state, "chat_config", None)
+    if chat_config is None or not chat_config.enabled:
         return RedirectResponse("/")
     from app.auth.access import can_access
     from app.resource_types import ResourceType
@@ -11065,26 +10227,14 @@ async def chats_page(
     if not can_access(user["id"], ResourceType.CHAT.value, "chat", conn):
         return RedirectResponse("/")
 
-    rows, counts, agent_options = _chats_rows(request, user)
-    surface_tally: dict[str, tuple[str, int]] = {}
-    for r in rows:
-        key = r["surface"]
-        label, n = surface_tally.get(key, (r["surface_label"], 0))
-        surface_tally[key] = (label, n + 1)
-    surface_options = [(k, label, n) for k, (label, n) in sorted(surface_tally.items())]
+    from app.services.chats_list import build_chats_context
 
     ctx = _build_context(
         request,
         user=user,
         conn=conn,
         current_user=user,
-        chat_rows=rows,
-        chat_bucket_counts=counts,
-        chat_agent_options=agent_options,
-        # Only offered when it can change the list: a caller who has only ever
-        # used the web composer would get a one-option category that filters
-        # nothing.
-        chat_surface_options=surface_options if len(surface_options) > 1 else [],
+        **build_chats_context(request.app, user),
     )
     return templates.TemplateResponse(request, "chats.html", ctx)
 
@@ -13326,10 +12476,6 @@ def artifacts_handoff(
 # `/{full_path:path}` catch-all just below — so Starlette's registration-
 # order matching resolves them before the catch-all swallows the path (the
 # same reasoning `artifacts_handoff` above already documents for itself).
-# `/artifacts/design-systems` is registered BEFORE
-# `/artifacts/{artifact_id}` for the same reason: a literal segment
-# must win the match race against a variable one declared later, or
-# "design-systems" would be captured as a `artifact_id`.
 #
 # Every route below builds its context directly from the service/repos
 # (never an internal HTTP call to `/api/artifacts*`) and spreads
@@ -13454,499 +12600,26 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
     return rows
 
 
-#: Views of the `/artifacts` list, in tab order. `instance` is appended for
-#: admins only (the REST route refuses it to anyone else as well).
-_ARTIFACT_LIST_VIEWS = (("mine", "Mine"), ("shared", "Shared with me"), ("all", "All I can see"))
-#: A head-version keyword that marks an artifact as a walkthrough of the
-#: feature itself; the list page's "Try it" dialogs link the newest one the
-#: caller can see (see `artifacts_list_page`).
-_ARTIFACTS_GUIDE_KEYWORD = "artifacts-guide"
-_ARTIFACT_LIST_SORTS = (
-    ("updated", "Recently updated"),
-    ("created", "Newest"),
-    ("opens", "Most opened"),
-    ("title", "Title"),
-)
-#: Rows per page. The grouped "Shared with me" view asks for more, so a group
-#: is not cut in half by a page boundary on any realistic inbox.
-_ARTIFACT_LIST_PAGE = 50
-_ARTIFACT_LIST_GROUPED_PAGE = 200
-#: The owner typeahead's owner set is capped (ordered by name); past the cap
-#: the page says so rather than pretending the list is complete.
-_ARTIFACT_OWNER_OPTIONS_CAP = 500
-#: No-JS fallback: at most this many "Show only artifacts owned by …" links
-#: when a submitted search also names owners.
-_ARTIFACT_OWNER_FALLBACK_LINKS = 3
+@router.get("/artifacts-preview")
+@router.get("/artifacts-filters")
+async def artifacts_index_alias(request: Request):
+    query = request.url.query
+    return RedirectResponse(url=f"/artifacts?{query}" if query else "/artifacts", status_code=308)
 
 
-def _fold_for_match(text: str) -> str:
-    """Case- and accent-insensitive form ("Mašek" -> "masek") — mirrored by
-    `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
-    (not ``casefold()``) because JavaScript has no casefold: both languages
-    apply the same Unicode full case mapping this way ("ß" -> "ss",
-    dotless "ı" -> "i"), so the typeahead and these links always agree.
-    Capital sharp S ("ẞ") lowers to "ß" without expanding, hence the
-    explicit "ß" -> "ss" at the end (mirrored in JS)."""
-    import unicodedata
-
-    decomposed = unicodedata.normalize("NFKD", text)
-    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower().replace("ß", "ss")
+def _systems_tab_url(view: str, request: Request) -> str:
+    kept = [(k, v) for k, v in request.query_params.multi_items() if k != "view"]
+    return "/artifacts?" + urlencode([("view", view), *kept])
 
 
-def _owner_matches(query: str, name: str | None, email: str | None) -> bool:
-    """Word-prefix match of a search box `query` against an owner.
-
-    The query is split into words on anything that is not a letter or digit
-    ("renat.m" -> "renat", "m"), and every one must start some word of the
-    name or of the email's local part. The email domain takes no part:
-    typing a company domain would otherwise match every owner. The same
-    rule runs client-side in `static/js/artifacts_owner_suggest.js`.
-    """
-    tokens = [t for t in re.split(r"[\W_]+", _fold_for_match(query)) if t]
-    if not tokens:
-        return False
-    local = (email or "").split("@", 1)[0]
-    words = [w for h in (name or "", local) for w in re.split(r"[\W_]+", _fold_for_match(h)) if w]
-    return all(any(w.startswith(t) for w in words) for t in tokens)
+@router.get("/artifacts/design-systems", response_class=HTMLResponse)
+async def artifacts_design_systems_alias(request: Request):
+    return RedirectResponse(url=_systems_tab_url("design-systems", request), status_code=308)
 
 
-def _relative_time(value: "datetime | None", now: "datetime") -> str:
-    """ "3 h ago" for a list cell; the exact timestamp rides in `title`."""
-    if value is None:
-        return ""
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=UTC)
-    seconds = max(0, int((now - value).total_seconds()))
-    if seconds < 60:
-        return "just now"
-    minutes = seconds // 60
-    if minutes < 60:
-        return f"{minutes} min ago"
-    hours = minutes // 60
-    if hours < 24:
-        return f"{hours} h ago"
-    days = hours // 24
-    if days < 14:
-        return f"{days} d ago"
-    if days < 60:
-        return f"{days // 7} wk ago"
-    if days < 365:
-        return f"{days // 30} mo ago"
-    return f"{days // 365} y ago"
-
-
-@router.get("/artifacts", response_class=HTMLResponse)
-async def artifacts_list_page(request: Request, user: dict = Depends(get_current_user)):
-    """`/artifacts` — the caller's artifacts list: views (Mine / Shared with
-    me / All I can see, plus All on instance for admins), server-side search,
-    status / live-data / personal-tag filters, sorting and paging, with open
-    counts, age and the caller's private tags on every row.
-
-    Every filter is a query-string parameter read here by hand (not as typed
-    FastAPI parameters): a stale bookmark with an unknown value must fall back
-    to the default and still render, never answer a 422 page. The page asks
-    the repository for ONE decorated page of rows (`list_view`), so there is
-    no per-row query for comments, opens or tags.
-    """
-    from app.artifacts.access import _group_ids
-    from app.instance_config import artifacts_config
-
-    cfg = artifacts_config()
-    if not cfg.get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.artifacts.access import require_person
-    from app.auth.access import is_user_admin
-    from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
-    from src.artifacts.links import enqueue_index, highlight_terms, snippet_html
-    from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
-    from src.repositories import RequiresPostgresBackend
-
-    svc = _service()
-    # A person's page: an agent / co-session credential would otherwise list
-    # as its human, Admin "All on instance" view included (review #4).
-    uid = require_person(user)
-    is_admin = is_user_admin(uid)
-    qp = request.query_params
-
-    views = list(_ARTIFACT_LIST_VIEWS) + ([("instance", "All on instance")] if is_admin else [])
-    view_keys = {k for k, _ in views}
-    view = qp.get("view") if qp.get("view") in view_keys else "all"
-    group_by = "owner" if qp.get("group") == "owner" else "group"
-    status = qp.get("status") if qp.get("status") in ("draft", "final", "trashed") else None
-    live = qp.get("live") == "1"
-    # "Watching": only artifacts the caller watches (any of their channels).
-    watching = qp.get("watching") == "1"
-    q = (qp.get("q") or "").strip()[:200]
-    sorts = ((("relevance", "Best match"),) if q else ()) + _ARTIFACT_LIST_SORTS
-    default_sort = "relevance" if q else "updated"
-    sort = qp.get("sort") if qp.get("sort") in dict(sorts) else default_sort
-    # Exact "filter by owner": unlike `q` (which ORs an owner name/email
-    # substring in with title/summary/tags), `owner` is a single
-    # `owner_user_id` and clears `q` on the link that sets it — see the
-    # owner-cell/chip below.
-    owner = (qp.get("owner") or "").strip()[:200] or None
-    try:
-        offset = max(0, int(qp.get("offset") or 0))
-    except ValueError:
-        offset = 0
-
-    tag = None
-    raw_tag = (qp.get("tag") or "").strip()
-    if raw_tag:
-        from src.repositories.artifact_user_tags_pg import InvalidTag, normalize_tag
-
-        try:
-            tag = normalize_tag(raw_tag)
-        except InvalidTag:
-            tag = None
-
-    # A keyword of the head version's summary (wave 3) — what a keyword chip
-    # on the detail page links to. A malformed one is dropped, like `tag`.
-    keyword = None
-    raw_keyword = (qp.get("keyword") or "").strip()
-    if raw_keyword:
-        from src.artifacts.errors import ArtifactError
-        from src.artifacts.summaries import normalize_keywords
-
-        try:
-            keyword = (normalize_keywords([raw_keyword]) or [None])[0]
-        except ArtifactError:
-            keyword = None
-
-    grouped = view == "shared"
-    limit = _ARTIFACT_LIST_GROUPED_PAGE if grouped else _ARTIFACT_LIST_PAGE
-    if q and svc.repo.has_stale_index():
-        enqueue_index()
-    rows, total = svc.repo.list_view(
-        uid,
-        group_ids=_group_ids(uid),
-        view=view,
-        is_admin=is_admin,
-        q=q or None,
-        tag=tag,
-        keyword=keyword,
-        status=status,
-        include_trashed=status == "trashed",
-        has_live_data=True if live else None,
-        watching=watching,
-        sort=sort,
-        limit=limit,
-        offset=offset,
-        owner=owner,
-    )
-    from src.artifacts.covers import cover_fields
-
-    for row in rows:
-        row.update(cover_fields(row))
-        escaped = snippet_html(row.get("search_snippet"))
-        row["search_snippet"] = Markup(escaped) if escaped else None
-        if q and q.strip():
-            for field in ("title", "head_summary"):
-                marked = highlight_terms(row.get(field), q)
-                row[f"{field}_html"] = Markup(marked) if marked else None
-
-    # The caller's tag cloud (the sidebar "folders"). Decorative next to the
-    # list itself: a backend without the table renders the list untagged
-    # rather than failing the page.
-    try:
-        from src.repositories import artifact_user_tags_repo
-
-        my_tags = artifact_user_tags_repo().list_tags(uid)
-    except RequiresPostgresBackend:
-        my_tags = []
-
-    # The owner typeahead's scoped owner set: the owners of what THIS view
-    # and its structured filters would list — never `q`, `owner` or paging,
-    # so a search that matched nothing or an owner filter already in place
-    # never blocks switching owners. Only names/emails the rows' own owner
-    # tooltips already disclose to this caller. Decorative: a failure
-    # renders the page without suggestions.
-    owner_options: list[dict] = []
-    owner_options_truncated = False
-    try:
-        owner_rows, owner_options_truncated = svc.repo.list_view_owners(
-            uid,
-            group_ids=_group_ids(uid),
-            view=view,
-            is_admin=is_admin,
-            tag=tag,
-            keyword=keyword,
-            status=status,
-            include_trashed=status == "trashed",
-            has_live_data=True if live else None,
-            watching=watching,
-            limit=_ARTIFACT_OWNER_OPTIONS_CAP,
-        )
-        owner_options = [
-            {
-                "id": o["owner_user_id"],
-                "name": o.get("owner_name") or o.get("owner_email") or o["owner_user_id"],
-                "email": o.get("owner_email") or "",
-            }
-            for o in owner_rows
-            if o.get("owner_user_id")
-        ]
-    except Exception:
-        logger.warning("artifacts list: owner set lookup failed", exc_info=True)
-
-    # ONE read of the grants table for the whole page — see
-    # `share_group_ids_by_resource`; the per-row helper would repeat it.
-    granted_by_id = share_group_ids_by_resource("artifact")
-    try:
-        from src.repositories import user_groups_repo
-
-        group_names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
-    except Exception:  # noqa: BLE001 — group names only label the bands; ids still render
-        group_names = {}
-    group_names[EVERYONE_TARGET_ID] = EVERYONE_TARGET_LABEL
-
-    now = datetime.now(UTC)
-    artifacts = []
-    for row in rows:
-        decorated = svc._decorated(row)
-        decorated.setdefault("open_comments", 0)
-        decorated.setdefault("my_tags", [])
-        decorated["owner_label"] = row.get("owner_name") or row.get("owner_email") or row.get("owner_user_id")
-        decorated["is_mine"] = row.get("owner_user_id") == uid
-        decorated["i_watch"] = bool(row.get("i_watch"))
-        decorated["webhook_count"] = int(row.get("webhook_count") or 0)
-        # A direct (per-person) grant, spec §1 — its own "Shared with you
-        # directly" bucket below, and the "New" badge in the row itself.
-        decorated["shared_directly"] = bool(row.get("shared_directly"))
-        decorated["new_for_me"] = bool(row.get("new_for_me"))
-        decorated["age_label"] = _relative_time(row.get("created_at"), now)
-        decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
-        # The sharing badge is the row's share CONTROL for an owner/Admin and
-        # a read-out for everyone else, exactly as the Library table's is.
-        # A group holding only a Commenter/Editor role (`artifact_grants`, no
-        # plain read row) reaches the artifact too — count it, as
-        # `visibility_for` and `_artifact_shared_with` do.
-        granted = set(granted_by_id.get(row["id"], set())) | set(row.get("role_group_ids") or ())
-        share_visibility = visibility_from_group_ids(granted)
-        # A people-only artifact (no group grant at all) still reads
-        # "Shared", never "Private" — same upgrade `visibility_for` makes,
-        # from the same batched `list_view` query rather than a per-row
-        # lookup (`has_user_grants` is ANY direct grant, not just the
-        # caller's own — this is the OWNER's list, checking their own
-        # artifact's reach, not "am I shared with").
-        if share_visibility == "private" and row.get("has_user_grants"):
-            share_visibility = "shared"
-        decorated["share_visibility"] = share_visibility
-        # How many named groups hold a grant — the Reach cell's tooltip says
-        # "shared with 2 groups" where the badge itself says "Specific groups".
-        decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
-        decorated["can_share"] = decorated["is_mine"] or is_admin
-        # Trash rows carry their own Restore button. A trashed artifact is
-        # listed for its owner and Admins only (`list_view`, PR #2969
-        # decision 4), and those are exactly who may restore it.
-        decorated["can_restore"] = row.get("status") == "trashed" and (decorated["is_mine"] or is_admin)
-        artifacts.append(decorated)
-
-    # "Shared with me" is grouped — by the group it reached the caller
-    # through (a row reachable through two groups is listed under both), or
-    # by who owns it. Everyone first, then alphabetical.
-    #
-    # A directly-shared row (spec §1, Review Focus 2) is bucketed under
-    # "Shared with you directly" ONLY, even when it is also reachable
-    # through a group — it appears once, never duplicated across a group
-    # bucket and the direct one, and never falls through to the Everyone
-    # bucket for lack of a `via_group_ids` entry (a direct grant carries no
-    # group at all).
-    _DIRECT_BUCKET = "__direct__"
-    groups: list[dict] = []
-    if grouped:
-        buckets: dict[str, dict] = {}
-        for p in artifacts:
-            if group_by == "owner":
-                keys = [(p.get("owner_user_id") or "", p["owner_label"] or "Unknown owner")]
-            elif p.get("shared_directly"):
-                keys = [(_DIRECT_BUCKET, "Shared with you directly")]
-            else:
-                via = p.get("via_group_ids") or [EVERYONE_TARGET_ID]
-                keys = [(gid, group_names.get(gid, gid)) for gid in via]
-            for key, label in keys:
-                buckets.setdefault(key, {"key": key, "label": label, "rows": []})["rows"].append(p)
-
-        def _bucket_order(b: dict) -> tuple[int, str]:
-            # Everyone first, then the direct bucket (a person is a
-            # narrower, more personal audience than any single named
-            # group), then every group alphabetically.
-            if b["key"] == EVERYONE_TARGET_ID:
-                return (0, "")
-            if b["key"] == _DIRECT_BUCKET:
-                return (1, "")
-            return (2, b["label"].lower())
-
-        groups = sorted(buckets.values(), key=_bucket_order)
-
-    def _url(**over: object) -> str:
-        """This page's URL with `over` applied; `None` drops a parameter."""
-        from urllib.parse import urlencode
-
-        params = {
-            "view": view,
-            "q": q or None,
-            "tag": tag,
-            "keyword": keyword,
-            "owner": owner,
-            "status": status,
-            "live": "1" if live else None,
-            "watching": "1" if watching else None,
-            "sort": sort if sort != default_sort else None,
-            "group": group_by if grouped and group_by != "group" else None,
-        }
-        params.update(over)
-        return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
-
-    filters_active = bool(q or tag or keyword or owner or status or live or watching)
-
-    # "What can artifacts do?" (templates/_artifacts_landing.html): the full
-    # landing replaces an empty, unfiltered view; a list with rows gets the
-    # compact strip. An empty FILTERED view keeps its "no match" message —
-    # the person is searching, not wondering what artifacts are for.
-    landing_mode = "full" if not rows and not filters_active else ("strip" if rows else None)
-    # Its live-app and watch dialogs link a published walkthrough when the
-    # caller can see one: any artifact whose head version carries the
-    # `artifacts-guide` keyword (the newest wins). Decorative, so a failed
-    # lookup renders the page without it.
-    landing_guide = None
-    if landing_mode:
-        try:
-            guide_rows, _ = svc.repo.list_view(
-                uid,
-                group_ids=_group_ids(uid),
-                view="all",
-                is_admin=is_admin,
-                keyword=_ARTIFACTS_GUIDE_KEYWORD,
-                include_trashed=False,
-                limit=1,
-            )
-            if guide_rows:
-                landing_guide = {"id": guide_rows[0]["id"], "title": guide_rows[0].get("title") or "Walkthrough"}
-        except Exception:
-            logger.debug("artifacts landing: guide lookup failed", exc_info=True)
-
-    # The chip's label comes only from visible data — the scoped owner set,
-    # then the rows this call returned — never a global user lookup by id,
-    # which would leak whether an id exists at all. Neither knowing it means
-    # the caller cannot see this owner's artifacts (or the id does not
-    # exist); either way the chip still shows, generically, so the filter
-    # itself stays visible and removable.
-    owner_label = None
-    if owner:
-        owner_label = next((o["name"] for o in owner_options if o["id"] == owner), None)
-        if not owner_label:
-            for a in artifacts:
-                if a.get("owner_user_id") == owner:
-                    owner_label = a.get("owner_label")
-                    break
-        if not owner_label:
-            owner_label = "Owner filter"
-
-    # No-JS fallback for the typeahead: a submitted search that also names
-    # owners in the scoped owner set offers explicit links to the exact
-    # owner filter (even on a zero-result page). `q` itself is never
-    # reinterpreted as an owner filter.
-    owner_suggestions = []
-    if q:
-        for o in owner_options:
-            if o["id"] != owner and _owner_matches(q, o["name"], o["email"]):
-                owner_suggestions.append({**o, "url": _url(owner=o["id"], q=None, offset=None)})
-                if len(owner_suggestions) == _ARTIFACT_OWNER_FALLBACK_LINKS:
-                    break
-
-    design_systems = svc.design_systems.list()
-    from app.api.ui_previews import preview_enabled
-
-    preview_banner = preview_enabled("artifacts-list")
-    preview_url = "/artifacts-preview"
-    if preview_banner:
-        from urllib.parse import urlencode
-
-        carried = {"q": q, "view": "trash"} if status == "trashed" else {"q": q, "status": status, "view": view}
-        if watching and status != "trashed":
-            carried["view"] = "watching"
-        carried.update({"label": tag, "topic": keyword, "owner": owner})
-        qs = urlencode({k: v for k, v in carried.items() if v})
-        preview_url = f"/artifacts-preview?{qs}" if qs else preview_url
-    filters_preview_url = "/artifacts-filters"
-    if preview_banner:
-        carried_owner = None
-        if owner:
-            carried_owner = "You" if owner == str(user["id"]) else owner_label
-            if carried_owner == "Owner filter":
-                carried_owner = None
-        filters_carried = {
-            "view": view if view in ("mine", "shared", "instance") else None,
-            "status": status,
-            "q": q,
-            "tag": tag,
-            "topic": keyword,
-            "owner": carried_owner,
-            "watching": "1" if watching else None,
-            "live": "1" if live else None,
-        }
-        filters_qs = urlencode({k: v for k, v in filters_carried.items() if v})
-        filters_preview_url = f"/artifacts-filters?{filters_qs}" if filters_qs else filters_preview_url
-
-    from src.content_systems.resolve import list_available
-
-    viewer = _content_system_viewer(user)
-    content_systems = list_available(viewer, content_kind="structure", limit=_ALL_CONTENT_SYSTEMS)
-    writing_styles = list_available(viewer, content_kind="style", limit=_ALL_CONTENT_SYSTEMS)
-    return templates.TemplateResponse(
-        request,
-        "artifacts.html",
-        {
-            **_chrome_ctx(request, user),
-            "preview_banner": preview_banner,
-            "preview_url": preview_url,
-            "filters_preview_url": filters_preview_url,
-            "artifacts": artifacts,
-            "groups": groups,
-            "grouped": grouped,
-            "group_by": group_by,
-            "views": views,
-            "view": view,
-            "sorts": sorts,
-            "sort": sort,
-            "default_sort": default_sort,
-            "q": q,
-            "tag": tag,
-            "keyword": keyword,
-            "owner": owner,
-            "owner_label": owner_label,
-            "owner_options": owner_options,
-            "owner_options_truncated": owner_options_truncated,
-            "owner_suggestions": owner_suggestions,
-            "owner_url_template": _url(owner="__OWNER__", q=None, offset=None),
-            "status": status,
-            "live": live,
-            "watching": watching,
-            "my_tags": my_tags,
-            "filters_active": filters_active,
-            "landing_mode": landing_mode,
-            "landing_guide": landing_guide,
-            "total": total,
-            "offset": offset,
-            "limit": limit,
-            "prev_url": _url(offset=max(0, offset - limit) or None) if offset else None,
-            "next_url": _url(offset=offset + limit) if offset + len(rows) < total else None,
-            "list_url": _url,
-            "design_systems": design_systems,
-            "design_systems_count": len(design_systems),
-            "content_systems": content_systems,
-            "writing_styles": writing_styles,
-            "default_visibility": cfg.get("default_visibility"),
-            "external_access": cfg.get("external_access"),
-            "host": cfg.get("host"),
-        },
-    )
-
-
-_ALL_CONTENT_SYSTEMS = 1_000_000
+@router.get("/artifacts/content-systems", response_class=HTMLResponse)
+async def artifacts_content_systems_alias(request: Request):
+    return RedirectResponse(url=_systems_tab_url("content-systems", request), status_code=308)
 
 
 def _content_system_viewer(user: dict) -> str:
@@ -13956,80 +12629,6 @@ def _content_system_viewer(user: dict) -> str:
     return ArtifactsService.content_system_viewer(user) or human_id(user)
 
 
-def _content_system_cards(user: dict) -> list[dict]:
-    from src.content_systems import resolve, starters
-
-    viewer = _content_system_viewer(user)
-    cards = []
-    for summary in resolve.list_available(viewer, limit=_ALL_CONTENT_SYSTEMS):
-        try:
-            found = resolve.resolve(summary["ref"], viewer)
-        except resolve.ContentSystemError:
-            continue
-        payload = found.payload
-        builtin = found.kind == "starter"
-        slug = found.ref.split("/", 1)[1].split("@", 1)[0] if builtin else None
-        example = starters.example_markdown(slug) if slug else None
-        example_title = next((line[2:].strip() for line in (example or "").splitlines() if line.startswith("# ")), None)
-        is_style = found.content_kind == "style"
-        cards.append(
-            {
-                "ref": found.ref,
-                "link": slug or found.ref,
-                "example_title": example_title,
-                "title": found.title,
-                "builtin": builtin,
-                "content_kind": found.content_kind,
-                "purpose": payload["purpose"],
-                "when_to_use": payload.get("when_to_use"),
-                "when_not_to_use": payload.get("when_not_to_use"),
-                "sections": [] if is_style else payload["sections"],
-                "languages": payload.get("languages", []) if is_style else [],
-                "max_words_in_lists": payload.get("sentence", {}).get("max_words_in_lists") if is_style else None,
-                "max_words_in_paragraphs": (
-                    payload.get("sentence", {}).get("max_words_in_paragraphs") if is_style else None
-                ),
-                "max_sentences": payload.get("paragraph", {}).get("max_sentences") if is_style else None,
-            }
-        )
-    return cards
-
-
-@router.get("/artifacts/content-systems", response_class=HTMLResponse)
-async def artifacts_content_systems_page(request: Request, user: dict = Depends(get_current_user)):
-    from app.instance_config import artifacts_config
-
-    if not artifacts_config().get("enabled"):
-        return RedirectResponse(url="/", status_code=302)
-
-    from app.api.artifacts import _service
-    from app.api.content_system_examples import example_link_for, missing_example_slugs
-    from app.artifacts.access import human_id
-    from app.auth.access import is_user_admin
-
-    svc = _service()
-    cards = _content_system_cards(user)
-    for card in cards:
-        card["example_url"] = (
-            example_link_for(card["link"], user) if card["builtin"] and card["content_kind"] != "style" else None
-        )
-    is_admin = is_user_admin(human_id(user))
-    return templates.TemplateResponse(
-        request,
-        "artifacts_content_systems.html",
-        {
-            **_chrome_ctx(request, user),
-            "is_page_admin": is_admin,
-            "missing_examples": missing_example_slugs() if is_admin else [],
-            "content_systems": cards,
-            "document_types": [c for c in cards if c["content_kind"] != "style"],
-            "writing_styles": [c for c in cards if c["content_kind"] == "style"],
-            "content_systems_count": len(cards),
-            "design_systems_count": len(svc.design_systems.list()),
-        },
-    )
-
-
 @router.get("/artifacts/content-systems/{ref:path}", response_class=HTMLResponse)
 async def artifacts_content_system_detail_page(ref: str, request: Request, user: dict = Depends(get_current_user)):
     from app.instance_config import artifacts_config
@@ -14037,10 +12636,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
     if not artifacts_config().get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.artifacts import _service
     from src.content_systems import render, resolve, starters
 
-    svc = _service()
     viewer = _content_system_viewer(user)
     builtin_slug = None
     try:
@@ -14083,8 +12680,8 @@ async def artifacts_content_system_detail_page(ref: str, request: Request, user:
             "showcase_url": f"{showcase_url}#style={builtin_slug}" if showcase_url else None,
             "latest_ref": latest_ref if builtin_slug and latest_ref != found.ref else None,
             "latest_link": builtin_slug,
-            "design_systems_count": len(svc.design_systems.list()),
-            "content_systems_count": len(_content_system_cards(user)),
+            "back_href": "/artifacts?"
+            + urlencode({"view": "content-systems", "sel": builtin_slug or found.ref.split("@", 1)[0]}),
         },
     )
 
@@ -14171,12 +12768,9 @@ def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
 
 
 def _artifact_list_return(value: str | None) -> str:
-    if (
-        value
-        and (value == "/artifacts-filters" or value.startswith("/artifacts-filters?"))
-        and "\\" not in value
-        and "//" not in value
-    ):
+    if value and value.startswith("/artifacts-filters"):
+        value = "/artifacts" + value.removeprefix("/artifacts-filters")
+    if value and (value == "/artifacts" or value.startswith("/artifacts?")) and "\\" not in value and "//" not in value:
         return value
     return "/artifacts"
 

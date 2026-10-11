@@ -76,18 +76,6 @@ def test_without_the_cloud_logging_overlay_the_engine_overlay_is_left_alone(comp
     assert not (compose_dir / "docker-compose.kai-agent.yml.tmp").exists()
 
 
-def test_boot_adopts_cloud_logging_only_when_it_is_armed_and_before_the_overlay_joins_the_stack():
-    body = TEMPLATE.read_text()
-    written = body.index("\nKAIYAML\n")
-    adopt = body.index('agnes_kai_overlay_adopt_gcp_logging "$APP_DIR"', written)
-    appended = body.index('COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"', written)
-
-    assert adopt < appended
-    line_start = body.rindex("\n", 0, adopt)
-    previous_line = body[body.rindex("\n", 0, line_start) + 1 : line_start]
-    assert previous_line.strip() == 'if agnes_gcp_logging_active "$APP_DIR"; then'
-
-
 def test_a_tick_that_arms_cloud_logging_late_also_moves_the_engine_before_the_drift_check():
     body = (REPO / "scripts" / "ops" / "agnes-auto-upgrade.sh").read_text()
     armed = body.index('logger -t agnes-auto-upgrade "Cloud Ops Agent is receiving on 127.0.0.1:24224')

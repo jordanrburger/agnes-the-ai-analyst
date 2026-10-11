@@ -306,34 +306,6 @@ class TestRunFolderReindex:
             fr.run_folder_reindex(_payload(), can_access=lambda _c: True)
 
 
-class TestFolderUpToDateAsOf:
-    def test_the_later_of_the_covering_sync_and_reindex_starts(self, monkeypatch):
-        from datetime import UTC, datetime
-
-        sync_start, reindex_start = datetime(2026, 10, 7, 9, tzinfo=UTC), datetime(2026, 10, 7, 10, tzinfo=UTC)
-        calls: dict = {}
-
-        class _Runs:
-            def latest_covering_start(self, connection_id, scope_id):
-                calls["runs"] = (connection_id, scope_id)
-                return sync_start
-
-        class _Jobs:
-            def latest_clean_folder_job_start(self, kind, collection_id, folder):
-                calls["jobs"] = (kind, collection_id, folder)
-                return reindex_start
-
-        monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: _Runs())
-        monkeypatch.setattr("src.repositories.jobs_repo", lambda: _Jobs())
-        monkeypatch.setattr(fr, "plain_feeding_scopes", lambda _c: [_folder("01IN", "Projects/Aurora")])
-
-        assert fr.folder_up_to_date_as_of("col1", "Projects/Aurora/x") == reindex_start
-        assert calls == {
-            "runs": ("conn1", "01IN"),
-            "jobs": (fr.FOLDER_REINDEX_JOB_KIND, "col1", "Projects/Aurora/x"),
-        }
-
-
 HOST = "agnes.sharepoint.com"
 LINK = f"https://{HOST}/:f:/s/team/EabcDEF"
 

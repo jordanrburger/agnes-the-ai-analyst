@@ -108,4 +108,11 @@ describe('CollapsibleList', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(within(list()).getAllByRole('listitem')).toHaveLength(2)
   })
+
+  it('wraps long summaries instead of truncating when asked', () => {
+    const { container } = render(
+      <CollapsibleList label="Notes" wrap items={[{ id: 'a', summary: 'A long note' }]} />,
+    )
+    expect(container.firstChild).toHaveClass('collapsible-list--wrap')
+  })
 })

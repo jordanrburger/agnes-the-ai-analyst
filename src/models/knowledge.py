@@ -307,23 +307,6 @@ class AuthoringSuggestion(Base):
     __table_args__ = (Index("idx_authoring_suggestions_status", "status"),)
 
 
-class MemoryMiningConsent(Base):
-    """v78 per-user opt-IN to having one's session transcripts mined into
-    shared corporate memory (privacy gate). Mirrors ``src/db.py``
-    ``memory_mining_consent``."""
-
-    __tablename__ = "memory_mining_consent"
-
-    user_email: Mapped[str] = mapped_column(String, primary_key=True)
-    opted_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=text("CURRENT_TIMESTAMP"),
-        nullable=False,
-    )
-
-
 class KnowledgeItemFollowUp(Base):
     """A follow-up prompt a knowledge item offers under a chat answer that
     cites one of its ``applies_to`` refs (spec 2026-09-16 §2.1).

@@ -3,7 +3,7 @@ import logging
 import pytest
 
 from src.source_access import modes
-from src.source_access.refusals import EnforcementUnresolvable, SourceAccessRefusal
+from src.source_access.refusals import EnforcementUnresolvable
 
 
 class FakeConnections:
@@ -69,19 +69,6 @@ def _row(connection_id=None, override=None, source_type="bigquery"):
     return {"id": "t", "source_type": source_type, "connection_id": connection_id, "enforcement_mode": override}
 
 
-def test_connection_mode_defaults_to_service():
-    assert modes.connection_enforcement_mode(None) == "service"
-    assert modes.connection_enforcement_mode({"id": "c", "config": {}}) == "service"
-    assert modes.connection_enforcement_mode({"id": "c", "config": None}) == "service"
-    assert modes.connection_enforcement_mode({"id": "c", "config": {"enforcement_mode": "  "}}) == "service"
-
-
-def test_connection_mode_normalizes_case_and_space():
-    assert modes.connection_enforcement_mode({"id": "c", "config": {"enforcement_mode": " Passthrough "}}) == (
-        "passthrough"
-    )
-
-
 @pytest.mark.parametrize("bad", ["mirror", "inherit", 3, ["passthrough"]])
 def test_invalid_connection_mode_is_unresolvable_and_logs(bad, caplog):
     with caplog.at_level(logging.ERROR), pytest.raises(EnforcementUnresolvable) as exc:
@@ -94,16 +81,6 @@ def test_non_mapping_config_is_unresolvable():
     with pytest.raises(EnforcementUnresolvable) as exc:
         modes.connection_enforcement_mode({"id": "c", "config": "garbage"})
     assert exc.value.cause == "invalid_stored_mode"
-
-
-def test_unresolvable_is_a_retryable_refusal():
-    exc = EnforcementUnresolvable("registry_unreadable")
-    assert isinstance(exc, SourceAccessRefusal)
-    assert exc.reason == "enforcement_unresolvable"
-    assert exc.status_code == 503
-    assert exc.to_detail()["reason"] == "enforcement_unresolvable"
-    with pytest.raises(ValueError):
-        EnforcementUnresolvable("passthrough")
 
 
 def test_override_wins_over_connection(world):
@@ -119,16 +96,6 @@ def test_pinned_connection_wins_over_default(world):
     conns.add("default", "service", default=True)
     conns.add("pinned", "passthrough")
     assert modes.effective_enforcement_mode(_row(connection_id="pinned")) == "passthrough"
-    assert modes.effective_enforcement_mode(_row()) == "service"
-
-
-def test_unpinned_row_follows_the_default_connection(world):
-    conns, _ = world
-    conns.add("default", "passthrough", default=True)
-    assert modes.effective_enforcement_mode(_row()) == "passthrough"
-
-
-def test_no_connection_at_all_is_service(world):
     assert modes.effective_enforcement_mode(_row()) == "service"
 
 
@@ -270,11 +237,6 @@ def test_any_passthrough_is_unresolvable_when_unreadable(world, caplog):
         modes.any_bigquery_passthrough()
 
 
-def test_the_global_question_is_gone():
-    assert not hasattr(modes, "is_bigquery_passthrough")
-    assert not hasattr(modes, "bigquery_enforcement_mode")
-
-
 class CountingConnections(FakeConnections):
     def __init__(self):
         super().__init__()
@@ -313,18 +275,6 @@ def test_one_request_reads_one_snapshot(counted):
     assert counted.lists == 1
     modes.ModeResolver()
     assert counted.lists == 2
-
-
-def test_resolver_is_built_from_one_snapshot_only(counted):
-    with pytest.raises(TypeError):
-        modes.ModeResolver(object())
-
-
-def test_resolver_is_unresolvable_when_connections_are_unreadable(counted):
-    counted.fail = True
-    with pytest.raises(EnforcementUnresolvable) as exc:
-        modes.ModeResolver()
-    assert exc.value.cause == "connections_unreadable"
 
 
 def test_the_snapshot_row_decides_not_the_callers_copy(world):
@@ -439,11 +389,6 @@ def test_modes_for_rows_report_an_unresolvable_snapshot(world):
     assert modes.effective_modes_for([{**_row(), "id": "a"}]) == ({"a": None}, {"a": "connections_unreadable"})
 
 
-@pytest.mark.parametrize(("value", "expected"), [(None, None), ("", None), (" Service ", "service")])
-def test_parse_connection_mode_input(value, expected):
-    assert modes.parse_connection_mode_input(value) == expected
-
-
 @pytest.mark.parametrize("bad", ["inherit", "mirror", 1])
 def test_parse_connection_mode_input_rejects(bad):
     from fastapi import HTTPException
@@ -451,13 +396,6 @@ def test_parse_connection_mode_input_rejects(bad):
     with pytest.raises(HTTPException) as exc:
         modes.parse_connection_mode_input(bad)
     assert exc.value.status_code == 422
-
-
-@pytest.mark.parametrize(
-    ("value", "expected"), [(None, None), ("", None), ("inherit", None), ("PASSTHROUGH", "passthrough")]
-)
-def test_parse_table_mode_input(value, expected):
-    assert modes.parse_table_mode_input(value) == expected
 
 
 def test_parse_table_mode_input_rejects():

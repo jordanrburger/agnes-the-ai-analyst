@@ -27,6 +27,7 @@ SIGNAL_NOT_RUNNING_HERE = "not_running_here"
 SIGNAL_PENDING_RETRY = "pending_retry"
 
 CANCEL_CHAT_RUN = "chat_run"
+CHAT_STOP_REQUESTED = "requested"
 
 CONTROL_CANCEL = "cancel"
 CONTROL_CANCEL_TEARDOWN = "cancel_teardown"
@@ -187,6 +188,93 @@ def signal_run(session_id: str, turn_id: str | None, run_id: str) -> str:
     return SIGNAL_FORWARDED
 
 
+def request_turn_cancel(chat_id: str, turn_ids: list[str], user_id: str) -> list[dict[str, Any]]:
+    from src.repositories import chat_turns_repo
+
+    repo = chat_turns_repo()
+    decisions: list[dict[str, Any]] = []
+    for turn_id in dict.fromkeys(turn_ids):
+        request = repo.request_stop(chat_id, turn_id, user_id)
+        decision: dict[str, Any] = {"turn_id": turn_id, "state": request.state, "signal": None}
+        if request.state == CHAT_STOP_REQUESTED:
+            try:
+                decision["signal"] = signal_turn(chat_id, turn_id)
+            except Exception:
+                logger.warning(
+                    "chat turn %s of %s: the stop signal could not be sent; the sweep retries it",
+                    turn_id,
+                    chat_id,
+                    exc_info=True,
+                )
+                decision["signal"] = SIGNAL_PENDING_RETRY
+        decisions.append(decision)
+    return decisions
+
+
+def _retry_turn_stops(limit: int) -> dict[str, int]:
+    from src.repositories import chat_turns_repo
+
+    counts = {"signalled": 0, "escalated": 0, "skipped": 0, "errors": 0}
+    repo = chat_turns_repo()
+    for row in repo.claim_unconfirmed_stops(limit):
+        try:
+            outcome = _retry_one_turn_stop(row)
+            counts[outcome] += 1
+            if outcome in ("signalled", "escalated"):
+                repo.record_stop_attempt(str(row["chat_id"]), str(row["turn_id"]))
+        except Exception:
+            logger.warning(
+                "chat turn stop sweep: retrying %s of %s failed", row.get("turn_id"), row.get("chat_id"), exc_info=True
+            )
+            counts["errors"] += 1
+            try:
+                repo.record_stop_attempt(str(row["chat_id"]), str(row["turn_id"]))
+            except Exception:
+                logger.warning("chat turn stop sweep: counting the failed attempt failed", exc_info=True)
+    return counts
+
+
+def _retry_one_turn_stop(row: Mapping[str, Any]) -> str:
+    from app.chat import routing
+
+    chat_id = str(row["chat_id"])
+    turn_id = str(row["turn_id"])
+    owner = routing.owner_state(chat_id)
+    if not owner.resolved:
+        return "skipped"
+    if int(row.get("attempts") or 0) < TARGETED_SIGNAL_ATTEMPTS:
+        signal_turn(chat_id, turn_id)
+        return "signalled"
+    return _escalate_turn_stop(chat_id, turn_id, owner.owner)
+
+
+def _escalate_turn_stop(chat_id: str, turn_id: str, owner: str | None) -> str:
+    from app.chat import inbound, routing
+
+    manager, loop = _manager_and_loop()
+    op_id = inbound.new_kill_op_id()
+    if owner is not None and not (manager is not None and loop is not None and owner == routing.this_gateway_id()):
+        _publish(chat_id, CONTROL_CANCEL_TEARDOWN, {"op_id": op_id, "turn_id": turn_id, "chat_turn": "1"})
+        return "escalated"
+    if manager is None or loop is None:
+        return "skipped"
+    _on_loop(loop, manager.stop_turn_teardown(chat_id, op_id, turn_id=turn_id))
+    return "escalated"
+
+
+def signal_turn(chat_id: str, turn_id: str) -> str:
+    manager, loop = _manager_and_loop()
+    if manager is not None and loop is not None:
+        outcome = _on_loop(loop, manager.signal_turn_cancel(chat_id, turn_id))
+        return SIGNAL_FORWARDED if outcome == "published" else str(outcome)
+    from app.chat import routing
+
+    if routing.owner_of(chat_id) is None:
+        return SIGNAL_NOT_RUNNING_HERE
+    _publish(chat_id, CONTROL_CANCEL, {"turn_id": turn_id, "signal_only": "1"})
+    return SIGNAL_FORWARDED
+
+
 def retry_unconfirmed(limit: int = SWEEP_BATCH) -> dict[str, Any]:
     if not _use_pg():
         return {"status": "skipped", "reason": "requires_postgres_backend"}
@@ -197,7 +285,16 @@ def retry_unconfirmed(limit: int = SWEEP_BATCH) -> dict[str, Any]:
         except Exception:
             logger.warning("agent run cancel sweep: retrying %s failed", row.get("run_id"), exc_info=True)
             counts["errors"] += 1
+    if _chat_stops_enabled():
+        for key, value in _retry_turn_stops(limit).items():
+            counts[key] += value
     return {"status": "ok", **counts}
+
+
+def _chat_stops_enabled() -> bool:
+    from app.chat.durable_turns import enabled
+
+    return enabled()
 
 
 def _retry_one(row: Mapping[str, Any]) -> str:

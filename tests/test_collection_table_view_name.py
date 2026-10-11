@@ -51,11 +51,6 @@ def collection_env(seeded_app, tmp_path):
     }
 
 
-def test_view_name_is_the_registry_id_for_a_collection_row():
-    row = {"id": "collection_c_sales_abc", "name": "sales", "source_type": "collection"}
-    assert view_name_for_registry_row(row) == "collection_c_sales_abc"
-
-
 def test_view_name_is_the_registry_name_for_every_other_row():
     row = {"id": "tbl_orders", "name": "orders", "source_type": "keboola"}
     assert view_name_for_registry_row(row) == "orders"

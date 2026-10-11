@@ -134,6 +134,43 @@ class TestCatalogTableDetailApi:
         assert body["sample_questions"] == ["What is X?"]
         assert body["parent_packages"] == [{"slug": slug, "name": "Granted Pkg"}]
 
+    def test_detail_carries_structured_docs_and_gotchas(self, seeded_app):
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(
+            table_id,
+            "Documented Table",
+            grain="One row per order",
+            platforms=["web", "mobile"],
+            partition_col="order_date",
+            history="Full history since 2024",
+            gotchas=[
+                {"key": True, "body": "order_id repeats before 2025."},
+                {"body": "Refunds arrive a day late."},
+                "not a gotcha object",
+            ],
+        )
+        c = seeded_app["client"]
+        resp = c.get(f"/api/catalog/tables/{table_id}", headers=_auth(seeded_app["admin_token"]))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["grain"] == "One row per order"
+        assert body["platforms"] == ["web", "mobile"]
+        assert body["partition_col"] == "order_date"
+        assert body["history"] == "Full history since 2024"
+        assert body["gotchas"] == [
+            {"key": True, "body": "order_id repeats before 2025."},
+            {"key": False, "body": "Refunds arrive a day late."},
+        ]
+
+    def test_detail_without_structured_docs_returns_empty_values(self, seeded_app):
+        table_id = f"t-{uuid.uuid4().hex[:8]}"
+        _make_table(table_id, "Bare Table")
+        c = seeded_app["client"]
+        body = c.get(f"/api/catalog/tables/{table_id}", headers=_auth(seeded_app["admin_token"])).json()
+        assert body["grain"] is None
+        assert body["platforms"] == []
+        assert body["gotchas"] == []
+
     def test_admin_sees_table_even_without_parent_package(self, seeded_app):
         table_id = f"t-{uuid.uuid4().hex[:8]}"
         _make_table(table_id, "Orphan Table")

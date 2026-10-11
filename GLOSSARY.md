@@ -135,6 +135,22 @@ _Avoid_: Pending claim
 A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
 _Avoid_: Rejected fact
 
+## Semantic Layer
+
+The business meaning of an organization's data, held as semantic models that describe datasets, fields, metrics, relationships and glossary terms. A semantic model a source owns is changed at that source; Agnes adds only reviewed Semantic Annotations on top.
+
+**Semantic Finding**:
+An admin's verified statement that one attribute of one object in a semantic model a source owns is wrong or missing something. It opens an Improvement Proposal; only an approved finding changes what readers see, as a Semantic Annotation.
+_Avoid_: Finding (alone), semantic signal, semantic feedback (an answer flagged as wrong is a different thing)
+
+**Semantic Annotation**:
+Agnes's own addition to, or correction of, one attribute of one object in a semantic model that a source owns. It is kept apart from the source's document, shown to every reader of the model with its origin labelled, and stops being shown when the source's text changes under it or the source adopts it.
+_Avoid_: Override, patch, local edit, annotation (alone)
+
+**Effective Document**:
+A semantic model's document as readers receive it, meaning the source's document with its active Semantic Annotations applied.
+_Avoid_: Merged model, overlay
+
 ## Collections
 
 **Collection**:
@@ -253,6 +269,22 @@ _Avoid_: Thumbnail (that is the live preview of the page, not an image), preview
 Where an instance keeps the files of every Artifact: an S3-compatible bucket, a Google Cloud Storage bucket or a directory on the server's disk. Its access keys, when it needs any, are its object store credentials: an admin sets them and Agnes never shows them again.
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
+**Verified number**:
+A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, per-reader data, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
+_Avoid_: Certified number, trusted number, validated number
+
+**Refresh on open**:
+A metric owner's live switch that lets Artifacts refresh that metric's verified numbers when a signed-in reader opens a report, only for numbers that are due. It is outside the approval and never changes it.
+_Avoid_: Auto-refresh, auto-update
+
+**Filtered run**:
+A reader's own execution of a verified-metric entry of an Artifact with filters the entry, the Approved Metric and the metric owner's policy all allow. Filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, can be inspected like any Verified number.
+_Avoid_: Drill-down, ad-hoc query, slicer
+
+**Report component**:
+A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
+_Avoid_: Widget, block, card (as the name)
+
 **Design system**:
 A versioned brand kit for Artifacts: design tokens, role aliases, components, and written guidance on how a document in that brand looks. An Artifact version records the design-system version it was authored against; a new version keeps its base version's design system unless the publish replaces or removes it.
 _Avoid_: Theme (that is the Agnes UI's colour scheme), brand kit, template (as the name)
@@ -268,6 +300,10 @@ _Avoid_: Template, content type, format
 **Writing style**:
 The kind of Content system that says how a document's sentences are written: the languages it covers, sentence and paragraph length limits, rules, words to avoid with what to use instead, before-and-after examples and a checklist. It owns wording and sentence construction, never structure: it cannot remove a section or relax a budget, and facts, numbers and quotes are preserved. An Artifact version records its writing style in `writing_style`, and a check reports where the text breaks its limits.
 _Avoid_: Tone of voice, house style, style guide, theme (that is a Design system or the Agnes UI colour scheme)
+
+**Artifact starter**:
+What a new Artifact of a given kind begins from: the Design system and the Document type an admin recommends for it (when the person starting it can use them), plus a skeleton document whose numbers say "not configured" until queries are added. The only kind today is the report. A starter fills only what the person did not choose themselves, pins the versions when the Artifact is created, and authorises nothing: recommending a Design system never gives anyone access to it, and changing the recommendation never restyles an existing Artifact.
+_Avoid_: Template, scaffold, boilerplate, preset
 
 **Decision**:
 A record on one Artifact of something decided about it: what was decided and why, its outcome (accepted, rejected or deferred), who decided and when, and the comments it came from. Editors record Decisions and every reader of the Artifact sees them; a later accepted Decision can replace an earlier one, which then reads as superseded. A Decision is a record beside the document and never changes it.
@@ -314,7 +350,7 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose; one captured without that choice never counts as support. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
 
 **Memory Item**:
@@ -587,6 +623,26 @@ _Avoid_: Provider type, SSO mode, IdP flavour
 How one of a shared agent's connections signs in when someone other than its owner chats with the agent, for a connection where each person signs in with their own login: each person with their own sign-in (the default), with the owner's sign-in, or only for the owner. A connection with one login for everyone, and a token stored for the agent itself, have no Sign-in Mode.
 _Avoid_: Owner credentials, borrowed login, delegated auth, credential sharing
 
+## Metrics
+
+The agreed business calculations Agnes serves, and how a person vouches for one.
+
+**Approved Metric**:
+A metric whose owner or an admin has signed off on its exact calculation: the table it reads, the aggregate, the filters that always apply, and the breakdowns and time grains allowed. It stays approved only while its definition is unchanged; once the definition changes the approval is lapsed and the metric is unverified until approved again. A metric nobody has approved is not "unapproved" in a bad sense: it is still the registered definition, just not verified.
+_Avoid_: Certified metric, verified metric, blessed metric
+
+**Metric Owner**:
+The one person accountable for a metric's definition, assigned by an admin. A metric without an owner cannot be approved. An admin who approves in the owner's place is recorded as an override.
+_Avoid_: Steward, maintainer
+
+**Approval Contract**:
+What an approver vouches for when approving a metric: one registered table, one aggregate expression, the required filters, the time column and the dimensions and grains a caller may use. Answers for an Approved Metric are built from the contract and nothing else.
+_Avoid_: Metric spec, approval scope
+
+**Certified Query**:
+A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
+_Avoid_: Verified query, approved query, saved query
+
 ## MCP
 
 External Model Context Protocol servers whose tools Agnes offers to its people.
@@ -642,6 +698,10 @@ _Avoid_: Spend limit, budget exhausted, cancelled turn
 **Interrupted Answer**:
 A chat answer that stopped because the server running it restarted or was lost, kept with the part that had been written and marked as interrupted. It is not a failure of the question and it is never sent again by itself; the person asks again. Only an instance that turned on durable chat turns records it this way.
 _Avoid_: Lost answer, crashed turn, failed turn
+
+**Stop Request**:
+A person's ask that a chat answer end, recorded on the turn. It is requested until the server has proof the answer is no longer running, and only then confirmed; an answer that had already finished keeps its text and is not rewritten. The page never says "Stopped" before the proof exists.
+_Avoid_: Cancel, kill, abort (those name the engine action, not the person's ask)
 
 **Run Transcript**:
 The record of what one agent run said and did: its messages in order, each tool call with the result it got, and the purchases it made. Only the person the run ran as, the agent's owner when the run ran as the owner, and admins may read it; credential-like header values in it are hidden.

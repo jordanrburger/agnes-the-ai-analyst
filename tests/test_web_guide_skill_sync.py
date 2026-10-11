@@ -67,6 +67,10 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "(app/auth/providers/password.py), outside app/web/router.py's "
         "sweep; linked from the rail's user menu as 'Change password'"
     ),
+    "/artifacts": (
+        "live SPA page (web/pages route record, legacy: false) that replaced the Jinja list in "
+        "app/web/router.py; linked from the rail's Artifacts entry"
+    ),
     "/inbox": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; linked from the rail's Inbox entry with the unread badge"
@@ -91,17 +95,9 @@ ALLOWED_EXTRA_PATHS: dict[str, str] = {
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the Schedules list reached from the Agents area"
     ),
-    "/artifacts/design-systems": (
-        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
-        "app/web/router.py; the design systems list reached from the Artifacts area"
-    ),
     "/me/issues": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
         "app/web/router.py; the reporter's own issue list"
-    ),
-    "/me/memory-mining": (
-        "live SPA page (web/pages route record, legacy: false) with no Jinja route in "
-        "app/web/router.py; the memory mining review reached from the account area"
     ),
     "/marketplace/format-guide": (
         "live SPA page (web/pages route record, legacy: false) with no Jinja route in "

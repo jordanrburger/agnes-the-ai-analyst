@@ -28,8 +28,6 @@ import pytest
 
 CSS = Path(__file__).resolve().parents[1] / "app" / "web" / "static"
 COMPONENTS = CSS / "css" / "components.css"
-ADMIN_PAGE = CSS / "css" / "admin_page.css"
-LEGACY = CSS / "style-custom.css"
 TEMPLATES = Path(__file__).resolve().parents[1] / "app" / "web" / "templates"
 
 
@@ -48,43 +46,6 @@ def _blocks(text: str, selector: str) -> list[str]:
         if selector in m.group(1):
             out.append(m.group(0))
     return out
-
-
-class TestOneDefinition:
-    def test_the_item_is_defined_in_the_global_component_sheet(self):
-        """Global, not admin-only: Library is not an admin page."""
-        css = COMPONENTS.read_text()
-        assert ".tab-strip__item" in css
-        assert "border-bottom: 2px solid transparent" in css
-
-    def test_the_legacy_copy_is_gone(self):
-        """It was the copy on legacy tokens, and the reason two admin pages
-        rendered a different blue from the third."""
-        css = LEGACY.read_text()
-        assert not _blocks(css, ".tab-strip"), "style-custom.css defines .tab-strip again"
-
-    def test_the_flow_variant_keeps_connectors_and_nothing_else(self):
-        """`.tab-flow` adds arrows to a strip; it does not restate what a tab
-        is. Its own comment said so while carrying a second copy of the item
-        rules — which is exactly how the two drifted."""
-        css = ADMIN_PAGE.read_text()
-        for block in _blocks(css, ".tab-flow__item"):
-            # The responsive `flex: 0 0 auto` is layout inside the scroll
-            # container, not an item look.
-            assert "color" not in block and "font-size" not in block, (
-                f"admin_page.css restyles the tab item again: {block.strip()[:90]}"
-            )
-
-    @pytest.mark.parametrize("prop", ["font-size: 13.5px", "font-weight: 600", "padding: 9px 14px 10px"])
-    def test_the_shared_item_carries_the_look(self, prop):
-        assert prop in COMPONENTS.read_text()
-
-    def test_the_shared_rules_use_ds_tokens_only(self):
-        """The legacy copy's `--primary` / `--text-secondary` / `--border` are
-        what made the same component render two different blues."""
-        blocks = "\n".join(_blocks(COMPONENTS.read_text(), ".tab-strip"))
-        for legacy in ("var(--primary)", "var(--text-secondary)", "var(--border)"):
-            assert legacy not in blocks, f"the shared tab rules use the legacy token {legacy}"
 
 
 class TestEveryStripUsesIt:
@@ -118,24 +79,6 @@ class TestEveryStripUsesIt:
         src = (TEMPLATES / "library.html").read_text()
         tag = src.split('id="lib-tabs"', 1)[0].rsplit("<div", 1)[1]
         assert "fbar-seg" not in tag, f"the library tab container carries the pill control's chrome again: <div{tag}"
-
-    def test_the_library_keeps_its_engine_hook(self):
-        """`.fbar-seg__btn` is how filter_toolbar.js finds these buttons. The
-        look moved to `.tab-strip`; the hook must not move with it, or the
-        Knowledge/Capabilities switch silently stops working — which renders
-        identically to working."""
-        src = (TEMPLATES / "library.html").read_text()
-        assert "fbar-seg__btn" in src
-        assert 'id="lib-tabs"' in src
-
-    def test_the_library_no_longer_restyles_the_tab_itself(self):
-        """Placement is the page's; the look is the component's."""
-        src = (TEMPLATES / "library.html").read_text()
-        for gone in (
-            ".lib-head .lib-tabs .fbar-seg__btn {",
-            ".lib-head .lib-tabs .fbar-seg__btn.is-active {",
-        ):
-            assert gone not in src, f"library.html restyles the tab again: {gone}"
 
 
 class TestActiveStateAttributeIsMaintained:

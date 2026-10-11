@@ -314,4 +314,14 @@
 0250_chat_durable_turns
 0251_memory_item_usage
 0252_chat_upload_conversions
-0253_memory_checks
+0253_drop_memory_mining_consent
+0254_metric_approvals
+0255_chat_turn_stop
+0256_semantic_annotations
+0257_artifact_verified_numbers
+0258_memory_explicit_capture
+0259_certified_queries
+0260_certified_query_usage
+0261_metric_execution_policy
+0262_metric_filter_policy
+0263_memory_checks

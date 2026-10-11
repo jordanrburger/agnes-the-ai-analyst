@@ -18,8 +18,6 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PICKER = ROOT / "app" / "web" / "static" / "js" / "chat_artifact_picker.js"
 CHAT_JS = ROOT / "app" / "web" / "static" / "js" / "chat.js"
-CHAT_TEMPLATE = ROOT / "app" / "web" / "templates" / "chat.html"
-CHAT_CSS = ROOT / "app" / "web" / "static" / "css" / "chat.css"
 
 
 def _run(script: str) -> object:
@@ -53,33 +51,6 @@ def test_a_pasted_link_yields_only_its_reference():
     assert dict(got) == cases
 
 
-def test_filter_matches_title_and_owner_case_insensitively():
-    rows = [
-        {"id": "a", "title": "Quarterly Report", "owner_name": "Ann", "owner_email": "ann@example.com"},
-        {"id": "b", "title": "Churn deep-dive", "owner_name": "Bob", "owner_email": "bob@example.com"},
-        {"id": "c", "title": None, "owner_name": "Ann Other"},
-    ]
-    got = _run(
-        f"const rows = {json.dumps(rows)};"
-        "console.log(JSON.stringify(['', 'quarter', 'ANN', 'bob@', 'nothing'].map((q) => P.filterRows(rows, q).map((r) => r.id))));"
-    )
-    assert got == [["a", "b", "c"], ["a"], ["a", "c"], ["b"], []]
-
-
-def test_chip_label_is_title_and_version_never_markup():
-    items = [
-        {"ref": "a", "title": "Quarterly report", "version": 3},
-        {"ref": "b", "title": "<b>bold</b> & co", "version": None},
-        {"ref": "shr_x", "title": "", "version": 2},
-        {"ref": "c", "title": "x" * 80, "version": 1},
-    ]
-    got = _run(f"console.log(JSON.stringify({json.dumps(items)}.map(P.chipLabel)));")
-    assert got[0] == "Quarterly report · v3"
-    assert got[1] == "<b>bold</b> & co"
-    assert got[2] == "Artifact shr_x · v2"
-    assert got[3] == "x" * 59 + "… · v1"
-
-
 def test_rows_from_a_server_query_are_shown_as_is_only_while_they_answer_the_current_input():
     """the server searches summary, keywords and tags too;
     re-filtering its answer by title/owner hid valid hits. Devin (round 2):
@@ -109,72 +80,6 @@ def test_rows_from_a_server_query_are_shown_as_is_only_while_they_answer_the_cur
     assert 'picker.rowsToShow(_artifactRows, _artifactRowsQuery, pastedRef ? "" : query)' in js
 
 
-def test_items_come_from_rows_by_internal_id_and_from_refs_with_the_list_lending_the_title():
-    rows = [{"id": "art1", "share_id": "shr1", "title": "One", "head_version": 4}]
-    got = _run(
-        f"const rows = {json.dumps(rows)};"
-        "console.log(JSON.stringify([P.itemFromRow(rows[0]), P.itemFromRef('shr1', rows), P.itemFromRef('art1', rows),"
-        " P.itemFromRef('unknown9', rows), P.itemFromRef('bad ref', rows), P.itemFromRow({})]));"
-    )
-    assert got[0] == {"ref": "art1", "id": "art1", "title": "One", "version": 4}
-    assert got[1] == {"ref": "shr1", "id": "art1", "title": "One", "version": 4}
-    assert got[2] == {"ref": "art1", "id": "art1", "title": "One", "version": 4}
-    assert got[3] == {"ref": "unknown9", "id": None, "title": "", "version": None}
-    assert got[4] is None and got[5] is None
-
-
-def test_the_staged_list_caps_at_five_dedupes_by_artifact_and_round_trips():
-    got = _run(
-        """
-const events = [];
-P.onChange((items) => events.push(items.map((i) => i.ref)));
-const results = [];
-results.push(P.stage({ref: 'art1', id: 'art1', title: 'One', version: 1}));
-results.push(P.stage({ref: 'shr1', id: 'art1', title: 'One', version: 1}));   // same artifact by share id
-results.push(P.stage({ref: 'art1', id: 'art1', title: 'One', version: 1}));   // same ref
-for (let i = 2; i <= 5; i++) results.push(P.stage({ref: 'art' + i, id: 'art' + i, title: 'T' + i, version: i}));
-results.push(P.stage({ref: 'art6', id: 'art6', title: 'Six', version: 6}));   // over the cap
-results.push(P.stage({ref: 'bad ref', id: null, title: '', version: null}));
-const full = P.isFull();
-P.unstage('art3');
-const afterRemove = P.list().map((i) => i.ref);
-const taken = P.take();
-const emptied = P.count();
-P.stage({ref: 'art9', id: 'art9', title: 'Nine', version: 9});
-P.restore(taken);
-const restored = P.list().map((i) => i.ref);
-const wire = P.toWire(P.list());
-console.log(JSON.stringify({results, full, afterRemove, taken: taken.map((i) => i.ref), emptied, restored, wire, events: events.length}));
-"""
-    )
-    assert got["results"] == ["added", "duplicate", "duplicate", "added", "added", "added", "added", "full", "invalid"]
-    assert got["full"] is True
-    assert got["afterRemove"] == ["art1", "art2", "art4", "art5"]
-    assert got["taken"] == ["art1", "art2", "art4", "art5"] and got["emptied"] == 0
-    # The refused message's chips come back AHEAD of what was staged since,
-    # still under the cap — five in total, `art9` kept.
-    assert got["restored"] == ["art1", "art2", "art4", "art5", "art9"]
-    assert got["wire"] == [{"ref": r} for r in ["art1", "art2", "art4", "art5", "art9"]]
-    assert got["events"] >= 8
-
-
-def test_the_template_offers_the_menu_item_the_dialog_and_the_chip_strip_in_the_right_order():
-    html = CHAT_TEMPLATE.read_text()
-    menu = html[html.index('id="chat-plus-menu"') : html.index("</ul>", html.index('id="chat-plus-menu"'))]
-    actions = [m for m in menu.split('data-upload-action="')[1:]]
-    order = [a.split('"')[0] for a in actions]
-    assert order == ["data", "store", "media", "artifact", "existing"]
-    assert "Artifact</span>" in menu
-    assert 'id="chat-artifact-overlay"' in html and 'id="chat-artifact-search"' in html
-    assert 'id="chat-artifact-list"' in html and 'id="chat-artifact-chips"' in html
-    # The chip strip sits with the attachment strip, above the composer pill.
-    assert (
-        html.index('id="chat-attachments"') < html.index('id="chat-artifact-chips"') < html.index('id="chat-plus-btn"')
-    )
-    # A classic script, defined before the chat module runs.
-    assert html.index("js/chat_artifact_picker.js") < html.index("js/chat.js")
-
-
 def test_chat_js_sends_the_refs_on_the_frame_and_renders_titles_as_text():
     js = CHAT_JS.read_text()
     assert "client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts)" in js
@@ -189,12 +94,6 @@ def test_chat_js_sends_the_refs_on_the_frame_and_renders_titles_as_text():
     # The dialog's search box takes a pasted link through the one parser.
     assert "picker.parseRef(" in js
     assert "/api/artifacts?" in js
-
-
-def test_the_chip_classes_have_css_rules():
-    css = CHAT_CSS.read_text()
-    for cls in ("cloud-chat-artifact-chip", "msg-artifact-chips", "msg-artifact-chip", "cloud-chat-artifact-row"):
-        assert f".{cls}" in css, cls
 
 
 def test_restore_is_all_or_nothing_and_can_stage_says_so_first():

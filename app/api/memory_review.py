@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.api.semantic_annotations import SemanticAnnotationAdminOut
 from app.auth.access import is_user_admin
 from app.auth.dependencies import require_person_credential
 from app.auth.elevation import elevation_paused
@@ -15,6 +16,8 @@ from src.corporate_memory.curation import curated_domain_ids
 from src.corporate_memory.review import ReviewError, decide, retire_item
 from src.repositories import improvement_proposals_repo, memory_checks_repo, memory_items_repo
 from src.repositories.improvement_proposals_pg import STATUS_UNVERIFIED, STATUS_VERIFIED
+from src.semantic.annotation_review import TARGET_KIND as SEMANTIC_TARGET_KIND
+from src.semantic.annotation_review import volatile_counts_for
 
 router = APIRouter(prefix="/api/memory", tags=["memory"])
 
@@ -23,6 +26,7 @@ ItemStatus = Literal["active", "retired"]
 CheckStatus = Literal["active", "superseded", "retired"]
 REEVALUABLE_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
 CHECK_RUNS_SHOWN = 20
+TargetKind = Literal["memory", "semantic_model"]
 
 
 class MemoryEvidenceOut(BaseModel):
@@ -36,6 +40,19 @@ class MemoryEvidenceOut(BaseModel):
     evidence_quote: str
     conversation_end: str | None
     legacy_item_id: str | None
+    confirmed_by_user: bool | None = None
+
+
+class SemanticEditOut(BaseModel):
+    model_id: str
+    address: str
+    op: str
+    base_text: str
+    current_text: str
+    new_text: str
+    probe_verdict: str
+    probe_reason: str | None
+    supersedes_memory_item_ids: list[str]
 
 
 class MemoryProposalSummaryOut(BaseModel):
@@ -58,6 +75,7 @@ class MemoryProposalSummaryOut(BaseModel):
     decided_at: str | None
     decision_note: str | None
     created_at: str | None
+    semantic: SemanticEditOut | None = None
 
 
 class MemoryVerificationOut(BaseModel):
@@ -119,6 +137,7 @@ class MemoryItemListResponse(BaseModel):
 class MemoryDecisionOut(BaseModel):
     proposal: MemoryProposalOut
     item: MemoryItemOut | None
+    annotation: SemanticAnnotationAdminOut | None = None
 
 
 class MemoryCheckOut(BaseModel):
@@ -169,6 +188,7 @@ class MemoryProposalDecisionIn(BaseModel):
     entities: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
     audience: str | None = Field(None, max_length=200)
     domain_ids: list[Annotated[str, Field(max_length=200)]] | None = Field(None, max_length=50)
+    new_text: str | None = Field(None, max_length=4000)
 
 
 class MemoryRetireIn(BaseModel):
@@ -229,6 +249,21 @@ def _summary(row: dict[str, Any]) -> dict[str, Any]:
         "decided_at": _iso(row.get("decided_at")),
         "decision_note": row.get("decision_note"),
         "created_at": _iso(row.get("created_at")),
+        "semantic": _semantic(payload) if row["target_kind"] == SEMANTIC_TARGET_KIND else None,
+    }
+
+
+def _semantic(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "model_id": str(payload.get("model_id") or ""),
+        "address": str(payload.get("address") or ""),
+        "op": str(payload.get("op") or ""),
+        "base_text": str(payload.get("base_text") or ""),
+        "current_text": str(payload.get("current_text") or ""),
+        "new_text": str(payload.get("new_text") or ""),
+        "probe_verdict": str(payload.get("probe_verdict") or ""),
+        "probe_reason": payload.get("probe_reason"),
+        "supersedes_memory_item_ids": [str(i) for i in payload.get("supersedes_memory_item_ids") or []],
     }
 
 
@@ -319,9 +354,16 @@ def list_memory_proposals(
     status: ProposalStatus | None = Query(None),
     limit: int = Query(50, ge=1, le=200),
     reviewer: _Reviewer = Depends(_reviewer),
+    target_kind: TargetKind = Query("memory"),
 ) -> MemoryProposalListResponse:
-    """Memory proposals waiting for or past review. Admins see all; a domain curator sees proposals in their domains."""
+    """Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.
+
+    `target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.
+    """
+    if target_kind != "memory" and reviewer.curated is not None:
+        raise _forbidden()
     rows = improvement_proposals_repo().list(
+        target_kind=target_kind,
         status=status,
         domain_ids=None if reviewer.curated is None else sorted(reviewer.curated),
         include_unassigned=reviewer.curated is None,
@@ -334,7 +376,7 @@ def list_memory_proposals(
 def get_memory_proposal(proposal_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> MemoryProposalOut:
     """One memory proposal with its evidence. Admins, or a curator of one of its domains."""
     row = _proposal_or_404(proposal_id)
-    if not reviewer.sees(_proposal_domains(row)):
+    if not reviewer.sees(_proposal_domains(row)) or (row["target_kind"] != "memory" and reviewer.curated is not None):
         raise _forbidden()
     return _proposal(row)
 
@@ -348,6 +390,9 @@ def decide_memory_proposal(
     A curator rejects only a proposal whose domains are all domains they curate. A curator approves only when they
     also curate every domain the approval touches: the domains after any edit, and the current domains of the
     item it updates or retires and of every item a conflict resolution retires. A reject ignores edits.
+
+    A semantic-layer finding (`target_kind=semantic_model`) is decided by an admin only: approving it writes a
+    semantic annotation, returned as `annotation`, and `new_text` is the one field an approval may edit.
     """
     edits = body.model_dump(exclude={"decision", "note"}, exclude_none=True) if body.decision == "approve" else {}
     try:
@@ -360,8 +405,26 @@ def decide_memory_proposal(
             curated=reviewer.curated,
         )
     except ReviewError as exc:
+        if exc.code == "volatile_count":
+            raise _volatile_count_error(proposal_id, body.new_text) from exc
         raise _review_error(exc) from exc
     item = result["item"]
+    annotation = result.get("annotation")
+    response = MemoryDecisionOut(
+        proposal=_proposal(result["proposal"]),
+        item=_item(item) if item else None,
+        annotation=SemanticAnnotationAdminOut.model_validate(annotation) if annotation else None,
+    )
+    if result["proposal"]["target_kind"] == SEMANTIC_TARGET_KIND:
+        if body.decision == "reject":
+            log_safe(
+                user_id=reviewer.id,
+                action="semantic_finding.reject",
+                resource=f"improvement_proposal:{proposal_id}",
+                params={"note": body.note},
+                result="success",
+            )
+        return response
     log_safe(
         user_id=reviewer.id,
         action="memory.proposal_decide",
@@ -375,7 +438,13 @@ def decide_memory_proposal(
         },
         result="success",
     )
-    return MemoryDecisionOut(proposal=_proposal(result["proposal"]), item=_item(item) if item else None)
+    return response
+
+
+def _volatile_count_error(proposal_id: str, new_text: str | None) -> HTTPException:
+    payload = (improvement_proposals_repo().get(proposal_id) or {}).get("payload") or {}
+    counts = volatile_counts_for(payload, new_text if new_text is not None else payload.get("new_text"))
+    return HTTPException(status_code=422, detail={"error": "volatile_count", "counts": counts})
 
 
 @router.get("/items", response_model=MemoryItemListResponse)

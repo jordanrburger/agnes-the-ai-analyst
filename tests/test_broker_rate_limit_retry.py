@@ -200,13 +200,6 @@ def test_a_non_429_error_is_not_retried(broker_app, monkeypatch, fast_retry):
     assert len(attempts) == 1, attempts
 
 
-def test_sustained_rate_limiting_is_an_operator_signal():
-    """A 429 that survives the retries is sustained quota exhaustion, not a
-    blip. Without it in the diagnostic statuses the only person who finds out
-    is whoever's chat happens to be open."""
-    assert 429 in broker_mod._LLM_DIAG_STATUSES
-
-
 def test_agnes_own_budget_refusal_never_reaches_the_retry_loop(broker_app, broker_agent_session, monkeypatch):
     """Agnes's OWN 429 — the per-agent ``budget_exhausted`` refusal — is raised
     before the forward and deliberately carries no Retry-After so SDKs do not

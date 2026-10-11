@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from tests.db_pg.test_artifact_reminders_telemetry_pg import _upgrade
 
-DEADLINE = datetime(2026, 10, 10, tzinfo=UTC)  # exclusive: last valid day is 2026-10-09
+DEADLINE = datetime(2099, 10, 10, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -147,7 +147,7 @@ def test_inside_the_window_claims_and_sends_expiring(repo, svc, sent):
     assert result["delivered"] == 1
     (mail,) = sent["email"]
     assert mail["to"] == "owner@example.com"
-    assert mail["subject"] == "“Q3 <plan>” expires on 2026-10-09"
+    assert mail["subject"] == "“Q3 <plan>” expires on 2099-10-09"
     assert "https://agnes.example.com/artifacts/p1#lifecycle" in mail["text"]
     # The title is escaped in HTML, and the link is labelled "Review expiry".
     assert "Q3 &lt;plan&gt;" in mail["html"] and "<plan>" not in mail["html"]
@@ -164,7 +164,7 @@ def test_past_the_deadline_after_downtime_sends_only_expired(repo, svc, sent):
     _run(repo, svc, DEADLINE + timedelta(days=3))
     assert [n["phase"] for n in _notices(repo)] == ["expired"]
     (mail,) = sent["email"]
-    assert mail["subject"] == "“Q3 <plan>” expired on 2026-10-09"
+    assert mail["subject"] == "“Q3 <plan>” expired on 2099-10-09"
 
 
 def test_exactly_once_across_runs(repo, svc, sent):
@@ -350,7 +350,7 @@ def test_chosen_agent_runs_as_the_owner(repo, svc, sent, agent_env):
     payload, key = runs[0]
     assert payload["owner_user_id"] == "owner" and payload["agent_id"] == "agt_1"
     assert payload["metadata"]["trigger"] == "artifact_expiry"
-    assert "expires on 2026-10-09" in payload["prompt"]
+    assert "expires on 2099-10-09" in payload["prompt"]
     assert key and key.startswith("artifact-expiry:")
 
 
@@ -462,7 +462,7 @@ def test_title_whitespace_is_collapsed(repo, svc, sent):
         conn.execute(sa.text("UPDATE artifacts SET title = :t WHERE id = 'p1'"), {"t": "Q3\n\n  plan\tfinal"})
     _run(repo, svc, DEADLINE - timedelta(days=1))
     (mail,) = sent["email"]
-    assert mail["subject"] == "“Q3 plan final” expires on 2026-10-09"
+    assert mail["subject"] == "“Q3 plan final” expires on 2099-10-09"
     assert sent["telegram"][0][1].startswith("“Q3 plan final” expires on")
 
 

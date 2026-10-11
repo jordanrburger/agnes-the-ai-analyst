@@ -162,25 +162,8 @@ _DEFAULTS = {
     "SCHEDULER_HEALTH_CHECK_INTERVAL": 5 * 60,
     "SCHEDULER_SCRIPT_RUN_INTERVAL": 1 * 60,
     "SCHEDULER_TICK_SECONDS": 30,
-    # LLM pipeline cadences (#176, #179 review). Defaults preserve the
-    # 10m / 15m / 17m coprime offset so the three jobs don't fire on the
-    # same tick and stack their API + DB load. The verification-detector
-    # default (900s) is also the source of truth for the health-check
-    # staleness grace window in app/api/health.py — single env var drives
-    # both, so an operator changing the cadence moves both.
     "SCHEDULER_SESSION_COLLECTOR_INTERVAL": 10 * 60,
-    # Drives the verification session-processor cadence AND the
-    # health-check staleness grace window in app/api/health.py
-    # (single env var → both, so an operator changing the cadence moves
-    # both). Name retained post session-pipeline refactor for operator
-    # compatibility — existing docker-compose env files keep working.
-    # SCHEDULER_VERIFICATION_SCHEDULE (see _verification_schedule()) can
-    # override the interval-derived cadence with a fixed schedule string
-    # (e.g. "daily 04:15") — when set, bump this interval to match the real
-    # cadence too, so the health-check grace window stays calibrated.
-    "SCHEDULER_VERIFICATION_DETECTOR_INTERVAL": 15 * 60,
     "SCHEDULER_USAGE_PROCESSOR_INTERVAL": 10 * 60,
-    "SCHEDULER_CORPORATE_MEMORY_INTERVAL": 17 * 60,
     # Conversation facet extraction (design 2026-09-14), BOTH corpora: the
     # `session-processor:facets` row (analyst JSONL) and the `session-facets`
     # enqueue row (chat). Hourly, an order of magnitude slower than the
@@ -193,11 +176,6 @@ _DEFAULTS = {
     # Both rows are omitted entirely when session_analysis is off or the
     # corpus is excluded; see `_session_facets_schedule`.
     "SCHEDULER_SESSION_FACETS_INTERVAL": 60 * 60,
-    # next-action-mining (spec 2026-09-16 §3): daily. Deterministic and
-    # LLM-free, so cadence is about freshness, not cost; deliberately NOT in
-    # the smallest min() below, same judgement as SESSION_FACETS. Omitted on
-    # a DuckDB-backed instance; see `_next_action_mining_schedule`.
-    "SCHEDULER_NEXT_ACTION_MINING_INTERVAL": 24 * 60 * 60,
     # Conversation-topic clustering (design 2026-09-16), assign-tick cadence.
     # Only ONE scheduler row (`session-topics-assign`) — the fit is
     # job-chained off the assign tick, not cron'd (see
@@ -578,21 +556,6 @@ def _session_facets_schedule(corpus: str) -> "str | None":
     return _seconds_to_schedule(int(cfg["interval_minutes"]) * 60)
 
 
-def _next_action_mining_schedule() -> "str | None":
-    """Daily enqueue row for ``next-action-mining`` — Postgres only, because
-    the job reads a Postgres-only signal and writes a Postgres-only table; on
-    DuckDB the row is OMITTED rather than enqueued-and-no-oped."""
-    try:
-        from src.repositories import use_pg
-
-        if not use_pg():
-            return None
-    except Exception:
-        logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
-        return None
-    return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
-
-
 def _corporate_memory_improve_schedule() -> "str | None":
     try:
         from app.instance_config import get_memory_config
@@ -621,7 +584,7 @@ def _corporate_memory_check_schedule() -> "str | None":
 
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
-    ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
+    ``None`` (omitted on DuckDB).
     A fixed cadence: it bounds how late a reminder may be, and is not an
     operator knob."""
     try:
@@ -633,6 +596,18 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
         return None
     return "every 15m"
+
+
+def _certified_queries_check_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no certified-queries-check row")
+        return None
+    return "daily 02:30"
 
 
 def _wallet_reconcile_schedule() -> "str | None":
@@ -814,44 +789,6 @@ def _subscription_renewal_schedule() -> Optional[str]:
     return _SUBSCRIPTION_RENEWAL_SCHEDULE_DEFAULT
 
 
-def _verification_schedule(verify_seconds: int) -> str:
-    """Resolve the verification-detector processor's cadence.
-
-    Read order:
-      1. ``SCHEDULER_VERIFICATION_SCHEDULE`` env override (validated via
-         ``is_valid_schedule``) — e.g. ``"daily 04:15"`` to pin the LLM-heavy
-         verification pass to a fixed off-peak time instead of firing every
-         N minutes/hours. Useful on instances where daytime CPU contention
-         with request-serving matters more than near-real-time verification
-         freshness.
-      2. Interval-derived ``"every Nm"``/``"every Nh"`` from
-         ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL`` (existing default
-         behavior, unchanged for instances that don't set the override).
-
-    An invalid override falls back to the interval-derived schedule rather
-    than crashing the scheduler on a typo.
-
-    IMPORTANT: the health check's staleness grace window
-    (``app/api/health.py::_verification_detector_grace_seconds``) reads
-    ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL`` directly and independently
-    of this override — an operator who pins a daily schedule here should
-    also set ``SCHEDULER_VERIFICATION_DETECTOR_INTERVAL=86400`` so the grace
-    window (2x the cadence) stays calibrated to the real ~24h gap between
-    runs instead of false-positiving a "stuck pipeline" warning every day.
-    """
-    from src.scheduler import is_valid_schedule
-
-    raw = os.environ.get("SCHEDULER_VERIFICATION_SCHEDULE", "").strip()
-    if raw:
-        if is_valid_schedule(raw):
-            return raw
-        logger.warning(
-            "scheduler: invalid SCHEDULER_VERIFICATION_SCHEDULE %r — falling back to interval-derived schedule",
-            raw,
-        )
-    return _seconds_to_schedule(verify_seconds)
-
-
 def resolved_tick_seconds() -> int:
     """Read + validate SCHEDULER_TICK_SECONDS in isolation (test helper)."""
     return _read_positive_int("SCHEDULER_TICK_SECONDS")
@@ -929,7 +866,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "data-refresh": {"kind": "data-refresh", "idempotency_key": "sync"},
     "marketplaces": {"kind": "marketplaces-sync", "idempotency_key": "marketplaces-sync"},
     "session-collector": {"kind": "session-collector", "idempotency_key": "session-collector"},
-    "corporate-memory": {"kind": "corporate-memory", "idempotency_key": "corporate-memory"},
     # wave-2G Task 5: DuckLake merge/expire/cleanup/VACUUM maintenance pass.
     # The handler itself (app/worker/kinds.py::_run_ducklake_maintenance)
     # no-ops when analytics.backend != "ducklake", so this row is enqueued
@@ -982,12 +918,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "session-facets",
         "idempotency_key": "session-facets",
     },
-    # next-action-mining (spec 2026-09-16 §3): registered on Postgres only —
-    # the job reads a Postgres-only signal and writes a Postgres-only table.
-    "next-action-mining": {
-        "kind": "next-action-mining",
-        "idempotency_key": "next-action-mining",
-    },
     "corporate-memory-improve": {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
@@ -1012,6 +942,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "artifacts-expiry-reminders": {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
+    },
+    "certified-queries-check": {
+        "kind": "certified-queries-check",
+        "idempotency_key": "certified-queries-check",
     },
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
@@ -1073,9 +1007,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
     health = _read_positive_int("SCHEDULER_HEALTH_CHECK_INTERVAL")
     scripts = _read_positive_int("SCHEDULER_SCRIPT_RUN_INTERVAL")
     sess = _read_positive_int("SCHEDULER_SESSION_COLLECTOR_INTERVAL")
-    verify = _read_positive_int("SCHEDULER_VERIFICATION_DETECTOR_INTERVAL")
     usage = _read_positive_int("SCHEDULER_USAGE_PROCESSOR_INTERVAL")
-    corpmem = _read_positive_int("SCHEDULER_CORPORATE_MEMORY_INTERVAL")
     bqmeta = _read_positive_int("SCHEDULER_BQ_METADATA_REFRESH_INTERVAL")
     semsrc = _read_positive_int("SCHEDULER_SEMANTIC_SOURCES_REFRESH_INTERVAL")
     usageprune = _read_positive_int("SCHEDULER_USAGE_PRUNE_INTERVAL")
@@ -1090,9 +1022,7 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         health,
         scripts,
         sess,
-        verify,
         usage,
-        corpmem,
         bqmeta,
         semsrc,
         usageprune,
@@ -1145,13 +1075,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["jira-org-refresh"],
         ),
-        # LLM pipeline (#176, #179 review). Cadences are deliberately offset
-        # (10m / 15m / 17m by default — all coprime modulo the 30s tick) so
-        # the three LLM-driven jobs don't fire on the same tick and stack
-        # their API + DB load. Driven by env so an operator can throttle
-        # without a code change; the verification-detector cadence is the
-        # single source of truth for the health-check staleness grace
-        # window in app/api/health.py (which uses 2x the cadence).
         (
             "session-collector",
             _seconds_to_schedule(sess),
@@ -1165,26 +1088,11 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         # Adding a third processor in the future is one line here + one entry
         # in services/session_processors/__init__.py registry.
         (
-            "session-processor:verification",
-            _verification_schedule(verify),
-            "/api/admin/run-session-processor?processor=verification",
-            "POST",
-            900,
-        ),
-        (
             "session-processor:usage",
             _seconds_to_schedule(usage),
             "/api/admin/run-session-processor?processor=usage",
             "POST",
             300,
-        ),
-        (
-            "corporate-memory",
-            _seconds_to_schedule(corpmem),
-            "/api/jobs",
-            "POST",
-            _ENQUEUE_TIMEOUT_SEC,
-            _ENQUEUE_BODIES["corporate-memory"],
         ),
         # v30: TTL purge of blocked-bundle bytes. Cheap (just rmtree
         # + UPDATE), runs once daily at 04:00 UTC so the spike is
@@ -1522,20 +1430,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_BODIES["session-facets"],
             )
         )
-    # next-action-mining (spec 2026-09-16 §3) — daily; Postgres only, see
-    # `_next_action_mining_schedule`.
-    mining_sched = _next_action_mining_schedule()
-    if mining_sched is not None:
-        jobs.append(
-            (
-                "next-action-mining",
-                mining_sched,
-                "/api/jobs",
-                "POST",
-                _ENQUEUE_TIMEOUT_SEC,
-                _ENQUEUE_BODIES["next-action-mining"],
-            )
-        )
 
     improve_sched = _corporate_memory_improve_schedule()
     if improve_sched is not None:
@@ -1593,6 +1487,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    certified_checks_sched = _certified_queries_check_schedule()
+    if certified_checks_sched is not None:
+        jobs.append(
+            (
+                "certified-queries-check",
+                certified_checks_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["certified-queries-check"],
             )
         )
 

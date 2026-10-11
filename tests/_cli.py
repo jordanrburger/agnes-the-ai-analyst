@@ -1,12 +1,3 @@
-"""``CliRunner``: typer's test runner, with each app's click command tree built once.
-
-- ``typer.testing.CliRunner.invoke`` rebuilds the whole tree on every call (~67 ms for
-  ``cli.main.app``); this one reuses it while the app keeps the same shape.
-- The shape covers nested apps, so a command added anywhere in the tree forces a rebuild.
-- Tests import ``CliRunner`` from here, not from ``typer.testing``
-  (``tests/test_cli_runner.py`` enforces it).
-"""
-
 from __future__ import annotations
 
 from typing import Any

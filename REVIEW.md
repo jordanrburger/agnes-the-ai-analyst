@@ -138,8 +138,8 @@ code is not precedent
 | A secret | `system_secrets_repo().get("<feature>/<name>")` + a write-only admin endpoint | an environment variable, Secret Manager, `instance.yaml` |
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
-| A server-rendered page | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)` |
-| A React SPA page (`web/`) | a `web/src/patterns/` archetype; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a new global file under `app/web/static/css\|js/` |
+| A change to a page still on Jinja | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)`, a brand-new Jinja page (a new page is React, decision D1) |
+| A React SPA page (`web/`) | a `web/src/patterns/` archetype with its slots filled from the catalogue (`web/src/patterns/README.md`); list filters from the shared filter patterns; a new page `"legacy": false`; a flipped or staged page changes both heads (the `mirror` record in `web/pages/<page>.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a feature-built filter bar or a `Select` used as a list filter, a new page stylesheet (decision D17), a new global file under `app/web/static/css\|js/` |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |
 
 ## 5. The C4 model names every process, datastore and outside system

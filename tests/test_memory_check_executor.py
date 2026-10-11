@@ -169,7 +169,7 @@ def test_a_kill_failure_is_logged_not_raised(executor, fake_manager, monkeypatch
 def test_a_cancelled_wait_still_closes_the_sandbox(executor, fake_manager, monkeypatch):
     async def stalls(manager, *, on_session_created, **_):
         on_session_created("s-stuck")
-        await asyncio.sleep(3600)
+        await asyncio.Event().wait()
 
     monkeypatch.setattr("app.chat.check_executor.run_one_shot", stalls)
     monkeypatch.setattr("app.chat.check_executor.WAIT_MARGIN_S", 0)

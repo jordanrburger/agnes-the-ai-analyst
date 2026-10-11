@@ -684,8 +684,6 @@ Docker Compose service.
 |---------|---------|-----------------|-------------|
 | `scheduler` | default | Always-on; polls every N seconds | Lightweight sidecar that triggers jobs via the app's REST API: the `data-refresh` (every 15 min), `session-collector` (every 10 min), `corporate-memory` (every 17 min) and `marketplaces-sync` (daily 03:00) job kinds are enqueued through `POST /api/jobs`; `GET /api/health` every 5 min; `POST /api/admin/run-session-processor?processor=verification` every 15 min (see `services/scheduler/__main__.py` for the full job table). Auth via `SCHEDULER_API_TOKEN` or auto-fetch from `/auth/token`. |
 | `telegram_bot` | `full` | Always-on (long-poll) | Telegram bot: polling + HTTP dispatch, `/status` command, notification script execution. |
-| `corporate_memory` | (driven by scheduler) | Every 17 min | Scans `CLAUDE.local.md` files in **both** layouts — `<HOME_BASE>/<user>/` (bare VM, analysts working on the server; root overridable via `CORPORATE_MEMORY_HOME_BASE`) and `${DATA_DIR}/user_local_md/` (laptop analysts, uploaded by `agnes push`) — extracts knowledge via LLM (Claude Haiku), writes to `knowledge_items` in system.duckdb. Inline contradiction detection runs after each new item: one batched Haiku structured-output call returns judgments + structured resolution suggestions for every same-domain candidate (no SQL keyword pre-filter — see [ADR Decision 4](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
-| `verification_detector` | (driven by scheduler) | Every 15 min | Scans unprocessed analyst session JSONLs, extracts corrections / confirmations / unprompted definitions via Haiku structured outputs. Confidence is computed in code from `(source_type, detection_type)` — never trusted from the LLM. Each verification persists a `verification_evidence` row carrying `user_quote` + `detection_type` ([ADR Decision 3](ADR-corporate-memory-v1.md)). Driven by scheduler-v2 since #176. |
 | `session_collector` | (driven by scheduler) | Every 10 min | Copies Claude Code `.jsonl` session transcripts to central storage. Driven by scheduler-v2 since #176. |
 | `apps_runner` | `apps` | Always-on sidecar | Hosted data-apps runner — the only process holding the Docker socket (`services/apps_runner/`); see *Hosted Data Apps*. |
 | `egress_proxy` | `chat-docker-egress` | Always-on | Allowlisting egress proxy for chat sandboxes (`services/egress_proxy/`); the app refuses to spawn a Docker sandbox without it when `chat.docker_egress_proxy_url` is set. |
@@ -726,9 +724,7 @@ chat draws under an answer are measured — sending one records a
 /api/admin/telemetry/next-actions` — and can be fed by corporate memory: a
 knowledge item's *follow-ups* (typed catalog refs, `app/chat/
 next_actions_memory.py`) become a third, badged chip under an answer whose
-`sources` block cites one of them, and the daily `next-action-mining` worker
-job proposes new follow-ups into the review queue from what readers actually
-sent. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
+`sources` block cites one of them. Design: [`superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`](superpowers/specs/2026-09-16-next-actions-memory-loop-design.md).
 
 ### Per-user session status stream
 
@@ -1510,7 +1506,12 @@ keyed on `connection_id` alone.
 
 ### New Web Page
 
-Dashboard pages use the design-system page shell (see **Web UI** above). To add one:
+A new page is React: see [`frontend-spa.md`](frontend-spa.md) and the pattern
+catalogue [`web/src/patterns/README.md`](../web/src/patterns/README.md). No new
+Jinja page is added. The recipe below is how the existing Jinja pages are
+built, for changes to a page that has no React head yet.
+
+Jinja pages use the design-system page shell (see **Web UI** above):
 
 1. Add a route in `app/web/router.py` returning
    `templates.TemplateResponse(request, "<name>.html", ctx)`.

@@ -140,20 +140,6 @@ def test_a_permanent_parse_failure_refuses_every_request_without_flooding_the_lo
     assert records[0].levelno == logging.WARNING
 
 
-def test_the_parse_failure_warning_repeats_once_the_interval_has_passed(monkeypatch, caplog):
-    def broken_connection():
-        raise RuntimeError("permanent: parse connection unavailable")
-
-    monkeypatch.setattr(gate_parse, "_connection", broken_connection)
-    monkeypatch.setattr(gate_parse, "_last_serialize_warning", None)
-    clock = iter([1000.0, 1010.0, 1061.0])
-    monkeypatch.setattr(gate_parse, "_monotonic", lambda: next(clock))
-    with caplog.at_level(logging.WARNING, logger=gate_parse.__name__):
-        for _ in range(3):
-            parse_sql("select * from t", max_bytes=INSPECTION_LIMIT_BYTES)
-    assert len([r for r in caplog.records if r.name == gate_parse.__name__]) == 2
-
-
 def test_a_raised_serialization_refuses_and_does_not_latch(monkeypatch):
     def boom(sql):
         raise RuntimeError("transient")

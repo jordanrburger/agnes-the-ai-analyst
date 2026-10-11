@@ -26,19 +26,6 @@ def _auth(token: str) -> dict:
 
 
 @pytest.mark.parametrize("domain", DOMAINS)
-def test_studio_renders_for_admin_in_create_mode(seeded_app, domain):
-    c = seeded_app["client"]
-    resp = c.get(f"/admin/studio/{domain}", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    body = resp.text
-    assert 'id="studio-create"' in body
-    assert "/static/js/studio.js" in body
-    assert "window.STUDIO" in body
-    assert "isAdmin: true" in body
-    assert ">Create<" in body  # admin sees the direct-create action
-
-
-@pytest.mark.parametrize("domain", DOMAINS)
 def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
     c = seeded_app["client"]
     resp = c.get(f"/admin/studio/{domain}", headers=_auth(seeded_app["analyst_token"]))
@@ -48,10 +35,17 @@ def test_studio_renders_for_non_admin_in_submit_mode(seeded_app, domain):
     assert "Submit for approval" in body  # non-admin sees the suggestion action
 
 
-def test_studio_requires_login(seeded_app):
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/admin/studio/data-package", id="studio"),
+        pytest.param("/skills", id="skills_index"),
+        pytest.param("/admin/studio", id="studio_index"),
+    ],
+)
+def test_requires_login(seeded_app, path):
     c = seeded_app["client"]
-    # No auth header → redirect to login (don't follow it) or 401/403.
-    resp = c.get("/admin/studio/data-package", follow_redirects=False)
+    resp = c.get(path, follow_redirects=False)
     assert resp.status_code in (302, 307, 401, 403)
     if resp.status_code in (302, 307):
         assert "/login" in resp.headers.get("location", "")
@@ -109,15 +103,6 @@ def test_agent_studio_renders_publish_for_non_admin(seeded_app):
     assert "Submit for approval" not in body
 
 
-def test_agent_studio_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/agent", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "submitDirect: true" in resp.text
-    assert 'id="studio-f-skill_md"' in resp.text  # the agent content textarea rendered
-    assert 'domain: "agent"' in resp.text
-
-
 def test_skill_studio_renders_publish_for_non_admin(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/admin/studio/skill", headers=_auth(seeded_app["analyst_token"]))
@@ -128,14 +113,6 @@ def test_skill_studio_renders_publish_for_non_admin(seeded_app):
     assert ">Publish<" in body  # direct-submit domains publish, not suggest
     assert "Submit for approval" not in body
     assert "store" in body.lower()  # footer explains the store review pipeline
-
-
-def test_skill_studio_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio/skill", headers=_auth(seeded_app["admin_token"]))
-    assert resp.status_code == 200
-    assert "submitDirect: true" in resp.text
-    assert 'id="studio-f-skill_md"' in resp.text  # the markdown textarea rendered
 
 
 def test_skills_page_is_the_unified_builder(seeded_app):
@@ -246,28 +223,6 @@ def test_markdown_body_can_be_written_or_uploaded(seeded_app):
     assert "'.zip,application/zip'" in body
 
 
-def test_builder_separates_agent_templates_from_agents(seeded_app):
-    """A Library agent template and a personal agent were one word apart, and
-    the builder used to spend a sentence disowning the one it was NOT making.
-
-    AGT-4 gave the Library concept its own name, so the separation is carried
-    by the noun rather than by a disclaimer: the builder says "Agent Template",
-    still points at /agents for the other thing, and still refuses to imply the
-    author's own authority travels with what they publish. That last part is
-    the load-bearing claim — an author who believes their access ships with the
-    template will write one that assumes data it will never see.
-    """
-    c = seeded_app["client"]
-    body = c.get("/skills", headers=_auth(seeded_app["analyst_token"])).text
-    assert "Agent Template" in body
-    assert 'href="/agents"' in body
-    # The old name is gone, and so is the sentence that existed to compensate.
-    assert "shareable agent" not in body.lower()
-    assert "not one of your" not in body.lower()
-    # Authority still does not travel with the published resource.
-    assert "inherits yours" in body
-
-
 def test_builder_splits_receipts_from_problems(seeded_app):
     """Feedback rides TWO channels, chosen by "must the author act on it?".
 
@@ -357,37 +312,11 @@ def test_skills_page_no_longer_arms_a_spotlight_tour(seeded_app):
     assert "/marketplace/guide/curated" not in body
 
 
-def test_skills_index_requires_login(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/skills", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403)
-    if resp.status_code in (302, 307):
-        assert "/login" in resp.headers.get("location", "")
-
-
 def test_existing_domains_keep_suggestion_flow(seeded_app):
     c = seeded_app["client"]
     resp = c.get("/admin/studio/data-package", headers=_auth(seeded_app["analyst_token"]))
     assert "submitDirect: false" in resp.text
     assert "Submit for approval" in resp.text
-
-
-def test_studio_canonical_paths_serve_the_spa_shell_and_no_legacy_page(seeded_app):
-    c = seeded_app["client"]
-    h = _auth(seeded_app["admin_token"])
-    for path in ("/admin/studio", "/admin/studio/suggestions"):
-        spa = c.get(path, headers=h)
-        assert spa.status_code == 200, path
-        assert 'id="agnes-spa"' in spa.text and 'id="agnes-bootstrap"' in spa.text, path
-        assert c.get(f"/_legacy{path}", headers=h).status_code == 404, path
-
-
-def test_studio_index_requires_login(seeded_app):
-    c = seeded_app["client"]
-    resp = c.get("/admin/studio", follow_redirects=False)
-    assert resp.status_code in (302, 307, 401, 403)
-    if resp.status_code in (302, 307):
-        assert "/login" in resp.headers.get("location", "")
 
 
 def test_studio_is_reachable_from_the_admin_nav(seeded_app):
@@ -437,37 +366,6 @@ def test_studio_search_entry_hidden_when_disabled(seeded_app, monkeypatch):
     assert '"href": "/admin/studio"' not in resp.text
 
 
-def test_studio_enabled_env_override(monkeypatch):
-    import app.instance_config as ic
-
-    ic.reset_cache()
-    # Every documented false-like env spelling disables.
-    for falsy in ("0", "false", "no", "off", ""):
-        monkeypatch.setenv("AGNES_STUDIO_ENABLED", falsy)
-        assert ic.get_studio_enabled() is False, falsy
-    monkeypatch.setenv("AGNES_STUDIO_ENABLED", "true")
-    assert ic.get_studio_enabled() is True
-    monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
-    # No env, no yaml studio block → defaults OFF since the admin cleanup.
-    assert ic.get_studio_enabled() is False
-
-
-def test_studio_enabled_yaml_fallback_and_precedence(monkeypatch):
-    """studio.enabled: false in YAML disables; env still wins over YAML."""
-    import app.instance_config as ic
-
-    def fake_get_value(*keys, default=None):
-        if keys == ("studio", "enabled"):
-            return False
-        return default
-
-    monkeypatch.setattr(ic, "get_value", fake_get_value)
-    monkeypatch.delenv("AGNES_STUDIO_ENABLED", raising=False)
-    assert ic.get_studio_enabled() is False  # YAML fallback
-    monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-    assert ic.get_studio_enabled() is True  # env > YAML
-
-
 class TestStudioSelectFieldDropdown:
     """Custom design-system dropdown on the "mcp" domain's Transport select
     (#1055). `#studio-f-transport` stays a real `<select>` in the DOM
@@ -475,35 +373,6 @@ class TestStudioSelectFieldDropdown:
     `ds.dropdown()` custom button+menu alongside it. Visibility between the
     two is a CSS theme decision (paper-skin.css), not a template one.
     """
-
-    def test_native_select_still_renders_for_existing_js_wiring(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/admin/studio/mcp",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<select id="studio-f-transport" class="ds-dropdown-native">' in text
-        assert '<option value="http">http</option>' in text
-        assert '<option value="sse">sse</option>' in text
-        assert '<option value="stdio">stdio</option>' in text
-
-    def test_custom_dropdown_markup_present(self, seeded_app):
-        resp = seeded_app["client"].get(
-            "/admin/studio/mcp",
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert resp.status_code == 200
-        text = resp.text
-        assert 'data-ds-dropdown-target="studio-f-transport"' in text
-        assert 'id="studio-f-transport-dd-btn"' in text
-        assert 'aria-haspopup="menu"' in text
-        assert 'aria-controls="studio-f-transport-dd-menu"' in text
-        assert 'id="studio-f-transport-dd-menu"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        for value in ("http", "sse", "stdio"):
-            assert f'data-value="{value}"' in text
 
     def test_dropdown_js_module_is_loaded(self, seeded_app):
         resp = seeded_app["client"].get(

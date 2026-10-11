@@ -1018,15 +1018,9 @@
     font-size: 11px; color: var(--ds-text-muted);
   }
 
-  /* Specificity note: the winning rule is `[data-theme="paper"] .data-table
-     th` in paper-skin.css — an attribute selector, so a plain class chain
-     cannot reach it. Scoped on `[data-theme]` (any theme, not just paper) so
-     this holds in every palette. The column header must NOT land on
-     11px/700: that is the family label's treatment, and the two reading as
-     one level is the collision this pass exists to remove. */
   [data-theme] table.ax-rows thead th {
-    font-size: 10px; font-weight: 600; letter-spacing: .1em;
-    text-transform: uppercase; color: var(--ds-text-muted);
+    font-size: 12px; font-weight: 500;
+    color: var(--ds-text-muted);
     padding-bottom: 6px; white-space: nowrap;
   }
   .ax-rows td { vertical-align: middle; }
@@ -2284,21 +2278,6 @@
   .ax-onebar .fbar__search input:hover { background: color-mix(in srgb, var(--ds-text-primary) 6%, transparent); }
   .ax-onebar .fbar__search input:focus { background: var(--ds-surface); border-color: var(--ds-primary); }
   .ax-onebar .fbar__search svg { left: 9px; width: 15px; height: 15px; }
-
-  .ax-onebar .fbar-filter__btn {
-    height: 32px; padding: 0 9px; font-size: 12.5px; font-weight: 500;
-    color: var(--ds-text-secondary); background: transparent; border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn:hover {
-    color: var(--ds-text-primary);
-    background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent);
-    border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn.is-on {
-    color: var(--ds-primary); background: var(--ds-primary-light); border-color: transparent;
-  }
-  .ax-onebar .fbar-filter__btn svg { width: 14px; height: 14px; }
-  .ax-onebar .fbar-filter__n { min-width: 16px; height: 16px; font-size: 10.5px; }
 
   /* Band and column header to the Library's measurements: a 41px band, and a
      header that is filled, 10.5px/700, on the same 16px gutter as its rows. */

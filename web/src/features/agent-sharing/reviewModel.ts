@@ -221,9 +221,9 @@ function newLine(item: ShareRequest, summary: Summary): SummaryLine {
       key: 'new',
       label: 'New access',
       segs: [
-        bold('Nothing new.'),
+        bold('No new data or connections.'),
         plain(
-          ` ${group} already has everything it uses${na.memory_count > 0 ? `; ${memoryAreas(na.memory_count)} can’t be checked` : ''}`,
+          ` ${group} can already reach everything it uses${na.memory_count > 0 ? `; ${memoryAreas(na.memory_count)} can’t be checked` : ''}`,
         ),
       ],
     }

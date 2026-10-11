@@ -33,6 +33,7 @@ const KINDS: Record<string, KindStyle> = {
   folder_reindex: { label: 'Folder reindex', glyph: 'library', tone: 'library' },
   issue_support_reply: { label: 'Support reply', glyph: 'flag', tone: 'neutral' },
   agent_share_decision: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
+  agent_share_declined: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_share_changed: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
   agent_shared_with_you: { label: 'Agent sharing', glyph: 'agent', tone: 'agent' },
 }

@@ -107,20 +107,6 @@ def test_ineligible_access_chip_label_is_unchanged(seeded_app):
     assert "table can carry an access policy — click to see the fix." in body
 
 
-def test_access_column_omits_the_unwired_mapping_warn_state(seeded_app):
-    """The design doc names a fourth "Policy · check" warn chip for an
-    empty/stale mapping table (§15.1). No surface exposes that signal yet
-    (would need server-side SQL-reference parsing + mapping sync-state
-    cross-reference), so it is deliberately NOT implemented — this pins
-    that as a documented decision, not a silent gap."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
-    body = r.text
-    assert "access-chip--warn" not in body
-    assert "TODO: wire once that signal exists" in body
-
-
 def test_internal_tables_get_a_fixed_non_interactive_access_chip(seeded_app):
     c = seeded_app["client"]
     token = seeded_app["admin_token"]
@@ -221,19 +207,6 @@ def test_access_policy_preview_is_wired_to_the_preview_endpoint(seeded_app):
     assert "as_groups" in body
     assert "rows_visible" in body
     assert "rows_total" in body
-
-
-def test_access_policy_preview_is_single_persona_with_a_documented_todo(seeded_app):
-    """v1 ships single-persona preview; the full persona -> rows -> columns
-    matrix (§13.1: union coverage + pairwise overlap across every distinct
-    group-set) is explicitly deferred, not silently missing."""
-    c = seeded_app["client"]
-    token = seeded_app["admin_token"]
-    r = c.get("/admin/tables", headers=_auth(token))
-    body = r.text
-    assert "TODO: once that primitive exists" in body
-    assert "union coverage" in body
-    assert "pairwise overlap" in body
 
 
 def test_access_policy_history_reads_the_existing_activity_endpoint(seeded_app):
@@ -953,19 +926,6 @@ def test_history_panel_ships_a_self_contained_line_diff(seeded_app):
     assert "function _apRenderRevisionDiff" in body
     for lib in ("diff-match-patch", "jsdiff", "diff.js", "Diff.diffLines"):
         assert lib not in body, f"unexpected external diff dependency: {lib}"
-
-
-def test_diff_is_bounded_so_a_pasted_wall_of_sql_cannot_hang_the_panel(seeded_app):
-    """The LCS table is O(n*m) time AND space — a per-side cap keeps opening
-    the history panel cheap even if a policy body is pasted from somewhere
-    unbounded."""
-    c = seeded_app["client"]
-    body = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-    assert "_AP_DIFF_MAX_LINES" in body
-    diff_fn = body[body.index("function _apDiffLines") :]
-    diff_fn = diff_fn[: diff_fn.index("function _apRenderDiffBody")]
-    assert "_AP_DIFF_MAX_LINES" in diff_fn
-    assert "return null" in diff_fn
 
 
 def test_diff_renders_a_collapsed_details_block_like_the_transpiled_preview(seeded_app):

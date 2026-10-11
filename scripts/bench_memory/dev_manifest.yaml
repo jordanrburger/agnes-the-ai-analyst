@@ -1,0 +1,39 @@
+seed: 42
+locomo:
+  conversation: conv-26
+  sessions: 6
+  questions:
+  - conv-26:q11
+  - conv-26:q13
+  - conv-26:q19
+  - conv-26:q3
+  - conv-26:q4
+  - conv-26:q7
+  - conv-26:q1
+  - conv-26:q10
+  - conv-26:q12
+  - conv-26:q31
+  - conv-26:q5
+  - conv-26:q6
+  - conv-26:q14
+  - conv-26:q2
+  - conv-26:q22
+  - conv-26:q100
+  - conv-26:q102
+  - conv-26:q84
+  - conv-26:q85
+  - conv-26:q94
+  - conv-26:q99
+longmemeval:
+  variant: oracle
+  questions:
+  - f9e8c073
+  - '60159905'
+  - c7cf7dfd
+  - d596882b
+  - 6b7dfb22
+  - a89d7624
+  - 6f9b354f
+  - c960da58
+  - gpt4_a2d1d1f6
+  - gpt4_b5700ca9

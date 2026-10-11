@@ -12,9 +12,10 @@ import {
 } from '@keboola/design/icons'
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
-import { Snippet } from '../artifacts-preview/ArtifactRow'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactRowData } from '../artifacts-preview/types'
+import { Snippet } from './Snippet'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactRowData } from './types'
 import type { Property } from './Display'
 
 const EXPIRY_WARNING_DAYS = 14
@@ -208,13 +209,14 @@ function TitleLine({
         href={ctx.detailsHref(row)}
         aria-current={ctx.selectedId === row.id ? 'true' : undefined}
         data-row-title={row.id}
+        data-card-title=""
         onClick={(event: MouseEvent<HTMLAnchorElement>) => {
           if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return
           event.preventDefault()
           ctx.onShowDetails(row)
         }}
         className={`${wrap ? 'tw:line-clamp-2' : 'tw:max-w-full tw:shrink-0 tw:truncate'} tw:rounded tw:text-sm tw:font-semibold tw:focus-visible:outline-none tw:focus-visible:ring-2 tw:focus-visible:ring-ring/50`}
-        style={{ color: T.text, textDecoration: 'none' }}
+        style={{ textDecoration: 'none' }}
         title={row.title || undefined}
       >
         {row.title || 'Untitled artifact'}
@@ -346,6 +348,45 @@ function AccessCell({ row, me }: { row: ArtifactRowData; me: string | null }) {
         {short}
       </span>
     </Tooltip>
+  )
+}
+
+export function opensText(row: Pick<ArtifactRowData, 'opens_total' | 'opens_unique'>): {
+  label: string
+  people?: string
+  title: string
+} {
+  if (row.opens_total === null || row.opens_total === undefined)
+    return {
+      label: '—',
+      title: 'Readership is off for this artifact, or only its owner and managers can see it',
+    }
+  const n = row.opens_total
+  const u = row.opens_unique ?? 0
+  const people = `${u} ${u === 1 ? 'person' : 'people'}`
+  return {
+    label: plural(n, 'open'),
+    people: u > 0 ? people : n > 0 ? 'anonymous only' : undefined,
+    title: `${plural(n, 'open')} in total, anonymous readers of a public link included; ${u} distinct signed-in ${u === 1 ? 'person' : 'people'}`,
+  }
+}
+
+function OpensCell({ row }: { row: ArtifactRowData }) {
+  const { label, people, title } = opensText(row)
+  return (
+    <span className="tw:flex tw:flex-col tw:text-sm tw:leading-tight" title={title}>
+      <span
+        className="tw:whitespace-nowrap tw:tabular-nums"
+        style={{ color: row.opens_total ? T.text : T.textMuted }}
+      >
+        {label}
+      </span>
+      {people && (
+        <span className="tw:whitespace-nowrap tw:text-xs" style={{ color: T.textMuted }}>
+          {people}
+        </span>
+      )}
+    </span>
   )
 }
 
@@ -573,6 +614,12 @@ export function columns(
       col: { width: '96px' },
     },
     {
+      id: 'opens',
+      header: 'Opens',
+      cell: (row) => <OpensCell row={row} />,
+      col: { width: '100px' },
+    },
+    {
       id: 'edited',
       header: 'Edited',
       cell: (row) => <EditedCell row={row} />,
@@ -590,7 +637,7 @@ export function columns(
       col: { width: '84px' },
     },
   ]
-  const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'edited'])
+  const optional = new Set<string>(['status', 'made_by', 'access', 'created', 'opens', 'edited'])
   const wanted = all.filter((c) => !optional.has(c.id) || seen(ctx, c.id as Property))
   return compact ? wanted.filter((c) => c.id !== 'access') : wanted
 }
@@ -618,6 +665,9 @@ export function ArtifactCard({
       : null,
     seen(ctx, 'access') ? (accessShort(row) ?? '—') : null,
     seen(ctx, 'created') ? `Created ${created.toLowerCase()}` : null,
+    seen(ctx, 'opens') && row.opens_total !== null && row.opens_total !== undefined
+      ? opensText(row).label
+      : null,
     seen(ctx, 'edited') ? label : null,
   ].filter((part): part is string => part !== null)
   return (

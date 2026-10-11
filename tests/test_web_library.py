@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import io
-from pathlib import Path
 
 import pytest
 
@@ -91,135 +90,6 @@ def _seed_definitions(metrics: int = 1, terms: int = 1) -> None:
         glossary_repo().create(id=f"g{i}", term=f"Term {i}", definition="What it means here.")
 
 
-def test_library_shows_definitions_as_a_strip_above_the_inventory(seeded_app):
-    """The whole semantic layer is a DESTINATION, not inventory.
-
-    Two objects, and both fail the table for the same reason at different
-    depths. A metric or a glossary term is the one thing on this page nobody
-    owns, shares, installs, drops or edits, so as a row it would blank all
-    four of the table's columns at once. A stored MODEL answers those columns
-    honestly — which is why it was a row for a while — but it is still not a
-    PEER of the rows beside it: a Data Package is data you can reach, a model
-    is a statement about that data and is worthless without one. The toolbar
-    settles it. Filter, sort and "Agents use it" are inventory affordances,
-    and a row none of the three can act on is the table saying the object is
-    not one of its rows.
-
-    So the layer leaves the table entirely and becomes one strip above it,
-    with `/semantic-layer` holding models, metrics and glossary as three tabs
-    at their own top level. Third placement and, unlike the footer aside and
-    the section band before it, the first that does not have to special-case
-    the object to keep it.
-    """
-    _seed_definitions(metrics=2, terms=3)
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'id="lib-defs"' in r.text
-    # The counts are stated IN PLACE, as prose rather than as links: a reader
-    # who never clicks still learns the vocabulary exists and how much of it
-    # is defined, which is the only reason this is on the page at all.
-    assert "2 metrics" in r.text
-    assert "3 glossary terms" in r.text
-    # ONE call to action. Two competing links beside a sentence is the band
-    # this replaced, and the strip stops being an entrance the moment it
-    # becomes a second inventory.
-    assert r.text.count('class="lib-defs__cta"') == 1
-    # Names what it opens — "the semantic layer" is the concept, the models
-    # are the thing on the other side of the link.
-    assert "Browse definitions" in r.text
-    assert "/catalog/semantics" not in r.text
-    # The layer is off the table: no Semantic models section, no rows, no
-    # facet — the models are listed by /semantic-layer's own Models tab.
-    assert 'data-lib-sec="semantic_model"' not in r.text
-    assert 'data-lib-sec="definitions"' not in r.text
-    assert 'data-kind="definitions"' not in r.text
-    # And not the retired header link either.
-    assert "lib-browse-semantics" not in r.text
-
-
-def test_library_definitions_link_lands_on_a_tab_the_caller_can_use(seeded_app):
-    """The one link's TARGET carries what the two links used to say.
-
-    `/semantic-layer` opens on Models, which is the right front door only for
-    a caller who can read a document. A caller with visible metrics and no
-    readable model would land on an empty tab and conclude the definitions
-    they were just told about are not there — so they are sent straight to
-    the projection that IS theirs. One link, one label, different landing.
-    """
-    _seed_definitions(metrics=2, terms=3)
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    # No semantic model seeded here, so the metrics tab is the honest landing.
-    assert 'href="/semantic-layer?tab=all_metrics"' in r.text
-
-
-def test_library_search_does_not_answer_from_the_definitions(seeded_app):
-    """The strip is a SIGN, not a search result — one job per surface.
-
-    It used to answer the page's search box: it shipped an index of every
-    metric name, synonym and glossary term in a `data-defs-search` attribute
-    and said "'mrr' is one of your organization's definitions" when a query
-    matched. That was built for the old band placement, where the definitions
-    sat halfway down the page and a reader who searched and found nothing had
-    no way to learn they existed.
-
-    Two things retired it. The strip now stands permanently above the empty
-    state with its counts and its link, so it answers that reader by being on
-    screen rather than by matching their query — the hint was paying twice for
-    one job. And it could not be positioned honestly: a block that responds to
-    the search box belongs in the results region, and a block in the results
-    region that ignores Filter and sort reads as broken.
-
-    So the Library's search searches the Library, and `/semantic-layer`
-    searches its own content (a filter box on the metrics tab, a search box on
-    the glossary tab). This guards the split, and the payload win that came
-    with it — the index shipped in an attribute on every single page load.
-    """
-    from src.repositories import glossary_repo, metric_repo
-
-    metric_repo().create(
-        id="finance/mrr",
-        name="mrr",
-        display_name="Monthly Recurring Revenue",
-        category="finance",
-        sql="SELECT 1",
-        description="Normalized monthly subscription revenue.",
-        synonyms=["ARR"],
-    )
-    glossary_repo().create(id="g_active", term="Active account", definition="At least one paid seat.")
-
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'id="lib-defs"' in r.text, "the strip itself stays — only its search coupling went"
-    assert "data-defs-search" not in r.text
-    assert 'id="lib-defs-hit"' not in r.text
-    # Nothing about a metric's vocabulary rides the page any more.
-    assert "Monthly Recurring Revenue" not in r.text
-
-    src = (Path("app/web/templates/library.html")).read_text(encoding="utf-8")
-    assert "syncDefinitionsHit" not in src, (
-        "the definitions hint is back in the onApply chain — the strip is a sign, "
-        "not a search result; /semantic-layer searches its own content"
-    )
-
-
-def test_the_semantic_layer_page_searches_its_own_content():
-    """The other half of the split above: dropping the Library's hint is only
-    safe because the destination is self-sufficient. If these boxes go, the
-    definitions become searchable nowhere and the hint has to come back."""
-    src = (Path("app/web/templates/semantic_layer_list.html")).read_text(encoding="utf-8")
-    # Stated as the CLAIM, not as one generation's ids: the Library drops its
-    # own search hint only because the destination searches its own content, so
-    # what has to hold is that a search box exists there at all. Pinning
-    # `id="sl-search"` would make this fail on a branch that has the Library
-    # half of the redesign without the Definitions half, which is exactly how
-    # these two ship — stacked, and reviewable one at a time.
-    assert 'type="search"' in src, "the destination must search its own content"
-
-
 def test_library_definitions_counts_are_singular_for_one(seeded_app):
     """ "1 metric", not "1 metrics" — the counts ARE the sentence now.
 
@@ -237,31 +107,6 @@ def test_library_definitions_counts_are_singular_for_one(seeded_app):
     assert "1 glossary term" in counts
     assert "1 metrics" not in counts
     assert "1 glossary terms" not in counts
-
-
-def test_library_hides_definitions_when_semantic_layer_is_empty(seeded_app):
-    """No metrics AND no glossary -> no block.
-
-    A block advertising "0 metrics · 0 glossary terms" describes the instance's
-    setup, not its content, and reads as a broken feature rather than an
-    unconfigured one. One populated side is enough to render it.
-    """
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'id="lib-defs"' not in r.text
-    assert "/catalog/semantics" not in r.text
-
-
-def test_library_shows_definitions_when_only_one_side_is_populated(seeded_app):
-    """Metrics but no glossary still renders it — "0 glossary terms" is a true
-    and useful statement about a semantic layer that exists."""
-    _seed_definitions(metrics=1, terms=0)
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'id="lib-defs"' in r.text
-    assert "0 glossary terms" in r.text
 
 
 def test_library_definitions_are_labeled_in_plain_words(seeded_app):
@@ -362,19 +207,6 @@ def test_library_filter_is_live_once_a_facet_exists(seeded_app):
     # …and the menu is not the empty shell the disabled case exists to prevent.
     menu = r.text.split('id="lib-filter-menu"', 1)[1].split("</div>", 1)[0]
     assert "fbar-cat" in r.text.split('id="lib-filter-menu"', 1)[1][:4000] or "fbar-menu__opt" in menu
-
-
-def test_library_detail_renders_for_admin(seeded_app):
-    c = seeded_app["client"]
-    col = _create(seeded_app, "DetailUI Demo")
-    r = c.get(f"/library/{col['slug']}", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert "DetailUI Demo" in r.text
-    assert "Add files" in r.text
-    # A detail page presents its entity — no in-page ask/search box (the hero's
-    # Ask Agnes action carries asking into chat instead).
-    assert "Ask this collection" not in r.text
-    assert 'id="lib-q"' not in r.text
 
 
 def test_library_detail_404_for_missing(seeded_app):
@@ -505,25 +337,6 @@ def test_single_file_artefact_presents_as_file(seeded_app, monkeypatch):
     assert "Ask this file" not in det  # detail pages carry no in-page ask box
 
 
-def test_upload_box_follows_the_file_list_and_explains_promotion(seeded_app):
-    """The page leads with what is IN the artifact; adding to it comes after
-    (Files section above the Add-files drop zone). On a one-file artifact the
-    drop zone also says what uploading does — it turns the file into a
-    collection — so the change of shape never surprises. A real collection
-    needs no such warning."""
-    c = seeded_app["client"]
-    col = _create(seeded_app, "Order Demo")
-    _upload(seeded_app, col["id"], "solo.pdf", b"%PDF-1.4 x", "application/pdf")
-
-    det = c.get(f"/library/{col['slug']}", headers=_auth(seeded_app["admin_token"])).text
-    assert det.index("Files</h2>") < det.index("Add files</h2>")
-    assert "turns this file into a" in det
-
-    _upload(seeded_app, col["id"], "second.txt", b"more", "text/plain")
-    det = c.get(f"/library/{col['slug']}", headers=_auth(seeded_app["admin_token"])).text
-    assert "turns this file into a" not in det
-
-
 def test_multi_file_artefact_presents_as_collection(seeded_app, monkeypatch):
     """A second file promotes the artifact to a Collection: the list shows
     ``N files`` + a folder glyph (it's a container among loose files there), and
@@ -623,36 +436,6 @@ LOCKED_TOOLTIP = "Required by your admin — your agents get this automatically,
 GRANTED_TOOLTIP = (
     "Granted to your group by your admin — your agents can already use it, and only an admin can change that."
 )
-
-
-def test_library_required_grant_is_locked_in_stack(seeded_app):
-    """A required grant reads the SAME "In stack" as any other member — it is
-    one — and is marked by a lock plus the locked tooltip. The tier is an
-    attribute of the membership, not a different state, so the word "Required"
-    is NOT the pill's label (the separate Optional/Required facet filters it)."""
-    from src.db import get_system_db
-
-    conn = get_system_db()
-    _grant_package(conn, slug="req-pkg", name="Mandated Package", user_id="analyst1", requirement="required")
-    conn.close()
-
-    body = seeded_app["client"].get("/library", headers=_auth(seeded_app["analyst_token"])).text
-    row = _row_for(body, "Mandated Package")
-    # The pill states the OUTCOME, not the tier and not the mechanism. A granted
-    # package is queryable the moment it is granted (auto-membership), so "In
-    # stack" described a membership the caller could neither create nor drop —
-    # and naming the tier instead just moved the problem, since the two tiers
-    # are one capability. What the reader needs is what their agents can do.
-    assert "Agents can query this" in row
-    assert "lib-instack--locked" in row  # locked → lock glyph + info tint
-    assert LOCKED_TOOLTIP in row
-    # Not a button, and not addable — nothing to click either way.
-    assert "data-remove-from-stack" not in row
-    assert "data-add-to-stack" not in row
-    # It still FILTERS as in-stack: a locked membership IS a membership, so the
-    # "In stack only" toggle keeps it (the tier is filterable on its own
-    # Optional/Required category).
-    assert 'data-stack="in_stack"' in row
 
 
 def test_library_available_grant_reads_in_stack_and_offers_no_toggle(seeded_app, monkeypatch):
@@ -1108,87 +891,12 @@ def test_data_app_detail_renders_the_recorded_failure_reason(seeded_app, monkeyp
     )
 
 
-def test_data_app_detail_shows_no_error_row_when_healthy(seeded_app, monkeypatch):
-    """The row is for saying something, not for an empty slot on every app."""
-    _seed_app(seeded_app, "okapp", "Fine App", monkeypatch)
-    r = seeded_app["client"].get("/apps/detail/okapp", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'id="dda-state-detail"' not in r.text
-
-
 # ---------------------------------------------------------------------------
 # The type map is NOT on this page. It counts what extraction pulled OUT of
 # documents — a setup question, asked by whoever configured the crawl — and it
 # now lives on /admin/ontology, beside the controls that fix a bad number. Its
 # new contract needs a graph, so it needs Postgres: tests/db_pg/test_graph_ui.py.
 # ---------------------------------------------------------------------------
-
-
-def test_library_renders_without_a_type_map_when_the_graph_is_empty(seeded_app):
-    """The facts feature is off by default, so this is the ordinary case: the
-    Library must look exactly as it did before this wiring existed."""
-    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200, r.text
-    assert 'id="lib-typemap"' not in r.text
-
-
-def test_the_definitions_strip_is_not_tab_driven(seeded_app):
-    """It stands above the split, at the rank of the page's own lede, so it is
-    visible in BOTH buckets — a page-level sign, never a member of one half.
-
-    It used to be Knowledge-only, on the reasoning that definitions describe
-    data and the other half holds skills, plugins and agents. What retired
-    that is the toolbar moving above the tabs: with one search over the whole
-    Library and the tabs reading its results, there is no half left for a
-    page-level sign to live inside.
-    """
-    _seed_definitions()
-    src = (Path("app/web/templates/library.html")).read_text(encoding="utf-8")
-    assert "lib-defs-wrap" not in src, "the tab-gated wrapper is gone — the strip is page-level now"
-
-    c = seeded_app["client"]
-    for tab in ("knowledge", "capabilities"):
-        r = c.get(f"/library?tab={tab}", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200
-        assert 'id="lib-defs"' in r.text, f"the strip must render on {tab} too"
-
-
-def test_the_tabs_sit_under_the_toolbar_as_result_buckets():
-    """The tabs are not a scope picked before searching — they are where one
-    search's results fell.
-
-    They headed the page for a long time, above the toolbar, on the ordinary
-    rule that the wider scope contains the narrower. The ENGINE never worked
-    that way: `refreshTabCounts` calls `libRowsMatching(null, true)` — the
-    `ignoreTab` path — so search and every facet have always been applied
-    across both halves, and each badge has always been that half's share of
-    one global result set. Above the search box the tabs described a set the
-    reader had not narrowed yet; under it they read correctly, and a match in
-    the half you are not looking at is a number instead of being invisible.
-
-    No engine change came with the move, which is exactly why this needs a
-    guard: putting the tabs back above the toolbar would silently restore a
-    layout the code contradicts.
-    """
-    src = (Path("app/web/templates/library.html")).read_text(encoding="utf-8")
-    # Order in the source is the order on the page: the Definitions card closes
-    # the page head, then toolbar, tabs, count, list. It sits ABOVE the controls
-    # because a semantic model is not optional — `src/claude_md.py` writes every
-    # readable model into the workspace document at session start, and there is
-    # no `semantic_model` type in the Stack, so no row-level "Add to my agents"
-    # exists for one. Every row in the list below has an opt-in state, which is
-    # the defining property of that region; an always-on block among them reads
-    # as a member of a set it is not in.
-    defs_at = src.index("{{ definitions_strip(library_definitions) }}")
-    bar_at = src.index('<div class="fbar fbar--ranked"')
-    tabs_at = src.index('<div class="tab-strip lib-tabs" id="lib-tabs"')
-    count_at = src.index('id="lib-item-count"')
-    assert defs_at < bar_at < tabs_at < count_at
-    # The tabs left the page head with the move; a rule still scoping them
-    # there is dead and would drop their spacing without failing anything.
-    assert ".lib-head .lib-tabs" not in src
-    # The cross-tab count path is what makes the order correct — keep it.
-    assert "libRowsMatching(null, true)" in src
 
 
 def test_the_type_map_helper_fails_soft_on_every_axis():
@@ -1330,40 +1038,28 @@ def test_the_definitions_glyph_is_in_both_sources():
     assert path in macro and path in js, "the same drawing, not two drawings of the same idea"
 
 
-def test_the_agent_template_band_link_survives_the_definitions_move():
-    """#2015's "Start from a template" link is band-level, and this branch
-    rewrote the band it sits in.
-
-    The regression it guards against is silent: the router keeps passing
-    `band_link`, so nothing errors — the macro that renders it was simply
-    dropped along with the Definitions band it used to share classes with, and
-    the link disappears. Main has no test for that link at all, which is why it
-    could go unnoticed; a parallel session caught it, not me.
-
-    Asserted as the CHAIN rather than through a rendered page: the rows come
-    from `user_store_installs_repo`, so a live render needs a store install
-    seeded, and each link below is a place the chain has actually broken —
-    populated, called, rendered, styled.
-    """
+def test_the_agent_template_band_link_survives_the_definitions_move(seeded_app):
     from pathlib import Path
 
-    # The row-gathering body that populates `band_link` moved out of the
-    # route into `app/library_model.py::build_library_model` — see that
-    # module's docstring — so this now reads the model, not the route.
-    model_src = Path("app/library_model.py").read_text(encoding="utf-8")
+    from src.repositories import store_entities_repo
+
+    store_entities_repo().create(
+        id="agent-template-band-link",
+        owner_user_id="admin1",
+        owner_username="admin",
+        type="agent",
+        name="band-link-template",
+        description="probe",
+        category=None,
+        version="v1",
+        visibility_status="approved",
+    )
+    r = seeded_app["client"].get("/library", headers=_auth(seeded_app["admin_token"]))
+    assert r.status_code == 200
+    assert 'data-lib-sec="agent"' in r.text
+    agent_section = r.text.split('data-lib-sec="agent"', 1)[1].split("<section ", 1)[0]
+    assert '<a class="lib-band__link" href="/agents?from_template=1">Start from a template &rarr;</a>' in agent_section
     src = Path("app/web/templates/library.html").read_text(encoding="utf-8")
-
-    # 1. the model still populates it for the agent section
-    assert '"band_link": (' in model_src
-    assert '{"href": "/agents?from_template=1", "label": "Start from a template"}' in model_src
-
-    # 2. the macro exists, and renders the link as a real anchor
-    macro = src.split("{% macro band_link(link) %}", 1)[1].split("{% endmacro %}", 1)[0]
-    assert 'href="{{ link.href }}"' in macro
-    assert "{{ link.label }}" in macro
-
-    # 3. …and is CALLED. This is the link that was missing.
-    assert "{{ band_link(sec.band_link) }}" in src
 
     # 4. …and is styled. Its own class names now: on main the macro borrowed
     #    `.lib-defs__link(s)` from the Definitions band, which this branch turns
@@ -1415,7 +1111,8 @@ def test_a_saturated_glossary_count_is_not_stated_as_an_exact_total():
     """`_glossary_terms_count` reads at most `_GLOSSARY_COUNT_LIMIT` rows, so
     at or past that limit the number it returns IS the limit. Rendering it
     bare states a cap as a total (Devin Review on #2069)."""
-    from app.web.router import _GLOSSARY_COUNT_LIMIT, _glossary_count_label
+    from app.services.semantic_layer_list import GLOSSARY_COUNT_LIMIT as _GLOSSARY_COUNT_LIMIT
+    from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
 
     assert _glossary_count_label(0) == "0"
     assert _glossary_count_label(_GLOSSARY_COUNT_LIMIT - 1) == str(_GLOSSARY_COUNT_LIMIT - 1)

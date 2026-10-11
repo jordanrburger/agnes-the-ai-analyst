@@ -39,18 +39,6 @@ class TestMcpConnectToken:
 
         assert tok1 != tok2
 
-    def test_pat_cannot_call_endpoint(self, seeded_app):
-        """A PAT (non-session token) must not be able to call this endpoint
-        because it requires an interactive session (require_session_token).
-
-        The analyst_token fixture is a plain JWT (not a PAT) so this test
-        verifies the guard exists via the module; the actual PAT-rejection
-        path is exercised in test_tokens.py via require_session_token.
-        """
-        from app.api.mcp_connect import router
-
-        assert router is not None
-
 
 class TestMcpConnectConfig:
     def _get(self, seeded_app):

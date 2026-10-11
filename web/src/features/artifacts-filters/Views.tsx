@@ -11,8 +11,8 @@ import {
 } from '@keboola/design/icons'
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import { ConfirmAction } from '../../patterns'
-import { T } from '../artifacts-preview/styles'
-import { layoutOf, parseDisplay, type DisplayPrefs } from './Display'
+import { T } from './styles'
+import { parseDisplay, storedDisplay, type DisplayPrefs } from './Display'
 import {
   FACET_KEYS,
   PLACE_TITLES,
@@ -67,7 +67,10 @@ function readViews(me: string | null): SavedView[] {
 
 function writeViews(me: string | null, views: readonly SavedView[]): boolean {
   try {
-    window.localStorage.setItem(storageKey(me), JSON.stringify(views))
+    window.localStorage.setItem(
+      storageKey(me),
+      JSON.stringify(views.map((view) => ({ ...view, display: storedDisplay(view.display) }))),
+    )
     return true
   } catch {
     return false
@@ -104,11 +107,7 @@ export function sameSearch(a: FiltersSearch, b: FiltersSearch): boolean {
 }
 
 export function sameDisplay(a: DisplayPrefs, b: DisplayPrefs): boolean {
-  return (
-    a.group === b.group &&
-    layoutOf(a) === layoutOf(b) &&
-    [...a.hidden].sort().join() === [...b.hidden].sort().join()
-  )
+  return a.group === b.group && [...a.hidden].sort().join() === [...b.hidden].sort().join()
 }
 
 export function hasViewChanges(search: FiltersSearch): boolean {

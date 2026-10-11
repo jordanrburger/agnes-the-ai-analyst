@@ -126,7 +126,7 @@ function AdminDatabaseRoute() {
         }),
         rulesSection(),
       ]}
-      loading={<StateView state="loading" message="Loading backend state…" />}
+      loading="Loading backend state…"
       failed={<StateView state="failed" message="Failed to load the database backend state." />}
       notFound={<StateView state="not_found" message="Not found." />}
     >

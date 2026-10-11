@@ -220,7 +220,7 @@ def test_open_unchecked_memory_proposals_become_drafted(pg_engine):
     from alembic import command
 
     cfg = _alembic_config(str(pg_engine.url))
-    command.upgrade(cfg, "0252_chat_upload_conversions")
+    command.upgrade(cfg, "0262_metric_filter_policy")
     with pg_engine.begin() as conn:
         for proposal_id, target_kind, status in (
             ("pm1", "memory", "unverified"),
@@ -235,7 +235,7 @@ def test_open_unchecked_memory_proposals_become_drafted(pg_engine):
                 {"id": proposal_id, "target_kind": target_kind, "status": status},
             )
 
-    command.upgrade(cfg, "0253_memory_checks")
+    command.upgrade(cfg, "0263_memory_checks")
 
     with pg_engine.connect() as conn:
         statuses = dict(conn.execute(sa.text("SELECT id, status FROM improvement_proposals")).fetchall())

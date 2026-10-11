@@ -279,17 +279,6 @@ def container_exec_python(code: str, *, timeout: float = 30.0) -> str:
     return proc.stdout.decode("utf-8", "replace")
 
 
-def container_path_exists(path: str) -> bool:
-    """Return True iff ``path`` exists inside the agnes compose container.
-
-    Bool-returning companion to :func:`assert_container_path_exists` — used by
-    acceptance tests (e.g. test_sarah_day_one) that want to branch on or embed
-    the existence check in their own assertion messages rather than rely on
-    the helper's fixed message.
-    """
-    return docker_exec(["test", "-e", path]).returncode == 0
-
-
 def assert_container_path_exists(path: str) -> None:
     """Assert a path exists inside the agnes compose container.
 

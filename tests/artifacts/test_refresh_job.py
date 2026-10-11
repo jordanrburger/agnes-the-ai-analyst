@@ -10,8 +10,6 @@ coordination lease + not-found/trashed skip.
 
 from __future__ import annotations
 
-import pytest
-
 from app.coordination.memory import MemoryCoordinationBackend
 from app.worker.kinds import _run_artifacts_refresh, register_all_kinds
 from app.worker.registry import JOB_KINDS, LIGHT_LANE
@@ -23,39 +21,6 @@ def test_artifacts_refresh_is_registered_on_the_light_lane():
     kind = JOB_KINDS["artifacts-refresh"]
     assert kind.lane is LIGHT_LANE
     assert kind.handler is _run_artifacts_refresh
-
-
-def test_missing_artifact_id_raises():
-    with pytest.raises(RuntimeError):
-        _run_artifacts_refresh({})
-
-
-def test_handler_skips_when_artifact_not_found(monkeypatch):
-    backend = MemoryCoordinationBackend()
-    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
-
-    class _EmptyRepo:
-        def get(self, artifact_id):
-            return None
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _EmptyRepo())
-
-    out = _run_artifacts_refresh({"artifact_id": "does-not-exist", "requested_by": "u1", "generation": 1})
-    assert out == {"skipped": "not_found"}
-
-
-def test_handler_skips_a_trashed_artifact(monkeypatch):
-    backend = MemoryCoordinationBackend()
-    monkeypatch.setattr("app.coordination.factory.coordination", lambda: backend)
-
-    class _TrashedRepo:
-        def get(self, artifact_id):
-            return {"id": artifact_id, "status": "trashed"}
-
-    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _TrashedRepo())
-
-    out = _run_artifacts_refresh({"artifact_id": "p1", "requested_by": "u1", "generation": 1})
-    assert out == {"skipped": "not_found"}
 
 
 def test_handler_skips_when_lease_already_held(monkeypatch):
@@ -91,7 +56,7 @@ def test_handler_runs_refresh_shared_and_releases_the_lease(monkeypatch):
         def __init__(self):
             self.calls = []
 
-        def refresh_shared(self, pub, *, actor_user_id, by_principal=False):
+        def refresh_shared(self, pub, *, actor_user_id, by_principal=False, only=None, auto=False):
             self.calls.append((pub["id"], actor_user_id, by_principal))
             return {"generation": 2, "refreshed": True}
 

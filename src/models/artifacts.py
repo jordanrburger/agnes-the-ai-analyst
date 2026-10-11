@@ -218,6 +218,7 @@ class ArtifactVersion(Base):
     # old one without any extra bookkeeping.
     queries_key: Mapped[str | None] = mapped_column(Text, nullable=True)
     queries_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    queries_metrics: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
     # -- wave 3 (migration ``0152``) -- a summary and keywords per version,
     # used for search and shown for the head version in the list and on the
     # detail page. Bounds and normalization live in
@@ -486,6 +487,19 @@ class ArtifactDataSnapshot(Base):
     #: of what produces the data retires it in the same write.
     data_generation: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     source_bases: Mapped[list[Any] | None] = mapped_column(JSONB, nullable=True)
+    result_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    evidence: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
+
+
+class ArtifactMetricUsage(Base):
+    __tablename__ = "artifact_metric_usage"
+
+    artifact_id: Mapped[str] = mapped_column(String, ForeignKey("artifacts.id", ondelete="CASCADE"), primary_key=True)
+    query_name: Mapped[str] = mapped_column(String, primary_key=True)
+    metric_id: Mapped[str] = mapped_column(String, nullable=False)
+    approval_id: Mapped[str] = mapped_column(String, nullable=False)
+
+    __table_args__ = (Index("ix_artifact_metric_usage_metric_id", "metric_id"),)
 
 
 class ArtifactRead(Base):

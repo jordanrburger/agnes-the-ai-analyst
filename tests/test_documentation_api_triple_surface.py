@@ -20,6 +20,7 @@ extend ``_COHORT`` below and the test fails until the CLI/MCP entries land.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 # Endpoints that must have all three surfaces. Forward-only — add new
@@ -42,6 +43,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/certified-queries": ("certified-query list", "certified_queries_list"),
+    "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
     "/api/notifications/unread-count": ("notifications list", "notifications_list"),
     "/api/notifications/{notification_id}/read": ("notifications read", "notification_mark_read"),
@@ -52,6 +55,8 @@ _COHORT: dict[str, tuple[str, str]] = {
     # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
     "/api/artifacts/{artifact_id}/content": ("artifact read", "artifact_read"),
     "/api/artifacts/{artifact_id}/data/{name}": ("artifact query", "artifact_query"),
+    "/api/artifacts/{artifact_id}/data/{name}/runs": ("artifact query", "artifact_query"),
+    "/api/artifacts/{artifact_id}/data/{name}/runs/{run_key}": ("artifact query", "artifact_query"),
     # Node-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
@@ -414,6 +419,7 @@ _COHORT: dict[str, tuple[str, str]] = {
     # themselves (Task 10) shipped in the same plan.
     "/api/artifacts": ("artifact list", "artifact_list"),
     "/api/artifacts/facets": ("artifact facets", "artifact_facets"),
+    "/api/artifact-starters/{kind}": ("artifact starter", "artifact_starter_get"),
     "/api/artifacts/{artifact_id}": ("artifact show", "artifact_get"),
     "/api/artifacts/{artifact_id}/versions": ("artifact update", "artifact_update"),
     # Wave 3: edit one version's summary + keywords after publishing.
@@ -534,16 +540,10 @@ _COHORT: dict[str, tuple[str, str]] = {
 }
 
 
-def test_rest_endpoints_callable():
-    """REST surface — every cohort entry resolves to a router handler."""
-    # documentation_api is the handler name; importing the module is enough
-    # to register the route on the router. Spot-check the new one explicitly.
-    from app.web.router import (
-        documentation_api,  # type: ignore[attr-defined]
-        router,  # noqa: F401  (import surface registration)
-    )
-
-    assert callable(documentation_api)
+def test_rest_endpoints_callable(shared_app):
+    paths = {re.sub(r":\w+}", "}", route.path) for route in shared_app.routes if hasattr(route, "path")}
+    missing = [path for path in _COHORT if path not in paths]
+    assert not missing, f"cohort paths with no REST route: {missing}"
 
 
 def test_cli_subcommands_registered():
@@ -765,12 +765,6 @@ _AUTHORING_SUGGESTIONS_REASON = (
     "builder and admins approve/reject from the moderation UI. No analyst "
     "CLI/MCP analogue (mirrors the grandfathered /api/memory-domain-suggestions "
     "moderation queue); the real domain create endpoints carry the contract."
-)
-_MEMORY_MINING_REASON = (
-    "Corporate-memory mining (v81) — privacy-gated web/admin flow. Users manage "
-    "their own opt-in consent from a web toggle; an admin triggers a mining run "
-    "from the moderation UI. Candidates route through the authoring-suggestions "
-    "queue (itself exempt). No analyst CLI/MCP analogue."
 )
 _BUILTIN_DISABLE_REASON = (
     "admin-only per-plugin disable toggle — web UI at /admin/marketplaces plus "
@@ -1207,6 +1201,55 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/certified-queries/{query_id}/certification": (
+        "certifying a query is an owner/admin decision that runs it as its owner, reached by "
+        "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
+        "certify, so there is no MCP tool"
+    ),
+    "/api/certified-queries/{query_id}/certification/revoke": (
+        "revoking a certification is an owner/admin decision, reached by `agnes certified-query revoke`; "
+        "it is never agent-callable, so there is no MCP tool"
+    ),
+    "/api/admin/certified-query-owners/{query_id}": (
+        "admin assignment of a certified query's owner, reached by `agnes certified-query owner`; governance "
+        "writes are never agent-callable, so there is no MCP tool"
+    ),
+    "/api/admin/certified-queries/{query_id}/check": (
+        "an admin queues an immediate check of a certified query, reached by `agnes certified-query check`; "
+        "it spends the owner's query budget and is never agent-callable, so there is no MCP tool"
+    ),
+    "/api/admin/store/submissions": (
+        "listing exposes the moderation queue, including blocked content and reviewer findings; "
+        "admins read it with `agnes admin store submissions list`, no MCP tool"
+    ),
+    "/api/admin/store/submissions/{submission_id}/override": (
+        "forcing past a guardrail verdict is a deliberate human admin action; "
+        "`agnes admin store submissions override`, no MCP tool"
+    ),
+    "/api/admin/store/submissions/{submission_id}/retry": (
+        "re-queuing a review spends LLM budget and is a human admin action; "
+        "`agnes admin store submissions retry`, no MCP tool"
+    ),
+    "/api/admin/metric-owners/{metric_id}": (
+        "admin assignment of a metric's owner, reached by `agnes admin metrics owner`; governance "
+        "writes are never agent-callable, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}": (
+        "approving a metric is an owner/admin governance decision, reached by `agnes admin metrics approve`; "
+        "an agent reads the result in the `approval` block of `metric_get` and cannot approve, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/preview": (
+        "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
+        "needs is the `approval` block of `metric_get`, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/policy": (
+        "the owner's refresh-on-open switch, reached by `agnes admin metrics policy`; an agent reads it in the "
+        "`approval` block of `metric_get` and cannot change it, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/revoke": (
+        "revoking a metric approval is an owner/admin governance decision, reached by "
+        "`agnes admin metrics revoke`; it is never agent-callable, so there is no MCP tool"
+    ),
     "/api/notifications/seen": (
         "the Inbox page's own 'I looked' marker that clears the bell's new badge; an agent has no bell, "
         "so there is no CLI command or MCP tool"
@@ -1917,8 +1960,7 @@ _EXEMPT: dict[str, str] = {
         "PIN-protected agent, so setting it is session-only and never an agent's action"
     ),
     "/api/me/phone-calls": (
-        "caller's own recent phone calls, the spoofing mitigation of the voice "
-        "design - profile page only (spec 4.6)"
+        "caller's own recent phone calls, the spoofing mitigation of the voice design - profile page only (spec 4.6)"
     ),
     "/api/me/phone-calls/{call_id}/report": (
         "reporting a phone call the caller did not make - profile page only, "
@@ -2137,6 +2179,41 @@ _EXEMPT: dict[str, str] = {
         "prompt-injected chat session, not an agent affordance. Mirrors "
         "the existing grandfathered GET/POST /api/admin/server-config, "
         "which the same reasoning already covers"
+    ),
+    "/api/admin/server-config/settings": (
+        "typed, flat settings list behind the redesigned /admin/server-config "
+        "page: presentation plus resolved value, source and env locks for every "
+        "server-config field. A web-page read model for the admin screen, "
+        "deliberately never MCP-exposed for the same reason as the "
+        "GET /api/admin/server-config it mirrors (a one-call map of the "
+        "instance's configuration is reconnaissance in a prompt-injected chat "
+        "session); `agnes admin config export` already covers the CLI side"
+    ),
+    "/api/admin/server-config/overview": (
+        "attention items, area statuses, setup progress and pending restarts for "
+        "the redesigned /admin/server-config page: a web-page read model for "
+        "the admin screen, deliberately never MCP-exposed (a one-call map of what "
+        "is and is not configured is reconnaissance in a prompt-injected chat "
+        "session); the underlying checks are covered by `agnes admin doctor`"
+    ),
+    "/api/admin/server-config/connection-tests": (
+        "latest connection-test result per card on the redesigned "
+        "/admin/server-config page (read) and recording a result the page "
+        "just ran (write), both a formatted view of audit rows; a web-page "
+        "model for the admin screen, deliberately never MCP-exposed, same "
+        "reasoning as /api/admin/server-config/settings"
+    ),
+    "/api/admin/ai/key": (
+        "AI key presence/set/clear (write-only vault row ai/api_key), "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md; the CLI reaches it "
+        "through `agnes admin ai-key`"
+    ),
+    "/api/admin/server-config/history": (
+        "plain-language configuration change list for the redesigned "
+        "/admin/server-config page, a formatted view of audit rows the "
+        "audit log API and `agnes admin audit` already expose; deliberately "
+        "never MCP-exposed, same reasoning as /api/admin/server-config/settings"
     ),
     "/api/admin/doctor/new-instance": (
         "deployment-gate doctor (post-deploy smoke checks) — CLI-reachable via "
@@ -2505,8 +2582,6 @@ _EXEMPT: dict[str, str] = {
     "/api/collections/{collection_id}/files": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}/raw": _LIBRARY_RAW_REASON,
-    "/api/studio/memory-mining/consent": _MEMORY_MINING_REASON,
-    "/api/admin/memory-mining/run": _MEMORY_MINING_REASON,
     "/api/memory/admin/bulk-reject": (
         "admin governance action (issue #1957) — mirrors the grandfathered "
         "/api/memory/admin/bulk-update, which carries no CLI/MCP surface "
@@ -2975,11 +3050,6 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/admin/detection-runs": (
         "run history for the memory-curator detection panel — admin display primitive, no analyst CLI/MCP analogue"
     ),
-    "/api/memory/admin/detection-dry-run": (
-        "admin-triggered dry run of the detection pipeline that writes nothing to "
-        "knowledge_items — admin maintenance/diagnostic op, mirrors the "
-        "run-corporate-memory exemption; no analyst CLI/MCP analogue"
-    ),
     "/api/memory/signals": (
         "memory-signal review data for admins, CLI-reachable (agnes admin memory signals list) "
         "but deliberately not MCP-exposed: an agent never reads the pipeline that curates its own memory"
@@ -3170,6 +3240,13 @@ _EXEMPT: dict[str, str] = {
         "delivery channels — an agent's live read path is already "
         "`get_semantic_context`/`get_semantic_schema` (in _COHORT above)."
     ),
+    "/api/semantic-layer/overview": (
+        "read model for the /semantic-layer web page — the models, metrics "
+        "and glossary terms the caller can already list via `semantic-model "
+        "search` / MCP `semantic_model_search`, `agnes catalog --metrics` and "
+        "the glossary API; no new agent-reachable data, so no separate "
+        "CLI/MCP surface"
+    ),
     "/api/semantic-models/{slug}/overview": (
         "read model for the /semantic-layer/{slug} web page — the per-tab "
         "object lists of a document the caller can already pull whole via "
@@ -3185,6 +3262,22 @@ _EXEMPT: dict[str, str] = {
         "(`semantic-model export` / MCP `semantic_model_get`) or find via "
         "`semantic-model search` / MCP `semantic_model_search`; no new "
         "agent-reachable data, so no separate CLI/MCP surface"
+    ),
+    "/api/admin/semantic-findings": (
+        "admin write that opens a review proposal, CLI-reachable (agnes admin semantic findings submit) "
+        "but deliberately not MCP-exposed: an agent never files and lands its own changes to what agents read"
+    ),
+    "/api/admin/semantic-annotations": (
+        "admin review data, CLI-reachable (agnes admin semantic annotations list); not MCP-exposed, "
+        "agents receive annotations already merged into semantic_model_get and get_semantic_context"
+    ),
+    "/api/admin/semantic-annotations/{annotation_id}": (
+        "admin review data, CLI-reachable (agnes admin semantic annotations show); not MCP-exposed, "
+        "agents receive annotations already merged into semantic_model_get and get_semantic_context"
+    ),
+    "/api/semantic-models/{slug}/annotations": (
+        "CLI-reachable (agnes semantic-model annotations); not a separate MCP tool because the same text "
+        "already reaches agents merged into semantic_model_get and get_semantic_context"
     ),
     "/api/attachments/{source}/{attachment_id}/download": (
         "connector-catalogued attachment binary download (Jira first) — one-shot "
@@ -3290,6 +3383,12 @@ _EXEMPT: dict[str, str] = {
         "— sync_history / llm_usage / agent_scope_snapshots) — admin/scheduler "
         "maintenance op, mirrors the run-audit-prune exemption; no analyst "
         "CLI/MCP analogue"
+    ),
+    "/api/chat/overview": (
+        "read model for the /chats web page — the caller's own conversations "
+        "the rail and `agnes chat sessions` already read through /api/chat/sessions, "
+        "with the page's filter tallies; no new agent-reachable data, so no "
+        "separate CLI/MCP surface"
     ),
     "/api/chat/journey": (
         "chat-driven onboarding backend foundation — internal state read/write "
@@ -3645,6 +3744,12 @@ _EXEMPT: dict[str, str] = {
         "to keep its running indicator honest; a terminal client holds a stream or "
         "reads the transcript, and an agent sees the same fact as `status` on "
         "GET /api/chat/sessions, so no CLI verb or MCP tool"
+    ),
+    "/api/chat/sessions/{chat_id}/turns/cancel": (
+        "the web page's Stop button for a conversation that may have no live "
+        "socket; reachable via `agnes chat stop <chat_id>`; no MCP tool by "
+        "design — it stops a turn a person is watching in an interactive "
+        "surface, and an agent has no use for stopping a human's chat turn"
     ),
     "/api/chat/status/ticket": (
         "one-shot 60 s ticket that only opens the browser's per-user status "
