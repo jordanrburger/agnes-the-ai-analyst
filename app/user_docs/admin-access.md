@@ -74,7 +74,10 @@ reaches and what it can use, and add or remove grants there.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
-package.
+package. Two kinds of table also reach people without a package: a table made
+from a file uploaded to a collection reaches whoever can open that collection,
+and a table a hosted data app keeps reaches the app's owner. The same holds for
+those people's agents.
 
 ### Required or available: Automatic and Optional
 

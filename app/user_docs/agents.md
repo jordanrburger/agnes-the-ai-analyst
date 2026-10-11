@@ -22,8 +22,9 @@ Two rules hold for every agent:
   your chat. The finished agent reaches only the data packages, memory and
   files you attach under **Data & resources**, plus the semantic models you
   hold or that belong to an attached data package. Semantic models you hold
-  directly are not narrowed by what you attach. Any other data you can see in
-  chat but did not attach is out of its reach.
+  directly are not narrowed by what you attach. A collection you attach
+  brings the tables made from spreadsheets and CSV files uploaded to it. Any
+  other data you can see in chat but did not attach is out of its reach.
 - **Outside its scope it says it cannot help**, rather than guessing from
   data it was not given.
 
@@ -259,12 +260,13 @@ bound to the agent and a scheduled run still run as you, so everyone in that
 channel gets answers from your access.) For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
-your agent. The same holds for collections, memory domains and plugins your
-admin curates. Store skills you attached and the agent's instructions travel
-with the agent. Connections follow the same rule: a colleague gets a
-connection's tool only if your groups and theirs may both use it, and a tool
-that changes data only if both may make changes there. The sign-in setting below
-decides whose login a call uses, never who may make it. Admin
+your agent, and one who can open it, through a data package or a collection
+of their own, gets answers from it. The same holds for collections, memory
+domains and plugins your admin curates. Store skills you attached and the
+agent's instructions travel with the agent. Connections follow the same rule: a
+colleague gets a connection's tool only if your groups and theirs may both use
+it, and a tool that changes data only if both may make changes there. The
+sign-in setting below decides whose login a call uses, never who may make it. Admin
 rights do not carry through an agent either: an admin using an agent you shared
 gets only the access their groups grant, the same as anyone else.
 

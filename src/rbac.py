@@ -240,6 +240,18 @@ def can_access_table(
             conn.close()
 
 
+def tables_derived_from(collection_ids: frozenset[str], data_app_ids: frozenset[str]) -> frozenset[str]:
+    from src.repositories import table_registry_repo
+
+    repo = table_registry_repo()
+    out: set[str] = set()
+    for source_type, owners in (("collection", collection_ids), ("data_app", data_app_ids)):
+        if not owners:
+            continue
+        out.update(r["id"] for r in repo.list_by_source(source_type) if r.get("id") and r.get("bucket") in owners)
+    return frozenset(out)
+
+
 def get_accessible_ids(
     user,  # dict | Principal
     resource_type: str,
@@ -375,12 +387,6 @@ def get_accessible_tables(
         # SQL-queryable tables are visible to the owner + anyone the owning
         # collection is shared with — not via the data-package stack. Access
         # tracks accessible_collection_ids (owner ∪ group grants).
-        #
-        # App-owned tables (#E): a hosted data app's declared tables are
-        # visible to the OWNING app's owner only (see can_access_table) —
-        # never via a (data_app, <slug>) grant, which only means "may open
-        # the app". Both memberships are folded into the SAME list_all()
-        # scan below rather than a second full table scan.
         from app.auth.access import accessible_collection_ids as _acc_cols
         from app.auth.access import owned_data_app_ids as _owned_apps
 
@@ -390,20 +396,11 @@ def get_accessible_tables(
         # (`admin_sees_all=False`), or the sentinel would collapse to "no
         # owned apps" and hide their own apps' tables.
         owned_apps = _owned_apps(user, conn, admin_sees_all=False)
-        corpora = set(allowed_corpora) if allowed_corpora else set()
-        apps = set(owned_apps) if owned_apps else set()
-        if corpora or apps:
-            from src.repositories import table_registry_repo as _tr_repo
-
-            for r in _tr_repo().list_all():
-                source_type = r.get("source_type") or ""
-                matched = (source_type == "collection" and r.get("bucket") in corpora) or (
-                    source_type == "data_app" and r.get("bucket") in apps
-                )
-                if matched:
-                    rid = r.get("id")
-                    if rid and rid not in result:
-                        result.append(rid)
+        derived = tables_derived_from(
+            frozenset(allowed_corpora or ()),
+            frozenset(owned_apps or ()),
+        )
+        result.extend(rid for rid in sorted(derived) if rid not in result)
         # NO internal-table append here on purpose: since the seeded
         # `agnes-usage` package they are ordinary package members, so
         # `list_member_table_ids` above already returns them to a caller who

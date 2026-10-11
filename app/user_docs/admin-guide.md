@@ -68,6 +68,8 @@ the project its sync reads. When your instance's main data source is not
 Keboola, Discover cannot browse that instance-level project; pick a Keboola
 project to discover its tables.
 
+A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are
@@ -285,6 +287,13 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+To stop uploaded collection images from leaving the instance for text extraction,
+turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
+[Server config](/admin/server-config). It is on by default and changes apply to
+subsequent images without a restart. Disabled images stay pending; reprocess
+them after turning it on to make their text searchable. Image transcription
+uses the same provider selection as scanned-PDF OCR.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a

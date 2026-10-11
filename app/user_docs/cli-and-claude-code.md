@@ -248,6 +248,12 @@ check is refused, and the message says why. What to do instead:
 - **`PIVOT` or `UNPIVOT` statements** can't be checked. Rewrite the pivot as
   an aggregate with one `CASE WHEN` per column and a `GROUP BY`, for example
   `SUM(CASE WHEN month = 1 THEN amount END) AS jan … GROUP BY customer`.
+- **Queries that run too long** stop with a timeout error. Server queries
+  have a default execution limit of 600 seconds; an admin can change it in
+  [Server configuration](/admin/server-config) without restarting. Remote
+  sources may apply a shorter limit. Preparing the query is outside this
+  execution limit. Narrow the data or split the work
+  before retrying.
 - **Very long statements** (over the inspection limit, 256 KiB unless an
   admin changed it) are refused. Split the work into several smaller
   queries.

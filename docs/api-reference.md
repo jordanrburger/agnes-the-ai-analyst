@@ -784,6 +784,15 @@ sections; sending `null` for it removes the value. A `null` leaf in a patch is "
 key is removed from the overlay (and a parent left empty with it), so the source
 default applies again; it is never stored as a null.
 
+`extraction.image_transcription.enabled` is an editable live switch, default
+`true`. Set it to `false` through `POST /api/admin/server-config` to stop
+sending uploaded collection images to the model provider. Images stay pending
+with a disabled reason; already indexed text remains searchable. Turning it
+back on allows a reprocess to index them. Image transcription uses the scan-OCR
+provider ladder (`extraction.scan_ocr.provider`, then `extraction.facts.provider`,
+then the instance AI provider), so a stale static key does not override Vertex.
+The existing `AGNES_VISION_MODEL` override is read at each image transcription.
+
 A save that changes the effective BigQuery data project while no default
 BigQuery connection exists (setting `data_source.bigquery.project`, or removing
 it or the `bigquery` block so the static value applies) moves every BigQuery
@@ -5858,7 +5867,9 @@ field ever being non-empty.
   across every one of their own chats, each with a `conversion` status
   (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
   PDF conversion was ever requested for it). A `POST` with `register_as_table`
-  whose file lands but cannot be read as a table still answers `200` with
+  requires a `.csv`, `.xlsx` or `.parquet` filename (case-insensitive); other
+  extensions answer `422` before the file is saved. A supported file
+  that lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
@@ -6134,7 +6145,8 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 `id ASC` tie-break, because files uploaded in one batch share a `created_at`
 and without it a page boundary would repeat or skip rows.
 
-**`GET /api/collections/search`** ranks chunks with a server-side cap
+**`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
+longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the
 caller's accessible collections a single request may rank — the point
 `scripts/bench_retrieval.py` measured at ~371 MB peak RSS. It composes with
@@ -6558,7 +6570,7 @@ that includes `data_identity` — a `description`-only PATCH is unaffected.
 CLI: `agnes app set-identity <slug> owner|viewer` prints
 `Data identity: <value>` plus a `Redeploy: …` line; the friendly PG-only
 message is `Requires the Postgres app-state backend…`. MCP:
-`data_app_set_data_identity(slug, data_identity)`.
+`data_app_set_data_identity(slug, data_identity)`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere via an `external_url`, with no git repo/runtime —
@@ -6988,7 +7000,8 @@ metered server-side.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
   the DuckDB backend.
-  Params: `q` (required), `k` (1–50,
+  Params: `q` (required, 1–2,000 characters; longer queries answer `422`
+  validation error), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server
@@ -7185,6 +7198,8 @@ Postgres app-state backend (typed `501 requires_postgres_backend` otherwise).
 token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
+
+Successful passthrough calls forward text and structured data on SSE, Streamable HTTP and CLI stdio. With configured PII fields and structured data, the existing redaction policy replaces the text summary with serialized redacted records. MCP responses include `content` and `structuredContent`; the latter is the upstream object (or parsed JSON data), with configured PII redaction applied before forwarding. Non-object parsed JSON is carried as `{"data": <value>}` because MCP structured content is an object; absent data omits the structured channel and empty objects are retained. REST continues to return its existing `{is_error, text, data}` envelope.
 
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
 .../oauth/authorize` (human-only, grant-gated) 302s the caller's browser to
@@ -7742,6 +7757,14 @@ for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
 `null`). The shared-session and agent row filters continue to return no
 internal rows; audit attribution does not grant the owner's access.
 
+Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
+Interrupted local and internal queries return `400` with
+`detail: "Query error: query timed out"`. Direct remote transports receive
+the remaining deadline and retain their shorter engine limits. BigQuery
+extension interruption is best effort, with its job timeout as a backstop.
+The limit covers statement execution, not the preparation of catalog routing,
+BigQuery dry runs or internal-table copies. It does not cap concurrent queries.
+
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path
 names a registered table only when the caller is granted it:
@@ -8197,7 +8220,10 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/sync/settings
 - /api/sync/status
 - /api/sync/table-subscriptions
-- /api/sync/trigger
+- /api/sync/trigger — a queued sync run includes remote-view rebuild failures
+  in its collected errors and operator alert. The affected rows in
+  `GET /api/admin/registry` expose `last_sync_status: "error"` and
+  `last_sync_error`; both analytics storage modes use the same behavior.
 
 ### `/api/telegram` — Telegram integration
 
