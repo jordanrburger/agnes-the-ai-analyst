@@ -1304,7 +1304,7 @@ git commit -m "feat(memory): retarget a semantic-layer proposal to memory, keepi
 - A decided question is shown as open again only when its group now holds a conversation that is not in `considered_threads` (Review Focus 4). Neither `created_at` nor `conversation_end` decides this. A re-extraction deletes and reinserts a conversation's signals with a fresh `created_at`, even when nothing changed, and a backfill can bring in an old conversation the reviewer never saw. Comparing conversation identities gets both cases right.
 
 **Interfaces:**
-- Produces: `memory_signals_repo().knowledge_missing_groups(*, prompt_version: int, limit: int) -> list[dict]`. Keys per group: `question_key`, `subject` (the latest), `signals`, `distinct_users`, `conversations`, `first_seen_at`, `last_seen_at`, `samples` (up to 3 `{source, thread_id, conversation_end}`). Grouping happens in SQL on `lower(regexp_replace(btrim(subject), '\s+', ' ', 'g'))`, then re-keyed in Python with `normalise_statement`, merging groups whose Python keys collide. The SQL key is a superset prefilter; the Python normaliser is the one used elsewhere (R13).
+- Produces: `memory_signals_repo().knowledge_missing_groups(*, prompt_version: int, limit: int) -> list[dict]`. Keys per group: `question_key`, `subject` (the latest), `signals`, `distinct_users`, `conversations`, `first_seen_at`, `last_seen_at`, `samples` (up to 3 `{source, thread_id, conversation_end}`) and `threads` (every `source/thread_id` key in the group, which the reopen rule compares with `considered_threads`). Grouping happens in SQL on `lower(regexp_replace(btrim(subject), '\s+', ' ', 'g'))`, then re-keyed in Python with `normalise_statement`, merging groups whose Python keys collide. The SQL key is a superset prefilter; the Python normaliser is the one used elsewhere (R13).
 - Produces: `list_open_questions(*, include_decided: bool, limit: int) -> list[OpenQuestion]` in `src/corporate_memory/open_questions.py`. `OpenQuestion` holds `question_id`, `question_key`, `subject`, `status` (`open`, `answered` or `dismissed`), `reopened: bool`, the counts and samples, `decided_by`, `decided_at` and `answer_signal_id`.
 - Produces: `answer_open_question(question_id, *, answer: str, actor: dict) -> dict`.
   - It writes a direct signal through `record_direct` with origin `open_question`, kind `user_taught`, source `open_question`, `thread_id=question_id`, `capture_id=<uuid>`, `subject=<question>`, `statement=<answer>`, `confirmed_by_user=True`, the actor's `user_id`, and `pii_findings` from the explicit-capture masking.
@@ -1426,14 +1426,15 @@ def knowledge_missing_groups(self, *, prompt_version: int, limit: int) -> list[d
         "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
         "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at, "
         "(array_agg(json_build_object('source', source, 'thread_id', thread_id, 'conversation_end', conversation_end) "
-        "ORDER BY created_at DESC))[1:3] AS samples "
+        "ORDER BY created_at DESC))[1:3] AS samples, "
+        "array_agg(DISTINCT source || '/' || thread_id) AS threads "
         "FROM s GROUP BY k ORDER BY count(DISTINCT user_id) DESC, max(created_at) DESC LIMIT :limit"
     )
     with self._engine.connect() as conn:
         return [dict(r._mapping) for r in conn.execute(sql, {"pv": prompt_version, "limit": limit})]
 ```
 
-`open_questions.py` re-keys each row with `normalise_statement(row["subject"])`. It merges colliding rows by summing `signals` and `conversations`, takes the max of `distinct_users` (a lower bound, stated in the API description) and the max of `last_seen_at`. It derives `question_id = sha256(key)[:16]` and joins `memory_open_questions_repo().by_keys(keys)`. To compare against `considered_threads`, it needs the full conversation list of each group, not the three samples. So `knowledge_missing_groups` also returns `threads` (`array_agg(DISTINCT source || '/' || thread_id)`). `answer_open_question` and `dismiss_open_question` store that list as `considered_threads`.
+`open_questions.py` re-keys each row with `normalise_statement(row["subject"])`. It merges colliding rows by summing `signals` and `conversations`, takes the max of `distinct_users` (a lower bound, stated in the API description) and the max of `last_seen_at`. It derives `question_id = sha256(key)[:16]` and joins `memory_open_questions_repo().by_keys(keys)`. To compare against `considered_threads`, it needs the full conversation list of each group, not the three samples. So `knowledge_missing_groups` also returns `threads` (the last column of the query above); merged groups take the union. `answer_open_question` and `dismiss_open_question` store that list as `considered_threads`.
 
 - [ ] **Step 5: Routes and CLI.** Follow `app/api/memory_signals.py` for the router and `require_admin`. Typed `OpenQuestionOut`; docstrings are the OpenAPI text. CLI commands:
   - `agnes admin memory questions list [--all] [--json]`;
