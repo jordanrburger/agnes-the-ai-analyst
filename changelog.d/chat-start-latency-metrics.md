@@ -7,6 +7,8 @@
   told apart from a warm one. See `docs/observability.md` → *Key series*.
 - **The Terraform module ships those histograms to Datadog.** With
   `enable_datadog` on, the host agent scrapes the app container's `/metrics`
-  through an OpenMetrics check found by Autodiscovery and keeps only the two
+  through an OpenMetrics check found by Autodiscovery (the `app` service in
+  `docker-compose.yml` now carries the inert label
+  `com.datadoghq.ad.check.id: agnes-app`) and keeps only the two
   chat series, as `agnes.chat.first_token_seconds` and
   `agnes.chat.model_start_seconds` distributions.
