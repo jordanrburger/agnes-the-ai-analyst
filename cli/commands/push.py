@@ -434,6 +434,11 @@ def push(
     # ---- DRY RUN ----------------------------------------------------------
     # Read-only planning; safe to compute outside the push lock.
     if dry_run:
+        local_md_skip = None
+        if has_local_md:
+            local_md_limit = _server_local_md_max_bytes()
+            if local_md.stat().st_size > local_md_limit:
+                local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
         if export_on:
             to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
         else:
@@ -443,9 +448,10 @@ def push(
             "content_export": {"enabled": export_on, "source": export_policy.source},
             "would_upload": {
                 "sessions": [str(p) for _sid, p, _sz in to_upload],
-                "local_md": str(local_md) if has_local_md else None,
+                "local_md": str(local_md) if has_local_md and local_md_skip is None else None,
             },
             "would_skip_private": [{"session_id": sid, "path": str(p)} for sid, p in private_hits],
+            "would_skip_local_md": local_md_skip,
             "summary": {
                 "sessions_count": len(to_upload),
                 "private_skipped_count": len(private_hits),
@@ -469,7 +475,9 @@ def push(
             typer.echo(f"Would skip {len(private_hits)} private session(s):")
             for sid, p in private_hits:
                 typer.echo(f"  [{sid}] {p}")
-        if has_local_md:
+        if local_md_skip is not None:
+            _local_md_limit_warning(local_md_skip["max_bytes"])
+        elif has_local_md:
             typer.echo(f"Would upload CLAUDE.local.md  ({local_md})")
         else:
             typer.echo("No CLAUDE.local.md to upload")

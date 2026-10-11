@@ -216,13 +216,14 @@ async def health_check():
     contention during an orchestrator rebuild.
     """
     schema_check = await asyncio.to_thread(_cached_db_schema)
+    upload_limit = await asyncio.to_thread(local_md_max_bytes)
     status = "ok"
     if schema_check["db_schema"] != "ok":
         status = "unhealthy"
     return {
         "status": status,
         "vault_key_configured": vault_key_configured(),
-        "upload_limits": {"local_md_max_bytes": local_md_max_bytes()},
+        "upload_limits": {"local_md_max_bytes": upload_limit},
         **schema_check,
     }
 

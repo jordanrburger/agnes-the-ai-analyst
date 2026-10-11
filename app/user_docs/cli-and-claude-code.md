@@ -238,14 +238,20 @@ the backslash, use `--` for comments, and don't nest comments or put quote
 and comment marks inside one another. The same applies to
 `agnes snapshot create --from-query`.
 
-### Personal notes upload limit
+### CLAUDE.local.md upload limit
 
 `agnes push` skips a `CLAUDE.local.md` file over the server's size limit
 with a warning, including in quiet mode; session uploads continue. The
-default is 1 MiB. An admin can change the personal-notes upload limit in
+default is 1 MiB. An admin can change the **CLAUDE.local.md upload limit** in
 [Server configuration](/admin/server-config) without restarting. Reduce the
 file or agree a larger limit with your admin; the last accepted notes stay
 on the server until a smaller file is uploaded.
+
+The CLI checks the file's original size before redacting tokens, so an
+oversized file is skipped even if redaction would make it smaller. If the
+server's current limit cannot be read, the CLI uses 1 MiB for that run;
+after the server recovers, run `agnes push` again to use its current limit.
+`agnes push --dry-run` reports the same size-based skip before uploading.
 
 ### When a query is refused
 

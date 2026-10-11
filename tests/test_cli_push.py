@@ -509,3 +509,8 @@ def test_push_skips_oversized_local_md_with_warning(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert not [call for call in calls if call[0] == "/api/upload/local-md"]
     assert "CLAUDE.local.md skipped" in result.output
+    result = runner.invoke(push_app, ["--dry-run", "--json"])
+    assert result.exit_code == 0
+    plan = json.loads(result.output)
+    assert plan["would_upload"]["local_md"] is None
+    assert plan["would_skip_local_md"] == {"reason": "local_md_too_large", "max_bytes": 1_048_576}

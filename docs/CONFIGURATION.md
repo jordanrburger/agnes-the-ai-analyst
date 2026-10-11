@@ -347,15 +347,21 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
-### Personal notes uploads
+### CLAUDE.local.md uploads
 
 `upload.local_md_max_bytes` defaults to 1048576 (1 MiB), in UTF-8 bytes.
 The server and the CLI read it for each upload run; it is editable in
-`/admin/server-config` without a restart. Invalid or non-positive values
-use the default. `agnes push` skips oversized notes with a warning while
+`/admin/server-config` without a restart. Admin saves require a positive
+integer, excluding booleans; `null` restores the default. Invalid manually
+edited values use the default. `agnes push` skips oversized notes with a warning while
 continuing other uploads. The server refuses oversized notes with
 `422 local_md_too_large` before replacing the existing file. Global HTTP-body
 admission and JSON-parsing limits are separate work.
+
+The CLI bounds the original file before redacting tokens. When the health
+probe cannot read the live limit, the CLI uses 1 MiB for that run and may
+skip a file the server would accept; retry once the health probe recovers.
+Dry-run reports the same size-based skip.
 
 ### Audit trail
 

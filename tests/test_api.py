@@ -278,6 +278,22 @@ class TestUpload:
         response = client.post("/api/upload/local-md", json={"content": "éééé"}, headers=headers)
         assert response.status_code == 200, response.text
 
+    def test_local_md_limit_admin_save_requires_a_positive_integer(self, seeded_client):
+        client, admin_token, _ = seeded_client
+        headers = _auth(admin_token)
+        endpoint = "/api/admin/server-config"
+        response = client.post(endpoint, json={"sections": {"upload": {"local_md_max_bytes": 1}}}, headers=headers)
+        assert response.status_code == 200, response.text
+        for value in (0, 0.5, True):
+            response = client.post(
+                endpoint, json={"sections": {"upload": {"local_md_max_bytes": value}}}, headers=headers
+            )
+            assert response.status_code == 422, response.text
+            assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 1
+        response = client.post(endpoint, json={"sections": {"upload": {"local_md_max_bytes": None}}}, headers=headers)
+        assert response.status_code == 200, response.text
+        assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 1_048_576
+
 
 # ---- Metrics API ----
 
