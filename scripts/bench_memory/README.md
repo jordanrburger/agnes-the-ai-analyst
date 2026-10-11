@@ -175,6 +175,53 @@ sleep stalls, and relays that time out during it fail their item. A rerun of `al
 the rest. Under heavy load from other containers, sandboxes miss their liveness ping; each relay is retried twice
 with backoff, and a reaper removes sandboxes the engine leaves running past the relay timeout.
 
+## Company-brain benchmark (CBB)
+
+The third dataset in this harness, from `docs/superpowers/specs/2026-10-08-company-brain-benchmark-design.md`
+(tracking: #3840). Several people teach Agnes facts about Example Outfitters, a fictional retailer whose corpus is
+`cbb/` (see `cbb/README.md`). The benchmark asks whether the right person later gets the right answer and nobody gets
+an answer they should not. It runs on the same stack as LoCoMo and LongMemEval.
+
+```bash
+scripts/bench_memory/stack.sh reset
+.venv/bin/python -m scripts.bench_memory cbb --tier regression --policy scripted-oracle --max-usd 40
+```
+
+What one run does, every write through the instance's HTTP API:
+
+1. **Provisions the company:** the twelve people, a reviewer, the four groups, the memory domains (one per group
+   plus `company`) granted to their groups, a curator group holding `memory_domain_curation` on every domain, and one
+   data package per dataset, granted to the groups `company.yaml` says read it. The datasets are generated
+   deterministically from `data_seed` and uploaded as CSV files to a collection, which registers them as tables.
+2. **Sets the policy** through `POST /api/admin/server-config`: session analysis on for the analyst corpus,
+   `corporate_memory_v2` on, and the approval policy.
+3. **Seeds:** uploads the seed conversations, drains session analysis, runs the improvement agent and approves the
+   proposals that state the seed lessons, under every policy.
+4. **Walks the timeline in epochs.** An epoch ends where a question falls before the next conversation, so each
+   question is asked after every conversation dated before it and before any dated after it. Per epoch:
+   - uploads each conversation as its author with `POST /api/upload/sessions`;
+   - drains `POST /api/admin/session-analysis/run?corpus=analyst` exactly as the spec's §5.2 loop gives it;
+   - checks every uploaded thread at both stages: its facets row through the admin API, and its
+     `memory_signal_captures` status, read in-process because no API exposes it. A missing row or an incomplete
+     capture stops the run, naming the thread;
+   - runs `corporate-memory-improve` through `POST /api/jobs` until it reports nothing left to decide;
+   - matches every new signal and proposal to the lesson it states (the corpus judge from criterion 2);
+   - reviews under the policy, acting through `PATCH /api/memory/proposals/{id}` as the curator.
+5. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`, with each lesson's funnel.
+
+Review policies (`--policy`):
+
+| Policy | Instance setting | The harness |
+|---|---|---|
+| `scripted-oracle` | `approval_policy: review`, checks off | approves a proposal whose statement states a current lesson, once per lesson, setting its domains to the lesson's audience; rejects the rest |
+| `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
+| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $25 check budget | decides nothing; waits for the memory checks (`--check-timeout-s`) |
+
+Every run needs a fresh instance: the runner refuses one that already holds memory items or proposals.
+`stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new
+admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
+at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
+
 ## Tear down
 
 ```bash
