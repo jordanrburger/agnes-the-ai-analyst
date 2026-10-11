@@ -14,6 +14,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.memory_checks import MemoryCheckEvaluation
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
@@ -100,6 +101,8 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
         str(evidence.get("legacy_item_id") or ""),
         normalise_statement(evidence.get("statement")),
     ]
+    if evidence.get("source") == ITEM_REPORT_SOURCE:
+        parts.append(str(evidence.get("user_id") or ""))
     confirmed = evidence.get("confirmed_by_user")
     if confirmed is False:
         parts.append("unconfirmed")

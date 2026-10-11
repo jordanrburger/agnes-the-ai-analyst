@@ -7,11 +7,19 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, NOTE_THREAD_PREFIX
 
 ITEM_ACTIVE = "active"
 ITEM_RETIRED = "retired"
@@ -64,6 +72,7 @@ class MemoryItemsPgRepository:
         self._revisions = MemoryItemRevision.__table__
         self._domains = MemoryItemDomain.__table__
         self._domain_rows = MemoryDomain.__table__
+        self._dismissals = MemoryItemDismissal.__table__
 
     @contextmanager
     def transaction(self) -> Iterator[Connection]:
@@ -383,3 +392,53 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as conn:
             rows = conn.execute(_CHAT_CONVERSATIONS, {"since": since, "until": until, "run_id": run_id})
             return [dict(r._mapping) for r in rows]
+
+    def conversation_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return {}
+        revisions = self._revisions
+        evidence = ImprovementProposalEvidence.__table__
+        conversations = sa.func.count(sa.distinct(sa.tuple_(evidence.c.source, evidence.c.thread_id)))
+        stmt = (
+            sa.select(revisions.c.item_id, conversations)
+            .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
+            .where(
+                revisions.c.item_id.in_(wanted),
+                evidence.c.thread_id.is_not(None),
+                sa.or_(
+                    evidence.c.source.is_(None),
+                    evidence.c.source.not_in([ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE]),
+                ),
+                evidence.c.thread_id.not_like(f"{NOTE_THREAD_PREFIX}%"),
+                evidence.c.withdrawn_at.is_(None),
+            )
+            .group_by(revisions.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def dismiss(self, user_id: str, item_id: str) -> bool:
+        stmt = pg_insert(self._dismissals).values(user_id=user_id, item_id=item_id).on_conflict_do_nothing()
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def restore(self, user_id: str, item_id: str) -> bool:
+        dismissals = self._dismissals
+        stmt = sa.delete(dismissals).where(dismissals.c.user_id == user_id, dismissals.c.item_id == item_id)
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def dismissed_ids_for(self, user_ids: Sequence[str]) -> frozenset[str]:
+        people = sorted({u for u in user_ids if u})
+        if not people:
+            return frozenset()
+        dismissals = self._dismissals
+        stmt = (
+            sa.select(dismissals.c.item_id)
+            .where(dismissals.c.user_id.in_(people))
+            .group_by(dismissals.c.item_id)
+            .having(sa.func.count(sa.distinct(dismissals.c.user_id)) == len(people))
+        )
+        with self._engine.connect() as conn:
+            return frozenset(row[0] for row in conn.execute(stmt))

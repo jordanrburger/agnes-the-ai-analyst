@@ -106,9 +106,9 @@ def _chat_user_memory_available() -> bool:
 
 
 def _corporate_memory_available() -> bool:
-    from src.corporate_memory.curation import memory_v2_available
+    from src.corporate_memory.delivery import delivery_enabled
 
-    return memory_v2_available()
+    return delivery_enabled()
 
 
 def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
