@@ -419,7 +419,10 @@ swept automatically:
    grammar — `"every 15m"`/`"every 1h"`, `"daily HH:MM[,HH:MM,...]"` (UTC), or
    `"cron <5-field expr>"` (UTC) — and the sweep starts polling every
    SharePoint connection on that cadence, checked independently against each
-   connection's own last-run stamp.
+   connection's own last-run stamp. Set it in `instance.yaml` /
+   `/admin/server-config`, not only in `SCHEDULER_EXTRACTION_SCHEDULE`: that
+   env var registers the scheduler row, but `run-due` itself reads the yaml
+   value and answers `no_schedule_configured` without it.
 2. **A connection's own `extraction.crawl.schedule` (D.16) narrows —  it
    never widens — what the sweep does for THAT connection**, once the
    instance-wide switch above has turned the sweep on at all:
