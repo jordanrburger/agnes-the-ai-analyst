@@ -6209,6 +6209,8 @@ the column but leaves populating existing rows to
 see `docs/migrations.md`), and until then those rows rank through a per-row
 fallback — slower, identical results.
 
+The MCP tools `collections_search`, `knowledge_search` and `collection_file_read` add `untrusted: true` and a `notice` to their results. Search prose and nonempty file text are wrapped in nonce-delimited untrusted-content fences after truncation; the search output budget includes the fences. File offsets and `total_chars` continue to count the original text. REST search and preview responses retain their plain text.
+
 `…/files/{file_id}/preview` returns one file's text a page at a time.
 Optional `offset` (characters, default `0`) and `limit` (default and maximum
 20 000; both clamped, never a `422`) select the page; the response echoes the

@@ -41,6 +41,7 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     paginate_text_response,
     progressive_tool,
+    protect_knowledge_content,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
@@ -3691,7 +3692,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return protect_knowledge_content(r.json())
 
     @tool(read_only=False)
     async def collections_reingest(collection_id: str, file_id: str) -> dict:

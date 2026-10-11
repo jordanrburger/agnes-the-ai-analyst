@@ -61,6 +61,7 @@ from src.mcp_tooling import (
     ensure_output_size,
     ensure_query_output_size,
     progressive_tool,
+    protect_knowledge_content,
     surface_tool_failure_reasons,
 )
 
@@ -484,7 +485,9 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> d
             the start, the previous response's ``next_offset`` to continue.
     """
     try:
-        return api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
+        return protect_knowledge_content(
+            api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 
