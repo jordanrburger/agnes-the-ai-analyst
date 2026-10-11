@@ -4451,6 +4451,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "extraction": {
+        "image_transcription": {
+            "kind": "object",
+            "hint": "Text extraction for images uploaded to collections.",
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("extraction", "image_transcription", "enabled"), True),
+                    "hint": (
+                        "On by default. Turning this off stops sending collection images to the model provider "
+                        "and leaves them pending until transcription is enabled and they are reprocessed. "
+                        "Read on every image; no restart required."
+                    ),
+                },
+            },
+        },
         "schedule": {
             "kind": "string",
             "default": "",
