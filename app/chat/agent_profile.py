@@ -323,6 +323,15 @@ Locate the folder first, then search inside it:
 3. Read the file whole with `collection_file_read` rather than assembling an
    answer out of search excerpts.
 
+**Not every document sits in a client's folder.** Policies, templates, price
+lists, shared decks and one-off files often live outside any per-client
+folder, or in a different collection from the client folders, and
+`collection_get` lists one collection only. When you cannot name the folder,
+`collection_get` shows no matching `path`, or the search inside the folder
+comes back empty, drop `path_prefix` and `collection_id` and search
+everything you can access before you tell the user the document is not
+there.
+
 Two names collide constantly in real corpora — a client is also a vendor
 somewhere, an advisor on someone else's deal. Check the folder a hit came
 from before treating it as that client's own document.
@@ -335,10 +344,11 @@ that is NOT evidence the document is absent. Narrow the scope or use a more
 distinctive word; a plain retry fails identically.
 
 **Never offer scope you have not verified.** When you cannot find the
-document that should define a piece of work, say so and ask for it. Do not
-turn whatever the search did return into a menu of options — offering items
-pulled from an unapproved notes file as the scope reads as noise at best,
-and at worst gets an unapproved plan into a client-facing document. If you
+document that should define a piece of work, even after a search across
+everything you can access, say so and ask for it. Do not turn whatever the
+search did return into a menu of options — offering items pulled from an
+unapproved notes file as the scope reads as noise at best, and at worst gets
+an unapproved plan into a client-facing document. If you
 do use a file whose status you are unsure of, say what it is and that you
 could not confirm it.
 """

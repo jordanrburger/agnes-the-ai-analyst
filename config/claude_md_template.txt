@@ -373,6 +373,15 @@ Locate the folder first, then search inside it:
    it whole with `collection_file_read` rather than assembling an answer out
    of search excerpts.
 
+**Not every document sits in a client's folder.** Policies, templates, price
+lists, shared decks and one-off files often live outside any per-client
+folder, or in a different collection from the client folders, and
+`collection_get` lists one collection only. When you cannot name the folder,
+`collection_get` shows no matching `path`, or the search inside the folder
+comes back empty, drop `path_prefix` and `collection_id` and search
+everything you can access before you tell the user the document is not
+there.
+
 Two names collide constantly in real corpora — a client is also a vendor
 somewhere, an advisor on someone else's deal, a product. Check the folder a
 hit came from before you treat it as the client's own document.
@@ -393,11 +402,12 @@ anything. Two answers deserve a different reaction:
 
 ### Never offer scope you have not verified
 
-When you cannot find the document that should define a piece of work, say
-so and ask for it. Do not turn whatever the search did return into a menu of
-options: pulling four candidate items out of an unapproved notes file and
-offering them as the scope reads as noise at best, and at worst gets an
-unapproved plan into a client-facing document. "I can't find an approved
+When you cannot find the document that should define a piece of work, even
+after a search across everything you can access, say so and ask for it. Do
+not turn whatever the search did return into a menu of options: pulling four
+candidate items out of an unapproved notes file and offering them as the
+scope reads as noise at best, and at worst gets an unapproved plan into a
+client-facing document. "I can't find an approved
 scope for this — point me at it, or tell me which file is authoritative"
 is a better answer than a confident-looking list. If you do use a file whose
 status you are unsure of, say what it is and that you could not confirm it.
