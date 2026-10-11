@@ -5821,7 +5821,12 @@ field ever being non-empty.
   dispatched into and only while the request, the turn and the sandbox still
   match; turns of that sandbox queued behind it end as not answered. With
   `chat_durable_turns` off the signal is sent and nothing is recorded
-  (`durable: false`). Owner or live participant only; anyone else, any
+  (`durable: false`). An empty `turn_ids` (or none) stops whatever turn is
+  running, as the socket Stop does, and is accepted only for a conversation
+  durable turns do not track (`422` otherwise); it answers `turns: []` and
+  `signal`: `delivered` or `forwarded` (`202`, the stop reached the running
+  turn), `no_runner` or `not_running_here` (`200`, nothing was running), or
+  `pending_retry` (`200`, the signal could not be sent). Owner or live participant only; anyone else, any
   restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions

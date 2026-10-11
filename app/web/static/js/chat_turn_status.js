@@ -15,7 +15,32 @@ export const STOP_COPY = Object.freeze({
   confirmedAfterAnswer: "Stopped \u2014 the answer had already finished",
   unconfirmed: "Stop not confirmed \u2014 the answer may still be running",
   unknown: "Could not check whether Stop is available \u2014 try again",
+  sent: "Stop sent \u2014 reload to see where the answer ended",
+  nothingRunning: "Nothing is running to stop",
 });
+
+export const SOCKET_STOP_ACK_MS = 5000;
+
+const STOP_SIGNAL_SENT = new Set(["delivered", "forwarded", "published"]);
+const STOP_SIGNAL_NOTHING_RUNNING = new Set(["no_runner", "not_running_here"]);
+
+export function stopSignalCopy(signal) {
+  if (STOP_SIGNAL_SENT.has(signal)) return STOP_COPY.sent;
+  if (STOP_SIGNAL_NOTHING_RUNNING.has(signal)) return STOP_COPY.nothingRunning;
+  return STOP_COPY.unconfirmed;
+}
+
+export function socketStopCopy(outcome) {
+  if (outcome === "delivered") return null;
+  if (outcome === "published") return STOP_COPY.requested;
+  return stopSignalCopy(outcome);
+}
+
+export function noStopTargetCopy(state) {
+  return state === "running" || state === "possibly_running" ? STOP_COPY.unconfirmed : STOP_COPY.nothingRunning;
+}
+
+export const SOCKET_STOP_SETTLING_FRAMES = new Set(["cancelled", "done", "assistant_message"]);
 
 export const STOP_POLL_MS = 3000;
 export const STOP_POLL_MAX_MS = 30000;

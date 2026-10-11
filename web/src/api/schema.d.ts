@@ -15429,7 +15429,11 @@ export interface paths {
          *     until its execution is proven over, and only then `stopped`; `finished`
          *     means it had already ended with proof. Owner or live co-drive participant
          *     only, anyone else (and any restricted principal) a uniform 404; a turn id
-         *     that does not belong to this conversation is `not_found`.
+         *     that does not belong to this conversation is `not_found`. An empty
+         *     `turn_ids` stops whatever turn is running, the same as the socket Stop, and
+         *     is accepted only for a conversation durable turns do not track; `signal`
+         *     then says whether the stop reached the running turn (`delivered`,
+         *     `forwarded`) or nothing was running (`no_runner`, `not_running_here`).
          */
         post: operations["cancel_turns_api_chat_sessions__chat_id__turns_cancel_post"];
         delete?: never;
@@ -47554,7 +47558,7 @@ export interface components {
         /** TurnCancelBody */
         TurnCancelBody: {
             /** Turn Ids */
-            turn_ids: string[];
+            turn_ids?: string[];
         };
         /** TurnCancelItem */
         TurnCancelItem: {
@@ -47574,6 +47578,8 @@ export interface components {
             durable: boolean;
             /** Poll Url */
             poll_url: string;
+            /** Signal */
+            signal?: string | null;
             /** Turns */
             turns: components["schemas"]["TurnCancelItem"][];
         };

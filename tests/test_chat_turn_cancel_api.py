@@ -114,9 +114,18 @@ def test_a_turn_that_ended_with_proof_is_finished_and_unknown_ids_are_not_found(
 
 def test_the_body_is_bounded(durable, signals):
     client, _repo, session = _client_and_session()
+    _seed(durable, session.id, "t1")
     assert _cancel(client, session.id, []).status_code == 422
     assert _cancel(client, session.id, [f"t{i}" for i in range(9)]).status_code == 422
     assert client.post(f"/api/chat/sessions/{session.id}/turns/cancel", json={}).status_code == 422
+
+
+def test_an_empty_stop_on_an_untracked_conversation_signals_the_running_turn(signals):
+    client, _repo, session = _client_and_session()
+    response = _cancel(client, session.id, [])
+    assert response.status_code == 202
+    assert response.json()["turns"] == [] and response.json()["signal"] == "delivered"
+    assert signals == [(session.id, None, "")]
 
 
 def test_a_live_participant_may_stop_a_turn_and_a_stranger_may_not(durable, signals, monkeypatch):
