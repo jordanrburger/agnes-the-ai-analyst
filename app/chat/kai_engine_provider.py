@@ -393,6 +393,7 @@ class _AttachmentPlan:
     progress: dict[str, dict]
     progress_notes: list[str] = field(default_factory=list)
     progress_advanced: bool = False
+    terminal: list = field(default_factory=list)
 
 
 _CONTINUE_DELIVERY_TEXT = "[Agnes: continuing delivery of a large attachment]"
@@ -1484,7 +1485,14 @@ class KaiEngineHandle:
             for entry in too_big:
                 if entry.name in self._reported_undeliverable and conversions.retry_due(entry):
                     del self._reported_undeliverable[entry.name]
-            unreported = [e for e in too_big if self._reported_undeliverable.get(e.name) != e.stamp]
+            terminal = sandbox_uploads.load_sidecar_terminal(
+                self._chat_id, max_age_s=chat_config_live.sidecar_progress_ttl_hours(self._chat_config) * 3600
+            )
+            unreported = [
+                e
+                for e in too_big
+                if self._reported_undeliverable.get(e.name) != e.stamp and terminal.get(e.name) != e.stamp
+            ]
             if unreported:
                 logger.warning(
                     "kai engine: %d upload(s) too large to attach mid-turn on %s: %s",
@@ -1549,6 +1557,7 @@ class KaiEngineHandle:
                     progress=merged_progress,
                     progress_notes=progress_notes,
                     progress_advanced=bool(plan.sidecars),
+                    terminal=[*done_sidecars, *capped_sources],
                 )
         return _AttachmentPlan(parts=parts, text=text, delivered=ship, reported_undeliverable=[], progress={})
 
@@ -1665,6 +1674,11 @@ class KaiEngineHandle:
                     sandbox_uploads.save_sidecar_progress(
                         self._chat_id,
                         plan.progress,
+                        ttl_s=chat_config_live.sidecar_progress_ttl_hours(self._chat_config) * 3600,
+                    )
+                    sandbox_uploads.record_sidecar_terminal(
+                        self._chat_id,
+                        plan.terminal,
                         ttl_s=chat_config_live.sidecar_progress_ttl_hours(self._chat_config) * 3600,
                     )
                     for note in plan.progress_notes:

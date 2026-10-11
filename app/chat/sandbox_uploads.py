@@ -57,6 +57,7 @@ delivered" — and nothing is claimed undeliverable on a guess.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import re
@@ -643,6 +644,74 @@ def save_sidecar_progress(
         logger.debug("kai workspace: could not save sidecar progress for %s", chat_id, exc_info=True)
 
 
+def _sidecar_terminal_key(chat_id: str) -> str:
+    return f"kai:sidecar-terminal:{chat_id}"
+
+
+def load_sidecar_terminal(chat_id: str, *, max_age_s: float) -> dict[str, tuple[int, ...]]:
+    if not chat_id:
+        return {}
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_sidecar_terminal_key(chat_id))
+        loaded = json.loads(raw) if raw else {}
+    except Exception:
+        logger.debug("kai workspace: could not read sidecar terminal record for %s", chat_id, exc_info=True)
+        return {}
+    if not isinstance(loaded, dict):
+        return {}
+    now = time.time()
+    fresh: dict[str, tuple[int, ...]] = {}
+    for name, entry in loaded.items():
+        try:
+            if now - float(entry["saved_at"]) <= max_age_s:
+                fresh[name] = tuple(int(v) for v in entry["stamp"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return fresh
+
+
+def record_sidecar_terminal(chat_id: str, entries: Iterable[UploadEntry], *, ttl_s: int) -> None:
+    entries = list(entries)
+    if not chat_id or not entries:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_sidecar_terminal_key(chat_id))
+        record = json.loads(raw) if raw else {}
+        if not isinstance(record, dict):
+            record = {}
+        now = time.time()
+        record = {
+            name: entry
+            for name, entry in record.items()
+            if isinstance(entry, dict) and now - float(entry.get("saved_at", 0)) <= ttl_s
+        }
+        for entry in entries:
+            record[entry.name] = {"stamp": list(entry.stamp), "saved_at": now}
+        coordination().kv_set(_sidecar_terminal_key(chat_id), json.dumps(record), ttl_s=ttl_s)
+    except Exception:
+        logger.debug("kai workspace: could not save sidecar terminal record for %s", chat_id, exc_info=True)
+
+
+def _cursor_of(state: object, stamp: tuple[int, int, int]) -> tuple[int, int] | None:
+    if not isinstance(state, dict):
+        return None
+    stored_stamp = state.get("stamp")
+    if not isinstance(stored_stamp, (list, tuple)) or tuple(stored_stamp) != tuple(stamp):
+        return None
+    offset, part = state.get("offset"), state.get("part")
+    if type(offset) is not int or type(part) is not int or offset < 0 or part < 0:
+        return None
+    return offset, part
+
+
+def _starts_inside_character(encoded: bytes, offset: int) -> bool:
+    return 0 < offset < len(encoded) and (encoded[offset] & 0xC0) == 0x80
+
+
 class ExtractedText(str):
     capped: bool
 
@@ -785,16 +854,10 @@ def text_sidecars(
             failed.append(entry)
             continue
         state = progress.get(entry.name)
-        resuming = False
-        offset = 0
-        part = 0
-        if isinstance(state, dict) and tuple(state.get("stamp") or ()) == entry.stamp:
-            try:
-                offset = int(state["offset"])
-                part = int(state["part"])
-                resuming = True
-            except (KeyError, TypeError, ValueError):
-                pass
+        cursor = _cursor_of(state, entry.stamp)
+        resuming = cursor is not None
+        offset, part = cursor if cursor is not None else (0, 0)
+        saved_digest = state.get("digest") if resuming else None
         if resuming and part >= max_parts:
             failed.append(entry)
             progress_updates[entry.name] = None
@@ -847,7 +910,12 @@ def text_sidecars(
         base_name = converted_to if converted_to else entry.name
         encoded = text.encode("utf-8")
         total_bytes = len(encoded)
-        if offset >= total_bytes:
+        digest = hashlib.sha256(encoded).hexdigest()[:16]
+        if (
+            offset >= total_bytes
+            or _starts_inside_character(encoded, offset)
+            or (isinstance(saved_digest, str) and saved_digest != digest)
+        ):
             offset, part = 0, 0
         chunk_bytes = _utf8_safe_prefix(encoded[offset : offset + remaining])
         new_offset = offset + len(chunk_bytes)
@@ -876,7 +944,7 @@ def text_sidecars(
         )
         remaining -= len(chunk_bytes)
         progress_updates[entry.name] = (
-            {"stamp": list(entry.stamp), "offset": new_offset, "part": part} if has_more else None
+            {"stamp": list(entry.stamp), "offset": new_offset, "part": part, "digest": digest} if has_more else None
         )
     return SidecarPlan(
         sidecars=sidecars,

@@ -4973,6 +4973,47 @@ def test_a_stale_stored_cursor_does_not_replay_an_already_delivered_part(tmp_pat
     asyncio.run(_run())
 
 
+def test_a_rebuilt_handle_does_not_replay_a_document_already_delivered_in_full(tmp_path, monkeypatch):
+    from app.chat import sandbox_uploads
+
+    monkeypatch.setattr(sandbox_uploads, "MAX_TURN_UPLOAD_BYTES", 2048)
+    monkeypatch.setattr(sandbox_uploads, "_NOTE_ALLOWANCE_BYTES", 0)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "x" * 5000)
+
+    async def _run():
+        engine = FakeEngine()
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        session_dir, uploads = _session_dir_with_uploads(tmp_path, monkeypatch)
+        chat_id = str(uuid.uuid4())
+        sandbox_uploads.record_archive_uploads(chat_id, [])
+        (uploads / "cim.pdf").write_bytes(b"x" * (128 * 1024))
+        env = {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
+
+        handle = await provider.spawn(workdir=session_dir, env=env, argv=[])
+        await _send(handle, {"type": "user_msg", "text": "summarize the cim"})
+        await _drain_until_done(handle)
+        for _ in range(8):
+            trailing = await _read_trailing(handle)
+            continuations = [f for f in trailing if f.get("type") == "continue_attachment_delivery"]
+            if not continuations:
+                break
+            await _send(handle, {"type": "user_msg", "text": continuations[0]["text"]})
+            await _drain_until_done(handle)
+        await handle.kill()
+        delivered_requests = len(engine.chat_requests)
+
+        rebuilt = await provider.spawn(workdir=session_dir, env=env, argv=[])
+        await _send(rebuilt, {"type": "user_msg", "text": "and what about the risks?"})
+        await _drain_until_done(rebuilt)
+        await rebuilt.kill()
+
+        assert delivered_requests >= 2
+        replayed = _file_parts(engine.chat_requests[delivered_requests]["body"])
+        assert [p["filename"] for p in replayed] == []
+
+    asyncio.run(_run())
+
+
 def test_an_expired_in_memory_cursor_is_not_reused_past_its_ttl(tmp_path, monkeypatch):
     from app.chat import sandbox_uploads
 

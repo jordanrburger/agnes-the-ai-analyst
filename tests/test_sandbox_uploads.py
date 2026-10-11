@@ -552,19 +552,61 @@ def test_a_document_deferred_before_its_first_part_still_gets_a_cursor(uploads, 
     assert plan.progress_updates[entry.name] == {"stamp": list(entry.stamp), "offset": 0, "part": 0}
 
 
-def test_a_malformed_cursor_is_discarded_not_raised(uploads, monkeypatch, fresh_extractions):
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda stamp: {"stamp": stamp},
+        lambda stamp: {"stamp": 5, "offset": 2, "part": 1},
+        lambda stamp: {"stamp": stamp, "offset": "abc", "part": 1},
+        lambda stamp: {"stamp": stamp, "offset": -5, "part": 2},
+        lambda stamp: {"stamp": stamp, "offset": 2, "part": -7},
+        lambda stamp: {"stamp": stamp, "offset": 1.5, "part": 1},
+    ],
+)
+def test_a_malformed_cursor_is_discarded_not_raised(uploads, monkeypatch, fresh_extractions, mutate):
     from app.chat import sandbox_uploads
     from app.chat.sandbox_uploads import text_sidecars
 
     monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "text")
     entry = _entry(uploads, "cim.pdf", 5000)
-    progress = {entry.name: {"stamp": list(entry.stamp)}}
+    progress = {entry.name: mutate(list(entry.stamp))}
 
     plan = text_sidecars([entry], _room(100_000), progress=progress)
 
     assert plan.failed == [] and plan.deferred == []
     (sidecar,) = plan.sidecars
-    assert sidecar.part == 1
+    assert sidecar.part == 1 and sidecar.text == "text"
+
+
+def test_a_cursor_for_text_that_changed_between_parts_restarts_the_document(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_MIN_SIDECAR_BYTES", 1)
+    entry = _entry(uploads, "cim.pdf", 5000)
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "a" * 3000)
+    first = text_sidecars([entry], _room(1000))
+    assert first.sidecars[0].has_more
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "b" * 3000)
+    second = text_sidecars([entry], _room(1000), progress={entry.name: first.progress_updates[entry.name]})
+
+    (sidecar,) = second.sidecars
+    assert sidecar.part == 1 and sidecar.text.startswith("b")
+
+
+def test_a_cursor_inside_a_multibyte_character_restarts_the_document(uploads, monkeypatch, fresh_extractions):
+    from app.chat import sandbox_uploads
+    from app.chat.sandbox_uploads import text_sidecars
+
+    monkeypatch.setattr(sandbox_uploads, "_document_text", lambda path, *_: "žluťoučký kůň")
+    entry = _entry(uploads, "cim.pdf", 5000)
+    progress = {entry.name: {"stamp": list(entry.stamp), "offset": 1, "part": 1}}
+
+    plan = text_sidecars([entry], _room(100_000), progress=progress)
+
+    (sidecar,) = plan.sidecars
+    assert sidecar.part == 1 and sidecar.text == "žluťoučký kůň"
 
 
 def test_a_sidecar_never_replaces_a_file_the_user_already_has(uploads, monkeypatch, fresh_extractions):
