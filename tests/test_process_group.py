@@ -40,16 +40,27 @@ def test_posix_signals_the_process_group(monkeypatch):
     assert proc.calls == []
 
 
-def test_windows_never_touches_killpg(monkeypatch):
+def test_windows_signals_the_group_then_kills_the_tree_then_the_parent(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delattr(pg.os, "killpg", raising=False)
-    ran = []
-    monkeypatch.setattr(pg.subprocess, "run", lambda argv, **kw: ran.append(argv))
-    proc = _Proc()
+    events = []
+    monkeypatch.setattr(pg.os, "kill", lambda pid, sig: events.append(("group_signal", pid, sig)))
+    monkeypatch.setattr(pg.subprocess, "run", lambda argv, **kw: events.append(("taskkill", *argv[1:])))
+
+    class _Tracked(_Proc):
+        def terminate(self):
+            events.append(("terminate",))
+
+        def kill(self):
+            events.append(("parent_kill",))
+
+    proc = _Tracked()
     pg.terminate_group(proc)
     pg.kill_group(proc)
-    assert ran == [["taskkill", "/T", "/F", "/PID", "4242"]]
-    assert proc.calls == ["terminate", "kill"]
+    assert [e[0] for e in events] == ["group_signal", "taskkill", "taskkill", "parent_kill"]
+    assert events[0][1] == 4242
+    assert events[1] == ("taskkill", "/T", "/PID", "4242")
+    assert events[2] == ("taskkill", "/T", "/F", "/PID", "4242")
 
 
 def test_windows_kill_survives_a_missing_taskkill(monkeypatch):

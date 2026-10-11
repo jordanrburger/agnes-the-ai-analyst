@@ -1115,12 +1115,7 @@ def _remove_claude_code(report: list[dict]) -> list[str]:
 
     state = _mcp_entry_state()
     if state == "ours" and base:
-        rm = subprocess.run(
-            [*base, "mcp", "remove", mcp_server_name(), "-s", "user"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
+        rm = _run_claude_mcp([*base, "mcp", "remove", mcp_server_name(), "-s", "user"])
         if rm.returncode != 0:
             left_behind.append("mcp: entry could not be removed")
         report.append(

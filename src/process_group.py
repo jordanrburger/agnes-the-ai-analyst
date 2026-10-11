@@ -20,7 +20,14 @@ def popen_group_kwargs() -> dict:
 
 def terminate_group(proc: subprocess.Popen) -> None:
     if _is_windows():
-        proc.terminate()
+        try:
+            os.kill(proc.pid, getattr(signal, "CTRL_BREAK_EVENT", 1))
+        except OSError:
+            pass
+        try:
+            subprocess.run(["taskkill", "/T", "/PID", str(proc.pid)], capture_output=True, check=False, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
         return
     try:
         os.killpg(proc.pid, signal.SIGTERM)

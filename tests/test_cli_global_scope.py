@@ -1492,3 +1492,21 @@ def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env
     claude_json.write_text(json.dumps({"mcpServers": {"agnes_server": {"headersHelper": helper}}}))
     monkeypatch.setattr("cli.lib.session_paths.claude_json_path", lambda: claude_json)
     assert gs_module._recorded_http_mcp_is_ours() is True
+
+
+def test_disable_removal_is_bounded_and_a_stall_keeps_the_flag_on(monkeypatch, env):
+    CliRunner().invoke(gs_module.global_app, ["enable"])
+    monkeypatch.setattr(gs_module, "_mcp_entry_state", lambda: "ours")
+    removes = []
+    real = env["rec"].run
+
+    def stalled(cmd, *a, **k):
+        if list(cmd[1:3]) == ["mcp", "remove"]:
+            removes.append(k.get("timeout"))
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=k.get("timeout"))
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(gs_module.subprocess, "run", stalled)
+    result = CliRunner().invoke(gs_module.global_app, ["disable"])
+    assert result.exit_code == 1, result.output
+    assert removes == [gs_module._MCP_CMD_TIMEOUT_S]

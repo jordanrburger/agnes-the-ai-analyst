@@ -547,7 +547,7 @@ def test_local_tools_are_all_stdio_server_tools():
     from cli.clients import codex as C
     from cli.mcp import server
 
-    registered = {name for name in dir(server) if callable(getattr(server, name, None))}
+    registered = set(server._registered_tool_names())
     assert {"catalog", "schema", "describe"} <= set(C.LOCAL_TOOLS)
     assert set(C.LOCAL_TOOLS) <= registered
 
