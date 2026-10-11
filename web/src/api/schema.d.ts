@@ -15433,7 +15433,8 @@ export interface paths {
          *     `turn_ids` stops whatever turn is running, the same as the socket Stop, and
          *     is accepted only for a conversation durable turns do not track; `signal`
          *     then says whether the stop reached the running turn (`delivered`,
-         *     `forwarded`) or nothing was running (`no_runner`, `not_running_here`).
+         *     `forwarded`) or nothing was running (`no_runner`, `not_running`,
+         *     `not_running_here`).
          */
         post: operations["cancel_turns_api_chat_sessions__chat_id__turns_cancel_post"];
         delete?: never;

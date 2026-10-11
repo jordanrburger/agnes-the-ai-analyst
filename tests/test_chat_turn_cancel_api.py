@@ -120,12 +120,19 @@ def test_the_body_is_bounded(durable, signals):
     assert client.post(f"/api/chat/sessions/{session.id}/turns/cancel", json={}).status_code == 422
 
 
-def test_an_empty_stop_on_an_untracked_conversation_signals_the_running_turn(signals):
+def test_an_empty_stop_on_an_untracked_conversation_signals_the_running_turn(monkeypatch):
+    sent: list[tuple] = []
+
+    def signal(chat_id, turn_id, run_id, *, running_only=False):
+        sent.append((chat_id, turn_id, run_id, running_only))
+        return "delivered"
+
+    monkeypatch.setattr(agent_run_cancel, "signal_run", signal)
     client, _repo, session = _client_and_session()
     response = _cancel(client, session.id, [])
     assert response.status_code == 202
     assert response.json()["turns"] == [] and response.json()["signal"] == "delivered"
-    assert signals == [(session.id, None, "")]
+    assert sent == [(session.id, None, "", True)]
 
 
 def test_a_live_participant_may_stop_a_turn_and_a_stranger_may_not(durable, signals, monkeypatch):

@@ -2090,6 +2090,8 @@ chat turn a recorded thing instead of an in-memory one. See
   stops over its socket: `{type: "cancel"}` cancels whatever turn runs, and the
   server answers that socket with an unsequenced `cancel_result` frame naming
   `ChatManager.cancel`'s outcome (`delivered`, `published`, `no_runner`, …).
+  Both web Stops pass `running_only`: a session whose runner owes no `done`
+  answers `not_running` and gets no `cancelled` frame or transcript row.
   When the socket is not open, or neither `cancel_result` nor the turn's end
   arrives within five seconds, the page posts `turns/cancel` with an empty
   `turn_ids`, which sends the same untargeted cancel from the server and reports

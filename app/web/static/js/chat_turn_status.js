@@ -22,7 +22,7 @@ export const STOP_COPY = Object.freeze({
 export const SOCKET_STOP_ACK_MS = 5000;
 
 const STOP_SIGNAL_SENT = new Set(["delivered", "forwarded", "published"]);
-const STOP_SIGNAL_NOTHING_RUNNING = new Set(["no_runner", "not_running_here"]);
+const STOP_SIGNAL_NOTHING_RUNNING = new Set(["no_runner", "not_running", "not_running_here"]);
 
 export function stopSignalCopy(signal) {
   if (STOP_SIGNAL_SENT.has(signal)) return STOP_COPY.sent;

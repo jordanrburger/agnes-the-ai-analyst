@@ -5825,7 +5825,7 @@ field ever being non-empty.
   running, as the socket Stop does, and is accepted only for a conversation
   durable turns do not track (`422` otherwise); it answers `turns: []` and
   `signal`: `delivered` or `forwarded` (`202`, the stop reached the running
-  turn), `no_runner` or `not_running_here` (`200`, nothing was running), or
+  turn), `no_runner`, `not_running` or `not_running_here` (`200`, nothing was running; an idle session is never marked cancelled), or
   `pending_retry` (`200`, the signal could not be sent). Owner or live participant only; anyone else, any
   restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills

@@ -14708,6 +14708,7 @@ async function _stopRunningTurnOverHttp(chatId) {
 }
 
 function _sendSocketCancel(chatId, socket = ws) {
+  if (_socketStopWait && _socketStopWait.chatId === chatId && _socketStopWait.socket === socket) return;
   _clearSocketStopWait();
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     _stopRunningTurnOverHttp(chatId);
@@ -14724,7 +14725,7 @@ function _sendSocketCancel(chatId, socket = ws) {
     _socketStopWait = null;
     if (chatId === currentChatId) _stopRunningTurnOverHttp(chatId);
   }, SOCKET_STOP_ACK_MS);
-  _socketStopWait = { chatId, timer };
+  _socketStopWait = { chatId, socket, timer };
 }
 
 function _reportStopContextLost(chatId) {

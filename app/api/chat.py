@@ -2470,7 +2470,7 @@ def _signal_only_cancel(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any
 
 def _signal_running_turn(chat_id: str) -> str:
     try:
-        return agent_run_cancel.signal_run(chat_id, None, "")
+        return agent_run_cancel.signal_run(chat_id, None, "", running_only=True)
     except Exception:
         logger.warning("chat %s: the stop signal for the running turn could not be sent", chat_id, exc_info=True)
         return agent_run_cancel.SIGNAL_PENDING_RETRY
@@ -2499,7 +2499,8 @@ async def cancel_turns(
     `turn_ids` stops whatever turn is running, the same as the socket Stop, and
     is accepted only for a conversation durable turns do not track; `signal`
     then says whether the stop reached the running turn (`delivered`,
-    `forwarded`) or nothing was running (`no_runner`, `not_running_here`)."""
+    `forwarded`) or nothing was running (`no_runner`, `not_running`,
+    `not_running_here`)."""
     _hide_restricted_principal(user)
     refuse_driving_another_session(request, user, chat_id)
     repo = _get_repo(request)
@@ -3858,7 +3859,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         budget=refusal_budget,
                     )
                 elif kind == "cancel":
-                    outcome = await mgr.cancel(chat_id_v)
+                    outcome = await mgr.cancel(chat_id_v, running_only=True)
                     await _send_answer_frame(ws, chat_id_v, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     rid = frame.get("request_id")
@@ -4049,7 +4050,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
-                    outcome = await mgr.cancel(session_id)
+                    outcome = await mgr.cancel(session_id, running_only=True)
                     await _send_answer_frame(ws, session_id, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     # Co-drive participants may approve: they can already
