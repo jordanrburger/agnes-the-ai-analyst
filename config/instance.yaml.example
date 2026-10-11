@@ -293,6 +293,10 @@ auth:
   # AGNES_GOOGLE_GROUP_PREFIX — neither has an instance.yaml key): when set,
   # only mirror/allow groups whose identifier starts with this
   # (case-insensitive) prefix.
+  #
+  # External SSO sign-in, Entra preset: see docs/auth-sso-entra.md.
+  # sso:
+  #   group_sync_enabled: false
 
 # --- Security (optional) ---
 # security:

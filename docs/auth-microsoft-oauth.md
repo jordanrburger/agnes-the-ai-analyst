@@ -87,12 +87,16 @@ at all — see that section for the extra app-registration step.
 Mirrors the signed-in user's Entra ID group memberships into
 `user_group_members` (`source='microsoft_sync'`) on every Microsoft
 sign-in — the same mechanism [`auth-groups.md`](auth-groups.md) documents
-for Google Workspace. **Only the `microsoft` provider does this** — the
-separate, runtime-configured `sso` (`entra_oidc`) provider
-([`auth-sso-entra.md`](auth-sso-entra.md)) never calls into this sync; see
-`app/auth/providers/sso.py`'s own docstring for why tying the same
-env-configured-tenant sync to a PG-only, admin-editable-at-any-moment config
-row is a different, unbuilt feature rather than a small wire-up.
+for Google Workspace. The runtime-configured `sso` provider's Entra preset
+([`auth-sso-entra.md`](auth-sso-entra.md#entra-group-sync-off-by-default))
+runs the same Graph walk and writes the same `entra:<id>` groups under the
+same `microsoft_sync` source, behind its own switch
+`auth.sso.group_sync_enabled`. The two switches are separate because the
+SSO tenant is usually a different organization, with its own admin consent:
+turning this one on must not change what a customer tenant's users are
+asked to consent to. A user who signs in through both gets the membership
+set of whichever sign-in ran last; with one tenant behind both, that is the
+same set.
 
 Agnes calls `GET https://graph.microsoft.com/v1.0/me/transitiveMemberOf/microsoft.graph.group`
 with the delegated access token from the sign-in itself (paged via

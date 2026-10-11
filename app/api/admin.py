@@ -40,6 +40,7 @@ from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -2310,6 +2311,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    overdue_hours = patch.get("crawl_overdue_alert_hours")
+    if overdue_hours is not None:
+        if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
+            raise HTTPException(status_code=422, detail="extraction.crawl_overdue_alert_hours must be an integer")
+        if not (OVERDUE_HOURS_MIN <= overdue_hours <= OVERDUE_HOURS_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.crawl_overdue_alert_hours must be between {OVERDUE_HOURS_MIN} and "
+                    f"{OVERDUE_HOURS_MAX} (got {overdue_hours})"
+                ),
+            )
+
     webhook_min_interval_s = patch.get("webhook_min_interval_s")
     if webhook_min_interval_s is not None:
         if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
@@ -2856,6 +2870,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
+    ("auth", "sso", "group_sync_enabled"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -4471,6 +4486,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
             ),
         },
+        "crawl_overdue_alert_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Hours a SharePoint connection may stay overdue for its scheduled crawl, with no "
+                "crawl completed since, before every admin gets an inbox item (and the alert "
+                "webhook, when notifications.alert_webhook_url is set, a message). The item is "
+                "resolved by the next completed crawl. Also raised once when SharePoint "
+                "connections exist but extraction.schedule is empty or invalid. Checked hourly; "
+                "must be between 1 and 720."
+            ),
+        },
         "webhook_min_interval_s": {
             "kind": "int",
             "default": 300,
@@ -5619,6 +5646,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Graph permission GroupMember.Read.All, which needs admin "
                         "consent in the Entra app registration and a restart to take "
                         "effect. See docs/feature-flags.md."
+                    ),
+                },
+            },
+        },
+        "sso": {
+            "kind": "object",
+            "hint": (
+                "External SSO sign-in, Microsoft Entra ID preset: mirror the signed-in "
+                "user's Entra ID group memberships into the same entra:<object id> "
+                "groups on every SSO sign-in. See docs/auth-sso-entra.md."
+            ),
+            "fields": {
+                "group_sync_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("auth", "sso", "group_sync_enabled"), False),
+                    "hint": (
+                        "Off by default. Applies from the next sign-in, no restart: the "
+                        "sign-in then asks for the delegated Graph permission "
+                        "GroupMember.Read.All, so the customer's Entra admin must add it "
+                        "to the app registration and grant admin consent first, or Entra "
+                        "refuses the sign-in."
                     ),
                 },
             },
