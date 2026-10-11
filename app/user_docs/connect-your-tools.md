@@ -95,7 +95,7 @@ turned on. The main groups:
   instances that have them turned on.
 
 Your admin may also have connected outside services to {{ brand }}. Their
-tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. Configured personal-data redaction applies to both.
+tools show up as extra tools, but only if you've been granted access. If an outside tool returns a short summary and separate structured records, your assistant receives both, including in chat and through the local CLI connector. When personal-data redaction is configured and the tool returns structured records, the assistant receives those redacted records in both channels instead of the original prose summary.
 
 To see exactly what your account can reach, open
 [How it works](/how-it-works#reference) and expand **Advanced & reference**.
