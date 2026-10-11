@@ -92,6 +92,15 @@ who receives it:
   with `agnes admin memory items list|show|retire` (or the matching
   `/api/memory/proposals*` and `/api/memory/items*` routes); there is no web
   review page yet.
+- `/admin/improvement/health` — the improvement loop's *Loop health* tab:
+  whether each corporate-memory job runs, what memory checks cost against
+  the daily budget, the memory signals arriving, how reviewers judged each
+  kind of signal, and whether retrieval is on the lexical fallback. Same data
+  as `agnes admin memory pipeline`.
+- `/admin/improvement/impact` — the *Impact* tab: proposals created and
+  approved, the share their memory checks verified, items delivered, and the
+  success rate of chat conversations that used an item beside comparable ones
+  that did not. Same data as `agnes admin memory impact`.
 
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send

@@ -35,7 +35,8 @@ const PIPELINE = {
 describe('/admin/improvement/health', () => {
   it('shows how reviewers judged each kind of signal', async () => {
     renderAt('/admin/improvement/health', { 'GET /api/memory/pipeline': () => json(PIPELINE) })
-    const row = (await screen.findByText('75%')).closest('tr')
+    await screen.findByText('75%')
+    const row = screen.getAllByRole('row').find((r) => within(r).queryByText('75%'))
     expect(
       row &&
         within(row)

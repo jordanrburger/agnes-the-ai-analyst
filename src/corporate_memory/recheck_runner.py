@@ -317,17 +317,21 @@ def _act(
     items = memory_items_repo()
     if verdict.status == RECHECK_PASSING:
         _close(evaluation, STATUS_VERIFIED, verdict.reason, verdict.rate)
-        items.mark_checked(item["id"], verification=VERIFICATION_VERIFIED, now=moment)
+        items.mark_checked(
+            item["id"], verification=VERIFICATION_VERIFIED, now=moment, requested_before=evaluation["started_at"]
+        )
         return RECHECK_PASSING
     if verdict.status == RECHECK_FAILING:
         _close(evaluation, STATUS_UNVERIFIED, verdict.reason, verdict.rate)
-        items.mark_checked(item["id"], verification=VERIFICATION_FAILING, now=moment)
+        items.mark_checked(
+            item["id"], verification=VERIFICATION_FAILING, now=moment, requested_before=evaluation["started_at"]
+        )
         if _propose_update(item, evaluation, checks, results, verdict.failing_check_ids) is not None:
             stats["update_proposals"] += 1
         return RECHECK_FAILING
     if verdict.status == RECHECK_FLAKY:
         _close(evaluation, STATUS_UNVERIFIED, verdict.reason, verdict.rate)
-        items.mark_checked(item["id"], verification=None, now=moment)
+        items.mark_checked(item["id"], verification=None, now=moment, requested_before=evaluation["started_at"])
         return RECHECK_FLAKY
     _close(evaluation, STATUS_UNVERIFIED, verdict.reason, verdict.rate)
     return STATUS_UNVERIFIED

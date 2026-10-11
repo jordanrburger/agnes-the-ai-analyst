@@ -27,8 +27,8 @@ describe('/admin/improvement/impact', () => {
     renderAt('/admin/improvement/impact?days=14', {
       'GET /api/memory/impact': () => json(IMPACT),
     })
-    const strip = (await screen.findByText('9 (80% succeeded)')).closest('dl')
-    const values = Array.from(strip?.querySelectorAll('dd') ?? [], (dd) => dd.textContent)
+    await screen.findByText('9 (80% succeeded)')
+    const values = screen.getAllByRole('definition').map((dd) => dd.textContent)
     expect(values).toEqual(['12', '75%', '50%', '7', '9 (80% succeeded)'])
   })
 })

@@ -360,11 +360,14 @@ class MemoryItemsPgRepository:
             rows = conn.execute(_DUE_FOR_RECHECK, {"interval": int(interval_days), "now": now, "limit": limit})
             return [dict(r._mapping) for r in rows]
 
-    def mark_checked(self, item_id: str, *, verification: str | None, now: datetime) -> None:
+    def mark_checked(
+        self, item_id: str, *, verification: str | None, now: datetime, requested_before: datetime | None = None
+    ) -> None:
         requested = self._items.c.recheck_requested_at
+        cutoff = requested_before or now
         values: dict[str, Any] = {
             "last_checked_at": now,
-            "recheck_requested_at": sa.case((requested <= now, sa.null()), else_=requested),
+            "recheck_requested_at": sa.case((requested <= cutoff, sa.null()), else_=requested),
         }
         if verification is not None:
             values["verification"] = verification
