@@ -212,18 +212,18 @@ def _capture(corpus: Corpus, extractor: Any, model: str, spend: _Spend, limit: i
     return captured
 
 
-def _improve(extractor: Any, spend: _Spend) -> list[dict]:
+def _improve(extractor: Any, spend: _Spend) -> tuple[list[dict], bool]:
     from src.corporate_memory.improvement_agent import run_improvement
 
-    runs = []
+    runs: list[dict] = []
     for _ in range(IMPROVEMENT_ROUNDS):
         if spend.exhausted():
-            break
+            return runs, True
         stats = run_improvement(extractor, deadline=time.monotonic() + IMPROVEMENT_DEADLINE_S, max_signals=1000)
         runs.append(stats)
         if not stats.get("signals") and not stats.get("direct_signals"):
             break
-    return runs
+    return runs, False
 
 
 def _signals_by_conversation() -> dict[str, list[dict]]:
@@ -422,8 +422,8 @@ def incomplete_reasons(meta: dict) -> list[str]:
     reasons = []
     if meta.get("analysed", 0) < meta.get("total", 0):
         reasons.append(f"only {meta.get('analysed', 0)} of {meta.get('total', 0)} conversations were analysed")
-    if meta.get("spend_cap_reached"):
-        reasons.append("the spend cap stopped the run")
+    if meta.get("improvement_stopped_by_cap"):
+        reasons.append("the spend cap stopped the improvement agent before its signals were drained")
     if meta.get("judge_skipped"):
         reasons.append(f"{len(meta['judge_skipped'])} proposals were not judged because of the spend cap")
     return reasons
@@ -487,7 +487,7 @@ def run(args: argparse.Namespace) -> int:
 
     _, seeded = _seed(corpus)
     captured = _capture(corpus, extractor, args.model, spend, args.limit)
-    improvement_runs = _improve(extractor, spend)
+    improvement_runs, improvement_stopped = _improve(extractor, spend)
     analysed = set(captured)
     proposals = _proposals(seeded, analysed)
     signals = _signals_by_conversation()
@@ -514,6 +514,7 @@ def run(args: argparse.Namespace) -> int:
             "analysed": len(analysed),
             "total": len(corpus.conversations),
             "spend_cap_reached": spend.exhausted(),
+            "improvement_stopped_by_cap": improvement_stopped,
             "improvement_runs": improvement_runs,
             "judge_errors": judge_errors,
             "judge_skipped": judge_skipped,

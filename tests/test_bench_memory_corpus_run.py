@@ -36,7 +36,8 @@ def test_an_override_outside_the_proposals_evidence_is_refused():
 def test_a_partial_or_capped_run_is_incomplete():
     from scripts.bench_memory.corpus_run import incomplete_reasons
 
-    assert incomplete_reasons({"analysed": 44, "total": 44, "spend_cap_reached": False, "judge_skipped": []}) == []
-    assert (
-        len(incomplete_reasons({"analysed": 10, "total": 44, "spend_cap_reached": True, "judge_skipped": ["p"]})) == 3
-    )
+    complete = {"analysed": 44, "total": 44, "improvement_stopped_by_cap": False, "judge_skipped": []}
+    assert incomplete_reasons(complete) == []
+    assert incomplete_reasons({**complete, "spend_cap_reached": True}) == []
+    capped = {"analysed": 10, "total": 44, "improvement_stopped_by_cap": True, "judge_skipped": ["p"]}
+    assert len(incomplete_reasons(capped)) == 3
