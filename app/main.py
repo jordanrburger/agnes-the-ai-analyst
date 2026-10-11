@@ -737,6 +737,7 @@ from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -3418,6 +3419,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)

@@ -72,6 +72,18 @@ at all — see that section for the extra app-registration step.
 
 ## Entra group sync (off by default)
 
+> **Memberships go stale between sign-ins.** The sync below runs only in the
+> sign-in callback, so a person moved out of an Entra group keeps the Agnes
+> group, and every grant and `$user_groups` policy on it, until they next sign
+> in — a long-lived session or PAT holds it for weeks. The Entra **group
+> source** ([`auth-group-sources.md`](auth-group-sources.md#microsoft-entra-id))
+> closes that gap: with an app registration's client credentials it re-reads
+> each active user's groups at most every 15 minutes and writes the same
+> `microsoft_sync` rows and `entra:<id>` groups this sync writes, so a removal
+> lands within 15 minutes whichever door the person used. It needs no change
+> to the sign-in provider and works with the runtime `sso` provider's Entra
+> preset too.
+
 Mirrors the signed-in user's Entra ID group memberships into
 `user_group_members` (`source='microsoft_sync'`) on every Microsoft
 sign-in — the same mechanism [`auth-groups.md`](auth-groups.md) documents
