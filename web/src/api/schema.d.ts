@@ -20673,6 +20673,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/received": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Received Items
+         * @description The memory items Agnes uses when it answers you, with how many conversations taught each one.
+         *
+         *     `include_dismissed=true` also lists the items you dismissed, marked `dismissed`.
+         */
+        get: operations["list_received_items_api_memory_received_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/received/{item_id}/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Dismiss Received Item
+         * @description Stop an item reaching you. It still reaches everyone else, and restoring it brings it back.
+         */
+        put: operations["dismiss_received_item_api_memory_received__item_id__dismissal_put"];
+        post?: never;
+        /**
+         * Restore Received Item
+         * @description Undo a dismissal: the item reaches you again.
+         */
+        delete: operations["restore_received_item_api_memory_received__item_id__dismissal_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/received/{item_id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Received Item
+         * @description Report a problem with an item you receive. It goes to a reviewer as a correction; the item is unchanged until one approves a change.
+         *
+         *     At most five reports a day per person (`429 report_limit`).
+         */
+        post: operations["report_received_item_api_memory_received__item_id__reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/signals": {
         parameters: {
             query?: never;
@@ -39185,6 +39253,16 @@ export interface components {
             /** Total */
             total: number;
         };
+        /** ItemReportIn */
+        ItemReportIn: {
+            /** Note */
+            note: string;
+        };
+        /** ItemReportOut */
+        ItemReportOut: {
+            /** Status */
+            status: string;
+        };
         /** IwtFilesResponse */
         IwtFilesResponse: {
             /** Files */
@@ -43714,6 +43792,34 @@ export interface components {
              * @default false
              */
             confirm_reattach: boolean;
+        };
+        /** ReceivedItemOut */
+        ReceivedItemOut: {
+            /** Audience */
+            audience: string;
+            /** Dismissed */
+            dismissed: boolean;
+            /** Domain Ids */
+            domain_ids: string[];
+            /** Domain Names */
+            domain_names: string[];
+            /** Evidence Count */
+            evidence_count: number;
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Statement */
+            statement: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at: string | null;
+        };
+        /** ReceivedItemsResponse */
+        ReceivedItemsResponse: {
+            /** Items */
+            items: components["schemas"]["ReceivedItemOut"][];
         };
         /** RecipeDetail */
         RecipeDetail: {
@@ -89516,6 +89622,196 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_received_items_api_memory_received_get: {
+        parameters: {
+            query?: {
+                include_dismissed?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceivedItemsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_received_item_api_memory_received__item_id__dismissal_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceivedItemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_received_item_api_memory_received__item_id__dismissal_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    report_received_item_api_memory_received__item_id__reports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ItemReportIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemReportOut"];
                 };
             };
             /** @description Not authenticated */

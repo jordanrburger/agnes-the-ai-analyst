@@ -32,6 +32,9 @@ def world(pg_engine_with_schema, monkeypatch, tmp_path):
         lesson["item_id"] = w.approve(
             lesson["statement"], domains=lesson["domains"], audience=lesson["audience"], title=lesson["id"]
         )
+    for lesson in SLICE["lessons"]:
+        for user_id in lesson.get("dismissed_by") or []:
+            assert w.dismiss(user_id, lesson["item_id"])["dismissed"] is True
     return w
 
 
@@ -86,6 +89,39 @@ def test_a_scoped_agent_receives_only_its_scope(world):
         text = "\n".join((render_memory_rule_files(f"{agent['owner']}@example.com", principal=principal) or {}).values())
         for lesson in SLICE["lessons"]:
             assert (lesson["marker"] in text) is (lesson["id"] in agent["receivers_of"]), (agent["id"], lesson["id"])
+
+
+def _lesson(lesson_id):
+    return next(lesson for lesson in SLICE["lessons"] if lesson["id"] == lesson_id)
+
+
+def _co_session_rules(participants, domains):
+    from app.auth.session_principal import SessionPrincipal
+    from app.chat.memory_rules import render_memory_rule_files
+
+    principal = SessionPrincipal(
+        session_id="co-" + "-".join(participants),
+        participant_user_ids=list(participants),
+        participant_emails=[f"{p}@example.com" for p in participants],
+        intersection={"memory_domain": frozenset(domains)},
+    )
+    return "\n".join((render_memory_rule_files(f"{participants[0]}@example.com", principal=principal) or {}).values())
+
+
+def test_a_co_session_drops_an_item_only_when_everyone_behind_it_dismissed_it(world):
+    lesson = _lesson("return-labels-dismissed")
+    assert lesson["marker"] in _co_session_rules(["both1", "fin1"], ["md_company"])
+    world.dismiss("fin1", lesson["item_id"])
+    assert lesson["marker"] not in _co_session_rules(["both1", "fin1"], ["md_company"])
+    assert lesson["marker"] in _co_session_rules(["fin2", "sales1"], ["md_company"])
+
+
+def test_restoring_a_dismissed_item_brings_it_back_on_every_consumer(world):
+    lesson = _lesson("return-labels-dismissed")
+    world.restore("both1", lesson["item_id"])
+    texts = {**consumer_texts(world, "both1"), "knowledge_search": _search_text(world, "both1", lesson["query"])}
+    assert [consumer for consumer, text in texts.items() if lesson["marker"] not in text] == []
+    assert manifest_hashes_match(world, "both1")
 
 
 CANDIDATE_QUERY = "quarterly targets nearest thousand"

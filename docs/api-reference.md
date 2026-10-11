@@ -7411,7 +7411,28 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/received
+- /api/memory/received/{item_id}/dismissal
+- /api/memory/received/{item_id}/reports
 - /api/memory/signals
+
+`GET /api/memory/received` lists the memory items that reach the signed-in
+person (any person's session or own PAT; an agent or co-session token gets
+`403`): `{items: [{id, revision, title, statement, domain_ids, domain_names,
+audience, evidence_count, dismissed, updated_at}]}`, where `evidence_count` is
+the number of conversations whose evidence taught the item. It is the same
+selection their chat rules, `agnes pull` bundles and `knowledge_search` use.
+`include_dismissed=true` also lists the items they dismissed, with `dismissed:
+true`. `PUT /api/memory/received/{item_id}/dismissal` dismisses an item for the
+caller alone and returns it; `DELETE` restores it (`204`). In a co-session or an
+agent session an item is left out only when every person behind the session
+dismissed it. `POST /api/memory/received/{item_id}/reports` with `{"note"}`
+(1-2000 characters) records the note as a `user_corrected` memory signal for
+the improvement agent and answers `202 {"status": "queued_for_review"}`; the
+item itself is unchanged until a reviewer approves a proposal. At most five
+reports per person per day (`429 report_limit`). An item that does not reach
+the caller is `404 item_not_found`. Empty while `corporate_memory_v2.enabled`
+is off; the typed `501` on the DuckDB app-state backend. No MCP tool.
 
 The legacy `knowledge_items` routes (list, create, vote, my-votes,
 my-contributions, personal, dismiss, provenance, stats, tree, every

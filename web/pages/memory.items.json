@@ -1,0 +1,19 @@
+{
+  "path": "/memory/items",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Items you receive",
+    "chrome": "app",
+    "guard": "corporate_memory_v2",
+    "admin": false
+  },
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "skip": "Postgres-only page: memory items live in Postgres-only repositories; covered by web/src/routes/memory/items.test.tsx."
+  }
+}
