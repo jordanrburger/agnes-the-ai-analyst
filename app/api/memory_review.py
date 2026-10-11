@@ -304,15 +304,22 @@ def _check_run(row: dict[str, Any]) -> MemoryCheckRunOut:
     return MemoryCheckRunOut.model_validate(_fields(MemoryCheckRunOut, row, "created_at"))
 
 
-def _check_domains(row: dict[str, Any]) -> list[str]:
-    domains: list[str] = []
+def _check_sources(row: dict[str, Any]) -> list[list[str]]:
+    sources: list[list[str]] = []
     if row.get("proposal_id"):
         proposal = improvement_proposals_repo().get(row["proposal_id"])
-        domains.extend(_proposal_domains(proposal) if proposal else [])
+        sources.append(_proposal_domains(proposal) if proposal else [])
     if row.get("item_id"):
         item = memory_items_repo().get(row["item_id"])
-        domains.extend(item["domain_ids"] if item else [])
-    return domains
+        sources.append(list(item["domain_ids"]) if item else [])
+    return sources
+
+
+def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
+    if reviewer.curated is None:
+        return True
+    sources = _check_sources(row)
+    return bool(sources) and all(reviewer.sees(domains) for domains in sources)
 
 
 def _item(row: dict[str, Any]) -> MemoryItemOut:
@@ -526,7 +533,7 @@ def get_memory_check(check_id: str, reviewer: _Reviewer = Depends(_reviewer)) ->
     row = repo.get_check(check_id)
     if row is None:
         raise HTTPException(status_code=404, detail={"error": "check_not_found"})
-    if not reviewer.sees(_check_domains(row)):
+    if not _sees_check(reviewer, row):
         raise _forbidden()
     runs = [_check_run(r) for r in repo.runs_for_check(check_id, limit=CHECK_RUNS_SHOWN)]
     return MemoryCheckDetailOut.model_validate({**_check(row).model_dump(), "runs": runs})

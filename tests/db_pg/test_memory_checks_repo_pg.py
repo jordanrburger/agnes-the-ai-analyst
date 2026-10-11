@@ -621,7 +621,7 @@ def test_runs_for_check_lists_one_checks_runs_newest_first_across_evaluations(
     assert checks.runs_for_check("mchk_missing") == []
 
 
-def test_list_checks_in_domains_keeps_checks_whose_proposal_or_item_is_in_one(stores, checks):
+def test_list_checks_in_domains_keeps_checks_whose_every_source_is_in_one(stores, checks):
     proposals, items, _ = stores
     from src.repositories import memory_domains_repo
 
@@ -653,6 +653,8 @@ def test_list_checks_in_domains_keeps_checks_whose_proposal_or_item_is_in_one(st
     _check(checks, proposal_id=unassigned_proposal)
     _check(checks, question="Orphan?")
     visible = {c["id"] for c in checks.list_checks(domain_ids=["md_finance"])}
-    assert visible == {on_finance_proposal["id"], on_finance_item["id"], on_data_proposal_and_finance_item["id"]}
+    assert visible == {on_finance_proposal["id"], on_finance_item["id"]}
+    both = {c["id"] for c in checks.list_checks(domain_ids=["md_finance", "md_data"])}
+    assert on_data_proposal_and_finance_item["id"] in both
     assert checks.list_checks(domain_ids=[]) == []
     assert len(checks.list_checks(domain_ids=None)) == 7

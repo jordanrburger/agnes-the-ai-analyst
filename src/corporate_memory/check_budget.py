@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 logger = logging.getLogger(__name__)
 
+CHECK_WORKLOAD = "corporate_memory"
 CHECK_RUN_PURPOSE = "memory_check_run"
 CHECK_DRAFT_PURPOSE = "memory_check_draft"
 CHECK_PURPOSES = (CHECK_RUN_PURPOSE, CHECK_DRAFT_PURPOSE)

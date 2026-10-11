@@ -155,6 +155,7 @@ def two_domain_world(client):
         "finance_item_check": _check(item_id=finance_item)["id"],
         "data_proposal_check": _check(proposal_id=data["id"])["id"],
         "data_item_check": _check(item_id=data_item)["id"],
+        "straddling_check": _check(proposal_id=data["id"], item_id=finance_item, title="straddling")["id"],
     }
 
 
@@ -229,7 +230,7 @@ def test_a_curator_sees_only_their_domains_checks(client, curator_headers, two_d
     ).json()
     assert narrowed == {"checks": []}
     assert client.get(f"/api/memory/checks/{world['finance_item_check']}", headers=curator_headers).status_code == 200
-    for foreign in (world["data_proposal_check"], world["data_item_check"]):
+    for foreign in (world["data_proposal_check"], world["data_item_check"], world["straddling_check"]):
         refused = client.get(f"/api/memory/checks/{foreign}", headers=curator_headers)
         assert refused.status_code == 403
         assert refused.json()["detail"] == {"error": "not_a_curator"}

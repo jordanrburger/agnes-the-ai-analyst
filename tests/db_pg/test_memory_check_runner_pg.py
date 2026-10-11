@@ -105,12 +105,14 @@ def _attempts(evaluation_id):
     return [a for run in checks.runs_for_evaluation(evaluation_id) for a in checks.attempts_for_run(run["id"])]
 
 
-def _seed_llm_call(*, cost_usd, created_at, session_id=None, workload="corporate_memory", purpose="memory_check_run"):
+def _seed_llm_call(
+    *, cost_usd, created_at, session_id=None, workload="corporate_memory", purpose="memory_check_run", subject_id=None
+):
     from src.repositories import llm_calls_repo
 
     row = build_record(
         kind="generation",
-        context=LlmCallContext(workload=workload, purpose=purpose, session_id=session_id),
+        context=LlmCallContext(workload=workload, purpose=purpose, session_id=session_id, subject_id=subject_id),
         provider="anthropic",
         upstream="anthropic",
         model_requested="claude-haiku-4-5",
@@ -980,11 +982,25 @@ def test_check_runs_record_cost_and_fingerprints(world):
     def bill(call, session_id):
         _seed_llm_call(cost_usd=0.01, created_at=datetime.now(UTC), session_id=session_id)
 
+    class BilledDrafting(DraftingExtractor):
+        def extract_json(self, **kwargs):
+            from src.observability import current_llm_context
+
+            ctx = current_llm_context()
+            _seed_llm_call(
+                cost_usd=0.02,
+                created_at=datetime.now(UTC),
+                workload=ctx.workload,
+                purpose=ctx.purpose,
+                subject_id=ctx.subject_id,
+            )
+            return super().extract_json(**kwargs)
+
     executor = _executor(cost=99.0, on_call=bill)
-    _run(executor)
+    _run(executor, extractor=BilledDrafting())
     latest = _latest(proposal["id"])
     assert latest["status"] == "verified"
-    assert latest["cost_usd"] == pytest.approx(0.04)
+    assert latest["cost_usd"] == pytest.approx(0.06)
     attempts = _attempts(latest["id"])
     assert [a["cost_usd"] for a in attempts] == pytest.approx([0.01] * PLANNED_ONE_CHECK)
     assert all(a["rules_fingerprint"] for a in attempts)

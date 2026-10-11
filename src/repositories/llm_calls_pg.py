@@ -308,13 +308,17 @@ class LlmCallsPgRepository:
             ).scalar()
         return float(value or 0)
 
-    def cost_usd_since(self, *, workload: str, purposes: Sequence[str], since: datetime) -> float:
+    def cost_usd_since(
+        self, *, workload: str, purposes: Sequence[str], since: datetime, subject_id: str | None = None
+    ) -> float:
         stmt = sa.text(
             "SELECT COALESCE(SUM(cost_usd), 0) FROM llm_calls "
-            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since"
+            "WHERE workload = :workload AND purpose = ANY(:purposes) AND created_at >= :since "
+            "AND (CAST(:subject_id AS TEXT) IS NULL OR subject_id = :subject_id)"
         )
+        params = {"workload": workload, "purposes": list(purposes), "since": since, "subject_id": subject_id}
         with self._engine.connect() as conn:
-            value = conn.execute(stmt, {"workload": workload, "purposes": list(purposes), "since": since}).scalar()
+            value = conn.execute(stmt, params).scalar()
         return float(value or 0)
 
     def cost_usd_for_memory_checks_since(self, *, purposes: Sequence[str], since: datetime) -> float:

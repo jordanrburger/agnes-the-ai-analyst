@@ -12,7 +12,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
 from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
-from src.corporate_memory.check_budget import budget_left
+from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, budget_left
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
 from src.corporate_memory.check_grading import grade_attempt
@@ -87,13 +87,32 @@ def _room_for_an_attempt(deadline: float) -> bool:
     return _time_left(deadline) >= ATTEMPT_TIMEOUT_S + ATTEMPT_MARGIN_S
 
 
-def _evaluation_cost(evaluation_id: str) -> float:
+def _drafting_cost(evaluation: Mapping) -> float:
+    started_at = evaluation.get("started_at") or (memory_checks_repo().get_evaluation(evaluation["id"]) or {}).get(
+        "started_at"
+    )
+    if started_at is None:
+        return 0.0
+    try:
+        return llm_calls_repo().cost_usd_since(
+            workload=CHECK_WORKLOAD,
+            purposes=(CHECK_DRAFT_PURPOSE,),
+            since=started_at,
+            subject_id=str(evaluation["proposal_id"]),
+        )
+    except Exception:
+        logger.exception("memory checks: reading the drafting cost of evaluation %s failed", evaluation["id"])
+        return 0.0
+
+
+def _evaluation_cost(evaluation: Mapping) -> float:
     repo = memory_checks_repo()
-    return sum(
+    attempts = sum(
         float(a.get("cost_usd") or 0.0)
-        for run in repo.runs_for_evaluation(evaluation_id)
+        for run in repo.runs_for_evaluation(evaluation["id"])
         for a in repo.attempts_for_run(run["id"])
     )
+    return attempts + _drafting_cost(evaluation)
 
 
 def _session_cost(session_id: str) -> float:
@@ -140,7 +159,7 @@ def _settle(
 
 
 def _finish(evaluation: Mapping, proposal_id: str, reason: str) -> str:
-    _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation["id"]))
+    _settle(evaluation, proposal_id, STATUS_UNVERIFIED, reason, (None, None), _evaluation_cost(evaluation))
     return FINISHED
 
 
@@ -156,7 +175,7 @@ def _abandon(evaluation: Mapping) -> str:
         reason=REASON_DECIDED,
         baseline_rate=None,
         candidate_rate=None,
-        cost_usd=_evaluation_cost(evaluation["id"]),
+        cost_usd=_evaluation_cost(evaluation),
     )
     return FINISHED
 
@@ -170,7 +189,7 @@ def _sweep_stale(now: datetime, owner: str) -> int:
         checks.abandon_running_attempts(evaluation["id"])
         proposal_id = evaluation["proposal_id"]
         settled = _settle(
-            evaluation, proposal_id, STATUS_UNVERIFIED, "stale", (None, None), _evaluation_cost(evaluation["id"])
+            evaluation, proposal_id, STATUS_UNVERIFIED, "stale", (None, None), _evaluation_cost(evaluation)
         )
         if settled and checks.evaluation_count(proposal_id) < MAX_EVALUATIONS_PER_PROPOSAL:
             improvement_proposals_repo().requeue_for_evaluation(proposal_id)
@@ -462,7 +481,9 @@ def _close(evaluation: Mapping, proposal_id: str, plan: Sequence[Step], runs: Ma
         results.append(ArmResult(check_id, roles[(check_id, arm)], arm, passes, len(counted), 0, expected))
     verdict = score_evaluation(results, margin=float(evaluation["margin"]))
     rates = (verdict.baseline_rate, verdict.candidate_rate)
-    settled = _settle(evaluation, proposal_id, verdict.status, verdict.reason, rates, total)
+    settled = _settle(
+        evaluation, proposal_id, verdict.status, verdict.reason, rates, total + _drafting_cost(evaluation)
+    )
     if settled and verdict.status == STATUS_VERIFIED:
         _auto_apply(proposal_id)
     return FINISHED

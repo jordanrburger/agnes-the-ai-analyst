@@ -138,7 +138,12 @@ class MemoryChecksPgRepository:
         on_item = sa.exists().where(
             item_domains.c.item_id == checks.c.item_id, item_domains.c.domain_id.in_(domain_ids)
         )
-        return sa.or_(on_proposal, on_item)
+        has_source = sa.or_(checks.c.proposal_id.is_not(None), checks.c.item_id.is_not(None))
+        return sa.and_(
+            has_source,
+            sa.or_(checks.c.proposal_id.is_(None), on_proposal),
+            sa.or_(checks.c.item_id.is_(None), on_item),
+        )
 
     def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int) -> list[dict]:
         wanted = list(dict.fromkeys(item_ids))
