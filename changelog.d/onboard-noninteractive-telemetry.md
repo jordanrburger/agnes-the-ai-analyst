@@ -9,3 +9,4 @@
 
 ### Fixed
 - `agnes onboard` no longer exits 0 on a saved token the server rejects: it moves `token.json` aside to `token.json.rejected` and signs in again, or, with `--no-browser`, fails with a failed `auth` step and a hint.
+- `agnes onboard` now fails (exit 1, `overall: failed`, a `global` step with status `error` and the stage hint) when `agnes global enable` reports the `mcp` or `mcp_server` stage as `error`, instead of exiting 0 without the MCP entry.
