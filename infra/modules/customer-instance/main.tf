@@ -102,6 +102,7 @@ locals {
     "conf.d/docker.yaml",
     "conf.d/systemd.yaml",
     "conf.d/directory.yaml",
+    "conf.d/openmetrics.yaml",
     "agnes-datadog-pg-role.sh",
     "agnes-datadog-pg-role.service",
     "agnes-datadog-pg-role.timer",

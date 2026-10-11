@@ -1484,6 +1484,18 @@ if agnes_gcp_logging_active "$APP_DIR"; then
     COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.gcp-logging.yml"
 fi
 
+%{ if enable_datadog ~}
+cat > "$APP_DIR/docker-compose.datadog.yml" <<'DDYAML'
+services:
+  app:
+    labels:
+      com.datadoghq.ad.check.id: agnes-app
+DDYAML
+COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.datadog.yml"
+%{ else ~}
+rm -f "$APP_DIR/docker-compose.datadog.yml"
+%{ endif ~}
+
 %{ if dispatcher_enabled ~}
 # --- 4b. Opt-in LLM dispatcher (token-arbitrage PoC) ---
 # Runs as extra compose services (docker-compose.dispatcher.yml below —
