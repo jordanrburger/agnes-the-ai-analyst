@@ -90,11 +90,14 @@ own docstring).
 
 from __future__ import annotations
 
+import logging
 from typing import Callable, Iterable, Optional, Tuple
 
 import duckdb
 
 from app.resource_types import ResourceType
+
+logger = logging.getLogger(__name__)
 
 #: Return shape of :func:`resolve_agent_authority` — also what
 #: ``AgentPrincipal.intersection`` (``app/auth/session_principal.py``)
@@ -293,6 +296,7 @@ def _owned_data_app_ids(
 
         return frozenset(owned_data_app_ids({"id": owner_user_id}, conn, admin_sees_all=False) or ())
     except Exception:
+        logger.warning("owned data apps lookup failed; counting none", exc_info=True)
         return frozenset()
 
 
@@ -304,6 +308,7 @@ def _derived_table_ids(collection_ids: frozenset[str], data_app_ids: frozenset[s
 
         return tables_derived_from(collection_ids, data_app_ids)
     except Exception:
+        logger.warning("derived table lookup failed; counting none", exc_info=True)
         return frozenset()
 
 

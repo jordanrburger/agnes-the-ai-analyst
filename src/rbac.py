@@ -387,11 +387,6 @@ def get_accessible_tables(
         # SQL-queryable tables are visible to the owner + anyone the owning
         # collection is shared with — not via the data-package stack. Access
         # tracks accessible_collection_ids (owner ∪ group grants).
-        #
-        # App-owned tables (#E): a hosted data app's declared tables are
-        # visible to the OWNING app's owner only (see can_access_table) —
-        # never via a (data_app, <slug>) grant, which only means "may open
-        # the app".
         from app.auth.access import accessible_collection_ids as _acc_cols
         from app.auth.access import owned_data_app_ids as _owned_apps
 

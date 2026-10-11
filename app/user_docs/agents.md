@@ -261,8 +261,8 @@ channel gets answers from your access.) For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
 your agent, and one who can open it, through a data package or a collection
-of their own, gets answers from it. The same holds for collections, memory domains and plugins your
-admin curates. Store skills you attached and the agent's instructions travel
+of their own, gets answers from it. The same holds for collections, memory
+domains and plugins your admin curates. Store skills you attached and the agent's instructions travel
 with the agent, and connections follow their sign-in setting below. Admin
 rights do not carry through an agent either: an admin using an agent you shared
 gets only the access their groups grant, the same as anyone else.
