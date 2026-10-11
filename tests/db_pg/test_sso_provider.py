@@ -780,6 +780,34 @@ def test_callback_entra_group_sync_graph_failure_keeps_memberships_and_signs_in(
     assert _microsoft_sync_groups(user["id"]) == ["entra:g-1"]
 
 
+def test_callback_okta_with_group_sync_on_never_reaches_graph(sso_okta_pg, monkeypatch):
+    client, admin_token = sso_okta_pg
+    _set_sso_group_sync(client, admin_token, True)
+    calls = _fake_graph(monkeypatch, _GraphResponse(200, {"value": [{"id": "g-1"}]}))
+    fake = _install_fake_client(monkeypatch, token={"userinfo": _okta_userinfo(), "access_token": "okta-token"})
+    client.get("/auth/sso/login", follow_redirects=False)
+    r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
+
+    assert "scope" not in fake.authorize_kwargs
+    assert r.status_code == 302 and "access_token" in r.headers.get("set-cookie", "")
+    assert calls == []
+
+
+def test_callback_entra_group_sync_never_adopts_a_legacy_name_keyed_group(sso_pg, monkeypatch):
+    from app.auth.microsoft_group_sync import MICROSOFT_SYNC_SENTINEL
+    from src.repositories import user_groups_repo, users_repo
+
+    client, admin_token = sso_pg
+    legacy = user_groups_repo().ensure("finance", description="legacy", created_by=MICROSOFT_SYNC_SENTINEL)
+    _set_sso_group_sync(client, admin_token, True)
+    _fake_graph(monkeypatch, _GraphResponse(200, {"value": [{"id": "g-9", "displayName": "Finance"}]}))
+    _signed_in_sso(client, monkeypatch)
+
+    assert user_groups_repo().get(legacy["id"])["name"] == "finance"
+    user = users_repo().get_by_email("user@fabrikam.com")
+    assert _microsoft_sync_groups(user["id"]) == ["entra:g-9"]
+
+
 # ---------------------------------------------------------------------------
 # admin test sign-in (?mode=test)
 # ---------------------------------------------------------------------------

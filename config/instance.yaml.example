@@ -294,12 +294,7 @@ auth:
   # only mirror/allow groups whose identifier starts with this
   # (case-insensitive) prefix.
   #
-  # The same Entra group sync for the external SSO sign-in's Microsoft Entra
-  # ID preset (/auth/sso/*) has its own switch, editable live in
-  # /admin/server-config. It asks for GroupMember.Read.All on the next
-  # sign-in, no restart; the customer's Entra admin must grant that
-  # permission first — see docs/auth-sso-entra.md. The prefix above does
-  # not apply to it.
+  # External SSO sign-in, Entra preset: see docs/auth-sso-entra.md.
   # sso:
   #   group_sync_enabled: false
 

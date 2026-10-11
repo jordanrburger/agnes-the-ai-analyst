@@ -183,6 +183,16 @@ Enterprise Application's assignment stay the gates.
 outage) or an empty result leaves the user's existing `microsoft_sync`
 memberships untouched and the sign-in proceeds. The admin test sign-in
 (`?mode=test`) never requests the permission and never writes memberships.
+The same rule means a user removed from every group in Entra, or a tenant
+that revokes the consent, keeps the memberships Agnes last mirrored until an
+admin removes them or group sync is turned off and the groups are cleaned up
+in `/admin/access`.
+
+A group this path sees is always kept under its own `entra:<object id>` key.
+Unlike the `microsoft` provider, it never adopts a pre-2026-09
+name-keyed group (`finance`, say) that the old Microsoft sync created: a
+customer tenant controls its group names, and adopting the row would hand it
+that group's grants.
 
 Groups refresh at sign-in only. A change in Entra reaches Agnes at the
 user's next SSO sign-in.

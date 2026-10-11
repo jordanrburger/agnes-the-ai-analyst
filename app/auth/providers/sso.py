@@ -243,13 +243,20 @@ def _oauth_client():
 
 
 def _entra_group_sync_on(cfg: dict) -> bool:
-    if sso_presets.preset_of(cfg) != sso_presets.ENTRA:
+    if cfg.get("provider_type") != sso_presets.provider_type_of(sso_presets.ENTRA):
         return False
     try:
         return bool(switch_value("sso_group_sync"))
     except Exception:
         logger.warning("SSO Entra group sync: could not resolve the switch, skipping", exc_info=True)
         return False
+
+
+def _mirror_entra_groups(user_id: str, email: str, access_token: str) -> None:
+    try:
+        mirror_user_groups(user_id, email, access_token, "", adopt_legacy=False)
+    except Exception:
+        logger.warning("SSO Entra group sync failed for user %s, memberships left unchanged", user_id, exc_info=True)
 
 
 async def _metadata_problem(client: Any, cfg: dict) -> str | None:
@@ -663,7 +670,7 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
             return RedirectResponse(url=f"/login?error={bind_error}")
 
         if _entra_group_sync_on(cfg):
-            await run_in_threadpool(mirror_user_groups, bound_user["id"], email, str(token.get("access_token") or ""), "")
+            await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
 
         from app.auth.login_audit import audit_login_success
 

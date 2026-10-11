@@ -213,7 +213,7 @@ def _fetch_real(access_token: str) -> List[Dict[str, str]]:
     return groups
 
 
-def _ensure_entra_group(ug_repo: Any, group: Dict[str, str]) -> Dict[str, Any]:
+def _ensure_entra_group(ug_repo: Any, group: Dict[str, str], adopt_legacy: bool) -> Dict[str, Any]:
     """Get-or-create the ``entra:<id>``-keyed row for ``group``, migrating a
     legacy mail/displayName-keyed row in place the first time this group
     syncs since the identity-scheme unification (module docstring).
@@ -236,7 +236,7 @@ def _ensure_entra_group(ug_repo: Any, group: Dict[str, str]) -> Dict[str, Any]:
     label = mail or display_name or object_id
     description = f"Mirrored from Microsoft Entra group {label} ({object_id})"
 
-    for legacy_key in (mail.strip().lower(), display_name.strip().lower()):
+    for legacy_key in (mail.strip().lower(), display_name.strip().lower()) if adopt_legacy else ():
         if not legacy_key:
             continue
         legacy = ug_repo.get_by_name(legacy_key)
@@ -294,10 +294,10 @@ def apply_user_groups(user_id: str, email: str, access_token: str, conn) -> Sync
         logger.debug("Microsoft group sync disabled; skipping Graph call for %s", email)
         return SyncResult()
 
-    return mirror_user_groups(user_id, email, access_token, os.environ.get(PREFIX_ENV, ""))
+    return mirror_user_groups(user_id, email, access_token, os.environ.get(PREFIX_ENV, ""), adopt_legacy=True)
 
 
-def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str) -> SyncResult:
+def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str, *, adopt_legacy: bool) -> SyncResult:
     from src.repositories import user_group_members_repo, user_groups_repo
 
     result = SyncResult()
@@ -345,7 +345,7 @@ def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str)
         ug_repo = user_groups_repo()
         members_repo = user_group_members_repo()
 
-        group_ids = [_ensure_entra_group(ug_repo, g)["id"] for g in relevant_groups]
+        group_ids = [_ensure_entra_group(ug_repo, g, adopt_legacy)["id"] for g in relevant_groups]
         members_repo.replace_microsoft_sync_groups(user_id, group_ids, added_by=MICROSOFT_SYNC_SENTINEL)
     except Exception as e:  # noqa: BLE001 - fail-soft by design
         logger.warning("Microsoft group write failed for %s: %s", email, e)

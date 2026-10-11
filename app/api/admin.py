@@ -5577,6 +5577,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 },
             },
         },
+        "sso": {
+            "kind": "object",
+            "hint": (
+                "External SSO sign-in, Microsoft Entra ID preset: mirror the signed-in "
+                "user's Entra ID group memberships into the same entra:<object id> "
+                "groups on every SSO sign-in. See docs/auth-sso-entra.md."
+            ),
+            "fields": {
+                "group_sync_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("auth", "sso", "group_sync_enabled"), False),
+                    "hint": (
+                        "Off by default. Applies from the next sign-in, no restart: the "
+                        "sign-in then asks for the delegated Graph permission "
+                        "GroupMember.Read.All, so the customer's Entra admin must add it "
+                        "to the app registration and grant admin consent first, or Entra "
+                        "refuses the sign-in."
+                    ),
+                },
+            },
+        },
     },
     "ai": {
         "vertex": {
