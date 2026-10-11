@@ -1,7 +1,7 @@
 """agent memory provenance: who wrote each note and whether its owner shared it
 
-Revision ID: 0269_agent_memory_provenance
-Revises: 0268_marketplace_token_expiry
+Revision ID: 0270_agent_memory_provenance
+Revises: 0269_memory_item_dismissals
 Create Date: 2026-10-11
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0269_agent_memory_provenance"
-down_revision: str | Sequence[str] | None = "0268_marketplace_token_expiry"
+revision: str = "0270_agent_memory_provenance"
+down_revision: str | Sequence[str] | None = "0269_memory_item_dismissals"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

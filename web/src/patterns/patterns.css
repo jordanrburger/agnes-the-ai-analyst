@@ -4359,3 +4359,11 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
     min-height: 44px;
   }
 }
+
+.modal-card label:has([role='checkbox'], [role='radio'], [role='switch']) {
+  display: revert-layer;
+  margin: revert-layer;
+  font-size: revert-layer;
+  font-weight: revert-layer;
+  color: revert-layer;
+}
