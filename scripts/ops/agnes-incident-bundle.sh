@@ -212,17 +212,16 @@ append_text() {
 }
 
 limit_lines() {
-    local tmp total
-    tmp=$(mktemp "$BUNDLE/.limit.XXXXXX")
-    cat > "$tmp"
-    total=$(wc -l < "$tmp" | tr -d ' ')
-    if [ "$total" -gt "$MAX_LINES" ]; then
-        echo "## truncated: kept the last $MAX_LINES of $total lines (raise --max-lines to keep more)"
-        tail -n "$MAX_LINES" "$tmp"
-    else
-        cat "$tmp"
-    fi
-    rm -f "$tmp"
+    awk -v max="$MAX_LINES" '
+        { buf[NR % max] = $0 }
+        END {
+            start = 1
+            if (NR > max) {
+                printf "## truncated: kept the last %d of %d lines (raise --max-lines to keep more)\n", max, NR
+                start = NR - max + 1
+            }
+            for (i = start; i <= NR; i++) print buf[i % max]
+        }'
 }
 
 per_minute() {

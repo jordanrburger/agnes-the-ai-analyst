@@ -11,15 +11,27 @@ to an issue.
 ## 1. Run it on the VM
 
 The script is part of the app image (`/app/scripts/ops/`) from the release
-that added it, but nothing extracts it to the host, so fetch it from the
-running container, or copy it from a checkout for an older release:
+that added it, but nothing extracts it to the host. Get it onto the VM in
+one of two ways, then run it.
+
+Either fetch it from the running app container (a release that carries it):
 
 ```bash
 gcloud compute ssh <vm> --project <project> --zone <zone> --tunnel-through-iap -- \
-  sudo docker cp agnes-app-1:/app/scripts/ops/agnes-incident-bundle.sh ~/agnes-incident-bundle.sh
-gcloud compute scp scripts/ops/agnes-incident-bundle.sh <vm>:~ --project <project> --zone <zone> --tunnel-through-iap
+  sudo docker cp agnes-app-1:/app/scripts/ops/agnes-incident-bundle.sh /tmp/agnes-incident-bundle.sh
+```
+
+Or copy it from a checkout of this repository (an older release):
+
+```bash
+gcloud compute scp scripts/ops/agnes-incident-bundle.sh <vm>:/tmp/agnes-incident-bundle.sh --project <project> --zone <zone> --tunnel-through-iap
+```
+
+Then:
+
+```bash
 gcloud compute ssh <vm> --project <project> --zone <zone> --tunnel-through-iap -- \
-  sudo bash ~/agnes-incident-bundle.sh --since 2026-10-02T15:45:00Z --until 2026-10-02T16:15:00Z \
+  sudo bash /tmp/agnes-incident-bundle.sh --since 2026-10-02T15:45:00Z --until 2026-10-02T16:15:00Z \
        --project <project> --zone <zone> --vm <vm>
 ```
 
