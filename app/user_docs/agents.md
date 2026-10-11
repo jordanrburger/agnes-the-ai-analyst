@@ -216,8 +216,9 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 
 - **What it does**, and how it opens a conversation.
 - **What it answers with**: the data, skills, connections and memory it is
-  limited to, under its owner's access. Anything you cannot see yourself is
-  counted ("1 collection you can't see"), never named.
+  limited to. It answers you only from what you can see yourself: anything
+  outside your own access is counted ("1 collection you can't see"), never
+  named, and the agent cannot read it in your conversation.
 - **Where it acts as the owner**: a connection that runs under the owner's
   login says so, because what you change there is changed under their account.
 - **Which tools are not available to you**, and why.
@@ -252,12 +253,17 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-Colleagues use the agent with *your* data access, limited to what you attached.
+Colleagues use the agent with their own access, never yours. For each person
+it reaches only what you attached **and** that person can see themselves: a
+colleague who cannot open a table you attached gets no answers from it through
+your agent. The same holds for skills, collections and memory domains. Admin
+rights do not carry through an agent either: an admin using an agent you shared
+gets only the access their groups grant, the same as anyone else.
 
-**Before you share, check what you attached.** A shared agent works within
-your access, narrowed to what you attached, not the other person's. Treat
-everything under **Data & resources** as something the people you share it
-with may get answers from.
+**Before you share, check its memory.** The agent's memory notebook is shared
+by everyone who uses it, so a note it saved while you ran it can reach a
+colleague who could not see the data behind it. Review the notebook (see
+[Agent memory](#agent-memory)) before you share an agent that remembers.
 
 The same goes for **Capabilities**: when someone chats with an agent you
 shared, its connections reach the tools you may use there. A connection with

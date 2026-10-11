@@ -177,7 +177,8 @@ Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); C
 Named, scoped agents layered over a user's own stack — CRUD/scope/PAT issuance
 at `/api/v1/agents*` (`agnes agent …` CLI, `/agents` builder page) and a
 one-shot runtime call at `POST /api/v1/agents/{slug}/responses`. A
-`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope)
+`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope,
+and ∩ the caller's own grants when a non-owner runs a shared agent)
 is enforced live at every brokered request via a restricted `AgentPrincipal`
 — never merely computed/audit-recorded — so an agent (or its PAT) can never
 reach beyond its declared scope or inherit its owner's admin authority. The secret

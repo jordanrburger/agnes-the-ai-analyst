@@ -523,10 +523,6 @@ def resolve_token_to_user(
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
             if not owner:
                 return None, "invalid_token"
-            # A deactivated owner has none to lend: their own tokens die at
-            # the `active` check further down, and an agent session driven by someone else
-            # must die the same way, or a leaver's agent keeps their reach
-            # alive for whoever it was shared with (TCRD-282).
             if not bool(owner.get("active", True)):
                 return None, "agent_owner_deactivated"
             # C2.3 caller binding: WHO is actually driving this turn — the
