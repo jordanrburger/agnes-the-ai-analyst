@@ -230,6 +230,8 @@ def test_real_references_spelled_like_keywords_still_match():
         "select sum(orders) from juno where x in unnest(@arr)",
         "with orders as (select 1 as n) select n from orders",
         "with orders as (select n from juno where x in unnest(@arr)) select n from orders",
+        "with a as (select orders from juno where x in unnest(@arr)), orders as (select 1 as n) select n from orders",
+        "with recursive orders as (select 1 as n union all select n + 1 from orders where n < 3 and x in unnest(@arr)) select n from orders",
     ],
 )
 def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
@@ -245,6 +247,7 @@ def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
         "select * from juno where id in (select id from orders)",
         "select * from orders where x in unnest(@arr)",
         "with a as (select * from orders where x in unnest(@arr)), orders as (select 1 as n) select n from orders join a on 1 = 1",
+        "with orders as (select * from orders where x in unnest(@arr)) select * from orders",
     ],
 )
 def test_a_real_table_reference_still_matches(sql):

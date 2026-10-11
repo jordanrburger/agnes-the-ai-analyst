@@ -503,36 +503,55 @@ def _bigquery_name_reading(sql_lower: str):
 
 
 def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
-    from src.source_access.catalog_names import table_position_names
+    from src.source_access.catalog_names import table_position_entries
     from src.sql_gate import Refusal
     from src.sql_gate.parse import parse_sql
     from src.sql_length import max_inspected_sql_bytes
+    from src.sql_masking import mask_engine_sql
 
     parsed = parse_sql(sql_lower, max_bytes=max_inspected_sql_bytes())
     if not isinstance(parsed, Refusal):
         return frozenset(r.name for r in parsed.relations if not r.catalog and not r.schema)
     try:
-        positions = table_position_names(sql_lower)
+        entries = table_position_entries(sql_lower)
     except Exception:
         return None
-    if not positions:
+    if not entries:
         return None
-    unqualified = frozenset(parts[0].lower() for parts in positions if len(parts) == 1)
-    return unqualified - _googlesql_shadowing_cte_names(sql_lower, unqualified)
+    cte_visible_from = _googlesql_cte_visibility(mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False))
+    names: set[str] = set()
+    for offset, parts in entries:
+        if len(parts) != 1:
+            continue
+        name = parts[0].lower()
+        if name in cte_visible_from and offset > cte_visible_from[name]:
+            continue
+        names.add(name)
+    return frozenset(names)
 
 
-def _googlesql_shadowing_cte_names(sql_lower: str, names: frozenset[str]) -> frozenset[str]:
-    from src.sql_masking import mask_engine_sql
-
-    masked = mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False)
-    if _GOOGLESQL_RECURSIVE.search(masked):
-        return frozenset()
-    shadowing: set[str] = set()
+def _googlesql_cte_visibility(masked: str) -> dict[str, int]:
+    recursive = _GOOGLESQL_RECURSIVE.search(masked) is not None
+    visible_from: dict[str, int] = {}
     for match in _GOOGLESQL_CTE.finditer(masked):
         name = match.group(2).lower()
-        if name in names and _name_reference_re(name).search(masked, 0, match.start()) is None:
-            shadowing.add(name)
-    return frozenset(shadowing)
+        body_end = _closing_paren(masked, match.end() - 1)
+        if body_end is None:
+            continue
+        visible_from.setdefault(name, match.start() if recursive else body_end)
+    return visible_from
+
+
+def _closing_paren(text: str, open_at: int) -> int | None:
+    depth = 0
+    for index in range(open_at, len(text)):
+        if text[index] == "(":
+            depth += 1
+        elif text[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return None
 
 
 def _relation_names_test(parsed):

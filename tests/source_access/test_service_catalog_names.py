@@ -392,3 +392,14 @@ def test_the_lexical_gate_keeps_function_from_and_catalog_names(sql):
     from src.source_access.catalog_names import physical_reference
 
     assert physical_reference(sql, catalog_names=["svc"]) is None
+
+
+def test_table_position_entries_carry_the_offset_of_each_reference():
+    from src.source_access.catalog_names import table_position_entries
+
+    sql = "select a from juno j join `p.d.orders` o on 1 = 1 where x in (select 1 from orders)"
+    entries = table_position_entries(sql)
+    assert [parts for _offset, parts in entries] == [["juno"], ["p", "d", "orders"], ["orders"]]
+    offsets = [offset for offset, _parts in entries]
+    assert offsets == sorted(offsets)
+    assert sql[offsets[0] :].startswith("juno") and sql[offsets[2] :].startswith("orders)")
