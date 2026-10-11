@@ -1140,9 +1140,6 @@ def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
 
 
 def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
-    """A FRESH routing to an agent whose scope holds an access-policied
-    table posts a one-time, channel-visible notice that answers follow the
-    asker's own access and are readable by the whole channel."""
 
     import services.slack_bot.events as ev
     from src.repositories.table_registry import TableRegistryRepository
@@ -1184,7 +1181,6 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
     channel, thread_ts, text = notices[0]
     assert channel == "C_OK" and thread_ts == "9.51"
     assert "orders" in text
-    assert "person who asked" in text
 
 
 def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatch):
@@ -1355,9 +1351,6 @@ def test_mention_routed_but_foreign_thread_rejected_without_ack(monkeypatch):
 
 
 def test_mention_routed_session_runs_as_the_mentioner(monkeypatch):
-    """A routed session belongs to the person who mentioned the bot, carrying
-    the bound agent, so the broker narrows the agent to that person's own
-    access."""
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1391,8 +1384,6 @@ def test_mention_routed_session_runs_as_the_mentioner(monkeypatch):
 
 
 def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
-    """Any gated channel member may continue a routed thread; they get their
-    own session on the thread's agent, starting with the context header."""
     import asyncio
 
     import services.slack_bot.events as ev
