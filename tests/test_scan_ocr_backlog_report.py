@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 
 from scripts.scan_ocr_backlog_report import (
+    BACKLOG_CAP,
     Assumptions,
     build_report,
     entry_from_backlog,
@@ -17,13 +18,14 @@ from scripts.scan_ocr_backlog_report import (
 NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
 
 
-def _entry(cid, name, stable_id, days_ago, size, filename):
+def _entry(cid, name, stable_id, days_ago, size, filename, kind="crawl"):
     seen = (NOW - timedelta(days=days_ago)).isoformat() if days_ago is not None else None
     entry = entry_from_backlog(
         cid,
         name,
         stable_id,
         {"first_seen_at": seen, "path": f"/Shared Documents/{filename}", "item": {"name": filename, "size": size}},
+        kind=kind,
     )
     assert entry is not None
     return entry
@@ -51,6 +53,17 @@ def test_summary_splits_the_backlog_from_the_run_rate():
     assert finance["by_extension"] == {"pdf": 3}
     assert finance["size_buckets"] == {"<1 MB": 1, "5-20 MB": 1, "unknown": 1}
     assert sum(summary["new_per_day"].values()) == 3
+
+
+def test_the_backlog_cap_is_per_crawl_state_kind():
+    sharded = [
+        _entry("c1", "Finance", f"a{i}", None, None, "scan.pdf", kind="crawl:shard-a") for i in range(BACKLOG_CAP)
+    ] + [_entry("c1", "Finance", f"b{i}", None, None, "scan.pdf", kind="crawl:shard-b") for i in range(BACKLOG_CAP - 1)]
+    summary = summarize(sharded, now=NOW)
+
+    assert summary["connections"][0]["backlog_documents"] == 2 * BACKLOG_CAP - 1
+    assert summary["connections"][0]["backlog_capped"] is True
+    assert summarize(sharded[BACKLOG_CAP:], now=NOW)["connections"][0]["backlog_capped"] is False
 
 
 def test_pages_come_from_size_when_known_and_the_default_otherwise():

@@ -89,6 +89,7 @@ class Entry:
     first_seen_at: datetime | None
     size_bytes: int | None
     extension: str
+    kind: str = "crawl"
 
 
 def _die(msg: str) -> NoReturn:
@@ -152,7 +153,9 @@ def _size_of(item: Any) -> int | None:
         return None
 
 
-def entry_from_backlog(connection_id: str, connection_name: str, stable_id: str, raw: Any) -> Entry | None:
+def entry_from_backlog(
+    connection_id: str, connection_name: str, stable_id: str, raw: Any, *, kind: str = "crawl"
+) -> Entry | None:
     if not isinstance(raw, dict):
         return None
     item = raw.get("item")
@@ -163,6 +166,7 @@ def entry_from_backlog(connection_id: str, connection_name: str, stable_id: str,
         first_seen_at=_parse_when(raw.get("first_seen_at")),
         size_bytes=_size_of(item),
         extension=_extension(raw.get("path"), item),
+        kind=kind,
     )
 
 
@@ -212,7 +216,6 @@ def _finish_summary(
     for row in rows:
         row["by_extension"] = dict(Counter(row["by_extension"]).most_common())
         row["size_buckets"] = dict(row["size_buckets"])
-        row["backlog_capped"] = row["backlog_documents"] >= BACKLOG_CAP
     known = [r for r in rows if not r["rate_unknown"]]
     total = sum(r["backlog_documents"] for r in rows)
     new_30 = sum(r["new_last_30d"] for r in known)
@@ -242,10 +245,14 @@ def summarize(entries: list[Entry], *, now: datetime, since_days: int = 30, rece
     since = now - timedelta(days=since_days)
     recent = now - timedelta(days=recent_days)
     per_connection: dict[str, dict[str, Any]] = {}
+    per_kind: Counter = Counter()
     by_day: Counter = Counter()
     for e in entries:
         row = per_connection.setdefault(e.connection_id, _connection_row(e.connection_id, e.connection_name))
         row["backlog_documents"] += 1
+        per_kind[(e.connection_id, e.kind)] += 1
+        if per_kind[(e.connection_id, e.kind)] >= BACKLOG_CAP:
+            row["backlog_capped"] = True
         row["by_extension"][e.extension] += 1
         row["size_buckets"][_bucket(e.size_bytes)] += 1
         if e.size_bytes is not None:
@@ -457,7 +464,7 @@ def collect_from_db(engine) -> list[Entry]:
                     raw = json.loads(raw)
                 except ValueError:
                     raw = None
-            entry = entry_from_backlog(cid, names.get(cid, cid), str(stable_id), raw)
+            entry = entry_from_backlog(cid, names.get(cid, cid), str(stable_id), raw, kind=str(kind))
             if entry is not None:
                 entries.append(entry)
         legacy = conn.execute(
@@ -471,7 +478,7 @@ def collect_from_db(engine) -> list[Entry]:
             if (cid, str(kind)) in seen_kinds or not isinstance(items, dict):
                 continue
             for stable_id, raw in items.items():
-                entry = entry_from_backlog(cid, names.get(cid, cid), str(stable_id), raw)
+                entry = entry_from_backlog(cid, names.get(cid, cid), str(stable_id), raw, kind=str(kind))
                 if entry is not None:
                     entries.append(entry)
     return entries
@@ -522,7 +529,8 @@ def render(report: dict) -> str:
     else:
         out.append(
             "  basis: empty-text outcomes in the run reports of the window (per run, by run start) — "
-            "a document re-crawled by a resync counts once per run; the database source counts first-seen dates"
+            "a document re-crawled by a resync counts once per run; the database source counts first-seen dates. "
+            f"The per-kind backlog cap of {BACKLOG_CAP:,} entries is not visible through the API"
         )
     if t.get("rate_lower_bound"):
         out.append(
@@ -536,8 +544,8 @@ def render(report: dict) -> str:
         )
     if t.get("backlog_capped_connections"):
         out.append(
-            f"  ≥ {t['backlog_capped_connections']} connection(s) sit at the persisted backlog cap of {BACKLOG_CAP:,} "
-            "entries (the oldest are evicted), so their backlog is a lower bound"
+            f"  ≥ {t['backlog_capped_connections']} connection(s) have a crawl-state kind at the persisted backlog "
+            f"cap of {BACKLOG_CAP:,} entries (the oldest are evicted), so their backlog is a lower bound"
         )
     out.append("")
     ext_header = "extensions (backlog) / size buckets" if first_seen else "extensions (window)"
