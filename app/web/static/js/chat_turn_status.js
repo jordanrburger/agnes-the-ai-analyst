@@ -424,10 +424,11 @@ export function shouldSendSocketCancel({ transport, holds, ids = [], untracked =
 export const SOCKET_PROBE_CHECK_MS = 5000;
 export const SOCKET_PROBE_AFTER_MS = 20000;
 export const SOCKET_PROBE_DEADLINE_MS = 15000;
+export const SOCKET_PROBE_SUBMIT_DEADLINE_MS = 45000;
 export const SOCKET_PROBE_STALE_RECHECK_MS = 3000;
 export const SOCKET_PROBE_STALE_PONGS = 2;
 
-export function createSocketProbe({ now, sendPing, isActive, onDead, onStale }) {
+export function createSocketProbe({ now, sendPing, isActive, awaitingSubmit = () => false, onDead, onStale }) {
   let lastFrameAt = now();
   let pingAt = null;
   let stalePongs = 0;
@@ -448,8 +449,10 @@ export function createSocketProbe({ now, sendPing, isActive, onDead, onStale }) 
       return;
     }
     const t = now();
+    if (pingAt !== null && lastFrameAt > pingAt) pingAt = null;
     if (pingAt !== null) {
-      if (lastFrameAt <= pingAt && t - pingAt >= SOCKET_PROBE_DEADLINE_MS) {
+      const deadline = awaitingSubmit() ? SOCKET_PROBE_SUBMIT_DEADLINE_MS : SOCKET_PROBE_DEADLINE_MS;
+      if (t - pingAt >= deadline) {
         reset();
         onDead();
       }
@@ -460,7 +463,7 @@ export function createSocketProbe({ now, sendPing, isActive, onDead, onStale }) 
 
   function pong(frame) {
     pingAt = null;
-    if (!isActive() || !frame || frame.turn_in_flight !== false) {
+    if (!isActive() || awaitingSubmit() || !frame || frame.turn_in_flight !== false) {
       stalePongs = 0;
       return;
     }

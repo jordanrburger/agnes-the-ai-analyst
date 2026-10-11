@@ -7687,8 +7687,8 @@ const _socketProbe = createSocketProbe({
     ws.readyState === WebSocket.OPEN &&
     _serverReadySettled &&
     _turnInFlight &&
-    !!currentChatId &&
-    !_awaitingSubmitAnswer(currentChatId),
+    !!currentChatId,
+  awaitingSubmit: () => !!currentChatId && _awaitingSubmitAnswer(currentChatId),
   onDead: _replaceUnresponsiveSocket,
   onStale: _replaceUnresponsiveSocket,
 });
