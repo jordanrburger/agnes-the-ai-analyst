@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,6 +23,7 @@ WRITABLE_ROOTS = ["~/.config/agnes", "~/.agnes"]
 SANDBOX_TABLE = "sandbox_workspace_write"
 PROXY_TABLE = "features.network_proxy"
 _SKILL_LINK_PREFIX = "../../.claude/skills/"
+SKILL_COPY_MARKER = ".agnes-skill-copy"
 
 
 def _split_lines(text: str) -> tuple[list[str], list[str]]:
@@ -190,21 +193,75 @@ def restore_claude_md(workspace: Path) -> list[str]:
     return changed
 
 
+def _create_junction(target: str, link: str) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(target, link)
+
+
+def _is_junction(path: Path) -> bool:
+    probe = getattr(os.path, "isjunction", None)
+    return bool(probe and probe(path))
+
+
+def _junction_target(path: Path) -> str:
+    return os.readlink(path)
+
+
+def _is_skill_copy(path: Path) -> bool:
+    return path.is_dir() and not path.is_symlink() and (path / SKILL_COPY_MARKER).is_file()
+
+
+def _is_owned_skill_entry(workspace: Path, entry: Path) -> bool:
+    if entry.is_symlink():
+        return os.readlink(entry).startswith(_SKILL_LINK_PREFIX)
+    if _is_junction(entry):
+        target = _junction_target(entry).removeprefix("\\\\?\\")
+        expected = workspace / ".claude" / "skills" / entry.name
+        return os.path.normcase(os.path.normpath(target)) == os.path.normcase(os.path.normpath(expected))
+    return _is_skill_copy(entry)
+
+
+def _remove_skill_entry(entry: Path) -> None:
+    if entry.is_symlink():
+        entry.unlink()
+    elif _is_junction(entry):
+        os.rmdir(entry)
+    elif _is_skill_copy(entry):
+        shutil.rmtree(entry)
+
+
+def _create_skill_entry(skill: Path, link: Path) -> None:
+    if sys.platform != "win32":
+        os.symlink(_SKILL_LINK_PREFIX + skill.name, link)
+        return
+    try:
+        _create_junction(str(skill), str(link))
+        return
+    except OSError:
+        pass
+    shutil.copytree(skill, link)
+    (link / SKILL_COPY_MARKER).write_text("copied by agnes from .claude/skills\n", encoding="utf-8")
+
+
 def link_skills(workspace: Path) -> list[str]:
     target_dir = workspace / ".agents" / "skills"
     target_dir.mkdir(parents=True, exist_ok=True)
-    for entry in target_dir.iterdir():
-        if entry.is_symlink() and not entry.exists():
-            entry.unlink()
     source = workspace / ".claude" / "skills"
+    for entry in target_dir.iterdir():
+        dangling = (entry.is_symlink() or _is_junction(entry)) and not entry.exists()
+        retired = _is_skill_copy(entry) and not (source / entry.name).is_dir()
+        if dangling or retired:
+            _remove_skill_entry(entry)
     names: list[str] = []
     if source.is_dir():
         for skill in sorted(p for p in source.iterdir() if p.is_dir()):
             link = target_dir / skill.name
-            if link.is_symlink() or not link.exists():
-                if link.is_symlink():
-                    link.unlink()
-                os.symlink(_SKILL_LINK_PREFIX + skill.name, link)
+            ours = link.is_symlink() or _is_junction(link) or _is_skill_copy(link)
+            if ours or not link.exists():
+                if ours:
+                    _remove_skill_entry(link)
+                _create_skill_entry(skill, link)
                 names.append(skill.name)
     return names
 
@@ -214,8 +271,8 @@ def unlink_skills(workspace: Path) -> list[str]:
     removed: list[str] = []
     if target_dir.is_dir():
         for entry in target_dir.iterdir():
-            if entry.is_symlink() and os.readlink(entry).startswith(_SKILL_LINK_PREFIX):
-                entry.unlink()
+            if _is_owned_skill_entry(workspace, entry):
+                _remove_skill_entry(entry)
                 removed.append(entry.name)
     for directory in (target_dir, workspace / ".agents"):
         try:
