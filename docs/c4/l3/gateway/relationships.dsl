@@ -28,6 +28,7 @@ gwChatManager -> gwProvider "Spawns, pauses, resumes and kills the session's san
 gwChatManager -> gwWorkspace "Prepares the session workdir before spawn" "in-process"
 gwChatManager -> gwArtifacts "Harvests the files a turn produced" "in-process"
 gwChatManager -> gwGrounding "Builds the sources block from the turn's tool calls" "in-process"
+gwChatManager -> apiTelemetry "Chat start-latency histograms" "in-process"
 gwChatManager -> gwAgentRuns "Records agent turns as agent_runs rows" "in-process"
 gwChatManager -> gwTurnHandoff "Publishes the turn record; reads broker-metered usage" "in-process"
 gwChatManager -> gwSlackBot "Streams a Slack-started turn back through SlackSinkBridge" "in-process"

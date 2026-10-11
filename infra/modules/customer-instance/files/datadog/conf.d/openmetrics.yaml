@@ -1,0 +1,16 @@
+ad_identifiers:
+  - agnes-app
+
+init_config: {}
+
+instances:
+  - openmetrics_endpoint: http://%%host_agnes_default%%:8000/metrics
+    namespace: agnes
+    metrics:
+      - agnes_chat_first_token_seconds: chat.first_token_seconds
+      - agnes_chat_model_start_seconds: chat.model_start_seconds
+    rename_labels:
+      role: process_role
+    histogram_buckets_as_distributions: true
+    min_collection_interval: 30
+    timeout: 10

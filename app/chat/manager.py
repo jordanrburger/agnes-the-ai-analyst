@@ -83,6 +83,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.audit_helpers import log_safe
@@ -1144,6 +1145,11 @@ class LiveSession:
     stop_teardown_pending: bool = False
     stop_strand_warned: bool = False
     stop_teardown_verified: bool = False
+    turns_opened: int = 0
+    turn_opened_at: float | None = None
+    turn_is_first: bool = False
+    turn_first_token_observed: bool = False
+    turn_model_start_observed: bool = False
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1870,6 +1876,7 @@ class ChatManager:
         this method exists to have fixed (#2594); it would be a poor fix
         that an OTLP hiccup could undo.
         """
+        self._start_turn_latency_clock(live)
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -1925,6 +1932,33 @@ class ChatManager:
             with contextlib.suppress(Exception):
                 actor_user_id = (users_repo().get_by_email(actor_email) or {}).get("id")
         self._open_agent_run(live, agent_id=agent_id, user_id=actor_user_id, prompt=prompt)
+
+    @staticmethod
+    def _start_turn_latency_clock(live: LiveSession) -> None:
+        live.turn_opened_at = time.perf_counter()
+        live.turn_is_first = live.turns_opened == 0
+        live.turns_opened += 1
+        live.turn_first_token_observed = False
+        live.turn_model_start_observed = False
+
+    def _observe_turn_start_latency(self, live: LiveSession, frame: dict, arrived: float) -> None:
+        if live.turn_opened_at is None:
+            return
+        ftype = frame.get("type")
+        is_token = ftype == "token" and not live.turn_first_token_observed
+        is_thinking = ftype == "activity" and frame.get("kind") == "thinking" and not live.turn_model_start_observed
+        if not (is_token or is_thinking):
+            return
+        elapsed = max(0.0, arrived - live.turn_opened_at)
+        engine = "kai" if getattr(self._provider, "provides_own_credentials", False) is True else "runner"
+        surface = str(getattr(live.surface, "value", live.surface) or "")
+        turn = "first" if live.turn_is_first else "subsequent"
+        if is_token:
+            live.turn_first_token_observed = True
+            _metrics.record_chat_first_token(engine, surface, turn, elapsed)
+        else:
+            live.turn_model_start_observed = True
+            _metrics.record_chat_model_start(engine, surface, turn, elapsed)
 
     def _open_agent_run(
         self,
@@ -6117,6 +6151,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame)
+            self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
