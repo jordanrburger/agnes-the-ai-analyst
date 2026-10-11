@@ -4090,6 +4090,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 0.5,
             "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
         },
+        "recheck_interval_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Re-run each memory item's checks this often, within the daily check budget. 0 runs re-checks only when one is requested (an edited approval, a withdrawn Kai note). Clamped 0-365.",
+        },
+        "stale_after_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Propose retiring a memory item nobody used and no re-check verified for this many days. A person decides each proposal. 0 never proposes it. Clamped 0-3650.",
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,

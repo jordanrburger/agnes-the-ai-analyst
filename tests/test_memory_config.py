@@ -36,7 +36,13 @@ def test_memory_is_off_when_disabled(monkeypatch):
     assert get_memory_config() is None
 
 
-CHECK_DEFAULTS = {"check_daily_budget_usd": 5.0, "check_runs_per_arm": 3, "check_margin": 0.5}
+MEMORY_DEFAULTS = {
+    "check_daily_budget_usd": 5.0,
+    "check_runs_per_arm": 3,
+    "check_margin": 0.5,
+    "recheck_interval_days": 14,
+    "stale_after_days": 90,
+}
 
 
 def test_memory_is_on_when_enabled(monkeypatch):
@@ -46,7 +52,7 @@ def test_memory_is_on_when_enabled(monkeypatch):
         "approval_policy": "review",
         "min_distinct_users": 2,
         "trust_upstream_approval": False,
-        **CHECK_DEFAULTS,
+        **MEMORY_DEFAULTS,
     }
 
 
@@ -70,6 +76,11 @@ def test_check_keys_are_read(monkeypatch):
         ("check_runs_per_arm", 99, 10),
         ("check_margin", 0, 0.1),
         ("check_margin", "x", 0.5),
+        ("recheck_interval_days", -3, 0),
+        ("recheck_interval_days", 999, 365),
+        ("recheck_interval_days", "x", 14),
+        ("stale_after_days", 0, 0),
+        ("stale_after_days", 99999, 3650),
     ],
 )
 def test_out_of_range_or_unreadable_values_never_fail_open(monkeypatch, key, raw, expected):

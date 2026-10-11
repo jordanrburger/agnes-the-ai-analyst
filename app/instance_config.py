@@ -3884,6 +3884,8 @@ MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
 MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
 MEMORY_CHECK_RUNS_BOUNDS = (3, 1, 10)
 MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
+MEMORY_RECHECK_INTERVAL_BOUNDS = (14, 0, 365)
+MEMORY_STALE_AFTER_BOUNDS = (90, 0, 3650)
 
 
 def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
@@ -3919,6 +3921,16 @@ def _memory_check_config() -> dict:
     }
 
 
+def _memory_recheck_config() -> dict:
+    out: dict[str, int] = {}
+    for key, (default, lo, hi) in (
+        ("recheck_interval_days", MEMORY_RECHECK_INTERVAL_BOUNDS),
+        ("stale_after_days", MEMORY_STALE_AFTER_BOUNDS),
+    ):
+        out[key] = _clamped_int(get_value("corporate_memory_v2", key, default=default), default=default, lo=lo, hi=hi)
+    return out
+
+
 def get_memory_config() -> dict | None:
     from app.switches import switch_value
 
@@ -3936,6 +3948,7 @@ def get_memory_config() -> dict | None:
             hi=hi,
         ),
         **_memory_check_config(),
+        **_memory_recheck_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
     }
 
