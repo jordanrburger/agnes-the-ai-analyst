@@ -106,6 +106,12 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
+def _corporate_memory_available() -> bool:
+    from src.corporate_memory.delivery import delivery_enabled
+
+    return delivery_enabled()
+
+
 def _artifacts_available() -> bool:
     from src.repositories import use_pg
 
@@ -133,6 +139,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "contribute_skill": get_contribute_skill_enabled,
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
+    "corporate_memory_v2": _corporate_memory_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
