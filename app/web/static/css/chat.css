@@ -468,6 +468,8 @@ body.chat-page-body main { margin: 0; padding: 0; }
 }
 .cloud-chat-tools-note[hidden] { display: none; }
 .cloud-chat-tools-note-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cloud-chat-tools-note-body summary { cursor: pointer; }
+.cloud-chat-tools-note-names { padding-left: var(--space-4); color: var(--ds-text-secondary); }
 .cloud-chat-tools-note-dismiss {
   flex: 0 0 auto;
   border: 0;

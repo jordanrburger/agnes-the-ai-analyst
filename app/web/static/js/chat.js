@@ -1410,9 +1410,19 @@ function _renderToolsNote(snapshot) {
     return;
   }
   lines.forEach((line, index) => {
+    if (line.names && line.names.length > 1) {
+      const group = document.createElement("details");
+      const summary = document.createElement("summary");
+      summary.textContent = line.text;
+      const names = document.createElement("div");
+      names.className = "cloud-chat-tools-note-names";
+      names.textContent = line.names.join(", ");
+      group.append(summary, names);
+      body.appendChild(group);
+      return;
+    }
     const row = document.createElement(index === 0 ? "strong" : "div");
     row.textContent = line.text;
-    if (line.names && line.names.length > 1) row.title = line.names.join(", ");
     body.appendChild(row);
   });
   host.hidden = false;
