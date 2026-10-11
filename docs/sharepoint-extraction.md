@@ -680,8 +680,11 @@ offer, so that path counts the `convert_empty` outcomes in the run reports
 whose run started inside the window — a document re-crawled by a `resync`
 counts once per run — and the report says so under its RUN-RATE line. Both
 are honest lower bounds where the data is capped, and the report marks them
-with `≥`: each crawl-state kind of a connection (one per shard on a sharded
-site) holds at most 5 000 backlog entries (the oldest are evicted), the API's window reads at most 500 runs, and a run's
+with `≥`: each crawl-state kind of a connection (the connection-level
+`crawl` state, plus one per delta unit on a sharded site) holds at most
+5 000 backlog entries (the oldest are evicted), and the API's backlog count
+covers the connection-level state only, so a sharded site is sized through
+the database, the API's window reads at most 500 runs, and a run's
 itemised failure list is cut at 5 000. A document that later converted with
 text leaves the backlog, so the database run-rate is new demand net of what
 a re-crawl already resolved; a connection whose breakdown cannot be read is

@@ -395,6 +395,7 @@ def collect_from_api(client: Client, *, now: datetime, since_days: int, recent_d
         cid = str(row["connection_id"])
         out = _connection_row(cid, str(row.get("connection_name") or cid))
         out["backlog_documents"] = int(row.get("empty_items_count") or 0)
+        out["backlog_capped"] = out["backlog_documents"] >= BACKLOG_CAP
         quoted = urllib.parse.quote(cid, safe="")
         for key, days in (("new_last_30d", since_days), ("new_last_7d", recent_days)):
             q = urllib.parse.urlencode({"since": (now - timedelta(days=days)).isoformat()})
@@ -530,7 +531,8 @@ def render(report: dict) -> str:
         out.append(
             "  basis: empty-text outcomes in the run reports of the window (per run, by run start) — "
             "a document re-crawled by a resync counts once per run; the database source counts first-seen dates. "
-            f"The per-kind backlog cap of {BACKLOG_CAP:,} entries is not visible through the API"
+            "The backlog column is the connection-level crawl state only: a sharded site's per-shard backlogs are "
+            "not in it, so size a sharded site through the database"
         )
     if t.get("rate_lower_bound"):
         out.append(
