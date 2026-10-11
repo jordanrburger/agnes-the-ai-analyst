@@ -256,9 +256,10 @@ def test_spawn_live_materializes_memories_before_spawn_runner(spawn_env, monkeyp
     materialization happened at the pre-spawn seam, not after."""
     import asyncio
 
-    from src.repositories import agent_memories_repo, agents_repo
+    from src.repositories import agent_memories_repo, agents_repo, users_repo
 
     mgr, repo = spawn_env
+    users_repo().create(id="u1", email="u1@x.com", name="Owner")
     agent_id = str(uuid.uuid4())
     agents_repo().create(
         id=agent_id,
