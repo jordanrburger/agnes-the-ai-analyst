@@ -320,7 +320,9 @@ For each `knowledge_signals` entry whose `kind ∈ {user_taught, user_corrected,
 source_gap}`, the session-analysis driver that already holds the record
 runs one more structured LLM call over a **targeted excerpt**: the turns around
 that entry's `turn_ids`, not the whole transcript. A conversation with two
-lessons gets two excerpt calls and two signals. Each produces:
+lessons gets two excerpt calls and two signals. When both lessons sit in one
+turn, both calls read the same excerpt, so each call is also given the other
+entries' subjects and states only its own lesson. Each produces:
 
 ```
 memory_signal {

@@ -365,7 +365,10 @@ instance with the switch on, and only there. Each
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never
 accepted on the model's word alone — plus a short `statement` and an
-`audience_hint`. Three more checks run in code rather than in the prompt: a
+`audience_hint`. The call is also given the subjects of the conversation's
+other excerptable entries and leaves their facts out, so two lessons taught in
+one message become two signals rather than one signal holding both and a
+duplicate. Three more checks run in code rather than in the prompt: a
 `user_taught` or `user_corrected` signal is dropped unless its quote comes from
 a user turn; a statement is dropped when it carries a number of 10 or more that
 the excerpt does not contain (so an invented fee or range cannot be stored);
