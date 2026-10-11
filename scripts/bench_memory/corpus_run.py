@@ -424,6 +424,8 @@ def incomplete_reasons(meta: dict) -> list[str]:
         reasons.append(f"only {meta.get('analysed', 0)} of {meta.get('total', 0)} conversations were analysed")
     if meta.get("improvement_stopped_by_cap"):
         reasons.append("the spend cap stopped the improvement agent before its signals were drained")
+    elif "improvement_stopped_by_cap" not in meta and meta.get("spend_cap_reached"):
+        reasons.append("the spend cap was reached in a run recorded before cap stops were tracked per step")
     if meta.get("judge_skipped"):
         reasons.append(f"{len(meta['judge_skipped'])} proposals were not judged because of the spend cap")
     return reasons

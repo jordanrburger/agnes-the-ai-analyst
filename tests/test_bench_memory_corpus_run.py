@@ -41,3 +41,4 @@ def test_a_partial_or_capped_run_is_incomplete():
     assert incomplete_reasons({**complete, "spend_cap_reached": True}) == []
     capped = {"analysed": 10, "total": 44, "improvement_stopped_by_cap": True, "judge_skipped": ["p"]}
     assert len(incomplete_reasons(capped)) == 3
+    assert incomplete_reasons({"analysed": 44, "total": 44, "spend_cap_reached": True})
