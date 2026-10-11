@@ -387,15 +387,17 @@
     const got = { knowledge: [], library: null, artifacts: [] };
     const knowledgeTooLong = Array.from(query).length > KNOWLEDGE_MAX_CHARS;
     const tasks = [
-      knowledgeTooLong
-        ? Promise.resolve()
-        : getJSON("/api/knowledge/search?q=" + q + "&k=8", signal).then((data) => {
-            got.knowledge = (data && data.results) || [];
-          }),
       getJSON("/api/library?query=" + q + "&limit=30", signal).then((data) => {
         got.library = data;
       }),
     ];
+    if (!knowledgeTooLong) {
+      tasks.push(
+        getJSON("/api/knowledge/search?q=" + q + "&k=8", signal).then((data) => {
+          got.knowledge = (data && data.results) || [];
+        })
+      );
+    }
     if (canArtifacts) {
       tasks.push(
         getJSON("/api/artifacts?q=" + q + "&limit=5&include_trashed=false", signal).then((data) => {
@@ -521,7 +523,10 @@
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
     const searching = query.length >= SERVER_MIN_CHARS && (server.query !== query || server.pending);
     if (server.query === query && server.knowledgeTooLong)
-      setStatus("Shorten your query to 2,000 characters to search knowledge. Other available results are shown.");
+      setStatus(
+        "Shorten your query to 2,000 characters to search knowledge. " +
+          (server.failed ? "Other results could not be loaded. Try again." : "Other available results are shown.")
+      );
     else if (searching) setStatus("Searching…");
     else if (terms.length && server.failed && server.query === query) setStatus("Some results could not be loaded. Try again.");
     else if (!rows.length) setStatus(terms.length ? "No matches." : "Nothing to show yet.");
