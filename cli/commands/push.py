@@ -52,6 +52,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
+import httpx
 import typer
 
 from cli.client import api_get, api_post
@@ -128,6 +129,20 @@ def _server_accepts_gzip() -> bool:
         return False
     caps = resp.headers.get("X-Agnes-Accepts", "")
     return _GZIP_CAPABILITY in [t.strip() for t in caps.split(",")]
+
+
+def _server_local_md_max_bytes() -> int:
+    try:
+        response = api_get("/api/health", timeout=10.0)
+        response.raise_for_status()
+        limit = int(response.json().get("upload_limits", {}).get("local_md_max_bytes", 1_048_576))
+        return limit if limit > 0 else 1_048_576
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError, OverflowError):
+        return 1_048_576
+
+
+def _local_md_limit_warning(limit: int) -> None:
+    typer.echo(f"warn: CLAUDE.local.md skipped: exceeds the server limit of {limit} bytes", err=True)
 
 
 def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = None) -> tuple[bool, dict]:
@@ -533,12 +548,27 @@ def push(
         # tokens/credentials into it while documenting local setup.
         if has_local_md:
             try:
-                content = redact_text(local_md.read_text(encoding="utf-8"))
-                resp = api_post("/api/upload/local-md", json={"content": content})
-                if resp.status_code == 200:
-                    results["local_md"] = True
+                limit = _server_local_md_max_bytes()
+                with local_md.open("rb") as handle:
+                    raw = handle.read(limit + 1)
+                if len(raw) > limit:
+                    _local_md_limit_warning(limit)
                 else:
-                    results["errors"].append({"file": "CLAUDE.local.md", "status": resp.status_code})
+                    content = redact_text(raw.decode("utf-8"))
+                    if len(content.encode("utf-8")) > limit:
+                        _local_md_limit_warning(limit)
+                    else:
+                        resp = api_post("/api/upload/local-md", json={"content": content})
+                        if resp.status_code == 200:
+                            results["local_md"] = True
+                        elif (
+                            resp.status_code == 422
+                            and isinstance(resp.json().get("detail"), dict)
+                            and resp.json()["detail"].get("error") == "local_md_too_large"
+                        ):
+                            _local_md_limit_warning(resp.json()["detail"]["max_bytes"])
+                        else:
+                            results["errors"].append({"file": "CLAUDE.local.md", "status": resp.status_code})
             except Exception as exc:
                 results["errors"].append({"file": "CLAUDE.local.md", "error": str(exc)})
 

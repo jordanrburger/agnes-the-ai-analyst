@@ -2609,6 +2609,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     "observability",
     "data_apps",
     "query",
+    "upload",
     "agent_runtime",
     "knowledge",
     "agents",
@@ -2848,6 +2849,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "jira": "live",
     "group_sources": "live",
     "query": "live",
+    "upload": "live",
     "agent_runtime": "live",
     "knowledge": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
@@ -3628,6 +3630,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "holds the run's database row. Past it the escalation is abandoned, the run stays "
                 "requested with its sandbox reference kept, and the sweep retries. Read on every "
                 "call, so a save applies without a restart."
+            ),
+        },
+    },
+    "upload": {
+        "local_md_max_bytes": {
+            "kind": "int",
+            "default": 1_048_576,
+            "hint": (
+                "Maximum UTF-8 bytes accepted for personal CLAUDE.local.md notes. Default "
+                "1048576 (1 MiB). Larger files are skipped by agnes push with a warning. "
+                "Read on every request; a save applies without a restart."
             ),
         },
     },

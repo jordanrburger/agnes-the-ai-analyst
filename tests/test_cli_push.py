@@ -496,3 +496,16 @@ def test_push_falls_back_to_the_anchor_when_the_folder_is_no_workspace(tmp_path,
     result = runner.invoke(push_app, ["--json", "--workspace", str(stray)])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["workspace_root"] == str(anchored)
+
+
+def test_push_skips_oversized_local_md_with_warning(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    _stub_sessions(monkeypatch, [])
+    calls = _record_uploads(monkeypatch)
+    claude = tmp_path / ".claude"
+    claude.mkdir(exist_ok=True)
+    (claude / "CLAUDE.local.md").write_bytes(b"a" * (1_048_576 + 1))
+    result = runner.invoke(push_app, ["--quiet"])
+    assert result.exit_code == 0
+    assert not [call for call in calls if call[0] == "/api/upload/local-md"]
+    assert "CLAUDE.local.md skipped" in result.output

@@ -29,6 +29,7 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
 from src.db import SCHEMA_VERSION, get_system_db
 from src.repositories import (
@@ -218,7 +219,12 @@ async def health_check():
     status = "ok"
     if schema_check["db_schema"] != "ok":
         status = "unhealthy"
-    return {"status": status, "vault_key_configured": vault_key_configured(), **schema_check}
+    return {
+        "status": status,
+        "vault_key_configured": vault_key_configured(),
+        "upload_limits": {"local_md_max_bytes": local_md_max_bytes()},
+        **schema_check,
+    }
 
 
 @router.get("/api/health/detailed")

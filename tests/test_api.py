@@ -258,6 +258,26 @@ class TestUpload:
         assert resp.status_code == 200
         assert resp.json()["user"] == "analyst@acme.com"
 
+    def test_local_md_limit_counts_bytes_and_changes_live(self, seeded_client, monkeypatch):
+        from app import instance_config
+        from app.utils import local_md_filename, uploaded_local_md_dir
+
+        settings = {"upload": {"local_md_max_bytes": 6}}
+        monkeypatch.setattr(instance_config, "_instance_config", settings)
+        client, _, token = seeded_client
+        headers = {"Authorization": f"Bearer {token}"}
+        assert client.get("/api/health").json()["upload_limits"]["local_md_max_bytes"] == 6
+        response = client.post("/api/upload/local-md", json={"content": "ééé"}, headers=headers)
+        assert response.status_code == 200, response.text
+        target = uploaded_local_md_dir() / local_md_filename("analyst@acme.com")
+        response = client.post("/api/upload/local-md", json={"content": "éééé"}, headers=headers)
+        assert response.status_code == 422, response.text
+        assert response.json()["detail"]["error"] == "local_md_too_large"
+        assert target.read_text(encoding="utf-8") == "ééé"
+        settings["upload"]["local_md_max_bytes"] = 8
+        response = client.post("/api/upload/local-md", json={"content": "éééé"}, headers=headers)
+        assert response.status_code == 200, response.text
+
 
 # ---- Metrics API ----
 
