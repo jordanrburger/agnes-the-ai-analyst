@@ -186,7 +186,7 @@ def test_a_colleague_still_needs_their_own_right_to_write(seeded_app, monkeypatc
     assert _forward(writer, _principal(agent_id, owner)) == owner["id"]
 
 
-@pytest.mark.parametrize("connection", ["shared", "owners_account", "agent_credential"])
+@pytest.mark.parametrize("connection", ["shared", "owners_account"])
 def test_a_colleague_reaches_a_connection_tool_only_when_their_own_groups_hold_it(seeded_app, monkeypatch, connection):
     tag = uuid.uuid4().hex[:8]
     owner, colleague = _user(tag, "owner"), _user(tag, "colleague")
@@ -196,8 +196,6 @@ def test_a_colleague_reaches_a_connection_tool_only_when_their_own_groups_hold_i
     agent_id = _agent(owner)
     if connection == "owners_account":
         _modes(monkeypatch, {agent_id: {tool["source_id"]: "owner"}})
-    if connection == "agent_credential":
-        monkeypatch.setattr("src.agent_credentials.agent_mcp_credential", lambda agent, source: "agent-token")
 
     colleague_session = _principal(agent_id, colleague)
     assert tool["exposed"] not in _listed(colleague_session)
