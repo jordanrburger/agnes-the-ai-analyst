@@ -542,6 +542,8 @@ def resolve_token_to_user(
             caller = users_repo().get_by_email(session.user_email)
             if not caller:
                 return None, "invalid_token"
+            if not bool(caller.get("active", True)):
+                return None, "deactivated"
             agent_principal = AgentPrincipal(
                 session_id=co_session_id,
                 agent_id=agent_id,

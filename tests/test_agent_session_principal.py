@@ -468,28 +468,50 @@ def test_broker_misconfigured_agent_mode_takes_enforced_path(e2e_env):
     assert payload["typ"] == "agent_session"
 
 
-def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env, monkeypatch):
-    import src.agent_scope_intersection as intersection_mod
+
+def _grant_tables(user_id, table_ids):
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    group = UserGroupsRepository(conn).create(name=f"grp_{uuid.uuid4().hex[:8]}", created_by="test")
+    UserGroupMembersRepository(conn).add_member(user_id, group["id"], source="admin", added_by="test")
+    for table_id in table_ids:
+        ResourceGrantsRepository(conn).create(group["id"], "table", table_id, assigned_by="test")
+    conn.close()
+
+
+def _make_admin(user_id):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories.user_group_members import UserGroupMembersRepository
+
+    conn = get_system_db()
+    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
+    UserGroupMembersRepository(conn).add_member(user_id, admin_gid, source="system_seed")
+    conn.close()
+
+
+def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env):
     from app.auth.access import mint_agent_session_jwt
     from app.auth.pat_resolver import resolve_token_to_user
     from app.chat.session_identity import content_principal
+    from src.agent_scope_intersection import resolve_agent_authority
     from src.repositories import users_repo
 
-    owner_id, _owner_email = _make_user()
+    owner_id, owner_email = _make_user()
     caller_id, caller_email = _make_user()
     admin_caller_id, admin_caller_email = _make_user()
-    reach = {owner_id: {"t1", "t2"}, caller_id: {"t1"}, admin_caller_id: set()}
-    monkeypatch.setattr(
-        intersection_mod,
-        "_allowed_ids_for_user",
-        lambda uid, rt, conn=None: frozenset(reach.get(uid, set())) if rt == "table" else frozenset(),
-    )
-    monkeypatch.setattr(intersection_mod, "_is_user_admin", lambda uid, conn=None: uid == admin_caller_id)
+    t1, t2 = f"t1_{uuid.uuid4().hex[:6]}", f"t2_{uuid.uuid4().hex[:6]}"
+    _grant_tables(owner_id, [t1, t2])
+    _grant_tables(caller_id, [t1])
+    _make_admin(admin_caller_id)
 
     agent_id = _make_agent(owner_id)
     for user_id, email, expected in (
-        (caller_id, caller_email, {"t1"}),
+        (caller_id, caller_email, {t1}),
         (admin_caller_id, admin_caller_email, set()),
+        (owner_id, owner_email, {t1, t2}),
     ):
         session_id = _make_session(email, agent_id=agent_id)
         principal, reason = resolve_token_to_user(None, mint_agent_session_jwt(session_id))
@@ -498,8 +520,7 @@ def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env, monkeypatch):
 
         session = chat_session_repo().get_session(session_id)
         delivered = content_principal(session, users_repo().get_by_id(user_id))
-        assert delivered.intersection == principal.intersection
+        if user_id != owner_id:
+            assert delivered.intersection == principal.intersection
 
-    owner_session_id = _make_session(_owner_email, agent_id=_make_agent(owner_id, tables_mode="selected"))
-    owner_principal, _ = resolve_token_to_user(None, mint_agent_session_jwt(owner_session_id))
-    assert owner_principal.intersection == intersection_mod.resolve_agent_authority(owner_principal.agent_id)
+    assert resolve_agent_authority(agent_id).get("table") == frozenset({t1, t2})

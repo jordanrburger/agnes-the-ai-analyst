@@ -253,10 +253,15 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-Colleagues use the agent with their own access, never yours. For each person
+In chat, through the agent API and when another agent delegates to it,
+colleagues use the agent with their own access, never yours. (A Slack channel
+bound to the agent and a scheduled run still run as you, so everyone in that
+channel gets answers from your access.) For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
-your agent. The same holds for skills, collections and memory domains. Admin
+your agent. The same holds for collections, memory domains and plugins your
+admin curates. Store skills you attached and the agent's instructions travel
+with the agent, and connections follow their sign-in setting below. Admin
 rights do not carry through an agent either: an admin using an agent you shared
 gets only the access their groups grant, the same as anyone else.
 

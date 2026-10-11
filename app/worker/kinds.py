@@ -1916,8 +1916,9 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
 
     agent_id = payload.get("requested_by_agent")
     if agent_id:
-        caller_id = payload.get("requested_by_caller") or payload.get("notify_user_id")
-        allowed = resolve_caller_authority(str(agent_id), caller_id).get("collection", frozenset())
+        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
+            "collection", frozenset()
+        )
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(

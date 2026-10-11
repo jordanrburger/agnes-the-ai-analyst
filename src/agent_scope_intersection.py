@@ -534,14 +534,6 @@ def resolve_caller_authority(
     caller_user_id: Optional[str],
     conn: Optional[duckdb.DuckDBPyConnection] = None,
 ) -> AgentAuthority:
-    """The authority an agent turn runs with for the person driving it.
-
-    The owner running their own agent gets :func:`resolve_agent_authority`
-    unchanged. Anyone else gets that authority intersected with their own
-    reach (:data:`identity_ids_for_type`, god-mode-free), so a shared agent
-    never reads anything its caller cannot read directly. Fails closed on a
-    missing caller or agent.
-    """
     if not agent_id or not caller_user_id:
         return {}
     from src.repositories import agents_repo
