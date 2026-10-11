@@ -23,6 +23,7 @@ SAFE_DB_SUFFIX = "_bench"
 SAFE_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 MARKER_TABLE = "corpus_bench_marker"
 JUDGE_PURPOSE = "corpus_judge"
+JUDGE_MAX_TOKENS = 1024
 FACET_PURPOSE = "session_facets"
 IMPROVEMENT_ROUNDS = 6
 IMPROVEMENT_DEADLINE_S = 600.0
@@ -274,17 +275,27 @@ def _candidates(corpus: Corpus, proposal: dict) -> dict[str, str]:
     return candidates
 
 
-def _judge(judge: Any, proposal: dict, candidates: dict[str, str]) -> str | None:
+def _judge(judge: Any, proposal: dict, candidates: dict[str, str], errors: dict[str, str]) -> str | None:
+    from connectors.llm.exceptions import LLMError
     from src.observability.llm_context import llm_context
 
     if not candidates or not proposal["statement"]:
         return None
     lessons = "\n".join(f"- {lesson_id}: {text}" for lesson_id, text in sorted(candidates.items()))
     prompt = f"PROPOSED STATEMENT:\n{proposal['statement']}\n\nCANDIDATE LESSONS:\n{lessons}\n"
-    with llm_context(workload="bench", purpose=JUDGE_PURPOSE, subject_id=proposal["id"]):
-        reply = judge.extract_json(
-            prompt=prompt, max_tokens=64, json_schema=JUDGE_SCHEMA, schema_name="corpus_match", system=JUDGE_SYSTEM
-        )
+    try:
+        with llm_context(workload="bench", purpose=JUDGE_PURPOSE, subject_id=proposal["id"]):
+            reply = judge.extract_json(
+                prompt=prompt,
+                max_tokens=JUDGE_MAX_TOKENS,
+                json_schema=JUDGE_SCHEMA,
+                schema_name="corpus_match",
+                system=JUDGE_SYSTEM,
+            )
+    except LLMError as exc:
+        errors[proposal["id"]] = f"{type(exc).__name__}: {exc}"
+        logger.warning("judge failed for %s: %s", proposal["id"], exc)
+        return None
     lesson = str((reply or {}).get("lesson") or "").strip()
     return lesson if lesson in candidates else None
 
@@ -343,6 +354,7 @@ def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str
         f"- Run: {meta['started_at']}, model `{meta['model']}`, judge `{meta['judge_model']}`",
         f"- Conversations analysed: {meta['analysed']} of {meta['total']}; proposals: {report.proposals}",
         f"- **Result: {'meets' if report.passes() else 'misses'} criterion 2**",
+        f"- Judge failures (scored as unmatched; fix with matches-override.json): {len(meta.get('judge_errors') or {})}",
         "",
         "| Measure | Value | Target |",
         "|---|---|---|",
@@ -441,8 +453,12 @@ def run(args: argparse.Namespace) -> int:
     improvement_runs = _improve(extractor, spend)
     analysed = set(captured)
     proposals = _proposals(seeded, analysed)
-    matches = {p["id"]: _judge(judge, p, _candidates(corpus, p)) for p in proposals}
     signals = _signals_by_conversation()
+    _write(run_dir, "captured.json", captured)
+    _write(run_dir, "signals.json", signals)
+    _write(run_dir, "proposals.json", proposals)
+    judge_errors: dict[str, str] = {}
+    matches = {p["id"]: _judge(judge, p, _candidates(corpus, p), judge_errors) for p in proposals}
     extra = {
         "analysed_ids": sorted(analysed),
         "costs": _costs(ledger.snapshot(), len(analysed)),
@@ -455,11 +471,9 @@ def run(args: argparse.Namespace) -> int:
             "total": len(corpus.conversations),
             "spend_cap_reached": spend.exhausted(),
             "improvement_runs": improvement_runs,
+            "judge_errors": judge_errors,
         },
     }
-    _write(run_dir, "captured.json", captured)
-    _write(run_dir, "signals.json", signals)
-    _write(run_dir, "proposals.json", proposals)
     _write(run_dir, "matches.json", matches)
     _write(run_dir, "extra.json", extra)
     return _finish(run_dir, corpus, proposals, matches, extra)
