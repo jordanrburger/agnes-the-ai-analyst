@@ -317,10 +317,14 @@ Good to know:
   already running reaches the assistant as its extracted text rather than the
   original file. Images, charts and layout in the document are not included,
   and the assistant says so. Start a new conversation if you need it to see
-  the original. A document with no readable text (a scan, a password-protected
-  or damaged file) cannot be delivered this way, and the assistant is told
-  why. When several large documents arrive in one message, the extra ones
-  reach the assistant with a later message.
+  the original. A very large document arrives in numbered parts over several
+  automatic turns — you don't need to send anything to keep it going, and
+  you'll see a short progress note as each part lands. A document too large
+  to finish this way after many parts stops with the remainder undelivered,
+  and the assistant is told so. A document with no readable text (a scan, a
+  password-protected or damaged file) cannot be delivered this way, and the
+  assistant is told why. When several large documents arrive in one message,
+  the extra ones reach the assistant with a later message.
 - A Word, PowerPoint, OpenDocument or RTF file of more than about 640 KiB that
   you send in the middle of a conversation, and that cannot be read directly or
   has a format with no text reader (`.doc`, `.ppt`, `.odt`, `.odp`, `.rtf`,

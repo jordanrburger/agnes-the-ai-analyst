@@ -8211,6 +8211,9 @@ function handleFrame(frame) {
       noteActivityHint(frame);
       setTurnInFlight(true);
       break;
+    case "attachment_progress":
+      if (frame.message) renderSystemNote(frame.message, "warn");
+      break;
     case "tool_call":
       _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
