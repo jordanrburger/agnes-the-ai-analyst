@@ -29,6 +29,8 @@ import {
   stopTargetIds,
   stopTargetsFromStatus,
   turnStateReconcileAction,
+  SOCKET_PROBE_CHECK_MS,
+  createSocketProbe,
 } from "./chat_turn_status.js";
 import {
   chatErrorCopy,
@@ -7652,6 +7654,46 @@ function _stopTurnWatcher() {
 
 document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
 
+function _replaceUnresponsiveSocket() {
+  const sock = ws;
+  const chatId = currentChatId;
+  if (!sock || !chatId) return;
+  sock.onmessage = null;
+  sock.onclose = null;
+  try {
+    sock.close();
+  } catch (_) {}
+  resetServerReady(chatId);
+  _scheduleWsReconnect(chatId);
+}
+
+function _awaitingSubmitAnswer(chatId) {
+  return _pendingSubmitsFor(chatId).some(([, p]) => !p.unsent);
+}
+
+const _socketProbe = createSocketProbe({
+  now: () => Date.now(),
+  sendPing: () => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify({ type: "ping" }));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  },
+  isActive: () =>
+    !!ws &&
+    ws.readyState === WebSocket.OPEN &&
+    _serverReadySettled &&
+    _turnInFlight &&
+    !!currentChatId &&
+    !_awaitingSubmitAnswer(currentChatId),
+  onDead: _replaceUnresponsiveSocket,
+  onStale: _replaceUnresponsiveSocket,
+});
+setInterval(() => _socketProbe.check(), SOCKET_PROBE_CHECK_MS);
+
 /** Open (or resume) a chat session.
  *
  * For an existing ``chatId`` we POST ``/sessions/{id}/ticket`` to mint a
@@ -7960,6 +8002,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
     _journeyRetag("chat_first_token", prevSock, sock);
   }
+  _socketProbe.reset();
   sock.onmessage = (ev) => handleFrame(JSON.parse(ev.data));
   sock.onclose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
@@ -8007,6 +8050,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
 }
 
 function handleFrame(frame) {
+  _socketProbe.noteFrame();
   // Track last-seen seq per session (wave-2F task 2/3 — see
   // lastSeenSeqByChat above). Additive/back-compat: a frame with no `seq`
   // (rollout window, or a frame kind the server doesn't stamp) just isn't
@@ -8218,6 +8262,9 @@ function handleFrame(frame) {
       break;
     case "turn_state":
       applyTurnStateFrame(frame);
+      break;
+    case "pong":
+      _socketProbe.pong(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);

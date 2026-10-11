@@ -420,3 +420,58 @@ export function shouldSendSocketCancel({ transport, holds, ids = [], untracked =
   if (transport === "socket") return true;
   return transport === "http" && ids.length === 0 && untracked === true;
 }
+
+export const SOCKET_PROBE_CHECK_MS = 5000;
+export const SOCKET_PROBE_AFTER_MS = 20000;
+export const SOCKET_PROBE_DEADLINE_MS = 15000;
+export const SOCKET_PROBE_STALE_RECHECK_MS = 3000;
+export const SOCKET_PROBE_STALE_PONGS = 2;
+
+export function createSocketProbe({ now, sendPing, isActive, onDead, onStale }) {
+  let lastFrameAt = now();
+  let pingAt = null;
+  let stalePongs = 0;
+
+  function reset() {
+    lastFrameAt = now();
+    pingAt = null;
+    stalePongs = 0;
+  }
+
+  function noteFrame() {
+    lastFrameAt = now();
+  }
+
+  function check() {
+    if (!isActive()) {
+      reset();
+      return;
+    }
+    const t = now();
+    if (pingAt !== null) {
+      if (lastFrameAt <= pingAt && t - pingAt >= SOCKET_PROBE_DEADLINE_MS) {
+        reset();
+        onDead();
+      }
+      return;
+    }
+    if (t - lastFrameAt >= SOCKET_PROBE_AFTER_MS && sendPing()) pingAt = t;
+  }
+
+  function pong(frame) {
+    pingAt = null;
+    if (!isActive() || !frame || frame.turn_in_flight !== false) {
+      stalePongs = 0;
+      return;
+    }
+    stalePongs += 1;
+    if (stalePongs >= SOCKET_PROBE_STALE_PONGS) {
+      reset();
+      onStale();
+      return;
+    }
+    lastFrameAt = now() - SOCKET_PROBE_AFTER_MS + SOCKET_PROBE_STALE_RECHECK_MS;
+  }
+
+  return { reset, noteFrame, check, pong };
+}

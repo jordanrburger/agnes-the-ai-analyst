@@ -146,6 +146,15 @@ finished, so the message can stay up until you send something new or the answer
 appears. When the answer lands, the page loads it by itself, and the check
 pauses while the tab is in the background.
 
+### If the connection goes quiet while an answer is being written
+
+A connection can stop delivering without closing, for example after a network
+change or when your computer wakes from sleep. While an answer is being written
+and nothing has arrived for about twenty seconds, the page checks with
+{{ brand }}. If the connection does not answer, or the answer has already
+finished, the page reconnects by itself and shows the answer as it stands; you
+do not need to reload. A long step that is still running is left alone.
+
 ### If the server restarts while an answer is being written
 
 When your administrator has turned on durable answers, an answer that is being
