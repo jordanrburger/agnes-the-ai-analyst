@@ -68,8 +68,7 @@ class _RepoStub:
     def get_message_by_client_msg_id(self, session_id, client_msg_id):
         return None
 
-    def get_slack_thread_session(self, slack_channel_id, slack_thread_ts):
-        """Minimal impl: look up a chat_sessions row by channel+thread_ts."""
+    def get_slack_thread_session(self, slack_channel_id, slack_thread_ts, user_email=None):
         from datetime import datetime
 
         from app.chat.types import ChatSession, Surface
@@ -83,8 +82,9 @@ class _RepoStub:
             "FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id = s.id "
             "WHERE s.surface = 'slack_thread' "
             "AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE "
-            "GROUP BY ALL",
-            [slack_channel_id, slack_thread_ts],
+            "AND (? IS NULL OR s.user_email = ?) "
+            "GROUP BY ALL ORDER BY s.started_at, s.id LIMIT 1",
+            [slack_channel_id, slack_thread_ts, user_email, user_email],
         ).fetchone()
         if not row:
             return None
@@ -1140,12 +1140,9 @@ def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
 
 
 def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
-    """Design doc §12 — a FRESH routing to an agent whose scope holds an
-    access-policied table posts a one-time, channel-visible notice: a
-    routed thread runs entirely as the agent's OWNER, so every mention here
-    answers with the owner's row slice through that policy, never the
-    mentioner's own — unlike this same agent's API/chat/delegated-turn
-    callers, who are filtered by their OWN identity instead."""
+    """A FRESH routing to an agent whose scope holds an access-policied
+    table posts a one-time, channel-visible notice that answers follow the
+    asker's own access and are readable by the whole channel."""
 
     import services.slack_bot.events as ev
     from src.repositories.table_registry import TableRegistryRepository
@@ -1187,7 +1184,7 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
     channel, thread_ts, text = notices[0]
     assert channel == "C_OK" and thread_ts == "9.51"
     assert "orders" in text
-    assert "owner" in text.lower()
+    assert "person who asked" in text
 
 
 def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatch):
@@ -1278,9 +1275,7 @@ def test_mention_routed_existing_thread_with_messages_gets_no_second_header(monk
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.7", "user": "U_OK", "text": "<@U07BOT> follow-up"})
     )
-    # No second slack-context header — but follow-ups on a shared routed
-    # thread carry sender attribution so the agent knows WHO is asking.
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_OK>]\nfollow-up"
+    assert mgr.sent and mgr.sent[0][1] == "follow-up"
     assert reactions == [("C_OK", "9.7", "eyes")]
 
 
@@ -1359,11 +1354,10 @@ def test_mention_routed_but_foreign_thread_rejected_without_ack(monkeypatch):
     assert mgr.created == []
 
 
-def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
-    """A routed session is created AS THE AGENT'S OWNER — session row, sink
-    owner, and (downstream) sandbox workspace all key off one identity, so
-    the same bound agent presents identical rails regardless of who mentions
-    it and never inherits a mentioner's personal CLAUDE.local.md."""
+def test_mention_routed_session_runs_as_the_mentioner(monkeypatch):
+    """A routed session belongs to the person who mentioned the bot, carrying
+    the bound agent, so the broker narrows the agent to that person's own
+    access."""
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1389,18 +1383,16 @@ def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
     mgr = _FakeMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.10", "user": "U_OK", "text": "<@U07BOT> draft"}))
-    assert mgr.create_kwargs[0]["user_email"] == "boss@x"
+    assert mgr.create_kwargs[0]["user_email"] == "u@x"
     assert mgr.create_kwargs[0]["agent_id"] == "ag_router-owner"
     sink = mgr.attached[0][1]
-    assert sink._owner == "boss@x"
-    # The mentioner still appears as sender attribution in the context header.
+    assert sink._owner == "u@x"
     assert "sender=<@U_OK>" in mgr.sent[0][1]
 
 
 def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
-    """Routed threads belong to the agent's owner, so ANY gated channel
-    member may continue them — the reviewer-asks-for-a-revision flow. The
-    turn carries the new sender's attribution."""
+    """Any gated channel member may continue a routed thread; they get their
+    own session on the thread's agent, starting with the context header."""
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1437,7 +1429,10 @@ def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.11", "user": "U_SECOND", "text": "<@U07BOT> shorten it"})
     )
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_SECOND>]\nshorten it"
+    assert mgr.create_kwargs[0]["user_email"] == "second@x"
+    assert mgr.create_kwargs[0]["agent_id"] == "ag_router-shared"
+    assert mgr.sent and mgr.sent[0][1].startswith("[slack context: channel=C_OK thread_ts=9.11 ")
+    assert mgr.sent[0][1].endswith("shorten it")
 
 
 def test_mention_prebinding_human_thread_keeps_working_for_its_starter(monkeypatch):
@@ -1545,7 +1540,9 @@ def test_mention_service_thread_survives_unbinding(monkeypatch):
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.13", "user": "U_OK", "text": "<@U07BOT> tweak it"})
     )
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_OK>]\ntweak it"
+    assert mgr.create_kwargs[0]["user_email"] == "u@x"
+    assert mgr.create_kwargs[0]["agent_id"] == agent_id
+    assert mgr.sent and mgr.sent[0][1].endswith("tweak it")
 
 
 def test_mention_service_thread_refuses_agent_widened_after_unbinding(monkeypatch):
@@ -1632,7 +1629,7 @@ def test_mention_cap_hit_gets_ephemeral_not_silence(monkeypatch):
     mgr = _CapMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.14", "user": "U_OK", "text": "<@U07BOT> busy"}))
-    assert posts and "at capacity" in posts[-1]
+    assert posts and posts[-1] == ev._AT_CAPACITY_MESSAGE
     assert mgr.sent == []
 
 
@@ -1678,7 +1675,7 @@ def test_mention_cap_hit_on_api_replica_gets_ephemeral_not_silence(monkeypatch):
     app = _FakeApp(conn=conn, mgr=None)  # api-role replica: no ChatManager
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.20", "user": "U_OK", "text": "<@U07BOT> busy"}))
     assert produced, "the producer forward should have been attempted"
-    assert posts and "at capacity" in posts[-1]
+    assert posts and posts[-1] == ev._AT_CAPACITY_MESSAGE
 
 
 def test_mention_binding_skipped_when_owner_lost_chat_grant(monkeypatch):

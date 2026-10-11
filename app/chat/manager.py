@@ -2833,16 +2833,14 @@ class ChatManager:
         # (resolve_or_create_slack_session: "De-dupes FIRST — an existing
         # DM/thread session must always be forwardable; returning it can
         # never add to the cap"). Cap-first refused follow-up turns in
-        # threads the bot was already talking in, which channel→agent
-        # bindings made routine: every routed thread pools on the agent
-        # owner's cap, so a moderately busy bound channel hit it fast.
+        # threads the bot was already talking in.
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
             existing = self._repo.get_slack_dm_session(slack_channel_id)
             if existing is not None:
                 return existing
         if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
-            existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+            existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
             if existing is not None:
                 return existing
         # ONE enumeration for the two questions this method asks about the
@@ -10888,6 +10886,10 @@ def resolve_or_create_slack_session(
     then creates the row. Raises ``ConcurrencyCapHit`` / ``RuntimeError``
     with the same semantics as ``create_session``.
     """
+    if agent_id:
+        from src.voice.instructions import assert_email_may_use
+
+        assert_email_may_use(user_email, agent_id)
     if not config.enabled:
         raise RuntimeError("chat.enabled is false")
     if surface == Surface.SLACK_DM and slack_channel_id:
@@ -10895,7 +10897,7 @@ def resolve_or_create_slack_session(
         if existing is not None:
             return existing
     if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
-        existing = repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+        existing = repo.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         if existing is not None:
             return existing
     try:
