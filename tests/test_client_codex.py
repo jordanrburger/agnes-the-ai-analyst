@@ -420,6 +420,9 @@ LOCAL_TOOLS = [
     "disk_info",
     "skills_show",
     "server_info",
+    "catalog",
+    "schema",
+    "describe",
 ]
 
 
@@ -522,7 +525,7 @@ def test_editing_enabled_tools_is_drift_and_converge_restores_it(codex_env):
 
     _converge()
     path = home / ".codex/config.toml"
-    path.write_text(path.read_text().replace('"server_info"]', '"server_info", "metrics_list"]'))
+    path.write_text(path.read_text().replace('"describe"]', '"describe", "metrics_list"]'))
     rows = {r.capability: r.state for r in clients.get("codex").status_global()}
     assert rows["mcp"] == "drifted"
     _converge()
@@ -538,3 +541,73 @@ def test_remove_global_removes_both_tables(codex_env):
     assert not rep.errors
     assert "mcp_servers" not in _config(home) or not set(_config(home)["mcp_servers"]) & {"agnes", "agnes_server"}
     assert next(r for r in rep.rows if r.capability == "mcp_server").state == "removed"
+
+
+def test_local_tools_are_all_stdio_server_tools():
+    from cli.clients import codex as C
+    from cli.mcp import server
+
+    registered = {name for name in dir(server) if callable(getattr(server, name, None))}
+    assert {"catalog", "schema", "describe"} <= set(C.LOCAL_TOOLS)
+    assert set(C.LOCAL_TOOLS) <= registered
+
+
+def test_windows_headers_helper_is_unquoted_without_spaces(codex_env, monkeypatch):
+    from cli.clients import codex as C
+
+    monkeypatch.setattr(C.sys, "platform", "win32")
+    monkeypatch.setattr(C, "_launcher", lambda: r"C:\Users\u\.local\bin\agnes.EXE")
+    assert C._headers_helper() == r"C:\Users\u\.local\bin\agnes.EXE mcp headers"
+
+
+def test_windows_headers_helper_is_double_quoted_with_spaces(codex_env, monkeypatch):
+    from cli.clients import codex as C
+
+    monkeypatch.setattr(C.sys, "platform", "win32")
+    monkeypatch.setattr(C, "_launcher", lambda: r"C:\Users\my user\bin\agnes.EXE")
+    assert C._headers_helper() == r'"C:\Users\my user\bin\agnes.EXE" mcp headers'
+
+
+def test_posix_headers_helper_keeps_shlex_quoting(codex_env, monkeypatch):
+    from cli.clients import codex as C
+
+    monkeypatch.setattr(C.sys, "platform", "linux")
+    monkeypatch.setattr(C, "_launcher", lambda: "/opt/my bin/agnes")
+    assert C._headers_helper() == "'/opt/my bin/agnes' mcp headers"
+
+
+def test_windows_headers_helper_written_is_not_seen_as_drift(codex_env, monkeypatch):
+    from cli.clients import codex as C
+
+    monkeypatch.setattr(C.sys, "platform", "win32")
+    monkeypatch.setattr(C, "_launcher", lambda: r"C:\Users\u\.local\bin\agnes.EXE")
+    body = C._server_body("https://agnes.example.com/api/mcp/http")
+    entry = tomllib.loads(body)
+    assert entry["http_headers_helper"] == C._headers_helper()
+    assert C._server_is_ours(entry)
+
+
+def test_app_server_probe_uses_group_helpers(codex_env, monkeypatch, tmp_path):
+    from cli.clients import codex as C
+
+    monkeypatch.setattr("src.process_group.sys.platform", "win32")
+    monkeypatch.delattr(C.os, "killpg", raising=False)
+    seen = {}
+
+    class _P:
+        pid = 9
+        stdin = None
+        stdout = iter(())
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_popen(cmd, **kw):
+        seen.update(kw)
+        raise OSError("no codex")
+
+    monkeypatch.setattr(C, "_codex_cmd", lambda: ["codex"])
+    monkeypatch.setattr(C.subprocess, "Popen", fake_popen)
+    assert C._app_server_hooks(tmp_path) is None
+    assert seen["creationflags"] == 0x00000200
+    assert "start_new_session" not in seen
