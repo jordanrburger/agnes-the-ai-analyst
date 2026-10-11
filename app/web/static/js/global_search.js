@@ -292,6 +292,7 @@
 
   const DEBOUNCE_MS = 200;
   const SERVER_MIN_CHARS = 2;
+  const KNOWLEDGE_MAX_CHARS = 2000;
   const ICONS = {
     ask: '<path d="M12 3.5 13.9 9 19.5 12 13.9 15 12 20.5 10.1 15 4.5 12 10.1 9z"/>',
     page: '<path d="M5 12h14M13 6l6 6-6 6"/>',
@@ -384,10 +385,13 @@
     server.query = query;
     server.pending = true;
     const got = { knowledge: [], library: null, artifacts: [] };
+    const knowledgeTooLong = Array.from(query).length > KNOWLEDGE_MAX_CHARS;
     const tasks = [
-      getJSON("/api/knowledge/search?q=" + q + "&k=8", signal).then((data) => {
-        got.knowledge = (data && data.results) || [];
-      }),
+      knowledgeTooLong
+        ? Promise.resolve()
+        : getJSON("/api/knowledge/search?q=" + q + "&k=8", signal).then((data) => {
+            got.knowledge = (data && data.results) || [];
+          }),
       getJSON("/api/library?query=" + q + "&limit=30", signal).then((data) => {
         got.library = data;
       }),
@@ -404,6 +408,7 @@
       server = {
         query: query,
         pending: false,
+        knowledgeTooLong: knowledgeTooLong,
         failed: results.every((r) => r.status === "rejected"),
         knowledge: got.knowledge.filter((hit) => KNOWLEDGE_LABELS[hit.type] && knowledgeHref(hit)),
         library: libraryMatches(got.library, got.knowledge, query),
@@ -515,7 +520,9 @@
     });
     const terms = query ? query.split(/\s+/).filter(Boolean) : [];
     const searching = query.length >= SERVER_MIN_CHARS && (server.query !== query || server.pending);
-    if (searching) setStatus("Searching…");
+    if (server.query === query && server.knowledgeTooLong)
+      setStatus("Shorten your query to 2,000 characters to search knowledge. Other available results are shown.");
+    else if (searching) setStatus("Searching…");
     else if (terms.length && server.failed && server.query === query) setStatus("Some results could not be loaded. Try again.");
     else if (!rows.length) setStatus(terms.length ? "No matches." : "Nothing to show yet.");
     else if (terms.length && rows.every((r) => r.ask)) setStatus("No matches.");
