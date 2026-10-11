@@ -14708,7 +14708,8 @@ async function _stopRunningTurnOverHttp(chatId) {
 }
 
 function _sendSocketCancel(chatId, socket = ws) {
-  if (_socketStopWait && _socketStopWait.chatId === chatId && _socketStopWait.socket === socket) return;
+  const waiting = _socketStopWait && _socketStopWait.chatId === chatId && _socketStopWait.socket === socket;
+  if (waiting && socket.readyState === WebSocket.OPEN) return;
   _clearSocketStopWait();
   if (!socket || socket.readyState !== WebSocket.OPEN) {
     _stopRunningTurnOverHttp(chatId);
