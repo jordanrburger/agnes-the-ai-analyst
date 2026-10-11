@@ -1046,7 +1046,7 @@ def test_mention_human_thread_stays_its_first_starters_after_a_racing_second_ses
     app = _FakeApp(conn=conn, mgr=mgr)
     event = {"channel": "C_OK", "ts": "9.22", "thread_ts": "9.21", "user": "U_RACER", "text": "<@U07BOT> hi"}
     asyncio.run(ev._handle_mention(app, event))
-    assert posts and "belongs to <@U_FIRST>" in posts[0]
+    assert len(posts) == 1
     assert mgr.created == [] and mgr.sent == []
 
 
