@@ -8944,3 +8944,21 @@ The `/api/admin/artifacts/gc` GC trigger is documented above under
 CLI group also
 covers `agnes admin artifacts usage` and `agnes admin artifacts transfer
 ID --to USER`.
+
+
+### `/api/upload/local-md` — CLAUDE.local.md upload limit
+
+`POST` accepts at most `upload.local_md_max_bytes` UTF-8 bytes (default
+1048576, 1 MiB). The admin setting applies on each request without a restart.
+Oversized content is refused before writing, with `422` and
+`detail: {error: "local_md_too_large", max_bytes: <limit>, bytes: <size>}`.
+The previously saved file is preserved. `GET /api/health` advertises the
+current limit in `upload_limits.local_md_max_bytes`; `agnes push` reads it
+and skips oversized notes with a warning, including in quiet mode.
+The CLI bounds the original file before token redaction. If it cannot read
+the live limit, it conservatively uses 1 MiB for that run, which can skip
+a file accepted by a higher server limit; retry after the health probe recovers.
+Dry-run reports the same file-size skip. The admin save endpoint accepts
+only positive integers (excluding booleans), or `null` to restore the default.
+Invalid manually edited settings use the default. This content limit does
+not impose a global limit on HTTP JSON parsing.

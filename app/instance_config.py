@@ -4024,3 +4024,10 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+def local_md_max_bytes() -> int:
+    value = get_value("upload", "local_md_max_bytes", default=1_048_576)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 1_048_576

@@ -29,6 +29,7 @@ import duckdb
 from fastapi import APIRouter, Depends, Query
 
 from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import local_md_max_bytes
 from app.secrets_vault import vault_key_configured
 from src.db import SCHEMA_VERSION, get_system_db
 from src.repositories import (
@@ -215,10 +216,16 @@ async def health_check():
     contention during an orchestrator rebuild.
     """
     schema_check = await asyncio.to_thread(_cached_db_schema)
+    upload_limit = await asyncio.to_thread(local_md_max_bytes)
     status = "ok"
     if schema_check["db_schema"] != "ok":
         status = "unhealthy"
-    return {"status": status, "vault_key_configured": vault_key_configured(), **schema_check}
+    return {
+        "status": status,
+        "vault_key_configured": vault_key_configured(),
+        "upload_limits": {"local_md_max_bytes": upload_limit},
+        **schema_check,
+    }
 
 
 @router.get("/api/health/detailed")

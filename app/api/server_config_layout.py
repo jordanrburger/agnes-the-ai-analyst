@@ -260,6 +260,15 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "upload.local_md_max_bytes": {
+        "label": "CLAUDE.local.md upload limit",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of CLAUDE.local.md sent by agnes push. Positive integer; changes apply without a restart.",
+    },
     "query.timeout_s": {
         "label": "Query timeout",
         "area": "costs",
