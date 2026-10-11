@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -389,12 +389,20 @@ def _sees_check(reviewer: _Reviewer, row: dict[str, Any]) -> bool:
     return True
 
 
-def _item(row: dict[str, Any]) -> MemoryItemOut:
-    return MemoryItemOut.model_validate(_fields(MemoryItemOut, row, "updated_at"))
+def _item(row: dict[str, Any], hidden: Collection[str] = frozenset()) -> MemoryItemOut:
+    out = MemoryItemOut.model_validate(_fields(MemoryItemOut, row, "updated_at"))
+    return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
-def _revision(row: dict[str, Any]) -> MemoryRevisionOut:
-    return MemoryRevisionOut.model_validate(_fields(MemoryRevisionOut, row, "created_at"))
+def _hidden_proposals(reviewer: _Reviewer, proposal_ids: Sequence[str | None]) -> set[str]:
+    if reviewer.curated is None:
+        return set()
+    return improvement_proposals_repo().admin_only_ids([pid for pid in proposal_ids if pid])
+
+
+def _revision(row: dict[str, Any], hidden: Collection[str]) -> MemoryRevisionOut:
+    out = MemoryRevisionOut.model_validate(_fields(MemoryRevisionOut, row, "created_at"))
+    return out.model_copy(update={"proposal_id": None}) if out.proposal_id in hidden else out
 
 
 def _review_error(exc: ReviewError) -> HTTPException:
@@ -544,7 +552,8 @@ def list_memory_items(
         rows = memory_items_repo().list_items(status=status, domain_id=domain_id, limit=limit)
     else:
         rows = _curated_items(reviewer.curated, domain_id, status, limit)
-    return MemoryItemListResponse(items=[_item(r) for r in rows])
+    hidden = _hidden_proposals(reviewer, [r.get("proposal_id") for r in rows])
+    return MemoryItemListResponse(items=[_item(r, hidden) for r in rows])
 
 
 @router.get("/items/{item_id}", response_model=MemoryItemDetailOut)
@@ -559,25 +568,18 @@ def get_memory_item(item_id: str, reviewer: _Reviewer = Depends(_reviewer)) -> M
     if not reviewer.sees(row["domain_ids"]):
         raise _forbidden()
     revisions = [r for r in memory_items_repo().list_revisions(item_id) if reviewer.sees(r["domain_ids"])]
+    proposal_ids = list(dict.fromkeys(r["proposal_id"] for r in revisions if r.get("proposal_id")))
+    hidden = _hidden_proposals(reviewer, [row.get("proposal_id"), *proposal_ids])
+    evidence = improvement_proposals_repo().evidence_for_proposals(
+        [pid for pid in proposal_ids if pid not in hidden], limit=ITEM_EVIDENCE_SHOWN
+    )
     return MemoryItemDetailOut.model_validate(
         {
-            **_item(row).model_dump(),
-            "revisions": [_revision(r) for r in revisions],
-            "evidence": [_evidence(e) for e in _item_evidence(reviewer, revisions)],
+            **_item(row, hidden).model_dump(),
+            "revisions": [_revision(r, hidden) for r in revisions],
+            "evidence": [_evidence(e) for e in evidence],
         }
     )
-
-
-def _item_evidence(reviewer: _Reviewer, revisions: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    proposals = improvement_proposals_repo()
-    proposal_ids = list(dict.fromkeys(r["proposal_id"] for r in revisions if r.get("proposal_id")))
-    if reviewer.curated is not None:
-        proposal_ids = [pid for pid in proposal_ids if _readable_proposal(reviewer, proposals.get(pid))]
-    return proposals.evidence_for_proposals(proposal_ids, limit=ITEM_EVIDENCE_SHOWN)
-
-
-def _readable_proposal(reviewer: _Reviewer, row: dict[str, Any] | None) -> bool:
-    return row is not None and not (row.get("payload") or {}).get("admin_only")
 
 
 @router.get("/items/{item_id}/usage", response_model=MemoryItemUsageResponse)
@@ -622,7 +624,7 @@ def retire_memory_item(item_id: str, body: MemoryRetireIn, reviewer: _Reviewer =
         params={"note": body.note},
         result="success",
     )
-    return _item(retired)
+    return _item(retired, _hidden_proposals(reviewer, [retired.get("proposal_id")]))
 
 
 @router.get("/checks", response_model=MemoryCheckListResponse)

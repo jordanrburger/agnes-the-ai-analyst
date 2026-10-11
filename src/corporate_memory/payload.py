@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from src.repositories.improvement_proposals_pg import normalise_statement
-
 _EDITABLE = ("title", "statement", "entities", "audience", "domain_ids")
 
 
@@ -22,9 +20,7 @@ def merged_payload(payload: dict[str, Any], edits: dict[str, Any] | None) -> dic
 
 
 def _comparable(key: str, value: Any) -> Any:
-    if key == "statement":
-        return normalise_statement(value)
-    if key == "title":
+    if key in ("statement", "title"):
         return " ".join(str(value or "").split())
     if key in ("entities", "domain_ids"):
         return [str(v) for v in value or []]

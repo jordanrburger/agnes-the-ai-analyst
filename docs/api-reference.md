@@ -7416,7 +7416,7 @@ decided_by, decided_at, answer_signal_id, note}]}`. `status` is `open`,
 `answered` or `dismissed`; a decided question is `open` again with
 `reopened: true` once a conversation the decision did not consider asks it
 (re-analysing a conversation the decision saw does not reopen it).
-`distinct_users` is a lower bound when two wordings merge. `samples` holds up
+`samples` holds up
 to three `{source, thread_id, conversation_end}`.
 `POST /api/memory/open-questions/{question_id}/answer` (`{"answer"}`, 1-4000
 characters) records the answer as a direct memory signal (origin and source
@@ -7426,8 +7426,9 @@ review as an improvement proposal; it writes nothing to memory itself.
 `PUT /api/memory/open-questions/{question_id}/dismissal` (`{"note"?}`)
 dismisses a question and `DELETE` on the same path reopens an answered or
 dismissed one (`204`). Answer and dismissal return the question (`OpenQuestionOut`); all three answer `404
-question_not_found` for an unknown id and `422 empty_answer` for a blank
-answer, need an admin's own credential, and are audited as
+question_not_found` for an unknown id, and an answer is refused with `422
+empty_answer` when blank and `409 question_decided` when the question is
+already answered or dismissed (reopen it first). All three need an admin's own credential and are audited as
 `memory.open_question_answered`, `memory.open_question_dismissed` and
 `memory.open_question_reopened`. Postgres-only: the typed `501` on the DuckDB
 app-state backend.

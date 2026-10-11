@@ -1,6 +1,7 @@
 import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
+  followLink,
   item,
   json,
   proposal,
@@ -12,7 +13,7 @@ stubFetch()
 
 describe('/admin/improvement/conflicts', () => {
   it('lists an open conflict with the items it involves', async () => {
-    renderAt('/admin/improvement/conflicts', {
+    const router = renderAt('/admin/improvement/conflicts', {
       'GET /api/memory/proposals': () =>
         json({
           proposals: [
@@ -32,10 +33,7 @@ describe('/admin/improvement/conflicts', () => {
           evidence: [],
         }),
     })
-    expect(await screen.findByRole('link', { name: 'Gift cards' })).toHaveAttribute(
-      'href',
-      '/admin/improvement/proposals/prop_1',
-    )
     expect(await screen.findByText('Bench · Gift card revenue')).toBeInTheDocument()
+    expect(await followLink(router, 'Gift cards')).toBe('/admin/improvement/proposals/prop_1')
   })
 })

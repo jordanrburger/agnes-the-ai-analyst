@@ -603,22 +603,6 @@ class MemorySignalsPgRepository:
             return sa.or_(table.c.prompt_version == prompt_version, table.c.origin != ORIGIN_SESSION_ANALYSIS)
         return table.c.prompt_version == prompt_version
 
-    def knowledge_missing_groups(self, *, prompt_version: int, limit: int) -> list[dict[str, Any]]:
-        sql = sa.text(
-            "WITH s AS (SELECT source, thread_id, user_id, subject, conversation_end, created_at, "
-            "lower(regexp_replace(btrim(subject), '\\s+', ' ', 'g')) AS k FROM memory_signals "
-            "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL) "
-            "SELECT k, (array_agg(subject ORDER BY created_at DESC))[1] AS subject, count(*) AS signals, "
-            "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
-            "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at, "
-            "jsonb_agg(jsonb_build_object('source', source, 'thread_id', thread_id, "
-            "'conversation_end', conversation_end) ORDER BY created_at DESC) AS samples, "
-            "array_agg(DISTINCT source || '/' || thread_id) AS threads "
-            "FROM s GROUP BY k ORDER BY count(DISTINCT user_id) DESC, max(created_at) DESC LIMIT :limit"
-        )
-        with self._engine.connect() as conn:
-            return [dict(r._mapping) for r in conn.execute(sql, {"pv": prompt_version, "limit": limit})]
-
     def list_signals(
         self,
         *,

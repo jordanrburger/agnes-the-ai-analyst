@@ -1,7 +1,8 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render } from '@testing-library/react'
-import { afterEach, beforeEach, vi } from 'vitest'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
@@ -65,11 +66,22 @@ export function renderAt(
     routes: [{ path, spa: true }],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [path] }))
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return router
+}
+
+export async function followLink(
+  router: ReturnType<typeof renderAt>,
+  name: string,
+): Promise<string> {
+  const start = router.state.location.pathname
+  await userEvent.setup().click(await screen.findByRole('link', { name }))
+  await waitFor(() => expect(router.state.location.pathname).not.toBe(start))
+  return router.state.location.pathname
 }
 
 export function proposal(overrides: Record<string, unknown> = {}) {
