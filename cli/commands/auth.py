@@ -378,15 +378,21 @@ def _revoke_server_token(token: str | None = None) -> bool:
     return resp.status_code == 204
 
 
-def _drop_telemetry_token(cli_token: str | None) -> None:
+def _drop_telemetry_token(cli_token: str | None) -> str:
     from cli.lib import telemetry_token
 
     record = telemetry_token.load()
     if record is None:
-        return
+        return "none"
     stored = str(record.get("server") or "").rstrip("/")
     if stored != (resolve_server_url() or "").rstrip("/"):
-        return
+        typer.echo(
+            f"The stored telemetry token belongs to {stored or 'another server'}, so it was not revoked and "
+            f"stays valid there. Sign in to {stored or 'that server'} and run `agnes telemetry disable` "
+            "to revoke it.",
+            err=True,
+        )
+        return "kept_other_server"
     revoked = False
     if cli_token:
         try:
@@ -402,12 +408,13 @@ def _drop_telemetry_token(cli_token: str | None) -> None:
             revoked = False
     if revoked:
         telemetry_token.clear()
-        return
+        return "revoked"
     typer.echo(
         "The telemetry token could not be revoked on the server, so it is still stored and valid. "
         "Sign in and run `agnes telemetry disable` to revoke it.",
         err=True,
     )
+    return "kept_unrevoked"
 
 
 @auth_app.command()
@@ -426,11 +433,16 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     token = get_token()
     clear_token()
     revoked = _revoke_server_token(token)
-    _drop_telemetry_token(token)
+    telemetry_token_state = _drop_telemetry_token(token)
     if as_json:
         import json as _json
 
-        typer.echo(_json.dumps({"signed_out": True, "server_token_revoked": revoked}, indent=2))
+        typer.echo(
+            _json.dumps(
+                {"signed_out": True, "server_token_revoked": revoked, "telemetry_token": telemetry_token_state},
+                indent=2,
+            )
+        )
         return
     typer.echo("Logged out.")
     if revoked:

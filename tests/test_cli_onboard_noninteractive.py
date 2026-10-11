@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import pytest
 
 import cli.commands.init as init_mod
@@ -11,6 +12,55 @@ from tests._cli import CliRunner
 runner = CliRunner()
 
 SERVER = "https://agnes.example.com"
+GOOD_EXCHANGE = httpx.Response(200, json={"token": "fresh-pat", "email": "a@example.com"})
+
+
+class FakeAgnes:
+    def __init__(self):
+        self.routes: dict[tuple[str, str], list] = {}
+        self.requests: list[httpx.Request] = []
+
+    def on(self, method, path, *responses):
+        self.routes[(method, path)] = list(responses)
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        queue = self.routes.get((request.method, request.url.path))
+        if not queue:
+            return httpx.Response(404, json={"detail": "not found"})
+        item = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    def paths(self):
+        return [(r.method, r.url.path) for r in self.requests]
+
+
+@pytest.fixture
+def agnes(monkeypatch, tmp_path):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "cfg"))
+    monkeypatch.setenv("AGNES_SERVER", SERVER)
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    (tmp_path / "cfg").mkdir()
+    fake = FakeAgnes()
+    fake.cfg = tmp_path / "cfg"
+
+    def fake_get_client(timeout=30.0):
+        from cli.config import get_token
+
+        token = get_token()
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        return httpx.Client(
+            base_url=SERVER, headers=headers, transport=httpx.MockTransport(fake.handler), timeout=timeout
+        )
+
+    monkeypatch.setattr("cli.client.get_client", fake_get_client)
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent-bootstrap")
+    return fake
 
 
 @pytest.fixture(autouse=True)
@@ -19,7 +69,7 @@ def _contain_update_check_switch(monkeypatch):
 
 
 @pytest.fixture
-def stubbed(monkeypatch):
+def steps(monkeypatch):
     calls: list[tuple[str, dict]] = []
 
     def _step(name):
@@ -37,20 +87,48 @@ def stubbed(monkeypatch):
     for name in ("catalog", "preflight", "marketplace", "diagnose"):
         monkeypatch.setattr(onb, f"_step_{name}", _step(name))
     monkeypatch.setattr(onb, "_fetch_connectors", list)
-    monkeypatch.setattr(onb, "_resolve_server_url", lambda explicit: explicit or SERVER)
     monkeypatch.setattr(onb, "_mark_onboarded", lambda **kw: None)
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_SAVED)
     return calls
+
+
+@pytest.fixture
+def browser(monkeypatch):
+    seen = {}
+
+    def _capture(server_url, *, open_browser, timeout):
+        seen["timeout"] = timeout
+        seen["open_browser"] = open_browser
+        print(f"Open this URL in your browser to continue:\n  {server_url}/cli/auth/start?port=1")
+        return "code-1"
+
+    monkeypatch.setattr("cli.lib.loopback.capture_code_via_browser", _capture)
+    return seen
+
+
+def save_stale_token(agnes):
+    (agnes.cfg / "token.json").write_text(
+        json.dumps({"access_token": "stale-pat", "email": "a@example.com", "server": SERVER})
+    )
+
+
+def workspace(tmp_path):
+    path = tmp_path / "ws"
+    path.mkdir(exist_ok=True)
+    return str(path)
+
+
+def onboard(tmp_path, *flags):
+    return runner.invoke(onboard_app, ["--workspace", workspace(tmp_path), "--server-url", SERVER, "--json", *flags])
+
+
+def saved_token(agnes):
+    return json.loads((agnes.cfg / "token.json").read_text())["access_token"]
 
 
 def test_trust_prompt_is_never_shown_when_non_interactive(monkeypatch, tmp_path):
     monkeypatch.setattr(init_mod, "user_settings_path", lambda: tmp_path / "settings.json")
     monkeypatch.setattr(init_mod, "_stdin_is_interactive", lambda: True)
-
-    def _boom(*a, **k):
-        raise AssertionError("prompted")
-
-    monkeypatch.setattr(init_mod.typer, "confirm", _boom)
+    monkeypatch.setattr(init_mod.typer, "confirm", lambda *a, **k: pytest.fail("prompted"))
     with init_mod.collect_trust_outcomes() as outcomes:
         init_mod._maybe_declare_marketplace_trust("agnes.example.com", None, SERVER, non_interactive=True)
     assert outcomes == [{"step": "marketplace-trust", "status": "skipped", "detail": "non-interactive"}]
@@ -61,8 +139,7 @@ def test_trust_prompt_is_never_shown_without_a_terminal(monkeypatch, tmp_path):
     monkeypatch.setattr(init_mod, "_stdin_is_interactive", lambda: False)
     monkeypatch.setattr(init_mod.typer, "confirm", lambda *a, **k: pytest.fail("prompted"))
     outcome = init_mod._maybe_declare_marketplace_trust("agnes.example.com", None, SERVER)
-    assert outcome["status"] == "skipped"
-    assert outcome["detail"] == "non-interactive"
+    assert (outcome["status"], outcome["detail"]) == ("skipped", "non-interactive")
 
 
 def test_trust_prompt_still_asks_on_a_terminal_without_yes(monkeypatch, tmp_path):
@@ -75,26 +152,16 @@ def test_trust_prompt_still_asks_on_a_terminal_without_yes(monkeypatch, tmp_path
     assert outcome["detail"] == "declined"
 
 
-def test_step_init_reports_the_trust_outcome_as_a_row(monkeypatch, tmp_path):
-    def _fake_run_init(**kw):
-        init_mod._trust_outcome("skipped", "non-interactive")
-
-    monkeypatch.setattr(onb, "_run_init", _fake_run_init)
+@pytest.mark.parametrize(
+    "outcome",
+    [("skipped", "non-interactive"), ("warning", "could not declare auto-mode trust: [WinError 233]")],
+)
+def test_step_init_reports_the_trust_outcome_as_a_row(monkeypatch, tmp_path, capsys, outcome):
+    monkeypatch.setattr(onb, "_run_init", lambda **kw: init_mod._trust_outcome(*outcome))
     monkeypatch.setattr(onb, "is_initialized_workspace", lambda ws: False)
     rows = onb._step_init(tmp_path, server_url=SERVER, quiet=True, yes=True)
-    assert {"step": "marketplace-trust", "status": "skipped", "detail": "non-interactive"} in rows
-
-
-def test_step_init_reports_a_trust_failure_as_a_warning_row(monkeypatch, tmp_path, capsys):
-    def _fake_run_init(**kw):
-        init_mod._trust_outcome("warning", "could not declare auto-mode trust: [WinError 233]")
-
-    monkeypatch.setattr(onb, "_run_init", _fake_run_init)
-    monkeypatch.setattr(onb, "is_initialized_workspace", lambda ws: False)
-    rows = onb._step_init(tmp_path, server_url=SERVER, quiet=True)
     trust = [r for r in rows if r["step"] == "marketplace-trust"]
-    assert trust[0]["status"] == "warning"
-    assert "WinError 233" in trust[0]["detail"]
+    assert [(r["status"], r["detail"]) for r in trust] == [outcome]
     assert capsys.readouterr().err == ""
 
 
@@ -105,83 +172,45 @@ def test_run_init_forwards_yes(monkeypatch, tmp_path):
     assert captured["yes"] is True
 
 
-@pytest.mark.parametrize(
-    "flags,expected",
-    [(["--json"], True), (["--yes"], True), ([], False)],
-)
-def test_yes_is_forwarded_to_init(stubbed, tmp_path, flags, expected):
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), *flags])
+@pytest.mark.parametrize("flags,expected", [(["--json"], True), (["--yes"], True), ([], False)])
+def test_yes_is_forwarded_to_init(agnes, steps, tmp_path, flags, expected):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(200, json={}))
+    r = runner.invoke(onboard_app, ["--workspace", workspace(tmp_path), "--server-url", SERVER, *flags])
     assert r.exit_code == 0, r.output
-    assert dict(stubbed)["init"]["yes"] is expected
+    assert dict(steps)["init"]["yes"] is expected
 
 
 @pytest.mark.parametrize("value,ok", [("29", False), ("30", True), ("3600", True), ("3601", False)])
-def test_onboard_login_timeout_bounds(stubbed, tmp_path, value, ok):
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--login-timeout", value])
+def test_onboard_login_timeout_bounds(agnes, steps, browser, tmp_path, value, ok):
+    agnes.on("POST", "/cli/auth/exchange", GOOD_EXCHANGE)
+    r = onboard(tmp_path, "--login-timeout", value, "--no-browser")
     assert (r.exit_code == 0) is ok, r.output
 
 
-def test_onboard_plumbs_login_timeout_to_credential_resolution(monkeypatch, stubbed, tmp_path):
-    seen = {}
-
-    def _resolve(**kw):
-        seen.update(kw)
-        return onb.AUTH_SAVED
-
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", _resolve)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--login-timeout", "900"])
+@pytest.mark.parametrize("flags,expected", [([], 180), (["--login-timeout", "900"], 900)])
+def test_onboard_hands_the_login_timeout_to_the_browser_flow(agnes, steps, browser, tmp_path, flags, expected):
+    agnes.on("POST", "/cli/auth/exchange", GOOD_EXCHANGE)
+    r = onboard(tmp_path, *flags)
     assert r.exit_code == 0, r.output
-    assert seen["login_timeout"] == 900
+    assert browser["timeout"] == expected
+    assert json.loads(r.stdout)["auth"] == "browser_login"
 
 
-def test_login_default_timeout_is_180(stubbed, tmp_path, monkeypatch):
-    seen = {}
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: seen.update(kw) or onb.AUTH_SAVED)
-    runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert seen["login_timeout"] == 180
-
-
-@pytest.mark.parametrize("value,ok", [("29", False), ("30", True), ("3601", False)])
-def test_auth_login_timeout_bounds(monkeypatch, value, ok):
-    monkeypatch.setattr("cli.commands.auth._require_server", lambda s: SERVER)
-    monkeypatch.setattr(
-        "cli.commands.auth.browser_login", lambda *a, **k: {"email": "a@example.com", "expires_at": None}
-    )
-    monkeypatch.setattr("cli.commands.auth._persist_server", lambda *a, **k: None)
-    r = runner.invoke(app, ["auth", "login", "--login-timeout", value])
-    assert (r.exit_code == 0) is ok, r.output
-
-
-def test_auth_login_plumbs_login_timeout(monkeypatch):
-    seen = {}
-    monkeypatch.setattr("cli.commands.auth._require_server", lambda s: SERVER)
-
-    def _login(server_url, **kw):
-        seen.update(kw)
-        return {"email": "a@example.com", "expires_at": None}
-
-    monkeypatch.setattr("cli.commands.auth.browser_login", _login)
-    monkeypatch.setattr("cli.commands.auth._persist_server", lambda *a, **k: None)
-    r = runner.invoke(app, ["auth", "login", "--login-timeout", "600"])
-    assert r.exit_code == 0, r.output
-    assert seen["login_timeout"] == 600
-
-
-def test_browser_login_hands_the_timeout_to_the_listener(monkeypatch):
-    import typer
-
-    from cli.commands.auth import browser_login
-
-    seen = {}
-
-    def _capture(server_url, *, open_browser, timeout):
-        seen["timeout"] = timeout
-        raise TimeoutError("x")
-
-    monkeypatch.setattr("cli.lib.loopback.capture_code_via_browser", _capture)
-    with pytest.raises(typer.Exit):
-        browser_login(SERVER, no_browser=True, login_timeout=777)
-    assert seen["timeout"] == 777
+@pytest.mark.parametrize(
+    "flags,exit_ok,timeout",
+    [
+        (["--login-timeout", "29"], False, None),
+        (["--login-timeout", "3601"], False, None),
+        (["--login-timeout", "600"], True, 600),
+        ([], True, 180),
+    ],
+)
+def test_auth_login_timeout(agnes, browser, flags, exit_ok, timeout):
+    agnes.on("POST", "/cli/auth/exchange", GOOD_EXCHANGE)
+    r = runner.invoke(app, ["auth", "login", "--server", SERVER, *flags])
+    assert (r.exit_code == 0) is exit_ok, r.output
+    assert browser.get("timeout") == timeout
 
 
 def test_listener_announces_the_remaining_time(capsys):
@@ -192,232 +221,167 @@ def test_listener_announces_the_remaining_time(capsys):
     assert "Waiting up to 1s" in capsys.readouterr().out
 
 
-@pytest.fixture
-def saved_token(monkeypatch, tmp_path):
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-    monkeypatch.delenv("AGNES_TOKEN", raising=False)
-    (tmp_path / "token.json").write_text(
-        json.dumps({"access_token": "pat", "email": "a@example.com", "server": SERVER})
-    )
-    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent")
-    return tmp_path
-
-
-def test_valid_saved_token_is_reused(monkeypatch, saved_token):
-    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: True)
-    source = onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True)
-    assert source == onb.AUTH_SAVED
-    assert (saved_token / "token.json").exists()
-
-
-def test_unverifiable_saved_token_is_reused(monkeypatch, saved_token):
-    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: None)
-    source = onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True)
-    assert source == onb.AUTH_SAVED
-
-
-def test_rejected_saved_token_is_moved_aside_and_login_runs(monkeypatch, saved_token):
-    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
-    seen = {}
-    monkeypatch.setattr(
-        "cli.commands.auth.browser_login",
-        lambda server_url, **kw: seen.update(kw) or {"email": "a@example.com"},
-    )
-    source = onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True, login_timeout=240)
-    assert source == onb.AUTH_RELOGIN
-    assert seen["login_timeout"] == 240
-    assert not (saved_token / "token.json").exists()
-    assert not (saved_token / "token.json.rejected").exists()
-
-
-def test_relogin_is_reported_as_an_auth_row(monkeypatch, stubbed, tmp_path):
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_RELOGIN)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+def test_valid_saved_token_is_reused(agnes, steps, tmp_path):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(200, json={"caller_role": "analyst"}))
+    r = onboard(tmp_path)
     assert r.exit_code == 0, r.output
-    rows = [s for s in json.loads(r.stdout)["steps"] if s["step"] == "auth"]
-    assert rows == [{"step": "auth", "status": "ok", "detail": "stored token rejected by the server, signed in again"}]
+    assert json.loads(r.stdout)["auth"] == "saved"
+    assert saved_token(agnes) == "stale-pat"
 
 
-def test_rejected_saved_token_without_a_browser_fails(monkeypatch, saved_token):
-    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
-    with pytest.raises(onb.CredentialRejected) as exc:
-        onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True, no_browser=True)
-    assert exc.value.args
-    assert (saved_token / "token.json").exists()
+def test_unreachable_server_keeps_the_saved_token(agnes, steps, tmp_path):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.ConnectError("refused"))
+    r = onboard(tmp_path)
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["auth"] == "saved"
 
 
-def test_onboard_exits_non_zero_with_a_failed_auth_row(monkeypatch, stubbed, tmp_path):
-    def _reject(**kw):
-        raise onb.CredentialRejected("rejected the saved token (401)")
-
-    monkeypatch.setattr(onb, "_resolve_onboard_credential", _reject)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
-    assert r.exit_code != 0
-    assert "rejected the saved token (401)" in r.stdout
-    assert '"auth"' in r.stdout
-
-
-def test_saved_credential_verdict_uses_the_doctor_probe(monkeypatch):
-    monkeypatch.setattr("cli.commands.doctor.api_get", lambda path: type("R", (), {"status_code": 401})())
-    assert onb._saved_credential_verdict(SERVER) is False
-
-
-class _Rows:
-    def __init__(self):
-        self.calls = []
-
-    def __call__(self, targets, *, force, replace, as_json):
-        self.calls.append((targets, force, replace, as_json))
-        return (
-            [
-                {"stage": "claude-code", "status": "installed", "detail": "wrote settings", "grant": {}},
-                {"stage": "codex", "status": "error", "detail": "no codex", "grant": None},
-            ],
-            "trailer",
-            False,
-        )
-
-
-def test_telemetry_flag_adds_telemetry_rows(monkeypatch, stubbed, tmp_path):
-    fake = _Rows()
-    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", fake)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json", "--telemetry"])
+def test_rejected_saved_token_is_replaced_by_a_browser_sign_in(agnes, steps, browser, tmp_path):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(401, json={"detail": "expired"}))
+    agnes.on("POST", "/cli/auth/exchange", GOOD_EXCHANGE)
+    r = onboard(tmp_path, "--login-timeout", "240")
     assert r.exit_code == 0, r.output
     body = json.loads(r.stdout)
-    rows = [s for s in body["steps"] if s["step"] == "telemetry"]
-    assert [x["status"] for x in rows] == ["installed", "failed"]
-    assert rows[0]["detail"] == "claude-code: wrote settings"
-    assert fake.calls == [(["claude-code", "codex"], False, False, None)]
+    assert body["auth"] == "relogin"
+    assert any(s["step"] == "auth" and s["status"] == "ok" for s in body["steps"])
+    assert browser["timeout"] == 240
+    assert saved_token(agnes) == "fresh-pat"
+    assert not (agnes.cfg / "token.json.rejected").exists()
+
+
+def test_rejected_saved_token_without_a_browser_fails_the_auth_step(agnes, steps, tmp_path):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(401, json={"detail": "expired"}))
+    r = onboard(tmp_path, "--no-browser")
+    assert r.exit_code != 0
+    body = json.loads(r.stdout)
+    assert any(s["step"] == "auth" and s["status"] == "failed" for s in body["steps"])
+    assert saved_token(agnes) == "stale-pat"
+
+
+@pytest.mark.parametrize("probe,auth,token", [(401, "relogin", "fresh-pat"), (200, "saved", "stale-pat")])
+def test_consumed_setup_code_still_verifies_the_saved_token(agnes, steps, browser, tmp_path, probe, auth, token):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(probe, json={}))
+    agnes.on("POST", "/cli/auth/exchange", httpx.Response(400, json={"detail": "used"}), GOOD_EXCHANGE)
+    r = onboard(tmp_path, "--setup-code", "used-code")
+    assert r.exit_code == 0, r.output
+    assert json.loads(r.stdout)["auth"] == auth
+    assert saved_token(agnes) == token
+
+
+def test_sign_in_url_goes_to_stderr_in_json_mode(agnes, steps, browser, tmp_path):
+    agnes.on("POST", "/cli/auth/exchange", GOOD_EXCHANGE)
+    r = onboard(tmp_path)
+    assert r.exit_code == 0, r.output
+    assert "/cli/auth/start" in r.stderr
+    assert json.loads(r.stdout)["auth"] == "browser_login"
+
+
+@pytest.fixture
+def telemetry_env(agnes, steps, tmp_path, monkeypatch):
+    from cli.clients import codex
+
+    save_stale_token(agnes)
+    (agnes.cfg / "config.yaml").write_text(f"server: {SERVER}\n")
+    (tmp_path / "claude").mkdir()
+    (tmp_path / "codex").mkdir()
+    monkeypatch.setattr(codex, "_codex_cmd", lambda: ["/bin/true"])
+    monkeypatch.setattr(codex, "_run", lambda *a, **k: None)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(200, json={}))
+    agnes.on("GET", "/api/catalog/tables", httpx.Response(200, json=[]))
+    return agnes
+
+
+def telemetry_rows(r):
+    return [s for s in json.loads(r.stdout)["steps"] if s["step"] == "telemetry"]
+
+
+def test_telemetry_flag_mints_a_token_and_reports_each_client(telemetry_env, tmp_path):
+    telemetry_env.on(
+        "POST", "/auth/tokens/telemetry", httpx.Response(201, json={"token": "tel-1", "id": "7", "name": "t"})
+    )
+    r = onboard(tmp_path, "--telemetry")
+    assert r.exit_code == 0, r.output
+    rows = telemetry_rows(r)
+    assert {row["detail"].split(":")[0] for row in rows} == {"claude-code", "codex"}
+    assert all(row["status"] == "installed" for row in rows)
+    assert json.loads((telemetry_env.cfg / "telemetry.json").read_text())["token"] == "tel-1"
+
+
+def test_without_the_flag_telemetry_is_untouched(telemetry_env, tmp_path):
+    r = onboard(tmp_path)
+    assert r.exit_code == 0, r.output
+    assert telemetry_rows(r) == []
+    assert ("POST", "/auth/tokens/telemetry") not in telemetry_env.paths()
+
+
+def test_telemetry_server_without_support_is_a_failed_row(telemetry_env, tmp_path):
+    telemetry_env.on("POST", "/auth/tokens/telemetry", httpx.Response(501, json={}))
+    r = onboard(tmp_path, "--telemetry")
+    assert r.exit_code == 0, r.output
+    body = json.loads(r.stdout)
+    assert [row["status"] for row in telemetry_rows(r)] == ["failed"]
+    assert body["steps"][-1]["step"] == "diagnose"
     assert body["overall"] == "degraded"
 
 
-def test_without_the_flag_telemetry_is_untouched(monkeypatch, stubbed, tmp_path):
-    fake = _Rows()
-    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", fake)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+def test_telemetry_write_failure_is_a_failed_row_and_the_run_continues(telemetry_env, tmp_path, monkeypatch):
+    telemetry_env.on(
+        "POST", "/auth/tokens/telemetry", httpx.Response(201, json={"token": "tel-1", "id": "7", "name": "t"})
+    )
+
+    def _boom(record):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("cli.lib.telemetry_token.save", _boom)
+    r = onboard(tmp_path, "--telemetry")
     assert r.exit_code == 0, r.output
-    assert fake.calls == []
-    assert not [s for s in json.loads(r.stdout)["steps"] if s["step"] == "telemetry"]
+    rows = telemetry_rows(r)
+    assert [row["status"] for row in rows] == ["failed"]
+    assert "disk full" in rows[0]["detail"]
+    assert json.loads(r.stdout)["steps"][-1]["step"] == "diagnose"
 
 
-def test_telemetry_failure_is_a_failed_row_not_a_crash(monkeypatch, stubbed, tmp_path):
-    from cli.commands.telemetry import TelemetryFailure
+def test_telemetry_with_no_client_configured_fails_the_step(telemetry_env, tmp_path, monkeypatch):
+    from cli.clients import codex
 
-    def _raise(*a, **k):
-        raise TelemetryFailure("this server does not support session telemetry", "telemetry")
-
-    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", _raise)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json", "--telemetry"])
+    monkeypatch.setattr(codex, "_codex_cmd", lambda: None)
+    monkeypatch.setattr("cli.commands.refresh_marketplace._claude_base_cmd", lambda: None)
+    (tmp_path / "claude").rmdir()
+    telemetry_env.on(
+        "POST", "/auth/tokens/telemetry", httpx.Response(201, json={"token": "tel-1", "id": "7", "name": "t"})
+    )
+    r = onboard(tmp_path, "--telemetry")
     assert r.exit_code == 0, r.output
-    rows = [s for s in json.loads(r.stdout)["steps"] if s["step"] == "telemetry"]
-    assert rows == [
-        {"step": "telemetry", "status": "failed", "detail": "this server does not support session telemetry"}
-    ]
+    assert [row["status"] for row in telemetry_rows(r)] == ["failed"]
+    assert json.loads(r.stdout)["overall"] != "ok"
 
 
-def _global_report(mcp_status):
+def global_report(mcp_status):
     return json.dumps(
         {
             "report": [
-                {"stage": "mcp", "status": mcp_status, "detail": "agnes MCP entry missing; run claude mcp add"},
+                {"stage": "mcp", "status": mcp_status, "detail": "agnes MCP entry missing"},
                 {"stage": "mcp_server", "status": "installed", "detail": ""},
             ]
         }
     )
 
 
-def test_global_step_turns_a_broken_mcp_stage_into_an_error_row(monkeypatch, tmp_path):
-    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (1, _global_report("error")))
-    row = onb._step_global(clients=["claude-code", "codex"], workspace=tmp_path)
-    assert row["status"] == "error"
-    assert "mcp: agnes MCP entry missing" in row["detail"]
-
-
-def test_global_step_ok_when_the_stages_are_fine(monkeypatch, tmp_path):
-    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (0, _global_report("installed")))
-    assert onb._step_global(clients=["claude-code", "codex"], workspace=tmp_path)["status"] == "ok"
-
-
-def test_onboard_fails_when_the_global_mcp_stage_is_broken(monkeypatch, stubbed, tmp_path):
-    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (1, _global_report("error")))
-    r = runner.invoke(
-        onboard_app, ["--workspace", str(tmp_path), "--json", "--client", "claude-code", "--client", "codex"]
-    )
-    assert r.exit_code == 1
+@pytest.mark.parametrize("mcp_status,rc,exit_code,overall", [("error", 1, 1, "failed"), ("installed", 0, 0, "ok")])
+def test_onboard_fails_when_the_global_mcp_stage_is_broken(
+    agnes, steps, monkeypatch, tmp_path, mcp_status, rc, exit_code, overall
+):
+    save_stale_token(agnes)
+    agnes.on("GET", "/api/health/detailed", httpx.Response(200, json={}))
+    monkeypatch.setattr(onb, "_run_cli", lambda args, **kw: (rc, global_report(mcp_status)))
+    r = onboard(tmp_path, "--client", "claude-code", "--client", "codex")
+    assert r.exit_code == exit_code
     body = json.loads(r.stdout)
-    assert body["overall"] == "failed"
+    assert body["overall"] == overall
     row = next(s for s in body["steps"] if s["step"] == "global")
-    assert row["status"] == "error"
-    assert "agnes MCP entry missing" in row["detail"]
-
-
-def test_setup_code_retry_with_a_revoked_saved_token_signs_in_again(monkeypatch, saved_token):
-    from cli.commands.auth import ExchangeCodeError
-
-    def _consumed(*a, **k):
-        raise ExchangeCodeError("used", status_code=400)
-
-    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _consumed)
-    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
-    calls = []
-    monkeypatch.setattr("cli.commands.auth.browser_login", lambda server_url, **kw: calls.append(kw) or {})
-    source = onb._resolve_onboard_credential(setup_code="used-code", server_url=SERVER, quiet=True)
-    assert source == onb.AUTH_RELOGIN
-    assert calls
-    assert not (saved_token / "token.json").exists()
-
-
-def test_setup_code_retry_with_a_revoked_saved_token_and_no_browser_fails(monkeypatch, saved_token):
-    from cli.commands.auth import ExchangeCodeError
-
-    def _consumed(*a, **k):
-        raise ExchangeCodeError("used", status_code=400)
-
-    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _consumed)
-    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
-    with pytest.raises(onb.CredentialRejected):
-        onb._resolve_onboard_credential(setup_code="used-code", server_url=SERVER, quiet=True, no_browser=True)
-
-
-def test_sign_in_output_goes_to_stderr_in_json_mode(monkeypatch, tmp_path, capsys):
-    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent")
-    monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server: None)
-
-    def _login(server_url, **kw):
-        print("Open this URL in your browser to continue: https://x")
-        return {}
-
-    monkeypatch.setattr("cli.commands.auth.browser_login", _login)
-    onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True)
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "https://x" in captured.err
-
-
-def test_telemetry_oserror_is_a_failed_row_and_the_run_continues(monkeypatch, stubbed, tmp_path):
-    def _boom(*a, **k):
-        raise OSError("disk full")
-
-    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", _boom)
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json", "--telemetry"])
-    assert r.exit_code == 0, r.output
-    body = json.loads(r.stdout)
-    row = next(s for s in body["steps"] if s["step"] == "telemetry")
-    assert row["status"] == "failed"
-    assert "disk full" in row["detail"]
-    assert [s["step"] for s in body["steps"]][-1] == "diagnose"
-
-
-def test_telemetry_with_no_client_configured_fails_the_step(monkeypatch, stubbed, tmp_path):
-    report = [
-        {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None},
-        {"stage": "codex", "status": "skipped", "detail": "profile", "grant": None},
-    ]
-    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", lambda *a, **k: (report, "", False))
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json", "--telemetry"])
-    assert r.exit_code == 0, r.output
-    body = json.loads(r.stdout)
-    rows = [s for s in body["steps"] if s["step"] == "telemetry"]
-    assert [x["status"] for x in rows] == ["failed"]
-    assert "Claude Code not detected" in rows[0]["detail"]
-    assert body["overall"] != "ok"
+    assert row["status"] == ("error" if exit_code else "ok")
