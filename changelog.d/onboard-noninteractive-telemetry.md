@@ -5,8 +5,8 @@
 - `agnes auth status` reports `verified` (`true`, `false`, or `null` when the server was unreachable) and says so in text when the stored token was not verified.
 
 ### Changed
-- `agnes telemetry headers` answers with the stored telemetry token whenever a server is configured and the token belongs to it, even after the CLI login has expired.
+- `agnes telemetry headers` answers with the stored telemetry token whenever a server is configured and the token belongs to it, even after the CLI login has expired. `agnes auth logout` now revokes the stored telemetry token (best effort) and removes the local record, so the helper refuses after an explicit logout.
 
 ### Fixed
-- `agnes onboard` no longer exits 0 on a saved token the server rejects: it moves `token.json` aside to `token.json.rejected` and signs in again, or, with `--no-browser`, fails with a failed `auth` step and a hint.
+- `agnes onboard` no longer exits 0 on a saved token the server rejects: it deletes the rejected `token.json` and signs in again (reported as an `auth` step), or, with `--no-browser`, fails with a failed `auth` step and a hint.
 - `agnes onboard` now fails (exit 1, `overall: failed`, a `global` step with status `error` and the stage hint) when `agnes global enable` reports the `mcp` or `mcp_server` stage as `error`, instead of exiting 0 without the MCP entry.

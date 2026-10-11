@@ -63,10 +63,12 @@ somewhere else. The sign-in waits 180 seconds by default; if a first login on a
 new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
 `agnes auth login` or `agnes onboard`.
 
-`agnes onboard` never prompts when it runs without a terminal or with `--json`;
-`--yes` does the same in a terminal and takes the default answer to every
-question. If the saved sign-in has been rejected by the server, onboarding
-signs you in again (or stops with a hint when you passed `--no-browser`).
+`agnes onboard` never prompts in the terminal when it runs without one or with
+`--json`; `--yes` does the same in a terminal and takes the default answer to
+every question. When a sign-in is needed, the browser flow still opens and waits
+up to `--login-timeout`, and `--no-browser` makes it fail instead. If the saved
+sign-in has been rejected by the server, onboarding removes it and signs you in
+again the same way.
 `agnes onboard --telemetry` also turns on session telemetry after sign-in.
 
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks

@@ -74,6 +74,7 @@ AUTH_SETUP_CODE = "setup_code"
 AUTH_TOKEN_FILE = "token_file"
 AUTH_SAVED = "saved"
 AUTH_BROWSER_LOGIN = "browser_login"
+AUTH_RELOGIN = "relogin"
 
 # Exit codes. 0/1 keep their usual meaning; the directory verdicts get their
 # own codes so a caller (a human, or a Claude Code agent relaying the output)
@@ -295,14 +296,14 @@ class CredentialRejected(Exception):
     pass
 
 
-def _set_rejected_token_aside() -> bool:
+def _discard_rejected_token() -> bool:
     from cli.config import _config_dir, _read_token_file
 
     saved = _read_token_file()
     if saved is None or saved.get("access_token") != get_token():
         return False
     path = _config_dir() / "token.json"
-    os.replace(path, path.with_name("token.json.rejected"))
+    path.unlink(missing_ok=True)
     return True
 
 
@@ -398,7 +399,7 @@ def _resolve_onboard_credential(
         if _saved_credential_verdict(server_url) is not False:
             return AUTH_SAVED
         rejected = True
-        if no_browser or not _set_rejected_token_aside():
+        if no_browser or not _discard_rejected_token():
             raise CredentialRejected(
                 f"{server_url} rejected the saved token (401). Run `agnes auth login --server {server_url}` "
                 "to sign in again, then re-run `agnes onboard`."
@@ -406,14 +407,14 @@ def _resolve_onboard_credential(
 
     if not quiet:
         typer.echo(
-            "The saved token was rejected by the server (moved to token.json.rejected) — signing in again."
+            "The saved token was rejected by the server and removed — signing in again."
             if rejected
             else "No credential found (no --setup-code, no bootstrap token, no saved token) "
             "— falling back to browser sign-in."
         )
     with _quiet_stdout(quiet):
         browser_login(server_url, no_browser=no_browser, login_timeout=login_timeout)
-    return AUTH_BROWSER_LOGIN
+    return AUTH_RELOGIN if rejected else AUTH_BROWSER_LOGIN
 
 
 def _run_cli(args: list[str], *, timeout: int = 300, cwd: Path | None = None) -> tuple[int, str]:
@@ -1242,6 +1243,9 @@ def onboard(
         rows.append(_row("init", "failed", "no usable credential — see the message above"))
         _emit_init_failure(as_json=as_json, workspace=workspace, verdict=verdict, rows=rows)
         raise typer.Exit(int(getattr(exc, "exit_code", 0) or 0) or EXIT_INIT_FAILED) from exc
+
+    if auth_source == AUTH_RELOGIN:
+        rows.append(_row("auth", "ok", "stored token rejected by the server, signed in again"))
 
     # --- Step 1: init (the only other fatal step) ---------------------------
     try:

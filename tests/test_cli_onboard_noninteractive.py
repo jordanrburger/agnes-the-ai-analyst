@@ -237,10 +237,18 @@ def test_rejected_saved_token_is_moved_aside_and_login_runs(monkeypatch, saved_t
         lambda server_url, **kw: seen.update(kw) or {"email": "a@example.com"},
     )
     source = onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True, login_timeout=240)
-    assert source == onb.AUTH_BROWSER_LOGIN
+    assert source == onb.AUTH_RELOGIN
     assert seen["login_timeout"] == 240
     assert not (saved_token / "token.json").exists()
-    assert json.loads((saved_token / "token.json.rejected").read_text())["access_token"] == "pat"
+    assert not (saved_token / "token.json.rejected").exists()
+
+
+def test_relogin_is_reported_as_an_auth_row(monkeypatch, stubbed, tmp_path):
+    monkeypatch.setattr(onb, "_resolve_onboard_credential", lambda **kw: onb.AUTH_RELOGIN)
+    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+    assert r.exit_code == 0, r.output
+    rows = [s for s in json.loads(r.stdout)["steps"] if s["step"] == "auth"]
+    assert rows == [{"step": "auth", "status": "ok", "detail": "stored token rejected by the server, signed in again"}]
 
 
 def test_rejected_saved_token_without_a_browser_fails(monkeypatch, saved_token):

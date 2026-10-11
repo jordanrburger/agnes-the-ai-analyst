@@ -378,6 +378,26 @@ def _revoke_server_token(token: str | None = None) -> bool:
     return resp.status_code == 204
 
 
+def _drop_telemetry_token(cli_token: str | None) -> None:
+    from cli.lib import telemetry_token
+
+    record = telemetry_token.load()
+    if record is None:
+        return
+    if cli_token:
+        try:
+            from cli.client import api_delete
+
+            api_delete(
+                f"/auth/tokens/{record['token_id']}",
+                timeout=BEST_EFFORT_TIMEOUT,
+                headers={"Authorization": f"Bearer {cli_token}"},
+            )
+        except Exception:
+            pass
+    telemetry_token.clear()
+
+
 @auth_app.command()
 def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")):
     """Clear stored token, and best-effort revoke it on the server.
@@ -394,6 +414,7 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     token = get_token()
     clear_token()
     revoked = _revoke_server_token(token)
+    _drop_telemetry_token(token)
     if as_json:
         import json as _json
 
