@@ -525,10 +525,7 @@ class TestMemoryOpenQuestionsSmoke:
             return
         assert [r.status_code for r in responses] == [200, 404, 404, 404], [r.text for r in responses]
         assert responses[0].json() == {"questions": []}
-
-    def test_requires_admin(self, seeded_app_both):
-        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
-        assert c.get("/api/memory/open-questions", headers=h).status_code == 403
+        assert c.get(base, headers=_analyst_headers(seeded_app_both)).status_code == 403
 
 
 class TestMemoryChecksSmoke:

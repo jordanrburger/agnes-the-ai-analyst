@@ -47,11 +47,6 @@ def test_a_curator_who_is_not_an_admin_opens_the_review_page(shell):
     assert response.status_code == 200
 
 
-def test_a_person_with_no_curation_is_refused(shell):
-    response = shell["client"].get("/admin/improvement", headers=shell["outsider"], follow_redirects=False)
-    assert response.status_code == 403
-
-
 def test_a_missing_proposal_answers_404(shell):
     response = shell["client"].get(
         "/admin/improvement/proposals/prop_missing", headers=shell["admin"], follow_redirects=False
@@ -59,7 +54,11 @@ def test_a_missing_proposal_answers_404(shell):
     assert response.status_code == 404
 
 
-def test_source_gaps_stay_admin_only(shell):
+@pytest.mark.parametrize(
+    ("caller", "path"),
+    [("outsider", "/admin/improvement"), ("curator", "/admin/improvement/source-gaps")],
+)
+def test_a_caller_outside_the_page_is_refused(shell, caller, path):
     shell["grant_curation"]("analyst1")
-    response = shell["client"].get("/admin/improvement/source-gaps", headers=shell["curator"], follow_redirects=False)
+    response = shell["client"].get(path, headers=shell[caller], follow_redirects=False)
     assert response.status_code == 403
