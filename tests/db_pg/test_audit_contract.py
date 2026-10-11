@@ -942,7 +942,11 @@ def test_query_unified_folds_in_all_trails(audit_repo):
     _insert_sync_history(audit_repo, id_="sh1", table_id="t_web_sessions", synced_at=now, rows=100, status="ok")
     _insert_llm_usage(audit_repo, id_="lu1", agent_id="agent-1", user_id="u2", session_id="sess-1", model="claude-x")
     _insert_agent_scope_snapshot(
-        audit_repo, id_="ss1", session_id="sess-1", agent_id="agent-1", effective_scope='{"tables":["orders"]}'
+        audit_repo,
+        id_="ss1",
+        session_id="sess-1",
+        agent_id="agent-1",
+        effective_scope='{"caller_user_id":"u3","tables":["orders"]}',
     )
 
     rows, _ = repo.query_unified(since=datetime(2000, 1, 1, tzinfo=timezone.utc), limit=50)
@@ -968,6 +972,7 @@ def test_query_unified_folds_in_all_trails(audit_repo):
     assert scope_row["action"] == "agent.spawn.scope"
     assert scope_row["resource"] == "agent:agent-1"
     assert scope_row["source"] == "agent"
+    assert scope_row["user_id"] == "u3"
 
 
 def test_query_unified_orders_across_trails_newest_first(audit_repo):

@@ -458,6 +458,8 @@ and `/api/admin/telemetry/identities`.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  Each agent session it lists names who started it, and for an agent shared
+  with them, what that person's session could reach.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat

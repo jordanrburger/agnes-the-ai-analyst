@@ -4139,7 +4139,9 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                agent_profile.record_snapshot(chat_id, agent_row)
+                agent_profile.record_snapshot(
+                    chat_id, agent_row, None if session.is_co_session else session.user_email
+                )
             return live
         except Exception:
             self._live.pop(chat_id, None)

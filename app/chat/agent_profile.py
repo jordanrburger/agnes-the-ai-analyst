@@ -23,17 +23,6 @@ v96 schema) into the existing spawn-time `ChatProfile` mechanism
    module computing + recording the scope with no live seam honoring it
    (a gap closed in V1d, not V1b as originally planned — see
    ``docs/superpowers/specs/2026-07-25-agent-scope-live-enforcement-design.md``).
-   Live enforcement lives elsewhere: the broker mints an ``agent_session``
-   JWT for a narrowing agent (``app/api/broker.py::_mint_identity_jwt``),
-   the resolver turns it into an ``AgentPrincipal`` whose ``intersection`` is
-   ``resolve_agent_authority(agent_id)`` — the agent's OWN resolved
-   authority per ``agent_scope.granted_by`` (C2.2's D-C2 resolution;
-   ``src/agent_scope_intersection.py``, recomputed live per request) — and
-   the tables/marketplace/MCP seams honor that principal directly. This
-   module's snapshot and that live resolution are computed from the same
-   inputs (``agent_row`` + ``agent_scope`` rows) via the same mode→type
-   mapping, so they cannot drift out of agreement — see
-   ``tests/test_agent_scope_e2e.py::test_audit_snapshot_matches_enforced_intersection``.
 
 ``record_snapshot`` must never raise into the spawn path: a scope-snapshot
 write failure is an audit-trail gap, not a reason to fail the chat spawn
@@ -1049,7 +1038,7 @@ def _is_default_all_scope(agent_row: dict) -> bool:
     return all(agent_row.get(mode_field) == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
 
 
-def record_snapshot(session_id: str, agent_row: dict) -> None:
+def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None = None) -> None:
     """Compute + persist an audit-only scope snapshot for this spawn.
 
     Skips the write for the default agent when its scope is fully-'all'
@@ -1061,15 +1050,23 @@ def record_snapshot(session_id: str, agent_row: dict) -> None:
     never take down the chat spawn that is waiting on this call.
     """
     try:
-        if _is_default_all_scope(agent_row):
-            return
-
-        from src.repositories import agents_repo
+        from src.agent_scope_intersection import resolve_caller_authority
+        from src.repositories import agents_repo, users_repo
 
         agent_id = agent_row["id"]
+        caller = users_repo().get_by_email(caller_email) if caller_email else None
+        shared = bool(caller_email) and (caller is None or str(caller["id"]) != str(agent_row.get("owner_user_id")))
+        if _is_default_all_scope(agent_row) and not shared:
+            return
+
         repo = agents_repo()
         scope_items = repo.get_scope(agent_id)
         effective_scope = compute_effective_scope(agent_row, scope_items)
+        if caller is not None:
+            effective_scope["caller_user_id"] = caller["id"]
+        if shared:
+            authority = resolve_caller_authority(agent_id, caller["id"]) if caller is not None else {}
+            effective_scope["caller_authority"] = {rt: sorted(ids) for rt, ids in authority.items()}
         repo.record_scope_snapshot(
             id=str(uuid4()),
             session_id=session_id,

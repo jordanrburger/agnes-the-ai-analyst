@@ -92,7 +92,7 @@ _UNIFIED_UNION_SQL = """
 
     UNION ALL
 
-    SELECT id, created_at AS timestamp, NULL::text AS user_id,
+    SELECT id, created_at AS timestamp, effective_scope::jsonb ->> 'caller_user_id' AS user_id,
            'agent.spawn.scope' AS action,
            'agent:' || agent_id AS resource,
            jsonb_build_object('session_id', session_id, 'effective_scope', effective_scope) AS params,

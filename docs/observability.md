@@ -57,6 +57,16 @@ UNIONs, and that is unaffected by the F4 export above: an exported chat
 transcript is browsable transcript-by-transcript at `/admin/sessions` (the
 same surface CLI sessions use), never folded into this KPI/facet timeline.
 
+An `agent_scope` row (`agent.spawn.scope`) is written when an agent session
+starts. Its `effective_scope` holds the agent's own declared scope (the four
+`*_mode` axes as `"all"` or the selected ids) and `caller_user_id`, the person
+who started the session, which the timeline shows as the row's `user_id`.
+When that person is not the agent's owner, it also holds `caller_authority`:
+the ids, per resource type, that the run could actually reach — the agent's
+authority narrowed to the caller's own, the same set the live request seams
+enforce at spawn time. A co-session records no caller, since its participants
+together are the authority.
+
 Retention, per trail:
 
 | Trail | Config key | Default | Scheduler job |
