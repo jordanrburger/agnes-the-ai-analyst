@@ -159,7 +159,7 @@ agnes catalog                               # every table you can query, with it
 agnes schema <table>                        # columns and types
 agnes describe <table> -n 5                 # a few real rows
 agnes stack browse                          # packages and memory domains granted to you
-agnes stack add data_package <id>           # keep a local copy of an optional package
+agnes stack add data_package <id>           # keep a local copy of an optional package (its slug works too)
 agnes pull                                  # download or refresh your local copies
 ```
 

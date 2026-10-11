@@ -242,6 +242,12 @@ def stack_add(
                     err=True,
                 )
                 raise typer.Exit(1)
+            if detail == "ambiguous_resource_reference":
+                typer.echo(
+                    f"'{resource_id}' matches two {rt} resources (one by id, one by slug). Use the {rt} id from `agnes stack browse`.",
+                    err=True,
+                )
+                raise typer.Exit(1)
             if detail == "no_grant":
                 typer.echo(
                     f"Access denied: your groups have no grant on {rt}/{resource_id}. Ask an admin to grant it.",
@@ -282,6 +288,12 @@ def stack_remove(
         if detail == "no_such_resource":
             typer.echo(
                 f"No {rt} with id or slug '{resource_id}'. Run `agnes stack browse` to list what you can remove.",
+                err=True,
+            )
+            raise typer.Exit(1)
+        if detail == "ambiguous_resource_reference":
+            typer.echo(
+                f"'{resource_id}' matches two {rt} resources (one by id, one by slug). Use the {rt} id from `agnes stack browse`.",
                 err=True,
             )
             raise typer.Exit(1)

@@ -118,23 +118,53 @@ class TestSubscribeResolvesReference:
         assert items[pkg_id]["materialized"] is True
         assert "slug-resolve-pkg" not in items
 
-    @pytest.mark.parametrize("token_key", ["admin_token", "analyst_token"])
-    def test_unknown_reference_is_404(self, seeded_app, token_key):
+    def test_unknown_reference_is_404_for_admin(self, seeded_app):
         r = seeded_app["client"].post(
             "/api/stack/subscribe",
             json={"resource_type": "data_package", "resource_id": "no-such-package"},
-            headers=_auth(seeded_app[token_key]),
+            headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 404
         assert r.json()["detail"] == "no_such_resource"
 
-    def test_unknown_reference_unsubscribe_is_404(self, seeded_app):
+    def test_non_admin_unknown_and_ungranted_answer_alike(self, seeded_app):
+        from src.repositories import data_packages_repo
+
+        data_packages_repo().create(
+            name="Hidden", slug="hidden-pkg", description="d", icon=None, color=None, created_by="t"
+        )
+        token = seeded_app["analyst_token"]
+        answers = []
+        for ref in ("no-such-package", "hidden-pkg"):
+            r = seeded_app["client"].post(
+                "/api/stack/subscribe",
+                json={"resource_type": "data_package", "resource_id": ref},
+                headers=_auth(token),
+            )
+            answers.append((r.status_code, r.json()["detail"]))
+        assert answers[0] == answers[1] == (403, "no_grant")
+
+    def test_unknown_reference_unsubscribe_is_404_for_admin(self, seeded_app):
         r = seeded_app["client"].delete(
             "/api/stack/subscription/data_package/no-such-package",
-            headers=_auth(seeded_app["analyst_token"]),
+            headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 404
         assert r.json()["detail"] == "no_such_resource"
+
+    def test_slug_equal_to_other_package_id_is_ambiguous(self, seeded_app):
+        from src.repositories import data_packages_repo
+
+        repo = data_packages_repo()
+        a_id = repo.create(name="A", slug="amb-a", description="d", icon=None, color=None, created_by="t")
+        repo.create(name="B", slug=a_id, description="d", icon=None, color=None, created_by="t")
+        r = seeded_app["client"].post(
+            "/api/stack/subscribe",
+            json={"resource_type": "data_package", "resource_id": a_id},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 409
+        assert r.json()["detail"] == "ambiguous_resource_reference"
 
     def test_unsubscribe_by_slug(self, seeded_app):
         pkg_id = self._setup("slug-unsub-pkg")

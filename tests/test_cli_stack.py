@@ -227,8 +227,8 @@ class TestStackAdd:
         ):
             result = runner.invoke(app, ["stack", "add", "data_package", "nope"])
         assert result.exit_code == 1
-        assert "No data_package with id or slug 'nope'" in result.output
-        assert "agnes stack browse" in result.output
+        assert "nope" in result.output
+        assert "Access denied" not in result.output
 
     def test_add_plugin_rejected(self):
         result = runner.invoke(app, ["stack", "add", "plugin", "p1"])

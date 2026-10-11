@@ -1,2 +1,2 @@
 ### Fixed
-- `agnes stack add` / `agnes stack remove` (and `POST /api/stack/subscribe`) now accept a package or domain slug as well as its id, and an unknown reference answers `404 no_such_resource` with a hint instead of reporting success while nothing entered the stack.
+- `agnes stack add` / `agnes stack remove` (and `POST /api/stack/subscribe`) now accept a package or domain slug as well as its id, and an unknown reference answers `404 no_such_resource` with a hint (an admin) or `403 no_grant` (everyone else, so existence is not disclosed), and a reference matching two different resources answers `409 ambiguous_resource_reference` instead of reporting success while nothing entered the stack.
