@@ -52,7 +52,10 @@ labels each member with its source:
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its key with the Okta name as its
   description, and search finds it by either. Microsoft group sync is off
-  unless your instance turns it on.
+  unless your instance turns it on. It has two separate switches on
+  [Server configuration](/admin/server-config): one for Microsoft sign-in,
+  one for external SSO sign-in with Microsoft Entra ID. Both put a person
+  into the same groups.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 

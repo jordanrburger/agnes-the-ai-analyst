@@ -31,22 +31,6 @@ This module deliberately does NOT duplicate the hardened pure helpers of the
 ``microsoft`` provider — ``tenant_id_error``, ``resolve_identity``,
 ``_is_directory_guid`` are imported from ``app.auth.providers.microsoft``.
 
-**No Entra group sync here.** Unlike the ``microsoft`` provider, this
-callback never calls ``app.auth.microsoft_group_sync.apply_user_groups`` —
-deliberately, not an oversight. That sync's whole design (module-level
-``group_sync_enabled()`` switch, the OAuth scope widened once at process
-start in ``app.auth.providers.microsoft._setup_oauth``) assumes ONE
-env-configured tenant known at boot; this provider's tenant/client id are
-runtime-configured, per-instance, PG-only rows that can change without a
-restart, so tying the SAME sync — and the SAME widened-consent-scope
-tradeoff that reaches every signed-in user — to a config an admin can flip
-at any moment is a different, unbuilt feature, not a small wire-up. An
-external IdP's group claims (if this protocol widens to SAML, which can
-assert groups directly in the response) may get a purpose-built sync later;
-until then, RBAC for an ``sso``-provisioned account is admin-assigned
-(`/admin/access`) like any account with no group sync configured. See
-``docs/auth-microsoft-oauth.md`` → "Entra group sync" for the full contrast.
-
 Availability contract: :func:`is_available` (and :func:`is_configured`) must
 NEVER let ``RequiresPostgresBackend`` escape — the provider-registry probes
 treat a raising probe as "could not tell", which would suppress the registry
@@ -68,7 +52,9 @@ from app.auth import sso_presets
 from app.auth._common import safe_next_path
 from app.auth.dependencies import get_optional_user
 from app.auth.jwt import SESSION_COOKIE_MAX_AGE_SECONDS, create_access_token
+from app.auth.microsoft_group_sync import GRAPH_GROUP_SCOPE, mirror_user_groups
 from app.auth.providers.microsoft import _is_directory_guid, resolve_identity
+from app.switches import switch_value
 
 # The repositories package is held as a MODULE, never from-imported: the test
 # harness reloads it when switching backends (`build_seeded_client`), and a
@@ -254,6 +240,23 @@ def _oauth_client():
     )
     _client_fingerprint = fingerprint
     return oauth.create_client("sso")
+
+
+def _entra_group_sync_on(cfg: dict) -> bool:
+    if cfg.get("provider_type") != sso_presets.provider_type_of(sso_presets.ENTRA):
+        return False
+    try:
+        return bool(switch_value("sso_group_sync"))
+    except Exception:
+        logger.warning("SSO Entra group sync: could not resolve the switch, skipping", exc_info=True)
+        return False
+
+
+def _mirror_entra_groups(user_id: str, email: str, access_token: str) -> None:
+    try:
+        mirror_user_groups(user_id, email, access_token, "", adopt_legacy=False)
+    except Exception:
+        logger.warning("SSO Entra group sync failed for user %s, memberships left unchanged", user_id, exc_info=True)
 
 
 async def _metadata_problem(client: Any, cfg: dict) -> str | None:
@@ -584,7 +587,10 @@ async def sso_login(request: Request, user: dict | None = Depends(get_optional_u
     # and without the picker Entra may silently SSO an already-signed-in
     # identity — e.g. a B2B guest session — which then dies on the domain
     # allowlist with no chance to pick the right account.
-    response = await client.authorize_redirect(request, redirect_uri, **sso_presets.authorize_params(cfg))
+    params = sso_presets.authorize_params(cfg)
+    if not test_mode and _entra_group_sync_on(cfg):
+        params["scope"] = f"{sso_presets.SCOPES} {GRAPH_GROUP_SCOPE}"
+    response = await client.authorize_redirect(request, redirect_uri, **params)
     if test_mode:
         state = _redirect_state(response)
         if not state:
@@ -662,6 +668,9 @@ async def sso_callback(request: Request, user: dict | None = Depends(get_optiona
         )
         if bind_error:
             return RedirectResponse(url=f"/login?error={bind_error}")
+
+        if _entra_group_sync_on(cfg):
+            await run_in_threadpool(_mirror_entra_groups, bound_user["id"], email, str(token.get("access_token") or ""))
 
         from app.auth.login_audit import audit_login_success
 
