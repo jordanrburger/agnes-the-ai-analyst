@@ -1210,7 +1210,7 @@ def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend)
             orch._attach_and_create_views(
                 conn, source, str(setup_env["extracts_dir"] / source / "extract.duckdb"), passthrough_views=set()
             )
-        state = sync_state_repo().get_last_sync("remote_id")
+        state = sync_state_repo().get_table_state("remote_id")
         assert state["status"] == "error"
         assert state["error"]
         assert f"{source}.{name}" in orch.last_rebuild_errors
@@ -1226,7 +1226,7 @@ def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend)
                 conn, source, str(setup_env["extracts_dir"] / source / "extract.duckdb"), passthrough_views=set()
             )
         assert orch.last_rebuild_errors == {}
-        assert sync_state_repo().get_last_sync("remote_id")["status"] == "success"
+        assert sync_state_repo().get_table_state("remote_id")["status"] == "ok"
         assert conn.execute(f"SELECT COUNT(*) FROM {target}").fetchone()[0] == 0
     finally:
         conn.close()
