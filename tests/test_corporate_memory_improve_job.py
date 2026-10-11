@@ -27,7 +27,6 @@ def test_runs_the_agent_with_the_profile_policy(monkeypatch):
     monkeypatch.setattr(mod, "_build_extractor", lambda model: ("extractor", model))
     monkeypatch.setattr(mod, "get_memory_improvement_policy_text", lambda: "policy")
     monkeypatch.setattr(mod, "default_embedder", lambda: None)
-    monkeypatch.setattr("src.corporate_memory.checks.get_memory_config", lambda: None)
     seen = {}
 
     def fake_run(extractor, *, deadline, policy, embed, direct_only=False):
@@ -81,7 +80,6 @@ def _ready(monkeypatch, mod, seen):
     monkeypatch.setattr(mod, "_build_extractor", lambda model: "extractor")
     monkeypatch.setattr(mod, "get_memory_improvement_policy_text", lambda: "policy")
     monkeypatch.setattr(mod, "default_embedder", lambda: None)
-    monkeypatch.setattr("src.corporate_memory.checks.get_memory_config", lambda: None)
 
     def fake_run(extractor, *, deadline, policy, embed, direct_only=False):
         seen.update(direct_only=direct_only, deadline=deadline)
