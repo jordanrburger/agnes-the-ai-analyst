@@ -1,7 +1,7 @@
 """memory re-checks: check evaluations on memory items, and their re-check timestamps
 
 Revision ID: 0269_memory_rechecks
-Revises: 0268_memory_open_questions
+Revises: 0268_memory_open_questions, 0268_marketplace_token_expiry
 Create Date: 2026-10-11
 """
 
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0269_memory_rechecks"
-down_revision: str | Sequence[str] | None = "0268_memory_open_questions"
+down_revision: str | Sequence[str] | None = ("0268_memory_open_questions", "0268_marketplace_token_expiry")
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
