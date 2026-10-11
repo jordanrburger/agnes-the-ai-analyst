@@ -206,6 +206,12 @@ The scaffold's `server/agnesQuery.ts` wraps the app's injected
 way the app reads Agnes data — never hardcode credentials, never bypass the
 owner-scoped token.
 
+A statement that reads no registered table (`SELECT 1`, `SELECT CURRENT_DATE()`)
+runs on the server's local engine, where a remote source's own functions such as
+BigQuery's `FORMAT_DATE` do not exist. Use such a function only in a statement
+that reads one of that source's registered tables (`FROM <registered table>`), or
+compute helper values such as "yesterday's date" in application code.
+
 Where a figure corresponds to a defined business metric, read the metric's
 definition and run *its* SQL instead of writing your own — see the
 "Metrics before hand-written SQL" section of that reference.
