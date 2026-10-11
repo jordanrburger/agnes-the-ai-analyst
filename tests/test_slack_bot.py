@@ -1649,7 +1649,7 @@ def test_mention_cap_hit_gets_ephemeral_not_silence(monkeypatch):
     mgr = _CapMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.14", "user": "U_OK", "text": "<@U07BOT> busy"}))
-    assert len(posts) == 1
+    assert posts == [ev._AT_CAPACITY_MESSAGE]
     assert mgr.sent == []
 
 
@@ -1695,7 +1695,7 @@ def test_mention_cap_hit_on_api_replica_gets_ephemeral_not_silence(monkeypatch):
     app = _FakeApp(conn=conn, mgr=None)  # api-role replica: no ChatManager
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.20", "user": "U_OK", "text": "<@U07BOT> busy"}))
     assert produced, "the producer forward should have been attempted"
-    assert len(posts) == 1
+    assert posts == [ev._AT_CAPACITY_MESSAGE]
 
 
 def test_mention_binding_skipped_when_owner_lost_chat_grant(monkeypatch):
