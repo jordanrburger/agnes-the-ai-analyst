@@ -64,7 +64,7 @@ def test_headers_without_a_server_refuses(tmp_path, monkeypatch):
     assert "t0k" not in r.stderr
 
 
-def test_headers_when_signed_out_refuses(tmp_path, monkeypatch):
+def test_headers_answers_when_the_cli_login_is_signed_out(tmp_path, monkeypatch):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_SERVER", "https://a.example.com")
     monkeypatch.delenv("AGNES_TOKEN", raising=False)
@@ -72,9 +72,20 @@ def test_headers_when_signed_out_refuses(tmp_path, monkeypatch):
 
     telemetry_token.save(RECORD)
     r = CliRunner().invoke(app, ["telemetry", "headers"])
+    assert r.exit_code == 0
+    assert json.loads(r.stdout) == {"Authorization": "Bearer t0k"}
+
+
+def test_headers_signed_out_still_refuses_another_server(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("AGNES_SERVER", "https://b.example.com")
+    monkeypatch.delenv("AGNES_TOKEN", raising=False)
+    from cli.lib import telemetry_token
+
+    telemetry_token.save(RECORD)
+    r = CliRunner().invoke(app, ["telemetry", "headers"])
     assert r.exit_code == 1
     assert r.stdout.strip() == "{}"
-    assert "signed out" in r.stderr
     assert "t0k" not in r.stderr
 
 

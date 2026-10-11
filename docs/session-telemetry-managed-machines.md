@@ -136,7 +136,16 @@ never in the file:
 `agnes telemetry headers` prints the stored token as a JSON header and is what
 `agnes telemetry enable` writes into the user's own `~/.claude/settings.json`.
 The person must have run `agnes telemetry enable` (or have a token stored by
-other means) for the helper to answer.
+other means) for the helper to answer. On a managed machine, `agnes onboard
+--telemetry` does that right after sign-in. The helper answers whenever a server
+is configured and the stored token belongs to it: the telemetry token is its own
+credential, so it keeps working after the CLI login expires. It refuses, printing
+`{}`, only when no token is stored or the stored token belongs to another server.
+
+For unattended installs, `agnes onboard --json --yes` never prompts (the optional
+auto-mode trust declaration is skipped and reported as the `marketplace-trust`
+step) and `--login-timeout <seconds>` (30 to 3600, default 180) widens the
+browser sign-in wait for slow first logins.
 
 ## Codex: machine-wide configuration
 
