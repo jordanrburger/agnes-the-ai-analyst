@@ -331,7 +331,7 @@ def main(argv: list[str]) -> None:
         load_dotenv(env_file, override=False)
     ctx = build_context(args)
     stopped = None
-    started = time.monotonic()
+    started = time.time()
     if not args.report_only:
         try:
             provision(ctx)
@@ -340,7 +340,7 @@ def main(argv: list[str]) -> None:
             stopped = str(exc)
         finally:
             ctx.state.review = ctx.review.to_dict()
-            ctx.state.elapsed_s += time.monotonic() - started
+            ctx.state.elapsed_s += time.time() - started
             ctx.save()
     path = cbb_report.write(ctx, elapsed_s=ctx.state.elapsed_s)
     print(path.read_text())
