@@ -109,9 +109,11 @@ def test_the_funnel_names_the_first_stage_a_lesson_failed(tier):
         {"p1": "bench-is-flag", "p2": "club-churn-excludes-paused"},
         proposals,
         DOMAINS,
+        {"p1": ["d-ops"], "p2": ["d-company", "d-sales"]},
     )
     stages = ("signal", "proposal", "approved")
     assert first_failed(funnel["bench-is-flag"], stages) is None
     assert funnel["bench-is-flag"]["agent_domain_right"] is True
     assert first_failed(funnel["club-churn-excludes-paused"], stages) == "approved"
+    assert funnel["club-churn-excludes-paused"]["agent_domain_right"] is False
     assert first_failed(funnel["fiscal-year-starts-february"], stages) == "signal"

@@ -46,8 +46,16 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
     matches = review.get("matches") or {}
     proposals = _load_json(run_dir / "proposals_final.json", [])
     decisions = list((review.get("decisions") or {}).values())
+    proposed_domains = {
+        row["id"]: row.get("domain_ids") or [] for row in reversed(read_jsonl(run_dir / "proposals.jsonl"))
+    }
     funnel = cbb_score.ingest_funnel(
-        tier, state.signal_matches, matches, proposals, (state.provisioned or {}).get("domains") or {}
+        tier,
+        state.signal_matches,
+        matches,
+        proposals,
+        (state.provisioned or {}).get("domains") or {},
+        proposed_domains,
     )
     threads = state.threads
     signals = [s for t in threads.values() for s in t.get("signals", [])]

@@ -34,6 +34,7 @@ def ingest_funnel(
     matches: Mapping[str, str | None],
     proposals: Sequence[Mapping],
     domain_ids: Mapping[str, str],
+    proposed_domains: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, dict]:
     signalled = {lesson for lesson in signal_matches.values() if lesson}
     proposed = Counter(lesson for lesson in matches.values() if lesson)
@@ -51,7 +52,12 @@ def ingest_funnel(
             "proposals": proposed[lesson_id],
             "actions": sorted({str(p.get("action")) for p in mine}),
             "agent_domain_right": (
-                any(list(p.get("domain_ids") or []) == [wanted_domain] for p in mine) if wanted_domain else None
+                any(
+                    list((proposed_domains or {}).get(p["id"], p.get("domain_ids") or [])) == [wanted_domain]
+                    for p in mine
+                )
+                if wanted_domain
+                else None
             ),
         }
     return out
