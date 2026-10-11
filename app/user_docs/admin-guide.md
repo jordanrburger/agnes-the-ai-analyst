@@ -68,6 +68,8 @@ the project its sync reads. When your instance's main data source is not
 Keboola, Discover cannot browse that instance-level project; pick a Keboola
 project to discover its tables.
 
+A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are

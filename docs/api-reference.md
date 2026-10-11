@@ -8213,7 +8213,10 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/sync/settings
 - /api/sync/status
 - /api/sync/table-subscriptions
-- /api/sync/trigger
+- /api/sync/trigger — a queued sync run includes remote-view rebuild failures
+  in its collected errors and operator alert. The affected rows in
+  `GET /api/admin/registry` expose `last_sync_status: "error"` and
+  `last_sync_error`; both analytics storage modes use the same behavior.
 
 ### `/api/telegram` — Telegram integration
 
