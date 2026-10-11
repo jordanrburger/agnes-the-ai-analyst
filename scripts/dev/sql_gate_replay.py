@@ -27,10 +27,14 @@ def main(path: str) -> None:
     buckets: dict[str, collections.Counter[str]] = {
         "replayable": collections.Counter(),
         "ambiguous_200": collections.Counter(),
+        "unavailable": collections.Counter(),
     }
     with open(path, encoding="utf-8") as handle:
         for line in handle:
-            preview = (json.loads(line).get("params") or {}).get("sql_preview") or ""
+            preview = (json.loads(line).get("params") or {}).get("sql_preview")
+            if not isinstance(preview, str) or not preview.strip():
+                buckets["unavailable"]["sql_preview_missing"] += 1
+                continue
             bucket = "replayable" if len(preview) < PREVIEW_CAP else "ambiguous_200"
             result = parse_sql(preview, max_bytes=256 * 1024)
             buckets[bucket][_outcome(result, ParsedSql, function_allowed)] += 1
