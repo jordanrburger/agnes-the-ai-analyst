@@ -456,29 +456,30 @@ body.chat-page-body main { margin: 0; padding: 0; }
 .cloud-chat-tools-note {
   flex: 0 0 auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-6);
-  font-size: var(--text-sm);
-  max-height: 30vh;
-  overflow-y: auto;
-  color: var(--ds-accent-warn-ink);
-  background: linear-gradient(var(--ds-accent-warn-bg), var(--ds-accent-warn-bg)), var(--ds-surface);
-  border-bottom: 1px solid var(--ds-accent-warn-line);
+  padding: var(--space-1) var(--space-6);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--ds-text-secondary);
 }
 .cloud-chat-tools-note[hidden] { display: none; }
-.cloud-chat-tools-note-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.cloud-chat-tools-note-body summary { cursor: pointer; }
-.cloud-chat-tools-note-names { padding-left: var(--space-4); color: var(--ds-text-secondary); }
+.cloud-chat-tools-note-body {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-tools-note-body a { color: inherit; text-decoration: underline; }
 .cloud-chat-tools-note-dismiss {
   flex: 0 0 auto;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
+  line-height: 1;
   cursor: pointer;
-  position: sticky;
-  top: 0;
 }
 .cloud-chat-subject-label { flex: 0 0 auto; }
 .cloud-chat-subject-link {

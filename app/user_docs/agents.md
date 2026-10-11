@@ -292,14 +292,16 @@ person signs in with their own login offers three choices under
 Whoever runs an agent, its owner included, is warned about the passthrough
 tools that are missing or limited for them, with the reason. The warning is
 labelled **Passthrough tools, checked at run start**: it is one snapshot taken
-when the run starts and then reused everywhere — the banner at the top of a new
+when the run starts and then reused everywhere — the note at the top of a new
 chat, the agent's card and the connection rows on [Agents](/agents),
 `agnes agent show <id>`, the result of `agnes agent ask` (printed before the
 answer), a scheduled or triggered run's result, and the agent's own
 instructions, so it says so in its first reply instead of promising a step it
 cannot take. It is not refreshed during the run and it does not cover built-in
-tools. In the chat banner, tools held back for the same reason on the same
-connection share one line with a count; expand it to see their names. A tool or connection your groups may not see at all
+tools. In the chat it appears as one quiet line above the conversation (for
+example "2 connections not connected - some tools are unavailable", with a
+link to connect them); hover it for the details, or dismiss it with the x and
+it stays away for that conversation. A tool or connection your groups may not see at all
 is counted, not named. If the check itself fails, every one of those places says so; that is
 never the same as "everything is available".
 

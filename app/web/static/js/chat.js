@@ -1387,6 +1387,59 @@ function _toolsNoteLines(snapshot) {
   return lines;
 }
 
+const _TOOLS_NOTE_DISMISSED_KEY = "agnes-chat-tools-note-dismissed";
+const _TOOLS_NOTE_DISMISSED_MAX = 200;
+const _CONNECTIONS_HREF = "/me/connections";
+
+function _toolsNoteDismissedIds() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(_TOOLS_NOTE_DISMISSED_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === "string") : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _isToolsNoteDismissed(chatId) {
+  return !!chatId && _toolsNoteDismissedIds().includes(chatId);
+}
+
+function _rememberToolsNoteDismissed(chatId) {
+  if (!chatId) return;
+  const ids = _toolsNoteDismissedIds().filter((id) => id !== chatId);
+  ids.push(chatId);
+  try {
+    localStorage.setItem(_TOOLS_NOTE_DISMISSED_KEY, JSON.stringify(ids.slice(-_TOOLS_NOTE_DISMISSED_MAX)));
+  } catch (e) {
+    return;
+  }
+}
+
+function _toolsNoteSummary(snapshot, agentId) {
+  if (!snapshot || !snapshot.tools_check) return null;
+  if (snapshot.tools_check === "failed") {
+    return { text: "Tool availability could not be checked", linkLabel: "", href: "" };
+  }
+  const unavailable = snapshot.tools_unavailable || [];
+  const limited = snapshot.tools_limited || [];
+  const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
+  if (!unavailable.length && !limited.length && !hidden) return null;
+  const onlyNotSignedIn = !limited.length && !hidden && unavailable.every((t) => t.reason === "credential_missing");
+  if (onlyNotSignedIn) {
+    const connections = new Set(unavailable.map((t, i) => t.source_id || `unidentified-${i}`)).size;
+    return {
+      text: `${connections} ${connections === 1 ? "connection" : "connections"} not connected \u2013 some tools are unavailable`,
+      linkLabel: "Connect",
+      href: _CONNECTIONS_HREF,
+    };
+  }
+  return {
+    text: "Some tools are unavailable in this chat",
+    linkLabel: "Details",
+    href: agentId ? `/agents?open=${encodeURIComponent(agentId)}` : _CONNECTIONS_HREF,
+  };
+}
+
 function _hideToolsNote() {
   const host = $("chat-tools-note");
   if (host) host.hidden = true;
@@ -1399,32 +1452,27 @@ function _renderToolsNote(snapshot) {
   const dismiss = $("chat-tools-note-dismiss");
   if (dismiss) {
     dismiss.onclick = () => {
-      _toolsNoteByChat.delete(currentChatId);
+      _rememberToolsNoteDismissed(currentChatId);
       _hideToolsNote();
     };
   }
-  const lines = _toolsNoteLines(snapshot);
   body.textContent = "";
-  if (!lines.length) {
+  const summary = _isToolsNoteDismissed(currentChatId) ? null : _toolsNoteSummary(snapshot, _currentAgentId);
+  if (!summary) {
     host.hidden = true;
     return;
   }
-  lines.forEach((line, index) => {
-    if (line.names && line.names.length > 1) {
-      const group = document.createElement("details");
-      const summary = document.createElement("summary");
-      summary.textContent = line.text;
-      const names = document.createElement("div");
-      names.className = "cloud-chat-tools-note-names";
-      names.textContent = line.names.join(", ");
-      group.append(summary, names);
-      body.appendChild(group);
-      return;
-    }
-    const row = document.createElement(index === 0 ? "strong" : "div");
-    row.textContent = line.text;
-    body.appendChild(row);
-  });
+  const text = document.createElement("span");
+  text.textContent = summary.text;
+  body.appendChild(text);
+  if (summary.href) {
+    body.append(" \u00b7 ");
+    const link = document.createElement("a");
+    link.href = summary.href;
+    link.textContent = summary.linkLabel;
+    body.appendChild(link);
+  }
+  host.title = _toolsNoteLines(snapshot).map((line) => line.text).join("\n");
   host.hidden = false;
 }
 
