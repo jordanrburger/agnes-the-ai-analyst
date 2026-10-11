@@ -60,9 +60,12 @@ def get_memory_improvement_policy_text() -> str:
         if owner:
             agent = agents_repo().get_by_slug(owner["id"], MEMORY_IMPROVEMENT_AGENT_SLUG)
             if agent:
-                text = (resolve_agent_prompt(agent) or agent.get("system_prompt") or "").strip()
-                if text and not _is_superseded_default(text):
-                    return text
+                bound = (resolve_agent_prompt(agent) or "").strip()
+                if bound:
+                    return bound
+                stored = (agent.get("system_prompt") or "").strip()
+                if stored and not _is_superseded_default(stored):
+                    return stored
     except Exception:
         logger.warning("memory-improvement policy lookup failed; using built-in default", exc_info=True)
     return DEFAULT_POLICY

@@ -243,9 +243,9 @@ only `verified` proposals, which the memory checks set. With the default
 
 The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
-profile to git. Instructions that are still an earlier built-in default,
-unedited, are read as the current default; nothing is rewritten, and edited
-instructions are used as they are. Cost lands in the `llm_calls` ledger under workload
+profile to git. Stored instructions that are still an earlier built-in
+default, unedited, are read as the current default; nothing is rewritten, and
+edited or git-bound instructions are used as they are. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
 
 ## Explicit capture (M5a)
