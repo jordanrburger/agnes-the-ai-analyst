@@ -2832,6 +2832,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
+    ("auth", "sso", "group_sync_enabled"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and

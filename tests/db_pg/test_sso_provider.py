@@ -707,6 +707,7 @@ def _set_sso_group_sync(client, admin_token, enabled: bool):
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert r.status_code == 200, r.text
+    assert r.json()["restart_required"] is False
 
 
 def _signed_in_sso(client, monkeypatch):
