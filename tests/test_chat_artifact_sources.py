@@ -503,6 +503,7 @@ def test_the_conversation_aggregate_ranks_writes_above_reads_and_dedupes():
         "version": 5,
         "roles": [ROLE_COMMENTED, ROLE_READ],
         "new_version": None,
+        "head_version": 5,
         "comment_url": "https://a.example.com/p/shr_2/review",
     }
     assert rows[1]["roles"] == [ROLE_READ] and rows[1]["version"] == 2 and rows[1]["comment_url"] is None
@@ -522,6 +523,39 @@ def test_a_new_version_names_its_number_and_becomes_the_version_touched():
     (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
     assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
     assert row["new_version"] == 6 and row["version"] == 6
+
+
+def test_a_cli_publish_does_not_label_the_write_with_the_head_version():
+    turns = [
+        [
+            _tool(
+                "mcp__agnes__artifact_read",
+                {"artifact_id": "art2", "version": 4},
+                _read_result(artifact_id="art2", version=4),
+            )
+        ],
+        [_tool("Bash", {"command": "agnes artifact update art2 --base-version 4 --file f.md"}, "{}")],
+    ]
+    (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
+    assert row["new_version"] is None
+    assert row["head_version"] == 5
+    assert row["version"] == 5
+
+
+def test_a_cli_publish_keeps_the_read_version_when_the_head_is_pinned_below_it():
+    turns = [
+        [
+            _tool(
+                "mcp__agnes__artifact_read",
+                {"artifact_id": "art2", "version": 7},
+                _read_result(artifact_id="art2", version=7),
+            )
+        ],
+        [_tool("Bash", {"command": "agnes artifact update art2 --base-version 7 --file f.md"}, "{}")],
+    ]
+    (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert row["new_version"] is None and row["head_version"] == 5 and row["version"] == 7
 
 
 def test_the_sessions_own_subject_is_listed_as_discussed_even_before_it_is_read():
@@ -1260,3 +1294,36 @@ def test_prior_reads_sharing_a_timestamp_keep_transcript_order():
         SimpleNamespace(id="2", role="assistant", parts=read(2), created_at=t0),
     ]
     assert [u.version for u in artifact_read_uses_at_or_before("3", rows)] == [1, 2]
+
+
+def test_a_declared_claim_resolving_to_a_read_artifact_by_another_name_is_folded_into_the_derived_claim():
+    sources = {
+        "declared": True,
+        "claims": [{"kind": "artifact", "ref": "https://a.example.com/p/shr_1", "verified": True}],
+    }
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    out = attach_artifact_sources(sources, parts, USER, resolver=lambda ref, user: _resolver("shr_1", user))
+    artifact_claims = [c for c in out["claims"] if c["kind"] == "artifact"]
+    assert [(c["ref"], c["version"]) for c in artifact_claims] == [("art1", 2)]
+
+
+def test_a_read_whose_result_names_no_version_stays_unversioned():
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1"}, "not json")]
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert [c["version"] for c in out["claims"]] == [None]
+
+
+@pytest.mark.parametrize("wrap", ["blocks", "content_dict", "structured"])
+def test_a_wrapped_mcp_result_is_unwrapped(wrap):
+    text = _query_result()
+    if wrap == "blocks":
+        result = [{"type": "text", "text": text}]
+    elif wrap == "content_dict":
+        result = {"content": [{"type": "text", "text": text}], "isError": False}
+    else:
+        result = {"structuredContent": json.loads(text), "content": []}
+    parts = [_tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "infra_cost"}, result)]
+    (use,) = artifact_uses(parts)
+    assert use.refreshed_at == "2026-09-28T10:00:00Z"
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert out["claims"][0]["refreshed_at"] == "2026-09-28T10:00:00Z"

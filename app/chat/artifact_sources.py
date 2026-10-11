@@ -220,25 +220,35 @@ def _bare_tool_name(tool: str) -> str | None:
     return name
 
 
-def _result_json(result: Any) -> dict[str, Any]:
-    """The tool's result as a dict, when it is one (or serialises one).
+def _json_object(text: str) -> dict[str, Any]:
+    text = text.strip()
+    if not text.startswith("{"):
+        return {}
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
-    The native runner joins the MCP server's content blocks into one text —
-    the JSON the tool returned — and the kai engine forwards the output as
-    a string or JSON-dumps it. Anything that is not an object answers `{}`:
-    the fields read out of it are all optional.
-    """
-    if isinstance(result, dict):
-        return result
+
+def _text_of_blocks(blocks: Any) -> str:
+    if not isinstance(blocks, list):
+        return ""
+    return "".join(b["text"] for b in blocks if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+def _result_json(result: Any) -> dict[str, Any]:
     if isinstance(result, str):
-        text = result.strip()
-        if text.startswith("{"):
-            try:
-                parsed = json.loads(text)
-            except ValueError:
-                return {}
-            return parsed if isinstance(parsed, dict) else {}
-    return {}
+        return _json_object(result)
+    if isinstance(result, list):
+        return _json_object(_text_of_blocks(result))
+    if not isinstance(result, dict):
+        return {}
+    structured = result.get("structuredContent")
+    if isinstance(structured, dict):
+        return structured
+    unwrapped = _json_object(_text_of_blocks(result.get("content")))
+    return unwrapped or result
 
 
 def _int_or_none(value: Any) -> int | None:
@@ -822,6 +832,8 @@ def attach_artifact_sources(
         res = resolve(ref)
         if res is None or not res.get("artifact_id"):
             continue  # not the viewer's to see — never show the model's id
+        if res["artifact_id"] in by_artifact:
+            continue
         kept.append(
             {
                 **_artifact_claim(res, version=None, query=None, refreshed_at=None),
@@ -914,7 +926,10 @@ def conversation_artifacts(
     for aid in order:
         row = rows[aid]
         roles = [r for r in _ROLE_ORDER if r in row["_roles"]]
-        if row["version"] is None:
+        published_unnumbered = ROLE_NEW_VERSION in row["_roles"] and row["new_version"] is None
+        if row["version"] is None or (
+            published_unnumbered and row["_head"] is not None and row["_head"] > row["version"]
+        ):
             row["version"] = row["_head"]
         out.append(
             {
@@ -925,6 +940,7 @@ def conversation_artifacts(
                 "version": row["version"],
                 "roles": roles,
                 "new_version": row["new_version"],
+                "head_version": row["_head"],
                 "comment_url": row["comment_url"],
             }
         )

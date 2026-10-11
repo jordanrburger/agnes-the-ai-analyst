@@ -77,6 +77,9 @@ function handleExpiredSession() { return false; }
 function _artifactStartMessage() { return 'could not start'; }
 function _brandName() { return 'Agnes'; }
 let _lastArtifactsStrip = null;
+let _composerInputGen = 0;
+const prefills = [];
+function _prefillArtifactStarter(...args) { prefills.push(args); }
 const strips = [];
 function _syncArtifactsStrip(items) { strips.push(items); }
 const tick = () => new Promise((r) => setTimeout(r, 0));
