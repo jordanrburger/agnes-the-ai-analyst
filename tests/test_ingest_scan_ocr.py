@@ -302,6 +302,50 @@ def test_a_400_pauses_the_run_after_one_attempt_never_retried(tmp_path, monkeypa
     assert disabled == {"disabled_reason": "http_400", "provider_error": "invalid_request_error: unsupported model"}
 
 
+_CONTENT_FILTER_400 = (
+    "Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+    "'message': 'Output blocked by content filtering policy'}}"
+)
+
+
+def test_a_content_filter_400_fails_only_that_page_and_never_pauses_the_run(tmp_path, monkeypatch):
+    """The provider's content filter refusing ONE page's output is about that
+    page, not the credential: it must not pause scan OCR for every document
+    that follows (a live run went text-less for the rest of the crawl)."""
+    client = _FakeClient(_ProviderError(400, _CONTENT_FILTER_400), "page two text")
+    settings = _enable(monkeypatch, client, max_attempts=3)
+    _fixed_provider(monkeypatch)
+
+    markdown = ScanTranscriber(settings, client=client).transcribe(_scan_pdf(tmp_path, pages=2))
+
+    assert "page two text" in markdown
+    assert len(client.calls) == 2, "the filtered page is not retried; the next page is still transcribed"
+    assert scan_ocr.run_disabled() is None
+
+
+@pytest.mark.parametrize("concurrency", [1, 3])
+def test_filtered_opening_pages_do_not_count_as_leading_failures(tmp_path, monkeypatch, concurrency):
+    filtered = _ProviderError(400, _CONTENT_FILTER_400)
+    client = _FakeClient(filtered, filtered, filtered, "page four text")
+    settings = _enable(monkeypatch, client, max_attempts=1, concurrency=concurrency)
+    _fixed_provider(monkeypatch)
+
+    transcriber = ScanTranscriber(settings, client=client)
+    markdown = transcriber.transcribe(_scan_pdf(tmp_path, pages=4))
+
+    assert "page four text" in markdown
+    assert len(client.calls) == 4
+    assert transcriber.last_usage["failed_pages"] == 3
+    assert scan_ocr.run_disabled() is None
+
+
+def test_the_content_filter_is_not_a_permanent_refusal():
+    assert scan_ocr._permanent_refusal_reason(_ProviderError(400, _CONTENT_FILTER_400)) is None
+    assert scan_ocr._permanent_refusal_reason(_ProviderError(400, "invalid_request_error: unsupported model")) == (
+        "http_400"
+    )
+
+
 @pytest.mark.parametrize("status", [400, 401, 403])
 def test_401_and_403_pause_the_run_exactly_like_400(tmp_path, monkeypatch, status):
     client = _FakeClient(_ProviderError(status, "refused"))

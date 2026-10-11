@@ -55,6 +55,7 @@ _REASONS: dict[str, str] = {
     "issue_support_reply": "You reported this issue",
     "certification_request_resolved": "You asked for or voted on this certification request",
     "admin_queue": "You are an admin on this instance",
+    "sharepoint_crawl_overdue": "You are an admin on this instance",
     "agent_share_decision": "You asked to share this agent",
     "agent_share_declined": "You asked to share this agent",
     "agent_share_changed": "You own this agent",
@@ -69,6 +70,7 @@ NEEDS_YOU_KINDS: frozenset[str] = frozenset(
         "agent_share_declined",
         "artifact_expiry",
         "artifact_code_review",
+        "sharepoint_crawl_overdue",
     }
 )
 NOTIFICATION_SECTIONS: tuple[str, ...] = ("needs_you", "updates")

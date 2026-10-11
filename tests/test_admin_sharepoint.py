@@ -5220,6 +5220,36 @@ class TestConnectionClone:
         assert "scopes" not in detail["config"]
         assert "extraction" not in detail["config"]
 
+    def test_clone_drops_the_sources_graph_subscription_records(self, seeded_app):
+        """A clone starts with no scopes, so an inherited subscription record
+        reads as "a drive that left scope" — and the clone's first ensure or
+        nightly renewal sweep would DELETE the source's live Graph
+        subscription. The clone must carry none of them."""
+        from connectors.sharepoint.subscriptions import connection_needs_renewal
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="clone-subs-source")
+        source_connections_repo().config_patch(
+            conn_id,
+            {
+                "webhook_secret": "s3cret",
+                "webhook_subscriptions": [
+                    {"drive_id": "drive-a", "subscription_id": "sub-live", "expires_at": "2099-01-01T00:00:00+00:00"}
+                ],
+            },
+        )
+
+        r = c.post(f"{BASE}/{conn_id}/clone", json={"name": "clone-subs-target"}, headers=_auth(token))
+        assert r.status_code == 201, r.text
+        clone = source_connections_repo().get(r.json()["id"])
+
+        assert "webhook_subscriptions" not in clone["config"]
+        assert connection_needs_renewal(clone, datetime.datetime.now(datetime.timezone.utc)) is False
+        source = source_connections_repo().get(conn_id)
+        assert source["config"]["webhook_subscriptions"][0]["subscription_id"] == "sub-live"
+
     def test_clone_copies_a_vault_secret_so_the_clone_resolves_without_reupload(self, seeded_app, monkeypatch):
         """The clone's whole point is a working sibling with zero scopes —
         when the source's certificate lives in its OWN vault slot (rather

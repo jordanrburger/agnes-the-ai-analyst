@@ -57,12 +57,15 @@ delivered" — and nothing is claimed undeliverable on a guess.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import re
 import subprocess
 import sys
 import threading
+import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -321,6 +324,7 @@ def record_archive_uploads(chat_id: str, entries: list[UploadEntry]) -> None:
         from app.coordination.factory import coordination
 
         coordination().kv_set(_archive_record_key(chat_id), json.dumps(entries_payload), ttl_s=_ARCHIVE_RECORD_TTL_S)
+        coordination().kv_set(_workspace_generation_key(chat_id), uuid.uuid4().hex, ttl_s=_ARCHIVE_RECORD_TTL_S)
     except Exception:
         logger.debug("kai workspace: could not record the archive's uploads for %s", chat_id, exc_info=True)
 
@@ -332,6 +336,7 @@ def clear_archive_uploads(chat_id: str) -> None:
         from app.coordination.factory import coordination
 
         coordination().kv_delete(_archive_record_key(chat_id))
+        coordination().kv_delete(_workspace_generation_key(chat_id))
     except Exception:
         logger.debug("kai workspace: could not clear the archive record for %s", chat_id, exc_info=True)
 
@@ -532,6 +537,8 @@ _MAX_SIDECARS_PER_TURN = 8
 
 _MAX_NAMES_IN_NOTE = 5
 
+DEFAULT_SIDECAR_MAX_PARTS = 40
+
 _EXTRACTION_WORKERS = 2
 
 _FINISHED_EXTRACTIONS_KEPT = 8
@@ -547,6 +554,11 @@ class TextSidecar:
     name: str
     text: str
     truncated: bool
+    part: int
+    has_more: bool
+    sent_bytes: int
+    total_bytes: int
+    capped: bool = False
     converted_to: str | None = None
 
 
@@ -556,6 +568,7 @@ class SidecarPlan:
     deferred: list[UploadEntry]
     failed: list[UploadEntry]
     unreadable: list[UploadEntry]
+    progress_updates: dict[str, dict | None]
     refused: list[UploadEntry] = field(default_factory=list)
     converting: list[UploadEntry] = field(default_factory=list)
 
@@ -572,6 +585,165 @@ def sidecar_name(entry: UploadEntry) -> str:
     return f"{entry.name}.txt"
 
 
+def _sidecar_part_name(base_name: str, part: int) -> str:
+    return f"{base_name}.part{part}.txt"
+
+
+DEFAULT_SIDECAR_PROGRESS_TTL_HOURS = 24
+
+
+def _sidecar_progress_key(chat_id: str) -> str:
+    return f"kai:sidecar-progress:{chat_id}"
+
+
+def load_sidecar_progress(chat_id: str, *, max_age_s: float | None = None) -> dict[str, dict]:
+    if not chat_id:
+        return {}
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_sidecar_progress_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not read sidecar progress for %s", chat_id, exc_info=True)
+        return {}
+    if not raw:
+        return {}
+    try:
+        loaded = json.loads(raw)
+        if not isinstance(loaded, dict):
+            return {}
+    except (ValueError, TypeError):
+        return {}
+    if max_age_s is None:
+        return loaded
+    now = time.time()
+    fresh: dict[str, dict] = {}
+    for name, entry in loaded.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            saved_at = float(entry["saved_at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if now - saved_at <= max_age_s:
+            fresh[name] = entry
+    return fresh
+
+
+def save_sidecar_progress(
+    chat_id: str, progress: dict[str, dict], *, ttl_s: int = DEFAULT_SIDECAR_PROGRESS_TTL_HOURS * 3600
+) -> None:
+    if not chat_id:
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        if progress:
+            stamped = {name: {**entry, "saved_at": time.time()} for name, entry in progress.items()}
+            coordination().kv_set(_sidecar_progress_key(chat_id), json.dumps(stamped), ttl_s=ttl_s)
+        else:
+            coordination().kv_delete(_sidecar_progress_key(chat_id))
+    except Exception:
+        logger.debug("kai workspace: could not save sidecar progress for %s", chat_id, exc_info=True)
+
+
+def _sidecar_terminal_key(chat_id: str) -> str:
+    return f"kai:sidecar-terminal:{chat_id}"
+
+
+def _workspace_generation_key(chat_id: str) -> str:
+    return f"kai:workspace-generation:{chat_id}"
+
+
+def _workspace_generation(chat_id: str) -> str | None:
+    try:
+        from app.coordination.factory import coordination
+
+        return coordination().kv_get(_workspace_generation_key(chat_id)) or None
+    except Exception:
+        logger.debug("kai workspace: could not read the workspace generation for %s", chat_id, exc_info=True)
+        return None
+
+
+def load_sidecar_terminal(chat_id: str) -> dict[str, tuple[tuple[int, ...], int | None]]:
+    if not chat_id:
+        return {}
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_sidecar_terminal_key(chat_id))
+        loaded = json.loads(raw) if raw else {}
+    except Exception:
+        logger.debug("kai workspace: could not read sidecar terminal record for %s", chat_id, exc_info=True)
+        return {}
+    if not isinstance(loaded, dict):
+        return {}
+    generation = _workspace_generation(chat_id)
+    now = time.time()
+    fresh: dict[str, tuple[tuple[int, ...], int | None]] = {}
+    for name, entry in loaded.items():
+        try:
+            if now - float(entry["saved_at"]) > _ARCHIVE_RECORD_TTL_S or entry.get("generation") != generation:
+                continue
+            cap = entry.get("cap")
+            fresh[name] = (tuple(int(v) for v in entry["stamp"]), int(cap) if cap is not None else None)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return fresh
+
+
+def record_sidecar_terminal(
+    chat_id: str, completed: Iterable[UploadEntry], capped: Iterable[UploadEntry], *, max_parts: int
+) -> None:
+    completed, capped = list(completed), list(capped)
+    if not chat_id or not (completed or capped):
+        return
+    try:
+        from app.coordination.factory import coordination
+
+        raw = coordination().kv_get(_sidecar_terminal_key(chat_id))
+        record = json.loads(raw) if raw else {}
+        if not isinstance(record, dict):
+            record = {}
+        now = time.time()
+        generation = _workspace_generation(chat_id)
+        record = {
+            name: entry
+            for name, entry in record.items()
+            if isinstance(entry, dict)
+            and now - float(entry.get("saved_at", 0)) <= _ARCHIVE_RECORD_TTL_S
+            and entry.get("generation") == generation
+        }
+        for entry in completed:
+            record[entry.name] = {"stamp": list(entry.stamp), "saved_at": now, "generation": generation}
+        for entry in capped:
+            record[entry.name] = {
+                "stamp": list(entry.stamp),
+                "saved_at": now,
+                "generation": generation,
+                "cap": max_parts,
+            }
+        coordination().kv_set(_sidecar_terminal_key(chat_id), json.dumps(record), ttl_s=_ARCHIVE_RECORD_TTL_S)
+    except Exception:
+        logger.debug("kai workspace: could not save sidecar terminal record for %s", chat_id, exc_info=True)
+
+
+def _cursor_of(state: object, stamp: tuple[int, int, int]) -> tuple[int, int] | None:
+    if not isinstance(state, dict):
+        return None
+    stored_stamp = state.get("stamp")
+    if not isinstance(stored_stamp, (list, tuple)) or tuple(stored_stamp) != tuple(stamp):
+        return None
+    offset, part = state.get("offset"), state.get("part")
+    if type(offset) is not int or type(part) is not int or offset < 0 or part < 0:
+        return None
+    return offset, part
+
+
+def _starts_inside_character(encoded: bytes, offset: int) -> bool:
+    return 0 < offset < len(encoded) and (encoded[offset] & 0xC0) == 0x80
+
+
 class ExtractedText(str):
     capped: bool
 
@@ -581,22 +753,25 @@ class ExtractedText(str):
         return instance
 
 
-def _extraction_key(path: Path) -> tuple[str, int, int, int, int]:
+_MAX_EXTRACTED_TEXT_BYTES = DEFAULT_SIDECAR_MAX_PARTS * MAX_TURN_UPLOAD_BYTES
+
+
+def _extraction_key(path: Path, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> tuple[str, int, int, int, int, int]:
     from src.ingest.convert import ooxml_total_limit_mb
 
     limits = (_child_memory_mb(), ooxml_total_limit_mb())
     try:
         stat = path.stat()
-        return (str(path), stat.st_size, stat.st_mtime_ns, *limits)
+        return (str(path), stat.st_size, stat.st_mtime_ns, *limits, max_bytes)
     except OSError:
-        return (str(path), 0, 0, *limits)
+        return (str(path), 0, 0, *limits, max_bytes)
 
 
 _CHILD_KILL_GRACE_S = 5
 
 
-def _child_command(path: str, memory_bytes: int) -> list[str]:
-    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(MAX_TURN_UPLOAD_BYTES)]
+def _child_command(path: str, memory_bytes: int, max_bytes: int) -> list[str]:
+    return [sys.executable, "-m", "src.ingest.extract_cli", path, str(memory_bytes), str(max_bytes)]
 
 
 _DEFAULT_CHILD_MEMORY_MB = 4096
@@ -612,10 +787,10 @@ def _child_memory_mb() -> int:
     return _DEFAULT_CHILD_MEMORY_MB if memory_mb < 0 else memory_mb
 
 
-def _child_extract(path: str) -> bytes:
+def _child_extract(path: str, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> bytes:
     try:
         result = subprocess.run(
-            _child_command(path, _child_memory_mb() * 1024 * 1024),
+            _child_command(path, _child_memory_mb() * 1024 * 1024, max_bytes),
             capture_output=True,
             timeout=EXTRACTION_TIMEOUT_S + _CHILD_KILL_GRACE_S,
             check=False,
@@ -638,17 +813,17 @@ def _child_extract(path: str) -> bytes:
     return result.stdout
 
 
-def _extract_capped_text(path: str) -> ExtractedText:
-    data = _child_extract(path)
-    return ExtractedText(data[:MAX_TURN_UPLOAD_BYTES].decode("utf-8", "ignore"), len(data) > MAX_TURN_UPLOAD_BYTES)
+def _extract_capped_text(path: str, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> ExtractedText:
+    data = _child_extract(path, max_bytes)
+    return ExtractedText(data[:max_bytes].decode("utf-8", "ignore"), len(data) > max_bytes)
 
 
-def _extraction_future(path: Path) -> Future:
-    key = _extraction_key(path)
+def _extraction_future(path: Path, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> Future:
+    key = _extraction_key(path, max_bytes)
     with _extractions_lock:
         future = _extractions.get(key)
         if future is None:
-            future = _extraction_pool.submit(_extract_capped_text, str(path))
+            future = _extraction_pool.submit(_extract_capped_text, str(path), max_bytes)
             _extractions[key] = future
             finished = [k for k, f in _extractions.items() if f.done()]
             for k in finished[: max(0, len(finished) - _FINISHED_EXTRACTIONS_KEPT)]:
@@ -656,8 +831,8 @@ def _extraction_future(path: Path) -> Future:
         return future
 
 
-def _document_text(path: Path) -> str | None:
-    future = _extraction_future(path)
+def _document_text(path: Path, max_bytes: int = _MAX_EXTRACTED_TEXT_BYTES) -> str | None:
+    future = _extraction_future(path, max_bytes)
     try:
         return future.result(timeout=EXTRACTION_TIMEOUT_S)
     except FuturesTimeout:
@@ -673,17 +848,22 @@ def _document_text(path: Path) -> str | None:
         return ""
 
 
-def _fit_text(text: str, remaining: int, extraction_capped: bool) -> tuple[str, bool]:
-    encoded = text.encode("utf-8")
-    if len(encoded) <= remaining:
-        return text, extraction_capped
-    return encoded[:remaining].decode("utf-8", "ignore"), True
+def _utf8_safe_prefix(data: bytes) -> bytes:
+    for cut in range(len(data), max(len(data) - 3, 0) - 1, -1):
+        try:
+            data[:cut].decode("utf-8")
+            return data[:cut]
+        except UnicodeDecodeError:
+            continue
+    return b""
 
 
 def text_sidecars(
     too_big: list[UploadEntry],
     budget_bytes: int,
     taken_names: Collection[str] = frozenset(),
+    progress: Mapping[str, dict] | None = None,
+    max_parts: int = DEFAULT_SIDECAR_MAX_PARTS,
     conversions: Any = None,
 ) -> SidecarPlan:
     sidecars: list[TextSidecar] = []
@@ -692,34 +872,40 @@ def text_sidecars(
     unreadable: list[UploadEntry] = []
     refused: list[UploadEntry] = []
     converting: list[UploadEntry] = []
+    progress_updates: dict[str, dict | None] = {}
+    progress = progress or {}
     from src.ingest.convert import oversized_ooxml_reason
 
     remaining = budget_bytes - _NOTE_ALLOWANCE_BYTES
     channel_has_room = MAX_TURN_UPLOAD_BYTES - _NOTE_ALLOWANCE_BYTES >= _MIN_SIDECAR_BYTES
+    max_extracted_bytes = max_parts * MAX_TURN_UPLOAD_BYTES
     for entry in too_big:
         directly_readable = has_text_sidecar_extension(entry.name)
         convertible = conversions is not None and has_convertible_extension(entry.name)
-        if (
-            not channel_has_room
-            or not (directly_readable or convertible)
-            or sidecar_name(entry) in taken_names
-            or (entry.path.parent / sidecar_name(entry)).exists()
-        ):
+        if not channel_has_room or not (directly_readable or convertible):
             failed.append(entry)
             continue
+        state = progress.get(entry.name)
+        cursor = _cursor_of(state, entry.stamp)
+        resuming = cursor is not None
+        offset, part = cursor if cursor is not None else (0, 0)
+        saved_digest = state.get("digest") if resuming else None
         if remaining < _MIN_SIDECAR_BYTES or len(sidecars) >= _MAX_SIDECARS_PER_TURN:
             deferred.append(entry)
+            if not resuming:
+                progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
             continue
         if oversized_ooxml_reason(entry.path):
             refused.append(entry)
             continue
-        source = entry
         converted_to = None
         extraction_capped = False
         if directly_readable:
-            text = _document_text(entry.path)
+            text = _document_text(entry.path, max_extracted_bytes)
             if text is None:
                 deferred.append(entry)
+                if not resuming:
+                    progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
                 continue
             extraction_capped = getattr(text, "capped", False)
         else:
@@ -731,12 +917,16 @@ def text_sidecars(
                 continue
             if outcome.kind == "deferred":
                 deferred.append(entry)
+                if not resuming:
+                    progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
                 continue
             if outcome.kind == "ready" and outcome.derived is not None:
                 converted_to = outcome.derived.name
-                text = _document_text(outcome.derived.path)
+                text = _document_text(outcome.derived.path, max_extracted_bytes)
                 if text is None:
                     deferred.append(entry)
+                    if not resuming:
+                        progress_updates[entry.name] = {"stamp": list(entry.stamp), "offset": 0, "part": 0}
                     continue
                 extraction_capped = getattr(text, "capped", False)
             elif outcome.kind == "unsupported" and not directly_readable:
@@ -745,20 +935,55 @@ def text_sidecars(
         if not text:
             unreadable.append(entry)
             continue
-        text, truncated = _fit_text(text, remaining, extraction_capped)
-        name = f"{converted_to}.txt" if converted_to else sidecar_name(source)
-        if converted_to and (name in taken_names or any(existing.name == name for existing in sidecars)):
+        base_name = converted_to if converted_to else entry.name
+        encoded = text.encode("utf-8")
+        total_bytes = len(encoded)
+        digest = hashlib.sha256(encoded).hexdigest()[:16]
+        if (
+            offset >= total_bytes
+            or _starts_inside_character(encoded, offset)
+            or (isinstance(saved_digest, str) and saved_digest != digest)
+        ):
+            offset, part = 0, 0
+        if part > 0 and part >= max_parts:
             failed.append(entry)
+            progress_updates[entry.name] = None
+            continue
+        chunk_bytes = _utf8_safe_prefix(encoded[offset : offset + remaining])
+        new_offset = offset + len(chunk_bytes)
+        part += 1
+        capped = (new_offset < total_bytes and part >= max_parts) or (new_offset >= total_bytes and extraction_capped)
+        has_more = new_offset < total_bytes and not capped
+        name = f"{base_name}.txt" if part == 1 and not has_more else _sidecar_part_name(base_name, part)
+        if name in taken_names or (entry.path.parent / name).exists() or any(s.name == name for s in sidecars):
+            failed.append(entry)
+            if resuming:
+                progress_updates[entry.name] = None
             continue
         sidecars.append(
-            TextSidecar(source=source, name=name, text=text, truncated=truncated, converted_to=converted_to)
+            TextSidecar(
+                source=entry,
+                name=name,
+                text=chunk_bytes.decode("utf-8"),
+                truncated=has_more or capped,
+                part=part,
+                has_more=has_more,
+                sent_bytes=new_offset,
+                total_bytes=total_bytes,
+                capped=capped,
+                converted_to=converted_to,
+            )
         )
-        remaining -= len(text.encode("utf-8"))
+        remaining -= len(chunk_bytes)
+        progress_updates[entry.name] = (
+            {"stamp": list(entry.stamp), "offset": new_offset, "part": part, "digest": digest} if has_more else None
+        )
     return SidecarPlan(
         sidecars=sidecars,
         deferred=deferred,
         failed=failed,
         unreadable=unreadable,
+        progress_updates=progress_updates,
         refused=refused,
         converting=converting,
     )
@@ -771,21 +996,49 @@ def sidecar_part(sidecar: TextSidecar) -> dict[str, str]:
 def sidecar_note(sidecars: list[TextSidecar]) -> str:
     lines = []
     for sidecar in sidecars:
-        if sidecar.converted_to:
+        if sidecar.capped and sidecar.part == 1:
             line = (
-                f"{sidecar.source.name} could not be read directly, so it was converted to "
-                f"{sidecar.converted_to} and the extracted text of that PDF was delivered as "
-                f"uploads/{sidecar.name}. The original is unchanged. Images, charts and layout are not "
-                "included; say so if they matter to the answer."
+                f"uploads/{sidecar.name} carries {sidecar.source.name}'s extracted text, but the document is too "
+                "large to deliver in full and the rest was not sent. Tell the user only part of the document "
+                "arrived."
+            )
+        elif sidecar.part == 1 and not sidecar.has_more:
+            if sidecar.converted_to:
+                line = (
+                    f"{sidecar.source.name} could not be read directly, so it was converted to "
+                    f"{sidecar.converted_to} and the extracted text of that PDF was delivered as "
+                    f"uploads/{sidecar.name}. The original is unchanged. Images, charts and layout are not "
+                    "included; say so if they matter to the answer."
+                )
+            else:
+                line = (
+                    f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
+                    f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not "
+                    "included; say so if they matter to the answer."
+                )
+        elif sidecar.has_more:
+            pct = sidecar.sent_bytes * 100 // sidecar.total_bytes if sidecar.total_bytes else 100
+            conversion_note = (
+                f" (converted from {sidecar.source.name} to {sidecar.converted_to})" if sidecar.converted_to else ""
+            )
+            line = (
+                f"{sidecar.source.name} is too large to attach whole, so its extracted text{conversion_note} is "
+                f"arriving as uploads/{sidecar.name} and further parts (part {sidecar.part}, {pct}% delivered so "
+                "far). More parts will follow on later turns automatically — tell the user delivery is in "
+                "progress and do not treat this as the whole document yet."
+            )
+        elif sidecar.capped:
+            line = (
+                f"uploads/{sidecar.name} is the last part {sidecar.source.name}'s extracted text will reach — "
+                "the document is too large to finish delivering across turns, so the rest was not sent. Tell "
+                "the user only part of the document arrived."
             )
         else:
             line = (
-                f"{sidecar.source.name} is too large to attach to a running session, so its extracted text "
-                f"was delivered as uploads/{sidecar.name} instead. Images, charts and layout are not included; "
-                "say so if they matter to the answer."
+                f"uploads/{sidecar.name} is the final part of {sidecar.source.name}'s extracted text — the "
+                "whole document has now arrived across several turns. Images, charts and layout are not "
+                "included; say so if they matter to the answer."
             )
-        if sidecar.truncated:
-            line += " The text was cut at the size limit, so the end of the document is missing."
         lines.append(line)
     return "[Agnes: " + " ".join(lines) + "]"
 
