@@ -1796,12 +1796,18 @@ async def _propagate_data_identity_to_drafts(repo, parent: dict, data_identity: 
     outcomes: list[dict] = []
     for draft in repo.list_drafts(parent["id"]):
         draft_slug = draft["slug"]
-        repo.set_data_identity(draft_slug, data_identity)
         acquired, holder = try_acquire_op_lease(draft_slug)
         if not acquired:
-            outcomes.append({"slug": draft_slug, "redeploy": {"triggered": False, "detail": "busy"}})
+            outcomes.append(
+                {
+                    "slug": draft_slug,
+                    "redeploy": {"triggered": False, "detail": "busy"},
+                    "data_identity": draft.get("data_identity"),
+                }
+            )
             continue
         try:
+            repo.set_data_identity(draft_slug, data_identity)
             fresh = repo.get_by_slug(draft_slug) or draft
             if fresh.get("state") in REACHABLE_STATES:
                 result = await _redeploy_for_data_identity_locked(fresh)
