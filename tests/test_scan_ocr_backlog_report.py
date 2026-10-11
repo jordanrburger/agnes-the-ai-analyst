@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+
+from scripts.scan_ocr_backlog_report import (
+    Assumptions,
+    build_report,
+    entry_from_backlog,
+    main,
+    pages_for,
+    redact_report,
+    render,
+    summarize,
+)
+
+NOW = datetime(2026, 10, 11, 12, 0, tzinfo=UTC)
+
+
+def _entry(cid, name, stable_id, days_ago, size, filename):
+    seen = (NOW - timedelta(days=days_ago)).isoformat() if days_ago is not None else None
+    entry = entry_from_backlog(
+        cid,
+        name,
+        stable_id,
+        {"first_seen_at": seen, "path": f"/Shared Documents/{filename}", "item": {"name": filename, "size": size}},
+    )
+    assert entry is not None
+    return entry
+
+
+def _entries():
+    return [
+        _entry("c1", "Finance", "a", 2, 300_000, "lease.pdf"),
+        _entry("c1", "Finance", "b", 10, 12_000_000, "tax-return.pdf"),
+        _entry("c1", "Finance", "c", 45, None, "scan.PDF"),
+        _entry("c2", "Legal", "d", 1, 800_000, "contract.pdf"),
+        _entry("c2", "Legal", "e", None, 50_000, "note.tif"),
+    ]
+
+
+def test_summary_splits_the_backlog_from_the_run_rate():
+    summary = summarize(_entries(), now=NOW)
+
+    assert summary["totals"]["backlog_documents"] == 5
+    assert summary["totals"]["new_last_30d"] == 3
+    assert summary["totals"]["new_last_7d"] == 2
+    assert summary["totals"]["first_seen_unknown"] == 1
+    finance = summary["connections"][0]
+    assert finance["connection_name"] == "Finance"
+    assert finance["by_extension"] == {"pdf": 3}
+    assert finance["size_buckets"] == {"<1 MB": 1, "5-20 MB": 1, "unknown": 1}
+    assert sum(summary["new_per_day"].values()) == 3
+
+
+def test_pages_come_from_size_when_known_and_the_default_otherwise():
+    a = Assumptions(pages_per_doc=10, bytes_per_page=100_000)
+
+    assert pages_for(None, a) == 10
+    assert pages_for(250_000, a) == 3
+    assert pages_for(1, a) == 1
+
+
+def test_estimate_prices_floor_and_ceiling_from_the_pricing_table():
+    entries = _entries()
+    a = Assumptions(max_pages=50, preview_pages=5)
+    report = build_report(
+        source="test",
+        summary=summarize(entries, now=NOW),
+        entries=entries,
+        assumptions=a,
+        models={"haiku-class": "claude-haiku-4-5"},
+        now=NOW,
+    )
+
+    pages = report["estimate"]["pages"]["backlog"]
+    assert pages["pages_full"] == 3 + 50 + 10 + 8 + 1
+    assert pages["pages_preview"] == 3 + 5 + 5 + 5 + 1
+    haiku = report["estimate"]["models"][0]
+    assert haiku["priced_as"] == "claude-haiku-4-5"
+    assert haiku["usd_per_page"] == round((2_600 * 1.0 + 1_000 * 5.0) / 1e6, 5)
+    assert haiku["backlog"]["full_ceiling_usd"] == round(72 * haiku["usd_per_page"], 2)
+    assert haiku["backlog"]["triage_floor_usd"] < haiku["backlog"]["full_ceiling_usd"]
+
+
+def test_redaction_hides_connection_names_and_the_rendering_still_reads():
+    entries = _entries()
+    report = build_report(
+        source="test",
+        summary=summarize(entries, now=NOW),
+        entries=entries,
+        assumptions=Assumptions(),
+        models={"haiku-class": "claude-haiku-4-5"},
+        now=NOW,
+    )
+
+    redacted = redact_report(report, salt=b"salt")
+    text = render(redacted)
+    assert "Finance" not in json.dumps(redacted)
+    assert "Finance" not in text
+    assert "BACKLOG" in text and "RUN-RATE" in text
+    assert "Finance" in render(report)
+
+
+def test_without_a_source_it_refuses_instead_of_guessing(monkeypatch, capsys):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+
+    try:
+        main([])
+    except SystemExit as exc:
+        assert exc.code == 2
+    else:
+        raise AssertionError("expected exit 2")
+    assert "nothing to read" in capsys.readouterr().err

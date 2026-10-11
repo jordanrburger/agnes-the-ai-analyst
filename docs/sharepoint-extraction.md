@@ -644,6 +644,46 @@ the full bill. The run report's new `scan_ocr` block —
 is what an operator reads to see the split; `ocr_usage` (tokens/cost) keeps
 working unchanged alongside it.
 
+#### Sizing the bill before switching scan OCR on
+
+Two numbers decide whether the spend is worth approving, and both are
+already recorded on the instance before OCR has ever run:
+
+1. **The backlog** — every document that converted with no text and sits in
+   a connection's `convert_empty` backlog. `retry-empty` replays all of it
+   the moment OCR is on, so this is a one-off bill.
+2. **The run-rate** — how many such documents arrive per day, from when each
+   backlog entry was first seen. This is the ongoing bill.
+
+`scripts/scan_ocr_backlog_report.py` reports both, per connection, without
+writing anything:
+
+```bash
+# through the admin API (counts per connection and per extension)
+AGNES_ADMIN_TOKEN=... python scripts/scan_ocr_backlog_report.py --base-url https://<host>
+
+# through a read-only database connection (adds a per-day histogram and size buckets)
+python scripts/scan_ocr_backlog_report.py --dsn postgresql://... --json report.json
+```
+
+The database path opens its connection with `default_transaction_read_only`
+as a libpq startup option, so no transaction on it can write; the API path
+only issues `GET`s. Connection names are hashed unless `--no-redact` is
+passed, and document paths are never printed.
+
+Page counts do not exist before OCR has run, so pages are estimated from file
+size (`--bytes-per-page`, default 100 kB) when the backlog entry carries one
+and from `--pages-per-doc` (default 10) otherwise; `--input-tokens-per-page`
+and `--output-tokens-per-page` are the per-page token assumptions. Prices
+come from the table `/admin/usage` bills with (`src/llm_pricing.py`) for a
+Haiku-class and a Sonnet-class model, plus any `--model` you name, as a
+**floor** (triage on, every document stops after `preview_pages`) and a
+**ceiling** (every document transcribed up to `max_pages`). The real bill
+lands between the two; the first day's `scan_ocr` block in the run report
+(`continued` vs `stopped`) says where. Plug the report's numbers into
+`backlog pages × price per page` once and `daily pages × price per page`
+ongoing.
+
 **A document that converted with no text is not a permanent dead end.**
 Every `convert_empty` outcome (typically an unreadable scan, most often
 because scan OCR was off when it was crawled) is recorded in the
