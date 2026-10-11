@@ -68,7 +68,8 @@ owner, it also holds `caller_authority`: the ids, per resource type, that the
 run could reach when it started — the agent's authority narrowed to the
 caller's own, the same set the live request seams enforced at that moment. A
 co-session records no caller, since its participants together are the
-authority.
+authority. Deleting a user removes their id from every row's `caller_user_id`,
+as it does from `llm_usage` and `llm_calls`.
 
 Retention, per trail:
 

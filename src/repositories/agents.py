@@ -8,6 +8,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import duckdb
 
+from src.repositories.agents_pg import scope_without_caller
+
 _UPDATABLE = frozenset(
     {
         "name",
@@ -473,6 +475,19 @@ class AgentsRepository:
             [session_id],
         ).fetchall()
         return self._rows_to_dicts(rows)
+
+    def scrub_scope_snapshot_caller(self, user_id: str) -> int:
+        if not user_id:
+            return 0
+        rows = self.conn.execute(
+            "SELECT id, effective_scope FROM agent_scope_snapshots WHERE strpos(effective_scope, ?) > 0",
+            [user_id],
+        ).fetchall()
+        scrubbed = [(row[0], scope_without_caller(row[1], user_id)) for row in rows]
+        scrubbed = [(id_, scope) for id_, scope in scrubbed if scope is not None]
+        for id_, scope in scrubbed:
+            self.conn.execute("UPDATE agent_scope_snapshots SET effective_scope = ? WHERE id = ?", [scope, id_])
+        return len(scrubbed)
 
     def prune_scope_snapshots_older_than(self, days: int) -> int:
         """Delete ``agent_scope_snapshots`` rows older than ``days``, by

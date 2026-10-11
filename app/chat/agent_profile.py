@@ -1024,6 +1024,18 @@ def _is_default_all_scope(agent_row: dict) -> bool:
     return all(agent_row.get(mode_field) == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
 
 
+def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
+    if not caller_email:
+        return False, None
+    try:
+        from src.repositories import users_repo
+
+        return True, users_repo().get_by_email(caller_email)
+    except Exception:
+        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
+        return False, None
+
+
 def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None = None) -> None:
     """Compute + persist an audit-only scope snapshot for this spawn.
 
@@ -1033,11 +1045,11 @@ def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None =
     """
     try:
         from src.agent_scope_intersection import resolve_caller_authority
-        from src.repositories import agents_repo, users_repo
+        from src.repositories import agents_repo
 
         agent_id = agent_row["id"]
-        caller = users_repo().get_by_email(caller_email) if caller_email else None
-        shared = bool(caller_email) and (caller is None or str(caller["id"]) != str(agent_row.get("owner_user_id")))
+        caller_known, caller = _lookup_caller(caller_email)
+        shared = caller_known and (caller is None or str(caller["id"]) != str(agent_row.get("owner_user_id")))
         if _is_default_all_scope(agent_row) and not shared:
             return
 
