@@ -80,7 +80,7 @@ esac
 case "$PRE_MINUTES" in
     ""|*[!0-9]*) echo "--pre-minutes must be a non-negative integer, got '$PRE_MINUTES'" >&2; exit 2 ;;
 esac
-if ! printf '%s' "$SLOW_SECONDS" | grep -Eq '^[0-9]+(\.[0-9]+)?$'; then
+if ! [[ "$SLOW_SECONDS" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     echo "--slow-seconds must be a decimal number of seconds such as 2 or 0.5, got '$SLOW_SECONDS'" >&2
     exit 2
 fi
