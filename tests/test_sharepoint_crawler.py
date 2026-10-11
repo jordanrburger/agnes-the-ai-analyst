@@ -4537,7 +4537,7 @@ class TestBundledShardCrawlsEachScopeIntoItsOwnCollection:
             ],
         }
         crawler.run_shard_crawl(
-            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
         )
 
         landed = {row["stable_id"]: row["collection_id"] for row in FakeIngestor.instances[-1].ingested}
@@ -4570,7 +4570,7 @@ class TestKnownTargetTotals:
             }
         )
         monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: items)
-        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "drive" if sid == "drv" else "folder")
+        monkeypatch.setattr(crawler, "scope_kind", lambda sid: "drive" if sid == "drv" else "folder")
         plan = {
             "shards": [
                 {"scope_id": "sA", "targets": [{"state_key": "drv:A1"}]},
@@ -4603,7 +4603,7 @@ class TestKnownTargetTotals:
                 raise RuntimeError("db down")
 
         monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: _Boom())
-        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "folder")
+        monkeypatch.setattr(crawler, "scope_kind", lambda sid: "folder")
         monkeypatch.setattr(crawler, "load_state", lambda cid, shard_key=None: {})
         targets = {"sA": [crawler.DriveTarget("drv", None, root_item_id="A")]}
 
@@ -4673,7 +4673,12 @@ class TestAdoptRetiredTargetState:
         scope = _drive_scope(source_scope_id="b!drive1!scopeRoot", drive_id="b!drive1")
         connection = _connection([scope])
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
-        monkeypatch.setattr(crawler, "_scope_kind", lambda sid: "folder")
+        monkeypatch.setattr(crawler, "scope_kind", lambda sid: "folder")
+
+        async def _unmoved_root(_transport, _scope):
+            return None
+
+        monkeypatch.setattr(crawler, "_scope_rel_root", _unmoved_root)
         FakeIngestor._collection_of["graph:packed"] = "col1"
         crawler.save_state(
             "conn1", {"delta_links": {}, "ctags": {"graph:packed": "c1"}}, shard_key="b!drive1:sub"
@@ -4699,7 +4704,7 @@ class TestAdoptRetiredTargetState:
         }
 
         report = crawler.run_shard_crawl(
-            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
         )
 
         assert report["deleted"] == 1
@@ -4732,7 +4737,7 @@ class TestBundledShardSurvivesARemovedScope:
         }
 
         report = crawler.run_shard_crawl(
-            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
         )
 
         assert {row["stable_id"] for row in FakeIngestor.instances[-1].ingested} == {"graph:itemA"}
@@ -4753,7 +4758,7 @@ class TestBundledShardSurvivesARemovedScope:
 
         with pytest.raises(crawler.CrawlError, match="no longer a confirmed scope"):
             crawler.run_shard_crawl(
-                {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+                {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
             )
 
 
@@ -4779,7 +4784,7 @@ class TestShardFactsTailSkippedWhenNothingIngested:
         }
 
         crawler.run_shard_crawl(
-            {"connection_id": "conn1", "parent_run_id": "er_parent1", "shard_index": 1, "shard": shard}
+            {"connection_id": "conn1", "parent_run_id": "er_parent1", "plan_format_version": crawler.PLAN_FORMAT_VERSION, "shard_index": 1, "shard": shard}
         )
 
         assert enqueued == []
@@ -8187,6 +8192,7 @@ class TestCrawlTargetsShardSeam:
         )
         target = crawler.DriveTarget(drive_id="b!drive1", drive_name="Drive")
         ctx = crawler._ScopeContext(
+            connection_id="conn1",
             source_scope_id="b!drive1",
             collection_id="col1",
             anonymize=False,

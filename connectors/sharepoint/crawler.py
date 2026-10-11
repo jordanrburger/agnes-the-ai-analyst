@@ -5516,14 +5516,14 @@ async def _process_item(
         own_ctag = ctags.get(stable_id)
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
-    if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
-        already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
     if already and not own_ctag:
         # A seed hit says the content was ingested SOMEWHERE on this
         # connection, not that it is in the collection this item now routes
         # to (a move into or out of a permission zone keeps its cTag). Trust
         # it only when the file resolves here; otherwise ingest it as new.
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
+    if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
+        already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
     if already:
         # Content is unchanged (the cTag/eTag still matches), but the item
         # may have been RENAMED or MOVED within the same drive since we last
@@ -8348,7 +8348,7 @@ def _known_target_totals(
     keys_of_target: Dict[str, set] = {}
     for scope in scopes:
         source_scope_id = str(scope.get("source_scope_id") or "")
-        if _scope_kind(source_scope_id) == "drive":
+        if scope_kind(source_scope_id) == "drive":
             continue
         targets = targets_of_scope.get(source_scope_id) or []
         if len(targets) != 1:
