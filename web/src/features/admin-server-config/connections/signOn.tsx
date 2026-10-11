@@ -740,6 +740,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           value: s.group_prefix,
           placeholder: 'agnes-',
           hint: 'Optional. Only groups starting with this are copied.',
+          allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
         },
         {
@@ -1014,6 +1015,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
           value: s.group_prefix,
           placeholder: 'agnes-',
           hint: 'Optional. Only groups whose mail (or name, for a group without mail) starts with this are copied.',
+          allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
         },
       ]}
@@ -1035,7 +1037,7 @@ function EntraConnection({ api }: { api: ApiClient }) {
                   throw new Error(plain(err), { cause: err })
                 }
                 await refresh()
-                return 'Saved.'
+                return 'Saved. Testing it now…'
               },
               onRemove: async () => {
                 try {

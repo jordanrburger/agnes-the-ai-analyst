@@ -141,6 +141,11 @@ def test_graph_failure_leaves_rows_untouched(tenant, alice):
     assert _refresh(alice) == "unavailable"
     assert set(_groups(alice["id"])) == {"entra:g-finance"}
     assert _state(alice["id"])["last_outcome"] == "unavailable:permission_missing"
+    tenant.permissions_granted = True
+    tenant.malformed_groups = True
+    assert _refresh(alice) == "unavailable"
+    assert set(_groups(alice["id"])) == {"entra:g-finance"}
+    assert _state(alice["id"])["last_outcome"] == "unavailable:bad_response"
 
 
 def test_sso_identity_binds_without_an_address_lookup(tenant, pg_instance):

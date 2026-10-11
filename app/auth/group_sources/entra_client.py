@@ -50,6 +50,21 @@ class EntraGroup:
     display_name: str
 
 
+def _records(body: object, key: str = "value") -> list[dict]:
+    if not isinstance(body, dict) or not isinstance(body.get(key), list):
+        raise GraphUnavailable("bad_response")
+    rows = body[key]
+    if not all(isinstance(raw, dict) for raw in rows):
+        raise GraphUnavailable("bad_response")
+    return rows
+
+
+def _record(body: object) -> dict:
+    if not isinstance(body, dict):
+        raise GraphUnavailable("bad_response")
+    return body
+
+
 def _token_error(response: httpx.Response) -> str:
     try:
         body = response.json()
@@ -167,7 +182,7 @@ class GraphClient:
     def get_user(self, object_id: str) -> EntraUser:
         response = self._get(f"{GRAPH_BASE}/users/{quote(object_id, safe='')}", {"$select": _USER_FIELDS})
         try:
-            return self._user(response.json())
+            return self._user(_record(response.json()))
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
 
@@ -185,7 +200,7 @@ class GraphClient:
             },
         )
         try:
-            users = [self._user(raw) for raw in response.json()["value"]]
+            users = [self._user(raw) for raw in _records(response.json())]
         except (ValueError, KeyError, TypeError) as exc:
             raise GraphUnavailable("bad_response") from exc
         wanted = address.lower()
@@ -199,8 +214,8 @@ class GraphClient:
         for _ in range(_MAX_PAGES):
             response = self._get(url, params)
             try:
-                body = response.json()
-                for raw in body["value"]:
+                body = _record(response.json())
+                for raw in _records(body):
                     odata_type = raw.get("@odata.type")
                     if odata_type is not None and odata_type != "#microsoft.graph.group":
                         continue

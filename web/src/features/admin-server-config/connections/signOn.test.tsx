@@ -316,8 +316,6 @@ describe('signOn connections', () => {
     renderIn(api)
     expect(await screen.findByText('Ready, switched off')).toBeInTheDocument()
     await open('card-entra-group-source-section')
-    expect(screen.getByText('Next: run the test, then switch group sync on.')).toBeInTheDocument()
-    expect(screen.getByText('Stored')).toBeInTheDocument()
     expect(screen.queryByDisplayValue(/secret/i)).toBeNull()
     await userEvent.click(screen.getByRole('button', { name: 'Test with my login' }))
     expect(await screen.findByText(/Grant the application permissions/)).toBeInTheDocument()

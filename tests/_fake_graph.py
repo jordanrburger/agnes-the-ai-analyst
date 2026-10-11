@@ -19,6 +19,7 @@ class FakeGraph:
     page_size: int = 999
     fail_with: int | None = None
     token_error: dict | None = None
+    malformed_groups: bool = False
     users: dict[str, dict] = field(default_factory=dict)
     groups: dict[str, list[dict]] = field(default_factory=dict)
     calls: list[str] = field(default_factory=list)
@@ -102,6 +103,8 @@ class FakeGraph:
         return httpx.Response(200, json={"value": hits})
 
     def _groups_page(self, request: httpx.Request, object_id: str) -> httpx.Response:
+        if self.malformed_groups:
+            return httpx.Response(200, json={"value": [None]})
         rows = self.groups.get(object_id, [])
         skip = int(request.url.params.get("$skiptoken", "0") or 0)
         page = rows[skip : skip + self.page_size]
