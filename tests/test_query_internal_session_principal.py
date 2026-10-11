@@ -160,8 +160,8 @@ def test_sr_m11_internal_query_keeps_audit_identity_and_empty_row_filter(e2e_env
         conn.close()
 
 
-def test_sr_m11_sql_gate_replay_counts_hashed_audits_as_unavailable(tmp_path, capsys):
-    from scripts.dev.sql_gate_replay import main
+def test_sr_m11_sql_gate_replay_counts_hashed_audits_as_unavailable(tmp_path):
+    from scripts.dev.sql_gate_replay import replay
 
     export = tmp_path / "audit.jsonl"
     export.write_text(
@@ -174,7 +174,8 @@ def test_sr_m11_sql_gate_replay_counts_hashed_audits_as_unavailable(tmp_path, ca
             ]
         )
     )
-    main(str(export))
-    assert capsys.readouterr().out == (
-        "replayable: 1\n       1  parsed\nambiguous_200: 0\nunavailable: 2\n       2  sql_preview_missing\n"
-    )
+    assert replay(str(export)) == {
+        "replayable": {"parsed": 1},
+        "ambiguous_200": {},
+        "unavailable": {"sql_preview_missing": 2},
+    }
