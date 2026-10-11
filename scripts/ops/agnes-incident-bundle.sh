@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -uo pipefail
+umask 077
 
 usage() {
     cat <<'USAGE'
@@ -97,6 +98,7 @@ PRE_ISO=$(to_iso "$PRE_EPOCH")
 WIDE_SINCE_ISO=$(to_iso "$WIDE_SINCE_EPOCH")
 WIDE_UNTIL_ISO=$(to_iso "$WIDE_UNTIL_EPOCH")
 DAY_TOKEN=$(date -u -d "@$SINCE_EPOCH" '+%b %e' 2>/dev/null || date -u -r "$SINCE_EPOCH" '+%b %e')
+ISO_DAY=${SINCE_ISO%%T*}
 
 APP_CTR="${APP_CTR:-${PREFIX}app-1}"
 PG_CTR="${PG_CTR:-${PREFIX}postgres-1}"
@@ -105,12 +107,21 @@ CADDY_CTR="${CADDY_CTR:-${PREFIX}caddy-1}"
 STAMP=$(date -u -d "@$SINCE_EPOCH" +%Y%m%dT%H%M%SZ 2>/dev/null || date -u -r "$SINCE_EPOCH" +%Y%m%dT%H%M%SZ)
 BUNDLE_NAME="agnes-incident-${STAMP}"
 BUNDLE="$OUT_ROOT/$BUNDLE_NAME"
-mkdir -p "$BUNDLE" || { echo "cannot create $BUNDLE" >&2; exit 1; }
+mkdir -p "$BUNDLE" && chmod 700 "$BUNDLE" || { echo "cannot create $BUNDLE" >&2; exit 1; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 
+METADATA_REACHABLE=""
 metadata_get() {
     have curl || return 1
+    if [ -z "$METADATA_REACHABLE" ]; then
+        if curl -sf -m 2 -H 'Metadata-Flavor: Google' http://169.254.169.254/computeMetadata/v1/instance/id >/dev/null 2>&1; then
+            METADATA_REACHABLE=yes
+        else
+            METADATA_REACHABLE=no
+        fi
+    fi
+    [ "$METADATA_REACHABLE" = "yes" ] || return 1
     curl -sf -m 2 -H 'Metadata-Flavor: Google' "http://169.254.169.254/computeMetadata/v1/$1" 2>/dev/null
 }
 
@@ -155,13 +166,20 @@ redact() {
         '
     else
         sed -E \
+            -e "${LITERAL_RE:+s/($LITERAL_RE)/<instance>/g}" \
             -e 's/((Bearer|bearer|Token|token)[ =:"]+)[A-Za-z0-9._~+\/=-]{8,}/\1<redacted>/g' \
             -e 's/([?&](token|key|api_key|apikey|secret|password|pat|code|state|sig|signature|access_token|refresh_token|id_token)=)[^& "'"'"']+/\1<redacted>/g' \
             -e 's/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+/<jwt>/g' \
             -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/<email>/g' \
-            -e 's/\b([a-z0-9-]+\.)+(com|net|org|io|cz|sk|de|eu|us|uk|cloud|dev|app|ai|internal|google|goog|run)\b/<host>/g'
+            -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)/\1<ip>\3/g' \
+            -e 's/(^|[^0-9.])([0-9]{1,3}\.){3}[0-9]{1,3}([^0-9.]|$)/\1<ip>\3/g' \
+            -e 's/(^|[^A-Za-z0-9.-])([a-z0-9-]+\.)+(com|net|org|io|cz|sk|de|eu|us|uk|cloud|dev|app|ai|internal|google|goog|run)([^A-Za-z0-9.-]|$)/\1<host>\4/g'
     fi
 }
+REDACT_ENGINE=off
+if [ "$REDACT" -eq 1 ]; then
+    if have perl; then REDACT_ENGINE="perl"; else REDACT_ENGINE="sed (every IPv4 address masked, private ones included)"; fi
+fi
 
 write_file() {
     local name="$1"
@@ -194,15 +212,25 @@ append_text() {
 }
 
 limit_lines() {
-    head -n "$MAX_LINES"
+    local tmp total
+    tmp=$(mktemp "$BUNDLE/.limit.XXXXXX")
+    cat > "$tmp"
+    total=$(wc -l < "$tmp" | tr -d ' ')
+    if [ "$total" -gt "$MAX_LINES" ]; then
+        echo "## truncated: kept the last $MAX_LINES of $total lines (raise --max-lines to keep more)"
+        tail -n "$MAX_LINES" "$tmp"
+    else
+        cat "$tmp"
+    fi
+    rm -f "$tmp"
 }
 
 per_minute() {
-    awk '{ k = substr($1, 1, 16); c[k]++ } END { for (k in c) printf "%s %6d\n", k, c[k] }' | sort
+    awk '/^## / { next } { k = substr($1, 1, 16); c[k]++ } END { for (k in c) printf "%s %6d\n", k, c[k] }' | sort
 }
 
 list_containers() {
-    docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${PREFIX}" | sort
+    docker ps -a --format '{{.Names}}' 2>/dev/null | grep -E "^${PREFIX}" | grep -E '^[A-Za-z0-9][A-Za-z0-9_.-]*$' | sort
 }
 
 CONTAINERS=()
@@ -231,10 +259,12 @@ for row in rows:
     row.get("Config", {}).pop("Env", None)
     row.pop("GraphDriver", None)
     row.pop("NetworkSettings", None)
+    for probe in ((row.get("State") or {}).get("Health") or {}).get("Log") or []:
+        probe.pop("Output", None)
 json.dump(rows, sys.stdout, indent=1, default=str)
 ' | redact > "$BUNDLE/01-containers-inspect.json"
     fi
-    append_cmd 01-containers.txt docker inspect --format '{{.Name}} {{json .State.Health}}' "${CONTAINERS[@]}"
+    append_cmd 01-containers.txt docker inspect --format '{{.Name}} health={{if .State.Health}}{{.State.Health.Status}} failing_streak={{.State.Health.FailingStreak}} probes: {{range .State.Health.Log}}{{.Start}} exit={{.ExitCode}}; {{end}}{{else}}none{{end}}' "${CONTAINERS[@]}"
     append_cmd 01-containers.txt docker images --digests --format 'table {{.Repository}}\t{{.Tag}}\t{{.Digest}}\t{{.CreatedAt}}\t{{.Size}}'
 else
     echo "no docker or no containers with prefix $PREFIX" >> "$BUNDLE/01-containers.txt"
@@ -266,7 +296,9 @@ fi
 step "postgres container logs"
 if printf '%s\n' "${CONTAINERS[@]+"${CONTAINERS[@]}"}" | grep -qx "$PG_CTR"; then
     container_logs "$PRE_EPOCH" "$UNTIL_EPOCH" "$PG_CTR" | limit_lines | redact > "$BUNDLE/04-postgres-logs.txt"
-    grep -i -E 'checkpoint|duration:|lock|deadlock|too many|FATAL|PANIC|terminat|recovery|autovacuum|canceling|connection' "$BUNDLE/04-postgres-logs.txt" | append_text 04-postgres-logs.txt "flagged postgres lines"
+    : > "$BUNDLE/04-postgres-logs-summary.txt"
+    per_minute < "$BUNDLE/04-postgres-logs.txt" | append_text 04-postgres-logs-summary.txt "postgres log lines per minute"
+    grep -i -E 'checkpoint|duration:|lock|deadlock|too many|FATAL|PANIC|terminat|recovery|autovacuum|canceling|connection' "$BUNDLE/04-postgres-logs.txt" | head -n 2000 | append_text 04-postgres-logs-summary.txt "flagged postgres lines"
 else
     echo "postgres container $PG_CTR not found (DuckDB app-state instance, or a different name — pass --postgres)" > "$BUNDLE/04-postgres-logs.txt"
 fi
@@ -364,19 +396,38 @@ step "host-side agnes logs and state"
 : > "$BUNDLE/08-host-logs.txt"
 for f in /var/log/agnes-auto-upgrade.log /var/log/agnes-watchdog.log; do
     if [ -f "$f" ]; then
-        grep -E "$DAY_TOKEN" "$f" | head -n 3000 | append_text 08-host-logs.txt "$f lines dated $DAY_TOKEN"
+        grep -E "$DAY_TOKEN|$ISO_DAY" "$f" | head -n 3000 | append_text 08-host-logs.txt "$f lines dated $ISO_DAY"
         tail -n 100 "$f" | append_text 08-host-logs.txt "$f last 100 lines"
     else
         echo "$f absent" | append_text 08-host-logs.txt "$f"
     fi
 done
-append_cmd 08-host-logs.txt sh -c "ls -la --time-style=full-iso /var/lib/agnes/ /var/lib/agnes-watchdog/ /var/lib/agnes-watchdog/markers/ $COMPOSE_DIR/.agnes-config-applied $COMPOSE_DIR/.agnes-upgrade-deferred-since $COMPOSE_DIR/.gcp-logging-ok 2>&1"
-append_cmd 08-host-logs.txt sh -c "for f in /var/lib/agnes-watchdog/rc.* /var/lib/agnes-watchdog/oomk.* /var/lib/agnes-watchdog/image /var/lib/agnes-watchdog/schema /var/lib/agnes-watchdog/last_run; do [ -f \"\$f\" ] && printf '%s = %s\n' \"\$f\" \"\$(cat \"\$f\")\"; done"
-append_cmd 08-host-logs.txt sh -c "crontab -l 2>/dev/null | grep -v '^#'"
+host_state_files() {
+    ls -la --time-style=full-iso /var/lib/agnes/ /var/lib/agnes-watchdog/ /var/lib/agnes-watchdog/markers/ "$COMPOSE_DIR/.agnes-config-applied" "$COMPOSE_DIR/.agnes-upgrade-deferred-since" "$COMPOSE_DIR/.gcp-logging-ok" 2>&1
+}
+watchdog_state_values() {
+    local f
+    for f in /var/lib/agnes-watchdog/rc.* /var/lib/agnes-watchdog/oomk.* /var/lib/agnes-watchdog/image /var/lib/agnes-watchdog/schema /var/lib/agnes-watchdog/last_run; do
+        [ -f "$f" ] && printf '%s = %s\n' "$f" "$(cat "$f")"
+    done
+    return 0
+}
+root_crontab() {
+    crontab -l 2>/dev/null | grep -v '^#'
+}
+env_non_secret_keys() {
+    grep -E '^(COMPOSE_FILE|AGNES_TAG|AGNES_IMAGE_REPO|AGNES_ROLE|AGNES_WORKER_LANES|EXTRACTION_WORKER_REPLICAS|AGNES_APP_MEM_LIMIT|AGNES_APP_CPUS|AGNES_EXTRACTION_WORKER_MEM_LIMIT|AGNES_EXTRACTION_WORKER_CPUS|AGNES_UPGRADE_MAX_DEFER_SECONDS|AGNES_DATA_APPS_ENABLED|TLS_MODE)=' "$COMPOSE_DIR/.env" 2>/dev/null
+}
+instance_yaml_switch_keys() {
+    grep -E '^(database|data_apps|analytics|coordination|features):|^  (backend|enabled|lanes|mode):' /data/state/instance.yaml "$COMPOSE_DIR/config/instance.yaml" 2>/dev/null
+}
+append_cmd 08-host-logs.txt host_state_files
+append_cmd 08-host-logs.txt watchdog_state_values
+append_cmd 08-host-logs.txt root_crontab
 append_cmd 08-host-logs.txt systemctl list-timers --all --no-pager
 append_cmd 08-host-logs.txt last -x -F reboot shutdown
-append_cmd 08-host-logs.txt sh -c "grep -E '^(COMPOSE_FILE|AGNES_TAG|AGNES_IMAGE_REPO|AGNES_ROLE|AGNES_WORKER_LANES|EXTRACTION_WORKER_REPLICAS|AGNES_APP_MEM_LIMIT|AGNES_APP_CPUS|AGNES_EXTRACTION_WORKER_MEM_LIMIT|AGNES_EXTRACTION_WORKER_CPUS|AGNES_UPGRADE_MAX_DEFER_SECONDS|AGNES_DATA_APPS_ENABLED|TLS_MODE)=' $COMPOSE_DIR/.env 2>/dev/null"
-append_cmd 08-host-logs.txt sh -c "grep -E '^(database|data_apps|analytics|coordination|features):|^  (backend|enabled|lanes|mode):' /data/state/instance.yaml $COMPOSE_DIR/config/instance.yaml 2>/dev/null"
+append_cmd 08-host-logs.txt env_non_secret_keys
+append_cmd 08-host-logs.txt instance_yaml_switch_keys
 
 step "host resources now"
 : > "$BUNDLE/09-host-now.txt"
@@ -384,18 +435,32 @@ append_cmd 09-host-now.txt uptime
 append_cmd 09-host-now.txt nproc
 append_cmd 09-host-now.txt free -m
 append_cmd 09-host-now.txt df -h
-append_cmd 09-host-now.txt sh -c "cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io 2>/dev/null"
-append_cmd 09-host-now.txt sh -c "cat /proc/loadavg; vmstat 1 3 2>/dev/null"
+pressure_now() {
+    cat /proc/pressure/cpu /proc/pressure/memory /proc/pressure/io 2>/dev/null
+    cat /proc/loadavg
+    vmstat 1 3 2>/dev/null
+}
+append_cmd 09-host-now.txt pressure_now
 if have docker; then
     append_cmd 09-host-now.txt docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}\t{{.MemPerc}}\t{{.PIDs}}'
     append_cmd 09-host-now.txt docker system df
+    cgroup_report() {
+        local scope="/sys/fs/cgroup/system.slice/docker-$2.scope"
+        echo "$1"
+        cat "$scope/memory.events"
+        cat "$scope/memory.peak" 2>/dev/null
+        cat "$scope/cpu.stat" 2>/dev/null
+    }
     for c in "${CONTAINERS[@]+"${CONTAINERS[@]}"}"; do
-        cid=$(docker inspect --format '{{.Id}}' "$c" 2>/dev/null || true)
-        ev="/sys/fs/cgroup/system.slice/docker-$cid.scope/memory.events"
-        [ -n "$cid" ] && [ -f "$ev" ] && append_cmd 09-host-now.txt sh -c "echo $c; cat $ev; cat /sys/fs/cgroup/system.slice/docker-$cid.scope/memory.peak 2>/dev/null; cat /sys/fs/cgroup/system.slice/docker-$cid.scope/cpu.stat 2>/dev/null"
+        cid=$(docker inspect --format '{{.Id}}' "$c" 2>/dev/null | grep -E '^[0-9a-f]{64}$' || true)
+        [ -n "$cid" ] && [ -f "/sys/fs/cgroup/system.slice/docker-$cid.scope/memory.events" ] && append_cmd 09-host-now.txt cgroup_report "$c" "$cid"
     done
 fi
-append_cmd 09-host-now.txt sh -c "ls -la --time-style=full-iso /data/state/ 2>/dev/null | grep -E 'duckdb|wal|discarded|instance.yaml'; du -sh /data/analytics /data/extracts /data/uploads /data/state 2>/dev/null"
+data_dir_state() {
+    find /data/state -maxdepth 1 \( -name '*duckdb*' -o -name '*.wal*' -o -name '*discarded*' -o -name 'instance.yaml' \) -exec ls -la --time-style=full-iso {} + 2>/dev/null
+    du -sh /data/analytics /data/extracts /data/uploads /data/state 2>/dev/null
+}
+append_cmd 09-host-now.txt data_dir_state
 
 step "postgres read-only statistics and audit log"
 if printf '%s\n' "${CONTAINERS[@]+"${CONTAINERS[@]}"}" | grep -qx "$PG_CTR"; then
@@ -433,7 +498,7 @@ SELECT "timestamp", action, left(resource, 90) AS resource, result, duration_ms 
 \echo ### audited failures in the window
 SELECT "timestamp", action, left(resource, 90) AS resource, result, duration_ms FROM audit_log WHERE "timestamp"::timestamptz >= :'since'::timestamptz AND "timestamp"::timestamptz < :'until'::timestamptz AND result IS DISTINCT FROM 'ok' AND result IS DISTINCT FROM 'success' ORDER BY "timestamp" LIMIT 200;
 \echo ### sync history in the wider window (when the table exists)
-SELECT * FROM sync_history WHERE COALESCE(finished_at, started_at)::timestamptz >= :'since_wide'::timestamptz AND started_at::timestamptz < :'until_wide'::timestamptz ORDER BY started_at LIMIT 200;
+SELECT id, table_id, synced_at, rows, duration_ms, status, left(error, 160) AS error FROM sync_history WHERE synced_at >= :'since_wide'::timestamptz AND synced_at < :'until_wide'::timestamptz ORDER BY synced_at LIMIT 200;
 \echo ### alembic head
 SELECT * FROM alembic_version;
 SQL
@@ -470,7 +535,7 @@ step "summary"
 summarize() {
     python3 - "$BUNDLE" "$SINCE_ISO" "$UNTIL_ISO" "$APP_CTR" "$PG_CTR" "$CADDY_CTR" <<'PY'
 import json, os, re, sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 bundle, since, until, app, pg, caddy = sys.argv[1:7]
 def parse(ts):
     ts = ts.strip()
@@ -482,7 +547,7 @@ def parse(ts):
     except ValueError:
         return None
 lo, hi = parse(since), parse(until)
-wide_lo = lo.replace(hour=max(lo.hour - 1, 0)) if lo else None
+wide_lo = lo - timedelta(hours=1) if lo else None
 out = {"window": {"since": since, "until": until}, "containers": [], "verdict_hints": []}
 try:
     inspected = json.load(open(os.path.join(bundle, "01-containers-inspect.json")))
@@ -520,13 +585,13 @@ def count_lines(name, pattern=None):
                 n += 1
     return n
 out["counts"] = {
-    "docker_events": count_lines("02-docker-events.txt", r"^\d{4}-"),
+    "docker_events": count_lines("02-docker-events.txt", r"^(\d{9,}|\d{4}-\d\d-\d\dT\S+) "),
     "docker_events_container_die_or_start": count_lines("02-docker-events.txt", r" container (die|start|restart|kill|oom|create|destroy) "),
     "docker_events_image_pull": count_lines("02-docker-events.txt", r" image pull "),
     "app_log_lines": count_lines("03-app-logs.txt"),
     "app_5xx": count_lines("03-app-logs.txt", r'HTTP/1\.[01]" 5\d\d'),
     "app_lifecycle_lines": count_lines("03-app-logs.txt", r"Started server process|Application startup complete|Finished server process"),
-    "postgres_flagged": count_lines("04-postgres-logs.txt", r"checkpoint|deadlock|too many|FATAL|PANIC"),
+    "postgres_flagged": count_lines("04-postgres-logs-summary.txt", r"checkpoint|deadlock|too many|FATAL|PANIC"),
     "kernel_oom_lines": count_lines("07-host-journal.txt", r"out of memory|killed process|oom-kill"),
     "auto_upgrade_recreate_lines": count_lines("08-host-logs.txt", r"recreating containers|change detected|rolling recreate"),
     "state_applier_restart_lines": count_lines("07-host-journal.txt", r"agnes-state-applier.*(recreate|restart|apply)"),
@@ -573,12 +638,12 @@ fi
     echo "agnes incident bundle"
     echo "window:    $SINCE_ISO .. $UNTIL_ISO"
     echo "logs from: $PRE_ISO   audit/journal from: $WIDE_SINCE_ISO"
-    echo "redaction: $([ "$REDACT" -eq 1 ] && echo on || echo OFF)"
+    echo "redaction: $REDACT_ENGINE"
     echo "files:"
     echo "  01-containers*          docker ps / inspect: StartedAt, RestartCount, OOMKilled, health"
     echo "  02-docker-events.txt    container start/die/oom and image pull events"
     echo "  03-app-logs*            app container log, per-minute volume, flagged lines, uvicorn lifecycle"
-    echo "  04-postgres-logs.txt    postgres container log and flagged lines"
+    echo "  04-postgres-logs*       postgres container log, per-minute volume, flagged lines"
     echo "  05-caddy*               proxy access log, per-minute status/latency table, slow requests"
     echo "  06-other-containers/    scheduler, workers, apps-runner, egress proxies"
     echo "  07-host-journal.txt     kernel + systemd units + cron + agnes-* tags, --priority warning"
@@ -591,7 +656,7 @@ fi
 } > "$BUNDLE/00-README.txt"
 
 TARBALL="$OUT_ROOT/$BUNDLE_NAME.tar.gz"
-tar -czf "$TARBALL" -C "$OUT_ROOT" "$BUNDLE_NAME" 2>/dev/null || true
+tar -czf "$TARBALL" -C "$OUT_ROOT" "$BUNDLE_NAME" 2>/dev/null && chmod 600 "$TARBALL" || true
 echo
 if [ "$PRINT_JSON" -eq 1 ]; then
     cat "$BUNDLE/summary.json"

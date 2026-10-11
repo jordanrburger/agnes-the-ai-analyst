@@ -10,10 +10,13 @@ to an issue.
 
 ## 1. Run it on the VM
 
-The script ships in the image from the release that added it; on an older
-release copy it onto the VM first.
+The script is part of the app image (`/app/scripts/ops/`) from the release
+that added it, but nothing extracts it to the host, so fetch it from the
+running container, or copy it from a checkout for an older release:
 
 ```bash
+gcloud compute ssh <vm> --project <project> --zone <zone> --tunnel-through-iap -- \
+  sudo docker cp agnes-app-1:/app/scripts/ops/agnes-incident-bundle.sh ~/agnes-incident-bundle.sh
 gcloud compute scp scripts/ops/agnes-incident-bundle.sh <vm>:~ --project <project> --zone <zone> --tunnel-through-iap
 gcloud compute ssh <vm> --project <project> --zone <zone> --tunnel-through-iap -- \
   sudo bash ~/agnes-incident-bundle.sh --since 2026-10-02T15:45:00Z --until 2026-10-02T16:15:00Z \
@@ -33,7 +36,11 @@ Options: `--pre-minutes` (extra log lead-in, default 2), `--out`,
 `--postgres` / `--caddy` when the compose project is not named `agnes`,
 `--slow-seconds` (proxy requests listed as slow, default 2), `--no-redact`
 (keep tokens, emails, hostnames and public IPs — only for a bundle that never
-leaves the operator), `--json` (print `summary.json` to stdout).
+leaves the operator), `--json` (print `summary.json` to stdout). Redaction
+runs through `perl` when present; without it a `sed` fallback masks every
+IPv4 address, private ones included, and the README in the bundle names
+which engine ran. The bundle directory is created `0700` and the tarball
+`0600`.
 
 ## 2. What it reads
 
