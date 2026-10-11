@@ -464,6 +464,10 @@ and `/api/admin/telemetry/identities`.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  Queries on internal tables record the session and agent identifiers, the
+  agent owner and caller, or the data-app viewer. Shared chat sessions record
+  the session instead of naming one participant. Restricted sessions still
+  receive no internal rows.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat

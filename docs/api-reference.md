@@ -7734,6 +7734,13 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
 ### `/api/query` — Data queries
 
+Successful internal-table queries write `query.internal` under the original
+principal's audit identity: agent owner, data-app viewer, or no individual user
+for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
+`owner_user_id`, `caller_user_id` and `viewer_user_id` (absent identifiers are
+`null`). The shared-session and agent row filters continue to return no
+internal rows; audit attribution does not grant the owner's access.
+
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path
 names a registered table only when the caller is granted it:
