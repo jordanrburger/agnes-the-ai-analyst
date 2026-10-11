@@ -352,8 +352,8 @@ carrying it into every future run.
   conversation it came from, and a note with no conversation counts as yours.
 - A scheduled run runs as you, so it uses the whole notebook.
 - In a Slack channel bound to the agent, each person who mentions it gets the
-  same notes as any colleague: the ones their own conversations there wrote,
-  plus the ones you shared. Your own mentions use the whole notebook. Replies
+  same notes as any colleague: the ones their own runs wrote, wherever they
+  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
   are posted in the thread, so everyone in the channel reads them.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
