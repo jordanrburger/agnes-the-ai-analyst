@@ -1,5 +1,5 @@
 import { FormGroup, Label, useAppForm } from '@keboola/design'
-import { syncScheduleFacts } from './format'
+import { dateInputValue, syncScheduleFacts } from './format'
 import { BRANCH_REF_EXCLUSIVE, reportSubmitError, requiredText } from './formErrors'
 import type { Marketplace, UpdateMarketplaceRequest } from './types'
 
@@ -17,6 +17,7 @@ const FIELDS = new Set([
   'curator_name',
   'curator_email',
   'token',
+  'token_expires_at',
 ])
 
 export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
@@ -30,6 +31,7 @@ export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
       curator_name: marketplace.curator_name || '',
       curator_email: marketplace.curator_email || '',
       token: '',
+      token_expires_at: dateInputValue(marketplace.token_expires_at),
       clear_token: false,
     },
     canSubmitWhenInvalid: true,
@@ -43,10 +45,16 @@ export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
         curator_name: value.curator_name.trim(),
         curator_email: value.curator_email.trim(),
       }
+      const expiry = value.token_expires_at.trim()
+      const storedDay = dateInputValue(marketplace.token_expires_at)
+      const expiryChanged = expiry !== storedDay
       if (value.clear_token) {
         payload.token = ''
       } else if (value.token) {
         payload.token = value.token
+        payload.token_expires_at = expiryChanged ? expiry || null : marketplace.token_expires_at
+      } else if (expiryChanged) {
+        payload.token_expires_at = expiry
       }
       try {
         await onSubmit(payload)
@@ -136,11 +144,30 @@ export function EditSheetBody({ marketplace, onSubmit }: EditSheetProps) {
           )}
         </form.Subscribe>
 
+        <form.Subscribe selector={(state) => state.values.clear_token}>
+          {(clearToken) => (
+            <form.AppField name="token_expires_at">
+              {(field) => (
+                <field.TextField
+                  label="Token expires on"
+                  type="date"
+                  autoComplete="off"
+                  disabled={clearToken}
+                  help="Record the credential's expiry so this page, the CLI and the nightly sync warn 7 days before it stops working. The date counts from the start of that day (UTC). Leave empty if the token never expires."
+                />
+              )}
+            </form.AppField>
+          )}
+        </form.Subscribe>
+
         <form.AppField
           name="clear_token"
           listeners={{
             onChange: ({ value }) => {
-              if (value) form.setFieldValue('token', '')
+              if (value) {
+                form.setFieldValue('token', '')
+                form.setFieldValue('token_expires_at', '')
+              }
             },
           }}
         >

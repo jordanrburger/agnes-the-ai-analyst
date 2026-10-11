@@ -87,7 +87,7 @@ def test_raising_the_memory_cap_retries_an_extraction_that_failed_under_the_low_
 ):
     launches = []
 
-    def command(path, memory):
+    def command(path, memory, max_bytes):
         launches.append(memory)
         script = "import sys; sys.exit(1)" if memory < 100 * 1024 * 1024 else "print('recovered text')"
         return [sys.executable, "-c", script]

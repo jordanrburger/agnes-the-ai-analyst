@@ -29,6 +29,7 @@ export interface ConnectionField {
   value: string
   placeholder?: string
   hint?: string
+  allowEmpty?: boolean
   onSave: (value: string) => Promise<string>
 }
 
@@ -98,7 +99,7 @@ function FieldRow({
         <Button
           size="small"
           variant="secondary"
-          disabled={!changed || !value.trim() || disabled || busy}
+          disabled={!changed || (!value.trim() && !field.allowEmpty) || disabled || busy}
           onClick={() => {
             setBusy(true)
             field.onSave(value.trim()).then(

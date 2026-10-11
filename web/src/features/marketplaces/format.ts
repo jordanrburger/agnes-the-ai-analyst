@@ -9,6 +9,21 @@ export function fmtDate(s: string | null | undefined): string {
   }
 }
 
+export function fmtDay(s: string | null | undefined): string {
+  if (!s) return '—'
+  try {
+    return new Date(s).toLocaleDateString(undefined, { timeZone: 'UTC' }) || '—'
+  } catch {
+    return s
+  }
+}
+
+export function dateInputValue(s: string | null | undefined): string {
+  if (!s) return ''
+  const d = new Date(s)
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10)
+}
+
 export function shortSha(s: string | null | undefined): string {
   return s ? s.slice(0, 7) : '—'
 }
