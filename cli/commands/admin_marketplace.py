@@ -1,12 +1,6 @@
 """`agnes admin marketplace` — curated-marketplace admin operations.
 
-CLI counterpart to the ``/api/marketplaces`` admin surface. Each subcommand
-maps 1:1 to one HTTP endpoint:
-
-  - ``list``           → ``GET  /api/marketplaces``
-  - ``sync``           → ``POST /api/marketplaces/{slug}/sync``
-  - ``disable-plugin`` → ``POST /api/marketplaces/{slug}/plugins/{name}/disable``
-  - ``enable-plugin``  → ``POST /api/marketplaces/{slug}/plugins/{name}/enable``
+CLI counterpart to the ``/api/marketplaces`` admin surface.
 
 Plugins are addressed as one positional ``<marketplace>/<plugin>`` ref — the
 same shape ``resource_grants.resource_id`` uses, so the ref an admin sees in
