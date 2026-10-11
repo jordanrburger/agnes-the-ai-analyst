@@ -45,6 +45,8 @@ _CARD_ACTIONS: dict[str, tuple[str, str]] = {
     "group_source.enable": ("access", "Group sync: turned on"),
     "group_source.disable": ("access", "Group sync: turned off"),
     "group_source.state_change": ("access", "Group sync: state changed"),
+    "group_source.secret_set": ("access", "Group sync: client secret updated"),
+    "group_source.secret_clear": ("access", "Group sync: client secret removed"),
     "artifact.store_credentials.set": ("server", "Object store credentials: updated"),
     "artifact.store_credentials.clear": ("server", "Object store credentials: removed"),
     "observability.otlp_headers.set": ("server", "Trace export headers: updated"),
@@ -806,6 +808,7 @@ _CONNECTION_PLACES: dict[str, tuple[str, str]] = {
     "card-cfg-s-artifacts": ("integrations", "Artifact security check"),
     "card-sso-section": ("access", "Company sign-on"),
     "card-group-sources-section": ("access", "Okta group sync"),
+    "card-entra-group-source-section": ("access", "Entra group sync"),
     "card-artifacts-store-credentials-section": ("server", "File storage"),
     "card-otlp-export-section": ("server", "Monitoring"),
 }
@@ -856,13 +859,24 @@ _CONNECTION_CHANGED_BY: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     ),
     "card-group-sources-section": (
         (
-            "group_source.config_update",
-            "group_source.key_rotate",
-            "group_source.enable",
-            "group_source.disable",
-            "group_source.state_change",
+            "group_source.config_update|group_source:okta",
+            "group_source.key_rotate|group_source:okta",
+            "group_source.enable|group_source:okta",
+            "group_source.disable|group_source:okta",
+            "group_source.state_change|group_source:okta",
         ),
-        ("group_sources.",),
+        ("group_sources.okta.",),
+    ),
+    "card-entra-group-source-section": (
+        (
+            "group_source.config_update|group_source:entra",
+            "group_source.secret_set|group_source:entra",
+            "group_source.secret_clear|group_source:entra",
+            "group_source.enable|group_source:entra",
+            "group_source.disable|group_source:entra",
+            "group_source.state_change|group_source:entra",
+        ),
+        ("group_sources.entra.",),
     ),
     "card-artifacts-store-credentials-section": (
         ("artifact.store_credentials.set", "artifact.store_credentials.clear"),

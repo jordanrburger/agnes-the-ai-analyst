@@ -43,6 +43,8 @@ App registration for Agnes single sign-on
 Platform:      Web
 Redirect URI:  https://<agnes-host>/auth/sso/callback
 Scopes:        openid email profile   (delegated, Microsoft Graph defaults)
+               + GroupMember.Read.All (delegated, admin consent) only if
+               this instance mirrors Entra groups — see "Entra group sync"
 Claims:        no custom claim mapping needed — `oid` and `tid` arrive by
                default; make sure users have a usable email (email claim or
                mail-shaped UPN)
@@ -141,6 +143,59 @@ it prints exactly which keys would be nulled.
 `agnes admin sso status` shows the live state (config, secret presence, vault
 key) at any point. An enabled config is announced in the boot log, naming the
 trusted tenant and the permitted domains.
+
+## Entra group sync (off by default)
+
+With the `entra` preset, Agnes can mirror the signed-in user's Entra group
+memberships into Agnes groups on every SSO sign-in, the same sync the
+`microsoft` provider runs
+([`auth-microsoft-oauth.md` → Entra group sync](auth-microsoft-oauth.md#entra-group-sync-off-by-default)):
+a `GET /me/transitiveMemberOf/microsoft.graph.group` call (transitive, so
+nested groups count) with the delegated access token from the sign-in, each
+group kept as `entra:<object id>` (the key SharePoint ACL mirroring uses for
+the same group), memberships written under `source='microsoft_sync'`. Admins
+then grant resources to those groups instead of rebuilding every audience by
+hand in `/admin/access`. The `okta` and `generic` presets never call Graph.
+
+Turn it on:
+
+1. **The customer's Entra admin** adds the delegated Microsoft Graph
+   permission `GroupMember.Read.All` to the app registration (API
+   permissions → Add a permission → Microsoft Graph → Delegated) and grants
+   admin consent for the organization. Do this first: once Agnes asks for
+   the permission, Entra refuses the sign-in of any user it has not been
+   consented for.
+2. **An Agnes admin** sets `auth.sso.group_sync_enabled: true` in
+   `/admin/server-config`. It applies from the next sign-in, no restart:
+   `/auth/sso/login` reads the switch per request and adds
+   `GroupMember.Read.All` to the requested scope only while it is on.
+
+This switch is separate from the `microsoft` provider's
+`auth.microsoft.group_sync_enabled` on purpose. An instance that offers
+both sign-ins usually points them at two organizations, and turning group
+sync on for the operator's own tenant must not start asking the customer's
+users for a permission their admin never granted.
+`AGNES_MICROSOFT_GROUP_PREFIX` does not apply here, so this path never
+refuses a sign-in over group membership; the domain allowlist and the
+Enterprise Application's assignment stay the gates.
+
+**Fail-soft.** A Graph error (permission missing, token without the scope,
+outage) or an empty result leaves the user's existing `microsoft_sync`
+memberships untouched and the sign-in proceeds. The admin test sign-in
+(`?mode=test`) never requests the permission and never writes memberships.
+The same rule means a user removed from every group in Entra, or a tenant
+that revokes the consent, keeps the memberships Agnes last mirrored until an
+admin removes them or group sync is turned off and the groups are cleaned up
+in `/admin/access`.
+
+A group this path sees is always kept under its own `entra:<object id>` key.
+Unlike the `microsoft` provider, it never adopts a pre-2026-09
+name-keyed group (`finance`, say) that the old Microsoft sync created: a
+customer tenant controls its group names, and adopting the row would hand it
+that group's grants.
+
+Groups refresh at sign-in only. A change in Entra reaches Agnes at the
+user's next SSO sign-in.
 
 ## Trust model — the domain allowlist is the boundary
 
@@ -268,6 +323,15 @@ is the detective control.
   silently reused) an account outside the permitted domains — the account
   picker is forced, so re-try and pick the right one; or the allowlist is
   missing the customer domain.
+- **Every sign-in fails right after turning on Entra group sync** → the
+  customer tenant has not granted admin consent for `GroupMember.Read.All`
+  (Entra answers the authorize request with a consent error, surfaced as
+  `sso_oauth_failed`). Turn `auth.sso.group_sync_enabled` off to restore
+  sign-in at once, then ask the customer's admin to grant consent.
+- **Groups from Entra never appear** → group sync is off, the preset is not
+  `entra`, or Graph refused the token (the server log carries
+  `Microsoft Graph group fetch failed`); existing memberships stay as they
+  were.
 - **`sso_oauth_failed` right after it worked yesterday** → the customer's
   client secret expired; ask for a new value and `agnes admin sso set-secret`.
 - **Unassigned customer users can start a sign-in** → the customer forgot

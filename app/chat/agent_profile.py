@@ -1120,7 +1120,50 @@ def _memory_date(memory: dict) -> str:
     return text[:10] if text else "unknown-date"
 
 
-def _rendered_memories_with_count(agent_row: dict) -> tuple[str | None, int]:
+def memory_visible_to(memory: dict, owner_user_id: Any, reader_ids: list[str]) -> bool:
+    if not reader_ids:
+        return False
+    writer = memory.get("written_by_user_id")
+    shared = memory.get("shared_at") is not None
+    owner = str(owner_user_id) if owner_user_id is not None else None
+    return all(
+        shared or reader == owner or (writer is not None and reader == str(writer)) for reader in map(str, reader_ids)
+    )
+
+
+def memory_reader_ids(session: Any) -> list[str]:
+    try:
+        if getattr(session, "is_co_session", False):
+            from src.repositories import chat_session_participants_repo
+
+            live = [
+                p
+                for p in chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
+                if getattr(p, "left_at", None) is None
+            ]
+            if not all(p.user_id for p in live):
+                return []
+            return [str(p.user_id) for p in live]
+        email = getattr(session, "user_email", None)
+        if not email:
+            return []
+        from src.repositories import users_repo
+
+        user = users_repo().get_by_email(email)
+        return [str(user["id"])] if user and user.get("id") else []
+    except Exception:
+        logger.exception("agent memory: reader identity could not be resolved — delivering no memories")
+        return []
+
+
+def active_memories_for_readers(agent_row: dict, reader_ids: list[str]) -> list[dict]:
+    from src.repositories import agent_memories_repo
+
+    owner = agent_row.get("owner_user_id")
+    return [m for m in agent_memories_repo().list_active(agent_row["id"]) if memory_visible_to(m, owner, reader_ids)]
+
+
+def _rendered_memories_with_count(agent_row: dict, reader_ids: list[str]) -> tuple[str | None, int]:
     """``(document, count)`` for this agent's in-budget active memories —
     ``(None, 0)`` when there is nothing to write. Shared never-raises core of
     :func:`render_memories` and :func:`materialize_memories`."""
@@ -1129,9 +1172,7 @@ def _rendered_memories_with_count(agent_row: dict) -> tuple[str | None, int]:
         if not agent_id:
             return None, 0
 
-        from src.repositories import agent_memories_repo
-
-        memories = agent_memories_repo().list_active(agent_id)
+        memories = active_memories_for_readers(agent_row, reader_ids)
         if not memories:
             return None, 0
 
@@ -1152,7 +1193,7 @@ def _rendered_memories_with_count(agent_row: dict) -> tuple[str | None, int]:
         return None, 0
 
 
-def render_memories(agent_row: dict) -> str | None:
+def render_memories(agent_row: dict, reader_ids: list[str]) -> str | None:
     """Render this agent's in-budget active memories as the ``agent-memory.md``
     document, or ``None`` when there is nothing to write.
 
@@ -1165,10 +1206,10 @@ def render_memories(agent_row: dict) -> str | None:
     Same never-raises posture as :func:`materialize_memories`: any failure
     (repo error, malformed row) is logged and answered with ``None``.
     """
-    return _rendered_memories_with_count(agent_row)[0]
+    return _rendered_memories_with_count(agent_row, reader_ids)[0]
 
 
-def materialize_memories(agent_row: dict, session_dir: Path) -> int:
+def materialize_memories(agent_row: dict, session_dir: Path, reader_ids: list[str]) -> int:
     """Write this agent's active memories into the session workdir.
 
     Called from ``ChatManager._spawn_live`` at the same pre-spawn seam as
@@ -1193,7 +1234,7 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
 
         from app.chat.workdir import AGENT_MEMORY_FILENAME
 
-        rendered, count = _rendered_memories_with_count(agent_row)
+        rendered, count = _rendered_memories_with_count(agent_row, reader_ids)
         claude_dir = session_dir / ".claude"
         if rendered is None:
             if claude_dir.is_dir() and not claude_dir.is_symlink():

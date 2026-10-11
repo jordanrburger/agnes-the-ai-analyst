@@ -112,6 +112,7 @@ class TestRegisterAllKinds:
         "artifacts-usage-daily",
         "wallet-reconcile",
         "admin-queue-notifications",
+        "sharepoint-crawl-watch",
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",

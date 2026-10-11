@@ -1633,7 +1633,7 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest", "share", "unshare"})
 
 _SUGGEST_REFUSALS = {
     "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
@@ -1664,6 +1664,8 @@ class MemoryRow(BaseModel):
     origin: str | None = None
     reason: str | None = None
     replaces_id: str | None = None
+    written_by_user_id: str | None = None
+    shared_at: str | None = None
     flags: list[dict[str, Any]] = []
     in_budget: bool | None = None
 
@@ -1718,6 +1720,8 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "origin": row.get("origin"),
         "reason": row.get("reason"),
         "replaces_id": row.get("replaces_id"),
+        "written_by_user_id": row.get("written_by_user_id"),
+        "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
@@ -1778,6 +1782,7 @@ async def create_agent_memory(
         source_session_id=None,
         status="active",
         origin="stated",
+        written_by_user_id=user["id"],
     )
     _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
     row = agent_memories_repo().get(memory_id)
@@ -1820,6 +1825,8 @@ async def update_agent_memory(
         raise _err(409, "memory_not_archived", "Only a removed note can be restored")
     if payload.content is not None:
         _refuse_note_text(payload.content)
+    if payload.action in ("share", "unshare") and not use_pg():
+        raise RequiresPostgresBackend("sharing an agent memory")
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
@@ -1844,6 +1851,8 @@ async def update_agent_memory(
     elif payload.action == "restore":
         if not repo.restore(memory_id):
             raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
+    elif payload.action in ("share", "unshare"):
+        repo.set_shared(memory_id, payload.action == "share")
     elif payload.action == "suggest":
         from app.api.agent_memory import current_memory_config
 

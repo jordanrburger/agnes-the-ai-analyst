@@ -172,7 +172,7 @@ def _status() -> OktaSourceStatus:
     )
 
 
-def _write(values: dict[str, Any]) -> None:
+def _write(values: dict[str, Any], source: str = "okta") -> None:
     from app.api.admin import _overlay_write_lock, _write_overlay_sections
     from app.instance_config import reset_cache
     from app.secrets import _state_dir
@@ -181,7 +181,7 @@ def _write(values: dict[str, Any]) -> None:
     config_path.parent.mkdir(parents=True, exist_ok=True)
     with _overlay_write_lock:
         reset_cache()
-        _write_overlay_sections(config_path, {okta_config.SECTION: {"okta": values}})
+        _write_overlay_sections(config_path, {okta_config.SECTION: {source: values}})
         reset_cache()
 
 
