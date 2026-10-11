@@ -35242,6 +35242,17 @@
             ],
             "title": "Replaces Id"
           },
+          "shared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared At"
+          },
           "source_session_id": {
             "anyOf": [
               {
@@ -35256,6 +35267,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "written_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written By User Id"
           }
         },
         "required": [
