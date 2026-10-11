@@ -464,6 +464,11 @@ and `/api/admin/telemetry/identities`.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  An agent session's scope entry is written when the session starts. It
+  names who started it and, for an agent shared with them, what that
+  person's session could reach at that moment. A session someone starts with
+  their own default agent writes no entry while that agent is not limited in
+  any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat

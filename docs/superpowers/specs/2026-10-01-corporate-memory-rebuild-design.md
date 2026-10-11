@@ -107,9 +107,12 @@ is done when:
    audience. No upvote, no "required" flag.
 4. The second user's conversation is answered correctly first time, and session
    analysis attributes the success to the item.
-5. If someone later says "bench is now anyone with under 20% utilisation", the
-   pipeline proposes an **update** of the existing item, not a second, contradictory
-   item — and never silently merges the two.
+5. If someone later says "that's wrong, bench is anyone with under 20%
+   utilisation", the pipeline proposes a **`resolve_conflict`** against the
+   existing item for a person to settle — not a second, contradictory item, not
+   an update that overwrites it, and never a silent merge of the two. An
+   **update** is for a later statement that refines an item which was right
+   when written, or records that it has changed (§5.3).
 
 §10 turns this into measurable acceptance criteria.
 

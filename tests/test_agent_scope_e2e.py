@@ -434,6 +434,8 @@ def shared_agent_env(scoped_agent_env):
     return {
         **env,
         "shared_agent_id": shared_id,
+        "caller_session_id": caller_session.id,
+        "owner_shared_session_id": owner_session.id,
         "caller_tok": ticket_repo().mint(caller_session.id, "main", ttl_seconds=60),
         "owner_shared_tok": ticket_repo().mint(owner_session.id, "main", ttl_seconds=60),
     }
@@ -458,6 +460,34 @@ def test_shared_agent_never_reads_a_table_its_caller_cannot(shared_agent_env):
     assert caller_t1.json()["row_count"] == 1
     assert owner_t2.status_code == 200, owner_t2.text
     assert owner_t2.json()["row_count"] == 1
+
+
+def test_audit_snapshot_matches_enforced_authority_for_a_shared_caller(shared_agent_env):
+    from app.chat import agent_profile
+    from app.chat.session_identity import content_principal
+    from src.repositories import agents_repo, chat_session_repo, users_repo
+
+    env = shared_agent_env
+    agent_row = agents_repo().get_by_id(env["shared_agent_id"])
+
+    agent_profile.record_snapshot(env["caller_session_id"], agent_row, "caller@test.com")
+    agent_profile.record_snapshot(env["owner_shared_session_id"], agent_row, "owner@test.com")
+
+    caller_snapshot = json.loads(agents_repo().list_scope_snapshots(env["caller_session_id"])[0]["effective_scope"])
+    principal = content_principal(
+        chat_session_repo().get_session(env["caller_session_id"]), users_repo().get_by_id("caller1")
+    )
+    assert caller_snapshot["tables"] == "all"
+    assert caller_snapshot["caller_user_id"] == "caller1"
+    assert caller_snapshot["caller_authority"] == {rt: sorted(ids) for rt, ids in principal.intersection.items()}
+    assert env["t1_id"] in caller_snapshot["caller_authority"]["table"]
+    assert env["t2_id"] not in caller_snapshot["caller_authority"]["table"]
+
+    owner_snapshot = json.loads(
+        agents_repo().list_scope_snapshots(env["owner_shared_session_id"])[0]["effective_scope"]
+    )
+    assert owner_snapshot["caller_user_id"] == "owner1"
+    assert "caller_authority" not in owner_snapshot
 
 
 class _SlackRepo:
