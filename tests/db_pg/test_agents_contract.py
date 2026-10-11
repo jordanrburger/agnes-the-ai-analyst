@@ -445,7 +445,7 @@ def test_scrub_scope_snapshot_forgets_only_the_named_caller_or_sessions(repo):
 
     assert repo.scrub_scope_snapshot_caller("u1") == 1
 
-    assert json.loads(repo.list_scope_snapshots("c1")[0]["effective_scope"]) == {"caller_authority": {}}
+    assert json.loads(repo.list_scope_snapshots("c1")[0]["effective_scope"]) == {}
     assert json.loads(repo.list_scope_snapshots("c2")[0]["effective_scope"]) == {"caller_user_id": "u10"}
     assert repo.list_scope_snapshots("c3")[0]["effective_scope"] == "not json u1"
 

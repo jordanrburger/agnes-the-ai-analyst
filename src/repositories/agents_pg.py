@@ -567,4 +567,5 @@ def scope_without_caller(effective_scope: str, user_id: Optional[str] = None) ->
     if user_id is not None and scope["caller_user_id"] != user_id:
         return None
     del scope["caller_user_id"]
+    scope.pop("caller_authority", None)
     return json.dumps(scope, sort_keys=True)
