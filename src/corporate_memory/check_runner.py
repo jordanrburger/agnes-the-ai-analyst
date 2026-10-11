@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -83,6 +83,7 @@ class Catalog:
 
 
 Step = tuple[dict, str, int, str]
+Gate = Callable[[], str | None]
 
 
 def _time_left(deadline: float) -> float:
@@ -396,7 +397,7 @@ def _attempt_problem(outcome, attempt: Mapping) -> str | None:
     return None
 
 
-def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str) -> str:
+def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str | None) -> str:
     repo = memory_checks_repo()
     lost: list[str] = []
 
@@ -507,16 +508,7 @@ def _parallel_attempts(config: Mapping) -> int:
 
 
 def _run_position(
-    step: Step,
-    run: Mapping,
-    evaluation: Mapping,
-    proposal_id: str,
-    *,
-    executor,
-    config: Mapping,
-    deadline: float,
-    owner: str,
-    stop: threading.Event,
+    step: Step, run: Mapping, proposal_id: str | None, *, executor, gate: Gate, stop: threading.Event
 ) -> str | None:
     check, _, ordinal, arm = step
     repo = memory_checks_repo()
@@ -527,7 +519,7 @@ def _run_position(
             return None
         if sum(1 for a in here if _counts_as_error(a)) + unrecorded >= MAX_ERRORS_PER_POSITION:
             return _ERROR
-        stopped = _gate(evaluation, proposal_id, config, deadline, owner)
+        stopped = gate()
         if stopped is not None:
             return stopped
         result = _run_attempt(executor, check, run, ordinal, arm, proposal_id)
@@ -539,13 +531,20 @@ def _run_position(
 
 
 def _run_positions(
-    plan: Sequence[Step], runs: Mapping[tuple[str, str], dict], evaluation: Mapping, proposal_id: str, **kwargs
+    plan: Sequence[Step],
+    runs: Mapping[tuple[str, str], dict],
+    proposal_id: str | None,
+    *,
+    executor,
+    gate: Gate,
+    parallel: int,
 ) -> set[str]:
     stop = threading.Event()
 
     def position(step: Step) -> str | None:
+        run = runs[(step[0]["id"], step[3])]
         try:
-            reason = _run_position(step, runs[(step[0]["id"], step[3])], evaluation, proposal_id, stop=stop, **kwargs)
+            reason = _run_position(step, run, proposal_id, executor=executor, gate=gate, stop=stop)
         except BaseException:
             stop.set()
             raise
@@ -553,9 +552,7 @@ def _run_positions(
             stop.set()
         return reason
 
-    with ThreadPoolExecutor(
-        max_workers=_parallel_attempts(kwargs["config"]), thread_name_prefix="memory-check-attempt"
-    ) as pool:
+    with ThreadPoolExecutor(max_workers=max(1, parallel), thread_name_prefix="memory-check-attempt") as pool:
         futures = [pool.submit(contextvars.copy_context().run, position, step) for step in plan]
     failures = [exc for future in futures if (exc := future.exception()) is not None]
     if failures:
@@ -575,7 +572,12 @@ def _execute(
     owner: str,
 ) -> str:
     reasons = _run_positions(
-        plan, runs, evaluation, proposal_id, executor=executor, config=config, deadline=deadline, owner=owner
+        plan,
+        runs,
+        proposal_id,
+        executor=executor,
+        gate=lambda: _gate(evaluation, proposal_id, config, deadline, owner),
+        parallel=_parallel_attempts(config),
     )
     reason = next((r for r in _STOP_PRECEDENCE if r in reasons), None)
     if reason in (_LOST, _DEADLINE):
