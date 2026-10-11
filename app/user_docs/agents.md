@@ -253,10 +253,12 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-In chat, through the agent API and when another agent delegates to it,
-colleagues use the agent with their own access, never yours. (A Slack channel
-bound to the agent and a scheduled run still run as you, so everyone in that
-channel gets answers from your access.) For each person
+In chat, in a Slack channel bound to the agent, through the agent API and
+when another agent delegates to it, colleagues use the agent with their own
+access, never yours. In a bound Slack channel, each person who mentions the
+agent gets their own conversation with it, and its reply is posted in the
+thread for everyone in the channel to read. A scheduled run is the only way
+the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
 your agent. The same holds for collections, memory domains and plugins your

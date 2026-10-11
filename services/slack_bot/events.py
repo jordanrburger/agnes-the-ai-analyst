@@ -674,7 +674,8 @@ async def _handle_mention(app, event: dict) -> None:
     # "no message ever delivered", not on row existence: create_session
     # persists the row BEFORE the liveness wait, so a first mention that
     # times out on startup leaves a zero-message session behind and the
-    # retry must still carry the header.
+    # retry must still carry the header. A pre-binding session with real
+    # messages gets none (dedupe wins over the binding).
     if agent is not None and (mine is None or (mine.message_count or 0) == 0):
         clean = (
             f"[slack context: channel={channel} thread_ts={thread_ts} "
@@ -769,8 +770,6 @@ async def _handle_mention(app, event: dict) -> None:
 
     # 9. Inject the user turn. send_user_message(chat_id, text) — no sender_email
     #    (per-sender attribution arrives with Phase 5a's multi-sink refactor).
-    #    A sender-limit refusal is answered with an ephemeral; the attached sink
-    #    also posts the in-band error frame to the thread.
     await _send_or_explain_limit(
         app,
         lambda: mgr.send_user_message(session.id, clean, client_msg_id=_slack_client_msg_id(event)),

@@ -474,7 +474,10 @@ questions there too:
    asks a question, `/agnes-new` starts a fresh conversation, and
    `/agnes-status` shows your active sessions with a link to the web chat.
 4. **In channels.** In channels your admin has enabled, mention the app in
-   a message to get an answer in the thread.
+   a message to get an answer in the thread. Everyone in the channel can read
+   the answer. When a channel is connected to an agent, the agent answers,
+   using your own access; each person who mentions it in a thread gets their
+   own conversation with it.
 
 Slack conversations appear in [Chats](/chats), labelled **Slack DM** or
 **Slack thread**. Some things — approving an action, for example — need the
