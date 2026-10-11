@@ -39,7 +39,7 @@ import pytest
 
 from app.chat import runner
 from app.chat.config import ChatConfig
-from app.chat.kai_engine_provider import KaiEngineProvider
+from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
@@ -1345,7 +1345,7 @@ def test_engine_side_denial_resolves_the_card():
         await handle.kill()
         resolved = [f for f in frames if f["type"] == "approval_resolved"]
         assert [f["decision"] for f in resolved] == ["cancelled"]
-        assert resolved[0]["reason"] == "the engine resolved this approval before it was answered"
+        assert resolved[0]["reason"] == ENGINE_RESOLVED_APPROVAL_REASON
         result = [f for f in frames if f["type"] == "tool_result"]
         assert result and result[0]["result"] == "denied"
 
