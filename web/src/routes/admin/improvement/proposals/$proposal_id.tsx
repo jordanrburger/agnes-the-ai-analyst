@@ -7,7 +7,7 @@ import { ConfirmAction, DetailPage, StateView } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { DecisionDialog } from '../../../../features/improvement/DecisionDialog'
 import { NoteField } from '../../../../features/improvement/NoteField'
-import { proposalPath } from '../../../../features/improvement/paths'
+import { itemPath, proposalPath } from '../../../../features/improvement/paths'
 import {
   proposalAside,
   proposalHeader,
@@ -69,7 +69,8 @@ function ProposalRoute() {
       setDialog(null)
       setRejectNote('')
       toast(result.proposal.status === 'applied' ? 'Approved and applied.' : 'Rejected.', 'success')
-      return refresh()
+      void refresh()
+      if (result.item) void navigate({ to: itemPath(result.item.id) })
     },
     onError: failed('Could not save the decision'),
   })

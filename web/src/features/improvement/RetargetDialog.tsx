@@ -1,6 +1,7 @@
-import { Button, Checkbox, FormGroup, Label, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { DomainPicker } from './DomainPicker'
 import type { Domain, Proposal, RetargetBody } from './types'
 
 export interface RetargetDialogProps {
@@ -59,23 +60,13 @@ export function RetargetDialog({
           disabled={busy}
         />
       </FormGroup>
-      <FormGroup>
-        <Label>Domains</Label>
-        {domains.map((domain) => (
-          <Checkbox
-            key={domain.id}
-            checked={domainIds.includes(domain.id)}
-            disabled={busy}
-            onCheckedChange={(on: boolean) =>
-              setDomainIds((current) =>
-                on === true ? [...current, domain.id] : current.filter((d) => d !== domain.id),
-              )
-            }
-          >
-            {domain.name}
-          </Checkbox>
-        ))}
-      </FormGroup>
+      <DomainPicker
+        id="imp-retarget-domains"
+        domains={domains}
+        selected={domainIds}
+        onChange={setDomainIds}
+        disabled={busy}
+      />
     </DialogShell>
   )
 }

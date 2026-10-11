@@ -1,5 +1,5 @@
 import type { ApiClient } from '../../api/client'
-import { unwrap } from '../../api/errors'
+import { ApiError, unwrap } from '../../api/errors'
 import type {
   Annotation,
   Check,
@@ -78,12 +78,18 @@ export function improvementApi(api: ApiClient) {
           body: note ? { note } : {},
         }),
       ),
-    annotations: async (): Promise<Annotation[]> =>
-      (
-        await unwrap(
-          api.GET('/api/admin/semantic-annotations', { params: { query: { limit: 200 } } }),
-        )
-      ).annotations,
+    annotations: async (): Promise<Annotation[] | null> => {
+      try {
+        return (
+          await unwrap(
+            api.GET('/api/admin/semantic-annotations', { params: { query: { limit: 200 } } }),
+          )
+        ).annotations
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409) return null
+        throw error
+      }
+    },
     domains: async (): Promise<Domain[]> => (await unwrap(api.GET('/api/memory/domains'))).domains,
     audiences: (): Promise<ShareTarget[]> => unwrap(api.GET('/api/sharing/groups')),
     openQuestions: async (includeDecided: boolean): Promise<OpenQuestion[]> =>

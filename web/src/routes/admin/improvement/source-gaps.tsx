@@ -35,6 +35,7 @@ function SourceGapsRoute() {
     queryKey: ['improvement', 'annotations'],
     queryFn: client.annotations,
   })
+  const annotationsOff = annotations.data === null
   const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
 
   return (
@@ -61,9 +62,18 @@ function SourceGapsRoute() {
           />
           <IndexSection
             title="Annotations"
-            query={annotations}
+            query={{ ...annotations, data: annotations.data ?? (annotationsOff ? [] : undefined) }}
             count={{ noun: 'annotation' }}
-            empty={<StateView state="empty" message="No annotation has been written yet." />}
+            empty={
+              <StateView
+                state="empty"
+                message={
+                  annotationsOff
+                    ? 'Semantic annotations are turned off on this instance.'
+                    : 'No annotation has been written yet.'
+                }
+              />
+            }
             body={{
               columns: ANNOTATION_COLUMNS,
               rowKey: (row) => row.id,

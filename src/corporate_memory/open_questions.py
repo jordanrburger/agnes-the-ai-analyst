@@ -62,7 +62,7 @@ def _merge(target: OpenQuestion, row: dict[str, Any]) -> None:
     target.first_seen_at = min(target.first_seen_at, row["first_seen_at"])
     if row["last_seen_at"] > target.last_seen_at:
         target.last_seen_at = row["last_seen_at"]
-        target.subject = row["subject"]
+        target.subject = " ".join(str(row["subject"]).split())
 
 
 def _grouped() -> dict[str, OpenQuestion]:
@@ -76,7 +76,7 @@ def _grouped() -> dict[str, OpenQuestion]:
         groups[key] = OpenQuestion(
             question_id=question_id_for(key),
             question_key=key,
-            subject=row["subject"],
+            subject=" ".join(str(row["subject"]).split()),
             status=QUESTION_OPEN,
             reopened=False,
             signals=int(row["signals"]),

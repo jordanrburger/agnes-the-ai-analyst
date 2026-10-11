@@ -1,6 +1,7 @@
-import { Button, Checkbox, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
+import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useEffect, useState } from 'react'
 import { DialogShell } from '../../patterns/DialogShell'
+import { DomainPicker } from './DomainPicker'
 import type { DecisionBody, Domain, Proposal, ShareTarget } from './types'
 
 const EVERYONE = 'all'
@@ -79,8 +80,6 @@ export function DecisionDialog({
   const blocked = semantic
     ? draft.newText.trim() === '' || draft.note.trim() === ''
     : draft.statement.trim() === ''
-  const toggleDomain = (id: string, on: boolean) =>
-    set({ domainIds: on ? [...draft.domainIds, id] : draft.domainIds.filter((d) => d !== id) })
 
   return (
     <DialogShell
@@ -145,19 +144,13 @@ export function DecisionDialog({
               onValueChange={(value) => set({ audience: String(value) })}
             />
           </FormGroup>
-          <FormGroup>
-            <Label>Domains</Label>
-            {domains.map((domain) => (
-              <Checkbox
-                key={domain.id}
-                checked={draft.domainIds.includes(domain.id)}
-                disabled={busy}
-                onCheckedChange={(on: boolean) => toggleDomain(domain.id, on === true)}
-              >
-                {domain.name}
-              </Checkbox>
-            ))}
-          </FormGroup>
+          <DomainPicker
+            id="imp-domains"
+            domains={domains}
+            selected={draft.domainIds}
+            onChange={(domainIds) => set({ domainIds })}
+            disabled={busy}
+          />
         </>
       )}
       <FormGroup>

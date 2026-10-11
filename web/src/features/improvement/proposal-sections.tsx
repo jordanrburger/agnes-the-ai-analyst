@@ -67,7 +67,7 @@ export function proposalHeader(proposal: Proposal, handlers: ProposalHandlers): 
 }
 
 export function proposalNotes(proposal: Proposal) {
-  const hint = narrowAudienceHint(proposal)
+  const hint = isOpen(proposal) ? narrowAudienceHint(proposal) : null
   return (
     <>
       {proposal.directive_findings.length > 0 && (
