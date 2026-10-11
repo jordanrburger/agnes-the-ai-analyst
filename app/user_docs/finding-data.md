@@ -16,6 +16,8 @@ Open [Library](/library). It has two tabs:
 
 Use the search box to find something by name or description. Open the **Filter** menu to narrow the list by type or source. Every row opens a detail page.
 
+Search queries for document content and unified knowledge search can contain up to 2,000 characters. If a query is longer, shorten it before retrying; the API rejects it with a validation error.
+
 Some instances give data packages and memory their own pages. [Data packages](/data-packages) and [Memory](/memory) always take you to the right place, whichever way your instance is set up.
 
 ### What the Library rows mean

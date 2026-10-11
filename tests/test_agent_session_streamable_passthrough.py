@@ -152,7 +152,7 @@ def test_shared_agent_session_lists_and_calls_a_tool_the_owner_and_caller_both_h
 
     assert seed["exposed"] in _allowed_passthrough_names(principal)
     with _upstream() as upstream:
-        assert _forward(seed, principal) == "ok"
+        assert _forward(seed, principal).content[0].text == "ok"
     assert upstream.await_args.kwargs["caller_user_id"] == seed["owner_id"]
     assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
 
@@ -368,7 +368,7 @@ def test_shared_agent_keeps_a_personal_login_source_it_holds_its_own_credential_
                 source=source, original_name="read", arguments={}, caller=principal, tool_id=personal["tool_id"]
             )
         )
-    assert result == "ok"
+    assert result.content[0].text == "ok"
     assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
 
     client = seeded_app["client"]

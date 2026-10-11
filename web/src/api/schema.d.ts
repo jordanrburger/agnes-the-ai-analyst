@@ -80728,6 +80728,7 @@ export interface operations {
     search_collections_api_collections_search_get: {
         parameters: {
             query: {
+                /** @description Search query, at most 2,000 characters */
                 q: string;
                 k?: number;
                 corpus_id?: string | null;
@@ -85380,7 +85381,7 @@ export interface operations {
     knowledge_search_api_knowledge_search_get: {
         parameters: {
             query: {
-                /** @description Search query */
+                /** @description Search query, at most 2,000 characters */
                 q: string;
                 k?: number;
             };

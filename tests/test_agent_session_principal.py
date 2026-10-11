@@ -518,3 +518,65 @@ def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env):
             assert delivered.intersection == principal.intersection
 
     assert resolve_agent_authority(agent_id).get("table") == frozenset({t1, t2})
+
+
+def _register_derived_table(source_type, bucket):
+    from src.repositories import table_registry_repo
+
+    table_id = f"{source_type}_{bucket}_{uuid.uuid4().hex[:6]}"
+    table_registry_repo().register(
+        id=table_id, name=table_id, registered_by="test", source_type=source_type, bucket=bucket
+    )
+    return table_id
+
+
+def _create_collection(created_by):
+    from src.repositories import file_corpora_repo
+
+    tag = uuid.uuid4().hex[:8]
+    return file_corpora_repo().create(name=f"Upload {tag}", slug=f"upload-{tag}", description=None, created_by=created_by)
+
+
+def _agent_principal(email, agent_id):
+    from app.auth.access import mint_agent_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+
+    principal, reason = resolve_token_to_user(None, mint_agent_session_jwt(_make_session(email, agent_id=agent_id)))
+    assert reason is None
+    return principal
+
+
+def test_shared_agent_reaches_a_table_its_caller_holds_through_a_collection(e2e_env):
+    from src.rbac import can_access_table
+    from tests.conftest import grant_table_via_package
+
+    owner_id, _ = _make_user()
+    caller_id, caller_email = _make_user()
+    _, stranger_email = _make_user()
+    table_id = _register_derived_table("collection", _create_collection(caller_id))
+    conn = get_system_db()
+    grant_table_via_package(conn, table_id, owner_id, group_name=f"pkg_{uuid.uuid4().hex[:8]}")
+    conn.close()
+    agent_id = _make_agent(owner_id)
+
+    assert can_access_table({"id": caller_id}, table_id) is True
+    assert can_access_table(_agent_principal(caller_email, agent_id), table_id) is True
+    assert can_access_table(_agent_principal(stranger_email, agent_id), table_id) is False
+
+
+def test_owners_own_agent_reaches_their_uploads_and_app_tables(e2e_env):
+    from src.repositories import data_apps_repo
+
+    owner_id, owner_email = _make_user()
+    collection_id = _create_collection(owner_id)
+    upload = _register_derived_table("collection", collection_id)
+    tag = uuid.uuid4().hex[:8]
+    app_id = data_apps_repo().create(slug=f"survey-{tag}", name="Survey", owner_user_id=owner_id)
+    answers = _register_derived_table("data_app", app_id)
+
+    everything = _make_agent(owner_id)
+    selected = _make_agent(owner_id, tables_mode="selected")
+    agents_repo().set_scope(selected, [("collection", collection_id)])
+
+    assert {upload, answers} <= _agent_principal(owner_email, everything).intersection.get("table", frozenset())
+    assert _agent_principal(owner_email, selected).intersection.get("table") == frozenset({upload})

@@ -103,7 +103,7 @@ def _forward(seed: dict, caller):
                 tool_id=seed["tool_id"],
             )
         )
-    return text, upstream
+    return text.content[0].text, upstream
 
 
 def _listed(caller) -> set[str]:

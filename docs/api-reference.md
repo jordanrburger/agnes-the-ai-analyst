@@ -5858,7 +5858,9 @@ field ever being non-empty.
   across every one of their own chats, each with a `conversion` status
   (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
   PDF conversion was ever requested for it). A `POST` with `register_as_table`
-  whose file lands but cannot be read as a table still answers `200` with
+  requires a `.csv`, `.xlsx` or `.parquet` filename (case-insensitive); other
+  extensions answer `422` before the file is saved. A supported file
+  that lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
@@ -6134,7 +6136,8 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 `id ASC` tie-break, because files uploaded in one batch share a `created_at`
 and without it a page boundary would repeat or skip rows.
 
-**`GET /api/collections/search`** ranks chunks with a server-side cap
+**`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
+longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the
 caller's accessible collections a single request may rank — the point
 `scripts/bench_retrieval.py` measured at ~371 MB peak RSS. It composes with
@@ -6988,7 +6991,8 @@ metered server-side.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
   the DuckDB backend.
-  Params: `q` (required), `k` (1–50,
+  Params: `q` (required, 1–2,000 characters; longer queries answer `422`
+  validation error), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server
@@ -7185,6 +7189,8 @@ Postgres app-state backend (typed `501 requires_postgres_backend` otherwise).
 token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
+
+Successful passthrough calls forward text and structured data on SSE, Streamable HTTP and CLI stdio. With configured PII fields and structured data, the existing redaction policy replaces the text summary with serialized redacted records. MCP responses include `content` and `structuredContent`; the latter is the upstream object (or parsed JSON data), with configured PII redaction applied before forwarding. Non-object parsed JSON is carried as `{"data": <value>}` because MCP structured content is an object; absent data omits the structured channel and empty objects are retained. REST continues to return its existing `{is_error, text, data}` envelope.
 
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
 .../oauth/authorize` (human-only, grant-gated) 302s the caller's browser to
@@ -7734,6 +7740,14 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
   no MCP tool.
 
 ### `/api/query` — Data queries
+
+Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
+Interrupted local and internal queries return `400` with
+`detail: "Query error: query timed out"`. Direct remote transports receive
+the remaining deadline and retain their shorter engine limits. BigQuery
+extension interruption is best effort, with its job timeout as a backstop.
+The limit covers statement execution, not the preparation of catalog routing,
+BigQuery dry runs or internal-table copies. It does not cap concurrent queries.
 
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path

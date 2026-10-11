@@ -3632,6 +3632,15 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "query": {
+        "timeout_s": {
+            "kind": "float",
+            "default": 600,
+            "hint": (
+                "Seconds a query sent to /api/query may execute. Default 600; a non-positive "
+                "or invalid value uses the default. Read on every request; a save applies "
+                "without a restart. Remote engine limits can be shorter."
+            ),
+        },
         "max_sql_bytes": {
             "kind": "int",
             "default": 1_048_576,

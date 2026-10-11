@@ -105609,10 +105609,13 @@
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
+            "description": "Search query, at most 2,000 characters",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
+              "description": "Search query, at most 2,000 characters",
+              "maxLength": 2000,
               "title": "Q",
               "type": "string"
             }
@@ -112282,12 +112285,13 @@
         "operationId": "knowledge_search_api_knowledge_search_get",
         "parameters": [
           {
-            "description": "Search query",
+            "description": "Search query, at most 2,000 characters",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
-              "description": "Search query",
+              "description": "Search query, at most 2,000 characters",
+              "maxLength": 2000,
               "minLength": 1,
               "title": "Q",
               "type": "string"
