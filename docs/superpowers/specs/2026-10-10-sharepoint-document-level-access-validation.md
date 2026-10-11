@@ -2,7 +2,7 @@
 
 Tracking: GitHub #3787 (SharePoint document-level access: update design to v5 and add an e2e test plan), Linear TEAG-90
 (Role-based access to documents and data). Design: `2026-09-30-sharepoint-document-level-access-design.md` (v6 after
-this report). Implementation plan: `docs/superpowers/plans/2026-10-11-sharepoint-document-level-access.md`.
+this report, v7 with the decisions N1–N9). Implementation plan: `docs/superpowers/plans/2026-10-11-sharepoint-document-level-access.md`.
 
 This report checks the design's assumptions against a real SharePoint library of production size, and checks today's
 code (`main` merged at `e9492a3dcf`) on a local instance. Every number below was measured on 2026-10-10 unless a row
@@ -101,10 +101,12 @@ What this means:
 |---|---|---|---|
 | G3 | `p-link` opens `B/linked.docx` through its organization link (`/shares/{link}/driveItem`) | Before: `403` by id. After: `200` by id, and `/permissions` lists `e2e p-link` under the organization link's `grantedToIdentitiesV2`. A redeemed organization link is a lasting grant in SharePoint. | ⚠ |
 | E3 | Organization links that already list people | 32 of 301 on mirror-a | ⚠ |
+| G2 t5 | SharePoint search for `linked.docx` as `p-link` and `p-full`, 2026-10-11 06:22 UTC, about 9.5 h after the redemption (`scripts/g2_recheck.py`) | `p-link`: no result, both path-scoped and plain. `p-full`: finds `linked.docx`. A redeemed organization link lets the redeemer open the file but not find it. | ✅ (N1) |
 
 D11 ("links grant nobody") stays safe, because it is narrower than SharePoint. But the mapper must ignore
 `grantedToIdentitiesV2` on organization and anyone links explicitly, and the product owner must know that people
-who redeemed a link lose that access in Agnes (decision N1 in the design).
+who redeemed a link lose that access in Agnes (decision N1 in the design; decided 2026-10-11: no access in Agnes, a
+count of such files and redeemers on the connection page, and one log line per entry).
 
 ### 2.4b The permission model against what SharePoint allows
 
@@ -181,7 +183,8 @@ during the experiments. SharePoint search (Graph `/search/query`, delegated) nee
 fixture; at about 22:00 UTC, 70 minutes after the upload, **its results equalled the open set for every persona**,
 including the site-group members, with one exception: `p-link`, who had redeemed the organization link of
 `B/linked.docx` about 30 minutes earlier, could open the file but search did not return it, and still did not 75
-minutes after the redemption. That matches D11 ("hidden, as in SharePoint search").
+minutes after the redemption, nor about 9.5 hours after it (2026-10-11 06:22 UTC, G2 t5). That matches D11
+("hidden, as in SharePoint search").
 
 ## 3. Changes to the design (v6)
 

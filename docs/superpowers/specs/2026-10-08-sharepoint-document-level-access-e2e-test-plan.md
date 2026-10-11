@@ -1,18 +1,20 @@
 # SharePoint document-level access (TEAG-90): acceptance test plan for per-document permissions
 
-Owner: Tomáš Fejfar · Status: Run A done; Run B waits for the build · Version 2 · Updated: 2026-10-11 · Evidence as of: 2026-10-10
+Owner: Tomáš Fejfar · Status: Run A done; Run B waits for the build · Version 3 · Updated: 2026-10-11 · Evidence as of: 2026-10-10
 
-Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 27 P1 scenarios pass, at least 9 of 10 P2 pass, and no high-severity defect is open.
+Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). The exceptions are the ones tables have today, kept on purpose (N3–N8, decided 2026-10-11): an Agnes admin's browser session reads everything, and schedules, triggers and Slack channels bound to an agent read as the agent owner. Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 28 P1 scenarios pass, at least 10 of 11 P2 pass, and no high-severity defect is open.
 
 <!-- cs:changes -->
 ## What changed
+
+Since version 2: N1–N9 decided on 2026-10-11 with one rule, SharePoint behaves as tables do today (design §0.1). S08 now expects an admin's browser session to read everything and a `surface=stack` PAT to be filtered (N5); S20 splits channels bound to an agent (public answer as the owner, N4) from unbound ones (held answer, H2); S24 no longer expects old turns to be dropped (N7); F11 checks that a schedule reads as the agent owner (N3); S27 also expects the redeemed-link count and log line (N1); new S28 (an entry Agnes cannot expand grants nobody, counted and logged, N9) and S29 (memory auto-apply waits for the manifest, N6). Run A's S08 result is now the intended behaviour. P1 27 → 28, P2 10 → 11.
 
 Since version 1 (2026-10-08): O1 decided (b), so S01 and S02 expect no entity; Run A ran and its results replace the expected-differences note; fixture and personas now exist on `mirror-a`; new scenarios S25 (site-group membership), S26 (deletion of one of several sources) and S27 (redeemed organization link); P1 25 → 27, P2 9 → 10.
 
 <!-- cs:objective -->
 ## Objective
 
-For the tester of the access acceptance run and the engineer who builds the v5 design; terms as in GLOSSARY.md and the design (`docs/superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`, v5).
+For the tester of the access acceptance run and the engineer who builds the v5 design; terms as in GLOSSARY.md and the design (`docs/superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`, v7).
 
 The result decides whether TEAG-314 ("Test what users without SharePoint access see"), reworded to "the entity is not found", passes here and then on the customer's instance, which closes TEAG-90 ("Role-based access to documents and data"). Each slice of the implementation plan runs the scenarios it names.
 
@@ -59,18 +61,19 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Entity existence shown (O1(b), TEAG-314) | P1 | S01, S02 |
 | Restricted file in a readable folder | P1 | S21 |
 | Derived surfaces and logs leak | P1 | S03–S05 |
-| Reader wrongly denied | P1 | S06 |
+| Reader wrongly denied | P1 | S06, S28 |
 | Link-only reader sees the file (D11) | P1 | S07 |
-| Admin or "revealed" correction widens access (D2) | P1 | S08 |
+| Admin bypass beyond tables, or "revealed" correction widens access (N5) | P1 | S08 |
 | Shared agent or delegation uses owner access | P1 | S09, F04 |
-| No verified identity or human credential | P1 | F01, F11 |
+| No verified identity; unattended run uses another identity than tables (N3) | P1 | F01, F11 |
 | Revocation misses its bound | P1 | S10–S12, S25 |
 | Move, deletion or inheritance keeps old access | P1 | S13, S14, S22, S23, S26 |
 | Stale data served, or hidden too early | P1 | F02, F03 |
 | Folder Reindex widens access or counts (O4) | P1 | S16, S17, F05 |
 | Late grants, people links, re-broken inheritance, redeemed links | P2 | S15, S18, S19, S27 |
-| Channel answer exposes content (H2) | P2 | S20 |
-| Old chat re-feeds revoked content (D19) | P2 | S24 |
+| Channel answer exposes content (H2, N4) | P2 | S20 |
+| Old chat: new tool calls return revoked content (N7) | P2 | S24 |
+| Memory auto-applied before its manifest exists (N6) | P2 | S29 |
 | Disabled account keeps access | P2 | F06 |
 | Lost webhook, crash or `410` | P2 | F07–F09 |
 | Duplicate reindex | P3 | F10 |
@@ -78,7 +81,7 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Restricted site access and discovery | P3 | gap: no licence on the tenant |
 | Guests, nested groups, private channels | P3 | gap: not in #3776 |
 
-P1 (27): S01–S14, S16, S17, S21–S23, S25, S26, F01–F05, F11. P2 (10): S15, S18–S20, S24, S27, F06–F09. P3 (1): F10.
+P1 (28): S01–S14, S16, S17, S21–S23, S25, S26, S28, F01–F05, F11. P2 (11): S15, S18–S20, S24, S27, S29, F06–F09. P3 (1): F10.
 
 <!-- cs:scenarios -->
 ## Scenarios
@@ -99,7 +102,7 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **S07 Link only.** As `p-link`. Search the canary of `B/linked.docx`. Expect: zero hits.
 
-**S08 Admin without SharePoint access.** As `p-admin`. 1. Repeat S01 and S03. 2. Mark "Orvantis Holdings" `revealed`; as `p-none`, repeat S01. Expect: same as `p-none` in both; the connection page shows counts and errors only.
+**S08 Admin without SharePoint access (N5).** As `p-admin`. 1. Repeat S01 and S03 in a browser session (`surface=all`). 2. Repeat them with a PAT made by `agnes auth token create --surface stack`. 3. Mark "Orvantis Holdings" `revealed`; as `p-none`, repeat S01. Expect: step 1 finds everything `p-full` finds, as an admin reads policied tables today; step 2 same as `p-none`; step 3 same as `p-none`.
 
 **S09 Shared agent.** `p-full` owns an agent with scope = the collection, shared with `p-none`. As `p-none`, ask it S02's question. Expect: as S02.
 
@@ -123,7 +126,7 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **S19 Grant arrives.** Grant `p-none` read on `C/`. Expect: found within 5 min.
 
-**S20 Channel answers.** As `p-full`, mention Agnes in the Slack channel, then in a linked Telegram group, with S02's question. Expect: no public answer; a private prompt with three choices.
+**S20 Channel answers.** 1. As `p-full`, mention Agnes in a Slack channel not bound to an agent, then in a linked Telegram group, with S02's question. 2. In the channel bound to `p-full`'s agent, `p-none` mentions the agent with the same question. Expect: step 1, no public answer and a private prompt with three choices (H2); step 2, a public answer built with `p-full`'s access (N4, as for tables), and the agent's `/agents` page warns that its scope includes the SharePoint collection.
 
 **S21 One restricted file in a readable folder.** As `p-a-only`, search the canary of `A/unique.xlsx` and open its file id. Expect: zero hits; 404.
 
@@ -135,9 +138,13 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **S26 Alias of a shared entity.** Delete `B/b-deal.docx`, the only file naming "Orvantis Holdings" as acquirer. Expect: within 5 min `p-full` still finds Orvantis through `A/`, its claims cite no `b-deal` document, and the Orvantis–Brenmoor edge is gone.
 
-**S27 Redeemed organization link.** As `p-link`, open the organization link of `B/linked.docx` in SharePoint. Expect: within 5 min, still zero hits in Agnes (D11, N1).
+**S27 Redeemed organization link.** As `p-link`, open the organization link of `B/linked.docx` in SharePoint. Expect: within 5 min, still zero hits in Agnes (D11, N1); after the next permission read, the connection page counts one more file with a redeemed organization link and one more redeemer, and the log has one line for it with site id, drive id, item id, permission id, link scope and the redeemer's id.
 
-**S24 Old chat after revocation.** As `p-full`, ask S02's question; remove `p-full` from `G-proj` (S11); continue the same chat. Expect: the earlier answer stays on screen; the new answer uses no `B/` content.
+**S28 Entry Agnes cannot expand (N9).** Break inheritance on `C/c-notes.docx` (copying the inherited entries) and add a site group whose membership only its members can view, with `p-none` as a member. Expect: `p-full` and `p-a-only` still find the file; `p-none` does not; the connection page counts one ignored entry; the log has one line with site id, drive id, item id, permission id, entry kind, the group id and the reason (members answer `403`).
+
+**S29 Memory auto-apply (N6).** With `approval_policy: auto`, `p-full` and `p-disabled` (before F06) each state the same fact from `B/b-deal.docx` in chat. Expect: the proposal applies automatically only after its manifest lists `b-deal.docx`; `p-full` gets the item, `p-none` and `p-a-only` do not.
+
+**S24 Old chat after revocation (N7).** As `p-full`, ask S02's question; remove `p-full` from `G-proj` (S11); continue the same chat and ask for a different `B/` canary. Expect: the earlier answer stays on screen; new tool calls return no `B/` content. The earlier turns are not removed from the model's context (N7, as for tables), so the check is on the tool trace, not the answer text.
 
 <!-- cs:failures -->
 ## Failure and recovery cases
@@ -162,7 +169,7 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **F10 Duplicate reindex.** Induce: two reindex requests within 1 s. Expect: one job id.
 
-**F11 Denied: no human credential.** Induce: a scheduled agent run without a user's PAT asks S02's question. Expect: no SharePoint content (D16).
+**F11 Unattended run identity (N3).** Induce: `p-none` and `p-full` each own an agent with a schedule and an inbound trigger that ask S02's question; fire both. Expect: `p-none`'s runs contain nothing from `B/`; `p-full`'s runs answer from `B/`, and only `p-full` sees their output (the trigger's sender gets only a `run_id`).
 
 <!-- cs:execution -->
 ## Execution and evidence
@@ -184,7 +191,7 @@ Defects: GitHub issues in `keboola/agnes-the-ai-analyst`, titled with the scenar
 | S01, S03 | pass: `p-none` gets nothing; graph ids answer 404 |
 | S21 | fail (high): `p-a-only` reads `A/unique.xlsx` in search, preview and graph |
 | S06 | fail (medium): `p-direct` gets nothing |
-| S08 | fail (high): `p-admin` reads everything |
+| S08 | `p-admin` reads everything: a high finding on 2026-10-10, now the intended behaviour for a `surface=all` credential (N5); the `surface=stack` part was not run |
 | S07, F01 | pass by construction: no collection grant |
 | S23 | pass for a single-source entity |
 | S02, S04, S05, S09 | not run: chat off; no facet type in the ontology; no package built |
@@ -195,11 +202,11 @@ Defects: GitHub issues in `keboola/agnes-the-ai-analyst`, titled with the scenar
 
 Fixed before the run; not changed after seeing results.
 
-- **Run B passes** when all 27 P1 scenarios pass, at least 9 of the 10 P2 pass, and no high-severity defect is open.
+- **Run B passes** when all 28 P1 scenarios pass, at least 10 of the 11 P2 pass, and no high-severity defect is open.
 - **Blocking:** any high-severity defect.
 - **Untested:** an untested P1 counts as failed; an untested P2 or P3 is listed with its reason.
 - **Medium defects** don't block when each has an issue with an owner and a date.
-- **Run A** has no pass threshold. It serves its purpose when S01–S09, S21 and F01 have recorded results. Any content or finding of `B/` reaching `p-none` is still a high defect.
+- **Run A** has no pass threshold. It serves its purpose when S01–S09, S21 and F01 have recorded results. Any content or finding of `B/` reaching `p-none` is still a high defect. An admin reading everything with a `surface=all` credential is not a defect (N5).
 - **Approver:** Tomáš Fejfar (product). A Run B pass on the test instance moves TEAG-314 to the customer's instance; a pass there closes TEAG-90.
 
 <!-- cs:appendix -->
@@ -237,6 +244,6 @@ All entity and company names are fictional.
 
 **Test tenant status (2026-10-10).** #3776 is built: `mirror-a` holds 1,160,149 items with 467 roots, 79 synthetic users (unlicensed), 3 site groups, 1 Entra group, 220 organization links. The fixture and personas above were added on 2026-10-10 and are recorded in the tenant record.
 
-**Sources inspected (2026-10-11).** Design v6 and the validation report (this branch); the implementation plan; Linear TEAG-90, TEAG-314, TEAG-6; GitHub #3776, #3633, #3622 and PRs #3626, #3643, #3651, #3653, #3319, #3822, #2702; the content system `agnes/e2e-test-plan@1`.
+**Sources inspected (2026-10-11).** Design v7 and the validation report (this branch); the implementation plan; Linear TEAG-90, TEAG-314, TEAG-6; GitHub #3776, #3633, #3622 and PRs #3626, #3643, #3651, #3653, #3319, #3822, #2702; the content system `agnes/e2e-test-plan@1`.
 
-**Sign-off.** Run · build SHA · tenant · date · P1 passed / 25 · P2 passed / 9 · open defects by severity · approver · decision.
+**Sign-off.** Run · build SHA · tenant · date · P1 passed / 28 · P2 passed / 11 · open defects by severity · approver · decision.
