@@ -532,41 +532,31 @@ def _unqualified_table_names(sql_lower: str) -> frozenset[str] | None:
 
 def _googlesql_cte_scopes(masked: str) -> dict[str, list[tuple[int, int]]]:
     structure = _mask_backticks(masked)
+    closing, enclosing = _paren_structure(structure)
     recursive = _GOOGLESQL_RECURSIVE.search(masked) is not None
     scopes: dict[str, list[tuple[int, int]]] = {}
     for match in _GOOGLESQL_CTE.finditer(masked):
-        body_end = _closing_paren(structure, match.end() - 1)
+        body_end = closing.get(match.end() - 1)
         if body_end is None:
             continue
-        block_open = _enclosing_paren(structure, match.start())
-        block_end = len(structure) if block_open is None else _closing_paren(structure, block_open)
+        block_open = enclosing[match.start()]
+        block_end = len(structure) if block_open is None else closing.get(block_open, len(structure))
         visible_from = match.start() if recursive else body_end
-        scopes.setdefault(match.group(2).lower(), []).append((visible_from, len(structure) if block_end is None else block_end))
+        scopes.setdefault(match.group(2).lower(), []).append((visible_from, block_end))
     return scopes
 
 
-def _closing_paren(text: str, open_at: int) -> int | None:
-    depth = 0
-    for index in range(open_at, len(text)):
-        if text[index] == "(":
-            depth += 1
-        elif text[index] == ")":
-            depth -= 1
-            if depth == 0:
-                return index
-    return None
-
-
-def _enclosing_paren(text: str, before: int) -> int | None:
-    depth = 0
-    for index in range(before - 1, -1, -1):
-        if text[index] == ")":
-            depth += 1
-        elif text[index] == "(":
-            if depth == 0:
-                return index
-            depth -= 1
-    return None
+def _paren_structure(text: str) -> tuple[dict[int, int], list[int | None]]:
+    closing: dict[int, int] = {}
+    enclosing: list[int | None] = [None] * len(text)
+    stack: list[int] = []
+    for index, char in enumerate(text):
+        enclosing[index] = stack[-1] if stack else None
+        if char == "(":
+            stack.append(index)
+        elif char == ")" and stack:
+            closing[stack.pop()] = index
+    return closing, enclosing
 
 
 def _relation_names_test(parsed):

@@ -261,6 +261,13 @@ def test_a_statement_neither_parser_reads_falls_back_to_the_text_reading():
     assert _bigquery_name_reading("select sum(orders from juno")("orders")
 
 
+def test_thousands_of_googlesql_ctes_are_scoped_in_one_pass():
+    ctes = ", ".join(f"c{i} as (select {i} as n from juno where x in unnest(@arr))" for i in range(4000))
+    sql = f"with {ctes}, orders as (select 1 as n) select n from orders join c0 on true"
+    reading = _bigquery_name_reading(sql)
+    assert reading("juno") and not reading("orders") and not reading("c0")
+
+
 @pytest.fixture
 def registry_env(tmp_path, monkeypatch):
     """Fresh system.duckdb so ``table_registry_repo()`` resolves per-test."""
