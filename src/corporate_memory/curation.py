@@ -1,8 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import Any
+
 from app.auth.access import is_admin_session
+from app.instance_config import get_memory_config
 from app.resource_types import ResourceType
-from src.repositories import resource_grants_repo
+from src.repositories import resource_grants_repo, use_pg
+from src.repositories.improvement_proposals_pg import TARGET_KIND_MEMORY
 
 
 def curated_domain_ids(user: dict) -> set[str] | None:
@@ -13,3 +18,29 @@ def curated_domain_ids(user: dict) -> set[str] | None:
             user["id"], ResourceType.MEMORY_DOMAIN_CURATION.value, include_everyone=False
         )
     )
+
+
+def memory_v2_available() -> bool:
+    return get_memory_config() is not None and use_pg()
+
+
+def memory_reviewer_visible(user: dict) -> bool:
+    curated = curated_domain_ids(user)
+    return curated is None or bool(curated)
+
+
+def sees_domains(curated: set[str] | None, domain_ids: Sequence[str]) -> bool:
+    return curated is None or bool(set(domain_ids) & curated)
+
+
+def sees_proposal(curated: set[str] | None, proposal: dict[str, Any]) -> bool:
+    if curated is None:
+        return True
+    payload = proposal.get("payload") or {}
+    if proposal.get("target_kind") != TARGET_KIND_MEMORY or payload.get("admin_only") is True:
+        return False
+    return sees_domains(curated, payload.get("domain_ids") or [])
+
+
+def memory_review_reachable(user: dict) -> bool:
+    return memory_v2_available() and memory_reviewer_visible(user)
