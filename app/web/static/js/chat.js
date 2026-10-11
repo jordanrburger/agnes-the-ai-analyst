@@ -1117,6 +1117,52 @@ let _wsReconnectTimer = null;
 // spend the freshly reset budget. Same idiom as ``_openGeneration``.
 let _wsReconnectGen = 0;
 
+const WS_HEARTBEAT_INTERVAL_MS = 20000;
+const WS_HEARTBEAT_STALL_MS = 45000;
+const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
+
+function _wsStallDeadline(confirmed, frameSeen) {
+  if (confirmed) return WS_HEARTBEAT_STALL_MS;
+  return !frameSeen && _turnInFlight ? WS_HEARTBEAT_UNCONFIRMED_STALL_MS : null;
+}
+
+function _armWsHeartbeat(sock, onStall) {
+  let pingSentAt = null;
+  let confirmed = false;
+  let frameSeen = false;
+  const ping = () => {
+    pingSentAt = Date.now();
+    try {
+      sock.send(JSON.stringify({ type: "ping" }));
+    } catch (_) {
+      pingSentAt = null;
+    }
+  };
+  sock.addEventListener("open", ping);
+  const timer = setInterval(() => {
+    if (ws !== sock || sock.readyState > WebSocket.OPEN) {
+      clearInterval(timer);
+      return;
+    }
+    if (sock.readyState !== WebSocket.OPEN) return;
+    if (pingSentAt === null) {
+      ping();
+      return;
+    }
+    const deadline = _wsStallDeadline(confirmed, frameSeen);
+    if (deadline === null || Date.now() - pingSentAt < deadline) return;
+    clearInterval(timer);
+    onStall();
+  }, WS_HEARTBEAT_INTERVAL_MS);
+  return {
+    heard(frame) {
+      pingSentAt = null;
+      frameSeen = true;
+      if (frame && (frame.type === "pong" || (frame.type === "ready" && frame.heartbeat === true))) confirmed = true;
+    },
+  };
+}
+
 /** Drop a pending retry, invalidate one already awaiting, and restore the
  *  budget. This is the manual escape hatch from a spent budget — the user
  *  sending a message is the gesture kai-chat's ``resetReconnect`` button is. */
@@ -7965,7 +8011,19 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
     _journeyRetag("chat_first_token", prevSock, sock);
   }
-  sock.onmessage = (ev) => handleFrame(JSON.parse(ev.data));
+  const heartbeat = _armWsHeartbeat(sock, () => {
+    const reportClose = sock.onclose;
+    sock.onmessage = null;
+    sock.onclose = null;
+    try { sock.close(); } catch (_) {}
+    if (reportClose) reportClose({ code: 1006, reason: "" });
+  });
+  sock.onmessage = (ev) => {
+    const frame = JSON.parse(ev.data);
+    heartbeat.heard(frame);
+    if (frame && frame.type === "pong") return;
+    handleFrame(frame);
+  };
   sock.onclose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
     // fires its event a task later, so every deliberate drop — openSession

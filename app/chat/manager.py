@@ -3717,7 +3717,9 @@ class ChatManager:
         # that guess — a turn that finished in between (or a ticket minted by a
         # replica with no manager, which always reports False) is reconciled
         # here instead of leaving a spinner nothing will ever clear.
-        await ws.send_json(stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await ws.send_json(
+            stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     def _load_agent_row(self, agent_id: str | None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
@@ -5244,7 +5246,9 @@ class ChatManager:
         # hosts the runner — is what corrects it (review on #2466;
         # without it a joiner reconnecting mid-answer saw no spinner/Stop
         # control).
-        await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await sink.send_json(
+            stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
