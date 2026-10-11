@@ -358,6 +358,22 @@ def test_a_content_filter_400_fails_only_that_page_and_never_pauses_the_run(tmp_
     assert scan_ocr.run_disabled() is None
 
 
+@pytest.mark.parametrize("concurrency", [1, 3])
+def test_filtered_opening_pages_do_not_count_as_leading_failures(tmp_path, monkeypatch, concurrency):
+    filtered = _ProviderError(400, _CONTENT_FILTER_400)
+    client = _FakeClient(filtered, filtered, filtered, "page four text")
+    settings = _enable(monkeypatch, client, max_attempts=1, concurrency=concurrency)
+    _fixed_provider(monkeypatch)
+
+    transcriber = ScanTranscriber(settings, client=client)
+    markdown = transcriber.transcribe(_scan_pdf(tmp_path, pages=4))
+
+    assert "page four text" in markdown
+    assert len(client.calls) == 4
+    assert transcriber.last_usage["failed_pages"] == 3
+    assert scan_ocr.run_disabled() is None
+
+
 def test_the_content_filter_is_not_a_permanent_refusal():
     assert scan_ocr._permanent_refusal_reason(_ProviderError(400, _CONTENT_FILTER_400)) is None
     assert scan_ocr._permanent_refusal_reason(_ProviderError(400, "invalid_request_error: unsupported model")) == (

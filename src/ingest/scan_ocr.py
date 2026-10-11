@@ -215,6 +215,10 @@ class _PageFailed(RuntimeError):
     """Internal: one page could not be rendered or transcribed."""
 
 
+class _PageFiltered(_PageFailed):
+    pass
+
+
 # --------------------------------------------------------------------------
 # Settings
 # --------------------------------------------------------------------------
@@ -915,12 +919,18 @@ def _is_retryable(exc: BaseException) -> bool:
     )
 
 
-#: A 400 whose message says the provider's content filter blocked THIS
-#: request's output. It is about one page's content, not the credential or
-#: request shape, so it fails that page alone (``_PageFailed``) instead of
-#: pausing scan OCR for the rest of the run (#2954 — a live run hit one on a
-#: single scanned page and indexed every later scan with no text).
 _CONTENT_FILTER_MARKERS = ("content filtering policy", "output blocked by content")
+
+
+def _is_content_filtered(exc: BaseException) -> bool:
+    if getattr(exc, "status_code", None) != 400:
+        return False
+    lowered = str(exc).lower()
+    return any(marker in lowered for marker in _CONTENT_FILTER_MARKERS)
+
+
+def _counts_as_leading_failure(exc: _PageFailed) -> int:
+    return 0 if isinstance(exc, _PageFiltered) else 1
 
 
 def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
@@ -955,8 +965,7 @@ def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
         return limit_reason
     status = getattr(exc, "status_code", None)
     if isinstance(status, int) and status in (400, 401, 403):
-        lowered = str(exc).lower()
-        if status == 400 and any(marker in lowered for marker in _CONTENT_FILTER_MARKERS):
+        if _is_content_filtered(exc):
             return None
         return f"http_{status}"
     return None
@@ -1238,6 +1247,10 @@ class ScanTranscriber:
                     limit_reason = _permanent_refusal_reason(exc)
                     if limit_reason is not None:
                         raise _PermanentProviderRefusal(limit_reason, str(exc)) from exc
+                    if _is_content_filtered(exc):
+                        raise _PageFiltered(
+                            f"page {index + 1} output blocked by the provider's content filter"
+                        ) from exc
                     break
                 if attempt == self.settings.max_attempts:
                     break
@@ -1324,7 +1337,7 @@ class ScanTranscriber:
                 image, media_type = self._render_page(pdf, index)
                 text = self._transcribe_page(index, image, media_type)
             except _PageFailed as exc:
-                leading_failures += 1
+                leading_failures += _counts_as_leading_failure(exc)
                 chunks.append(self._note_failed_page(exc))
                 self._guard_leading_failures(leading_failures, chunks, exc)
                 continue
@@ -1379,7 +1392,7 @@ class ScanTranscriber:
                             raise entry
                         text = entry.result()
                     except _PageFailed as exc:
-                        leading_failures += 1
+                        leading_failures += _counts_as_leading_failure(exc)
                         chunks.append(self._note_failed_page(exc))
                         try:
                             self._guard_leading_failures(leading_failures, chunks, exc)
