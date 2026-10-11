@@ -260,6 +260,15 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "query.timeout_s": {
+        "label": "Query timeout",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "basic",
+        "unit": "seconds",
+        "control": "number",
+        "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
