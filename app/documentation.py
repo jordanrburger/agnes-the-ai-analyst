@@ -150,6 +150,12 @@ def _gate_metric_governance() -> bool:
     return bool(get_metric_governance_enabled())
 
 
+def _gate_corporate_memory_v2() -> bool:
+    from src.corporate_memory.delivery import delivery_enabled
+
+    return delivery_enabled()
+
+
 def _gate_semantic_annotations() -> bool:
     from src.semantic.effective import annotations_enabled
 
@@ -172,6 +178,7 @@ FEATURE_GATES: dict[str, Callable[[], bool]] = {
     "wallet": _gate_wallet,
     "chat_user_memory": _gate_chat_user_memory,
     "chat_data_overview": _gate_chat_data_overview,
+    "corporate_memory_v2": _gate_corporate_memory_v2,
     "voice_calls": _gate_voice_calls,
     "semantic_annotations": _gate_semantic_annotations,
 }
@@ -289,6 +296,7 @@ GATED_PATHS: dict[str, str] = {
     "/news": "news",
     "/metric-catalog": "metric_governance",
     "/inbox": "notifications",
+    "/memory/items": "corporate_memory_v2",
 }
 
 _LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")

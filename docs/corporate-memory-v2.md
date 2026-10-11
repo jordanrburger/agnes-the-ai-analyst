@@ -470,8 +470,9 @@ domain but still need group membership for a group audience. An item with no
 domain reaches every unrestricted caller in its audience. A scoped agent or a
 co-session receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
-no "required" flag, no dismissal and no `distribution_mode`: approved means
-delivered.
+no "required" flag and no `distribution_mode`: approved means delivered, except
+to a person who dismissed the item (see *Dismissals and problem reports (M6)*
+below).
 
 **Where it arrives.**
 
@@ -507,9 +508,57 @@ contributors or follow-ups on an item, and the memory-sourced suggested-action
 chips under chat answers were removed with the legacy store; the chat model's
 own `next_actions` suggestions stay.
 
-**Not yet.** Dismissing an item (no dismissal store exists for memory items),
-a web page for reviewing proposals (review is the CLI and REST surface
-above), and the analyst corpus's attribution.
+**Not yet.** A web page for reviewing proposals (review is the CLI and REST
+surface above), and the analyst corpus's attribution.
+
+## Dismissals and problem reports (M6)
+
+A person sees the items that reach them on `/memory/items` (React, behind
+`corporate_memory_v2.enabled`, Postgres-only), linked from the `/memory`
+Library page as "Items you receive (N)". Each row shows the item's title,
+statement, domains and how many conversations taught it: the distinct
+conversations in the evidence of every proposal that wrote one of its
+revisions, withdrawn evidence and problem reports excluded. The list is
+`select_items(audience_for(person))`, the same selection every delivery
+surface reads.
+
+**Dismissal.** A person can dismiss an item for themselves
+(`memory_item_dismissals`, one row per person and item). `audience_for` reads
+the dismissals of the people behind the caller into
+`DeliveryAudience.dismissed`, and `admits` refuses a dismissed item, so it
+leaves the person's chat rules, their `agnes pull` domain bundles (and with
+them the manifest md5), `knowledge_search` and the domain views and counts
+together. It narrows nobody else's delivery. A co-session or an agent session
+drops an item only when **every** person behind it dismissed it
+(`dismissed_by_all`), so one person's preference never narrows another's
+answers. An admin's dismissals apply to their own sessions; the admin browse of
+a domain still lists every item. Memory-check sessions never carry
+dismissals. Restoring removes the row and the item comes back everywhere at
+once. Dismissing is not a signal: it says nothing about whether the item is
+true, so it never reaches the improvement agent.
+
+**Problem reports.** A person can report a problem with an item they receive.
+The note is masked for contact details and recorded as one direct memory
+signal: origin `item_report`, kind `user_corrected`, source `memory_item`,
+thread id the item id, subject the item's title, statement `"<the item's
+statement>" is wrong or incomplete: <note>`. A direct improvement run is
+queued at once. The agent's retrieval finds the reported item as the nearest
+candidate, so its decision is an `update`, `retire` or `resolve_conflict`
+against it, or `no_change`; the report itself never changes the item. A person
+can file at most five reports a day (`429 report_limit`). The audit record
+names the item, never the note.
+
+| Surface | Route | CLI |
+|---|---|---|
+| List what reaches you | `GET /api/memory/received[?include_dismissed=true]` | `agnes memory items list [--include-dismissed]` |
+| Dismiss for yourself | `PUT /api/memory/received/{item_id}/dismissal` | `agnes memory items dismiss <id>` |
+| Restore | `DELETE /api/memory/received/{item_id}/dismissal` (`204`) | `agnes memory items restore <id>` |
+| Report a problem | `POST /api/memory/received/{item_id}/reports` `{"note"}` (`202`) | `agnes memory items report <id> --note …` |
+
+Every route is any signed-in person's, about their own delivery only; an item
+that does not reach the caller is `404 item_not_found`, and a co-session or
+agent token is refused. None of them has an MCP tool: dismissing and reporting
+are a person's own judgement about what they receive.
 
 ## Memory checks (M4)
 

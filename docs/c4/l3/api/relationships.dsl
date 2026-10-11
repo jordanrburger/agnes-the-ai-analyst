@@ -186,8 +186,8 @@ apiSemanticEngine -> apiEgressSafety "Git host, scheme and token allowlists" "in
 apiSemanticEngine -> appState "semantic_models, their projections, semantic_annotations and semantic improvement proposals" "SQL"
 
 apiKnowledgeApi -> apiKnowledgeSearch "Fans one query over collections, knowledge and tables" "in-process"
-apiKnowledgeApi -> wkMemoryCapture "Proposal review and item retirement" "in-process"
-apiKnowledgeApi -> appState "memory_items, proposals, memory domains, digests and suggestions" "SQL"
+apiKnowledgeApi -> wkMemoryCapture "Proposal review, item retirement and problem reports queued for the improvement agent" "in-process"
+apiKnowledgeApi -> appState "memory_items and their dismissals, proposals, memory signals from problem reports, memory domains, digests and suggestions" "SQL"
 
 apiCollectionsApi -> apiCollectionsIngest "Ingests uploads when the process holds the worker role" "in-process"
 apiCollectionsApi -> gwFileIntake "Upload type allowlists" "in-process"
