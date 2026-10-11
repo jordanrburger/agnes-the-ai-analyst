@@ -53,7 +53,9 @@ def _parser() -> argparse.ArgumentParser:
             "one proposal per lesson) and the cost per conversation."
         ),
     )
-    parser.add_argument("--database-url", required=True, help="a local database whose name ends in _bench")
+    parser.add_argument(
+        "--database-url", default=None, help="a local database whose name ends in _bench; required unless --rescore"
+    )
     parser.add_argument("--model", default="claude-haiku-5-5", help="model for facets, the signal pass and the agent")
     parser.add_argument("--judge-model", default="claude-opus-5-5", help="model that matches proposals to lessons")
     parser.add_argument("--max-usd", type=float, default=15.0, help="stop before the next conversation past this")
@@ -347,13 +349,19 @@ def _fmt(value: float | None) -> str:
     return "n/a" if value is None else f"{value:.2f}"
 
 
+def _verdict(report: Report) -> str:
+    if report.incomplete_reasons:
+        return "incomplete, not a criterion 2 result: " + "; ".join(report.incomplete_reasons)
+    return "meets criterion 2" if report.passes() else "misses criterion 2"
+
+
 def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str:
     lines = [
         "# Labelled corpus run",
         "",
         f"- Run: {meta['started_at']}, model `{meta['model']}`, judge `{meta['judge_model']}`",
         f"- Conversations analysed: {meta['analysed']} of {meta['total']}; proposals: {report.proposals}",
-        f"- **Result: {'meets' if report.passes() else 'misses'} criterion 2**",
+        f"- **Result: {_verdict(report)}**",
         f"- Judge failures (scored as unmatched; fix with matches-override.json): {len(meta.get('judge_errors') or {})}",
         "",
         "| Measure | Value | Target |",
@@ -396,10 +404,36 @@ def _write(run_dir: Path, name: str, data: Any) -> None:
     (run_dir / name).write_text(json.dumps(data, indent=2, default=str, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
+def apply_overrides(corpus: Corpus, proposals: list[dict], matches: dict, overrides: dict) -> dict:
+    by_id = {p["id"]: p for p in proposals}
+    for proposal_id, lesson in overrides.items():
+        proposal = by_id.get(proposal_id)
+        if proposal is None:
+            raise SystemExit(f"matches-override.json names an unknown proposal {proposal_id!r}")
+        if lesson is not None and lesson not in _candidates(corpus, proposal):
+            raise SystemExit(
+                f"matches-override.json maps {proposal_id} to {lesson!r}, which none of its evidence conversations "
+                f"expects ({', '.join(proposal['conversation_ids']) or 'no corpus conversation'})"
+            )
+    return {**matches, **overrides}
+
+
+def incomplete_reasons(meta: dict) -> list[str]:
+    reasons = []
+    if meta.get("analysed", 0) < meta.get("total", 0):
+        reasons.append(f"only {meta.get('analysed', 0)} of {meta.get('total', 0)} conversations were analysed")
+    if meta.get("spend_cap_reached"):
+        reasons.append("the spend cap stopped the run")
+    if meta.get("judge_skipped"):
+        reasons.append(f"{len(meta['judge_skipped'])} proposals were not judged because of the spend cap")
+    return reasons
+
+
 def _finish(run_dir: Path, corpus: Corpus, proposals: list[dict], matches: dict, extra: dict) -> int:
     overrides_path = run_dir / "matches-override.json"
     if overrides_path.exists():
-        matches = {**matches, **json.loads(overrides_path.read_text(encoding="utf-8"))}
+        overrides = json.loads(overrides_path.read_text(encoding="utf-8"))
+        matches = apply_overrides(corpus, proposals, matches, overrides)
     analysed = set(extra["analysed_ids"])
     scoped = Corpus(
         corpus.company,
@@ -409,6 +443,7 @@ def _finish(run_dir: Path, corpus: Corpus, proposals: list[dict], matches: dict,
     )
     report = score(scoped, _observed(proposals), matches)
     report.cost_per_conversation = extra["costs"]["memory_per_conversation"]
+    report.incomplete_reasons = incomplete_reasons(extra["meta"])
     _write(
         run_dir,
         "report.json",
@@ -431,6 +466,8 @@ def _rescore(run_dir: Path, corpus_root: Path) -> int:
 
 def run(args: argparse.Namespace) -> int:
     started = datetime.now(UTC)
+    if not args.database_url:
+        raise SystemExit("--database-url is required for a run (only --rescore works without it)")
     database_url = safe_database_url(args.database_url)
     run_dir = args.run_dir or REPO_ROOT / ".bench-runs" / "corpus" / started.strftime("%Y%m%dT%H%M%SZ")
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -458,7 +495,14 @@ def run(args: argparse.Namespace) -> int:
     _write(run_dir, "signals.json", signals)
     _write(run_dir, "proposals.json", proposals)
     judge_errors: dict[str, str] = {}
-    matches = {p["id"]: _judge(judge, p, _candidates(corpus, p), judge_errors) for p in proposals}
+    judge_skipped: list[str] = []
+    matches: dict[str, str | None] = {}
+    for proposal in proposals:
+        if spend.exhausted():
+            judge_skipped.append(proposal["id"])
+            matches[proposal["id"]] = None
+            continue
+        matches[proposal["id"]] = _judge(judge, proposal, _candidates(corpus, proposal), judge_errors)
     extra = {
         "analysed_ids": sorted(analysed),
         "costs": _costs(ledger.snapshot(), len(analysed)),
@@ -472,6 +516,7 @@ def run(args: argparse.Namespace) -> int:
             "spend_cap_reached": spend.exhausted(),
             "improvement_runs": improvement_runs,
             "judge_errors": judge_errors,
+            "judge_skipped": judge_skipped,
         },
     }
     _write(run_dir, "matches.json", matches)

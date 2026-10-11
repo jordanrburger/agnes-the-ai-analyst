@@ -20,3 +20,23 @@ def test_a_local_bench_database_is_accepted_with_the_psycopg_driver():
 def test_anything_but_a_local_bench_database_is_refused(raw):
     with pytest.raises(UnsafeDatabase):
         safe_database_url(raw)
+
+
+def test_an_override_outside_the_proposals_evidence_is_refused():
+    from scripts.bench_memory.corpus import load_corpus
+    from scripts.bench_memory.corpus_run import apply_overrides
+
+    corpus = load_corpus()
+    proposals = [{"id": "p1", "conversation_ids": ["bench-taught-cleo"]}]
+    assert apply_overrides(corpus, proposals, {"p1": None}, {"p1": "bench-is-flag"}) == {"p1": "bench-is-flag"}
+    with pytest.raises(SystemExit, match="fiscal-year-starts-february"):
+        apply_overrides(corpus, proposals, {"p1": None}, {"p1": "fiscal-year-starts-february"})
+
+
+def test_a_partial_or_capped_run_is_incomplete():
+    from scripts.bench_memory.corpus_run import incomplete_reasons
+
+    assert incomplete_reasons({"analysed": 44, "total": 44, "spend_cap_reached": False, "judge_skipped": []}) == []
+    assert (
+        len(incomplete_reasons({"analysed": 10, "total": 44, "spend_cap_reached": True, "judge_skipped": ["p"]})) == 3
+    )

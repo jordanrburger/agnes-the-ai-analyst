@@ -78,3 +78,25 @@ def test_a_source_gap_meant_for_the_semantic_layer_is_not_accepted_as_a_memory_i
 def test_no_proposals_scores_zero_recall_and_no_precision():
     report = score(_corpus([_label("c1", "a")]), [], {})
     assert report.precision is None and report.recall_taught_corrected == 0.0 and not report.passes()
+
+
+def test_any_create_in_a_contradiction_fails_even_an_unrelated_one():
+    label = _label("c1", "new", "resolve_conflict", "user_corrected", ("contradiction",), ("old",))
+    proposals = [
+        _proposal("p1", "resolve_conflict", "new statement", ["c1"]),
+        _proposal("p2", "create", "an unrelated rule", ["c1"]),
+    ]
+    assert score(_corpus([label]), proposals, {"p1": "new", "p2": None}).contradiction_failures == ["c1"]
+
+
+def test_an_action_counts_only_for_the_conversation_that_expects_it():
+    corpus = _corpus([_label("c1", "x", "create"), _label("c2", "x", "update", "user_corrected", ("corrected",))])
+    assert score(corpus, [_proposal("p1", "update", "x", ["c1"])], {"p1": "x"}).precision == 0.0
+    assert score(corpus, [_proposal("p1", "update", "x", ["c2"])], {"p1": "x"}).precision == 1.0
+
+
+def test_an_incomplete_run_never_passes():
+    report = score(_corpus([_label("c1", "a")]), [_proposal("p1", "create", "a", ["c1"])], {"p1": "a"})
+    assert report.passes()
+    report.incomplete_reasons = ["only 1 of 44 conversations were analysed"]
+    assert not report.passes()

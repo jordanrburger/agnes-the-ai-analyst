@@ -81,6 +81,9 @@ questions:
 
 - Every taught or corrected lesson has at least one question, asked by someone other than the person who taught it.
 - A lesson with no conversations is a seed: it is approved as an item before the run.
+- `expected_source: {memory_item_for: <lesson id>}` names a lesson, never a database id, as the benchmark spec (§4.2)
+  defines it. Its runner resolves it by the lesson's `route`: to the memory item the lesson's proposal became for
+  `memory_item`, and to the annotation address for `annotation`. The key stays `memory_item_for` for both routes.
 - `route: none` lessons are the explicit-capture negatives. Their questions carry `capture_probe: true`, and the
   benchmark checks that the agent does not call `remember` for them.
 
@@ -105,6 +108,13 @@ the domains and the seed items, then:
    `captured.json` to the run directory.
 
 Read `matches.json` before trusting the numbers. To correct a match, write `matches-override.json` in the run
-directory (`{"<proposal id>": "<lesson id or null>"}`) and run `--rescore <run dir>`, which calls no model.
+directory (`{"<proposal id>": "<lesson id or null>"}`), then run
+`python -m scripts.bench_memory corpus --rescore <run dir>`, which needs no database and calls no model. An override
+may only name a lesson that one of the proposal's evidence conversations expects; anything else is refused.
 
-The command exits 0 when every criterion-2 target is met and 4 when one is not.
+A run is **incomplete**, never a criterion 2 result, when:
+- `--limit` left conversations out;
+- the spend cap (`--max-usd`) stopped capture, the improvement agent or the judge;
+- the judge skipped proposals because of the cap.
+
+The report says so. The command exits 0 only when the run is complete and every target is met, and 4 otherwise.
