@@ -176,3 +176,35 @@ def test_sr_m06_disabled_images_are_not_read_and_switch_is_live(monkeypatch, tmp
     assert vision_available() is False
     overlay.write_text("extraction:\n  image_transcription:\n    enabled: true\n")
     assert transcribe_image("/not-an-image.bmp", ext="bmp").outcome == "unsupported"
+
+
+def test_sr_m06_provider_edit_during_client_creation_keeps_original_usage_label(monkeypatch, tmp_path, caplog):
+    import logging
+
+    import anthropic
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    state = tmp_path / "state"
+    state.mkdir()
+    overlay = state / "instance.yaml"
+    overlay.write_text("extraction:\n  scan_ocr:\n    provider: anthropic\n")
+    image = tmp_path / "image.png"
+    image.write_bytes(b"image data")
+
+    class Messages:
+        def create(self, **kwargs):
+            return type("Response", (), {"content": [type("Block", (), {"type": "text", "text": "text"})()]})()
+
+    class ProviderChangingClient:
+        def __init__(self, **kwargs):
+            overlay.write_text("extraction:\n  scan_ocr:\n    provider: vertex\n")
+            self.messages = Messages()
+
+    monkeypatch.setattr(anthropic, "Anthropic", ProviderChangingClient)
+    from src.ingest.vision import transcribe_image
+
+    with caplog.at_level(logging.INFO, logger="src.observability.llm_tracing"):
+        assert transcribe_image(str(image), ext="png").text == "text"
+    records = [record for record in caplog.records if getattr(record, "workload", None) == "vision"]
+    assert [record.provider for record in records] == ["anthropic"]

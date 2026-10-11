@@ -70,10 +70,12 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
     media_type = media_type_for(ext)
     if media_type is None:
         return VisionResult(None, "unsupported", f"no vision media type for '.{ext}'")
+    from src.anonymization_ner import resolve_llm_provider
     from src.ingest.scan_ocr import ScanOcrUnavailable, build_client
 
     try:
-        client, model = build_client(_model(), 120.0)
+        provider = resolve_llm_provider("extraction", "scan_ocr", "provider")[0]
+        client, model = build_client(_model(), 120.0, resolved_provider=provider)
     except ScanOcrUnavailable:
         return VisionResult(None, "unconfigured")
     except Exception as exc:  # noqa: BLE001
@@ -81,14 +83,13 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
     try:
         with open(path, "rb") as f:
             data = base64.standard_b64encode(f.read()).decode("ascii")
-        from src.anonymization_ner import resolve_llm_provider
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
         with (
             llm_context(workload="vision"),
             trace_generation(
-                provider=provider_label(resolve_llm_provider("extraction", "scan_ocr", "provider")[0]),
+                provider=provider_label(provider),
                 model=model,
                 purpose="image_caption",
             ) as cap,
