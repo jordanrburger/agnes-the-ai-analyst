@@ -453,6 +453,107 @@ def test_flipping_to_owner_after_already_broadly_shared_needs_confirmation(tmp_p
     assert r.json()["data_identity"] == "owner"
 
 
+def _stub_draft_git(monkeypatch):
+    import src.data_apps.git_repos as git_repos
+    from app.api import data_apps as api
+
+    monkeypatch.setattr(git_repos, "ensure_branch", lambda *a, **k: None)
+    monkeypatch.setattr(git_repos, "delete_branch", lambda *a, **k: None)
+    monkeypatch.setattr(api, "_git_url_for_caller", lambda row, request: "https://git.example/clone")
+    monkeypatch.setattr(api, "_require_owner_can_author", lambda row: None)
+
+
+def test_draft_inherits_parent_identity_and_follows_later_changes(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.api import data_apps as api
+    from src.repositories import data_apps_repo
+
+    _stub_draft_git(monkeypatch)
+    redeployed: list[str] = []
+    monkeypatch.setattr(api, "redeploy_current", lambda row: redeployed.append(row["slug"]))
+    monkeypatch.setattr(api, "_await_container_ready", lambda slug, budget: "ready")
+
+    repo = data_apps_repo()
+    repo.create(slug="drafty", name="Drafty", owner_user_id="owner1")
+    repo.set_data_identity("drafty", "viewer")
+
+    r = client.post("/api/data-apps/drafty/drafts", json={"branch": "init"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    running_slug = r.json()["slug"]
+    r = client.post("/api/data-apps/drafty/drafts", json={"branch": "idle"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    idle_slug = r.json()["slug"]
+
+    got = client.get(f"/api/data-apps/{running_slug}", headers=_auth(owner_token))
+    assert got.json()["data_identity"] == "viewer"
+
+    repo.set_state(repo.get_by_slug(running_slug)["id"], "running")
+
+    r = client.patch("/api/data-apps/drafty", json={"data_identity": "owner"}, headers=_auth(owner_token))
+    assert r.status_code == 200, r.text
+    by_slug = {d["slug"]: d["redeploy"] for d in r.json()["redeploy"]["drafts"]}
+    assert set(by_slug) == {running_slug, idle_slug}
+
+    for slug in (running_slug, idle_slug):
+        assert client.get(f"/api/data-apps/{slug}", headers=_auth(owner_token)).json()["data_identity"] == "owner"
+    assert running_slug in redeployed
+    assert idle_slug not in redeployed
+    assert repo.get_by_slug(running_slug)["state"] == "running"
+
+    r = client.patch(f"/api/data-apps/{running_slug}", json={"data_identity": "viewer"}, headers=_auth(owner_token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "draft_has_no_data_identity"
+
+
+def test_busy_draft_keeps_its_identity_and_is_reported_busy(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("pg", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from app.api import data_apps as api
+    from src.repositories import data_apps_repo
+
+    _stub_draft_git(monkeypatch)
+    monkeypatch.setattr(api, "redeploy_current", lambda row: None)
+    monkeypatch.setattr(api, "_await_container_ready", lambda slug, budget: "ready")
+
+    repo = data_apps_repo()
+    repo.create(slug="busy-parent", name="Busy Parent", owner_user_id="owner1")
+    repo.set_data_identity("busy-parent", "viewer")
+    r = client.post("/api/data-apps/busy-parent/drafts", json={"branch": "init"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    draft_slug = r.json()["slug"]
+
+    acquired, holder = api.try_acquire_op_lease(draft_slug)
+    assert acquired
+    try:
+        r = client.patch("/api/data-apps/busy-parent", json={"data_identity": "owner"}, headers=_auth(owner_token))
+    finally:
+        api.release_op_lease(draft_slug, holder)
+    assert r.status_code == 200, r.text
+    assert r.json()["redeploy"]["drafts"] == [
+        {
+            "slug": draft_slug,
+            "redeploy": {"triggered": False, "detail": "busy"},
+            "data_identity": "viewer",
+        }
+    ]
+    assert client.get(f"/api/data-apps/{draft_slug}", headers=_auth(owner_token)).json()["data_identity"] == "viewer"
+
+
+def test_duckdb_create_draft_still_succeeds(tmp_path, monkeypatch, pg_engine):
+    client, _admin = _client("duckdb", tmp_path, monkeypatch, pg_engine)
+    owner_token, _ = _owner()
+    from src.repositories import data_apps_repo
+
+    _stub_draft_git(monkeypatch)
+    data_apps_repo().create(slug="duck-drafty", name="Duck Drafty", owner_user_id="owner1")
+
+    r = client.post("/api/data-apps/duck-drafty/drafts", json={"branch": "init"}, headers=_auth(owner_token))
+    assert r.status_code == 201, r.text
+    got = client.get(f"/api/data-apps/{r.json()['slug']}", headers=_auth(owner_token))
+    assert got.json()["data_identity"] == "owner"
+
+
 # ---------------------------------------------------------------------------
 # DuckDB — fails clean on write, reads default to []
 # ---------------------------------------------------------------------------

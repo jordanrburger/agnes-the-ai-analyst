@@ -30,6 +30,7 @@ from typing import Any
 
 import pydantic_core
 from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+from mcp.types import CallToolResult, TextContent
 
 DEFAULT_MAX_OUTPUT_CHARS = 100_000
 MAX_OUTPUT_CHARS_ENV = "AGNES_MCP_MAX_OUTPUT_CHARS"
@@ -1142,3 +1143,8 @@ def progressive_tool(
         return decorate
 
     return tool
+
+
+def passthrough_tool_result(text: str, data: Any) -> CallToolResult:
+    structured = data if isinstance(data, dict) or data is None else {"data": data}
+    return CallToolResult(content=[TextContent(type="text", text=text)], structured_content=structured)

@@ -1070,3 +1070,22 @@ def test_knowledge_file_fence_preserves_paging_and_empty_reason(text):
         assert out["text"].split("\n", 1)[1].rsplit("\n", 1)[0] == text
     else:
         assert out["text"] == ""
+
+
+@pytest.mark.parametrize(
+    ("data", "structured"),
+    [
+        (None, None),
+        ({}, {}),
+        ({"rows": [1, 2]}, {"rows": [1, 2]}),
+        ([1, 2], {"data": [1, 2]}),
+        (False, {"data": False}),
+    ],
+)
+def test_passthrough_result_preserves_structured_data(data, structured):
+    from src.mcp_tooling import passthrough_tool_result
+
+    result = passthrough_tool_result("Found records", data)
+    assert result.content[0].text == "Found records"
+    assert result.structured_content == structured
+    assert result.is_error is False

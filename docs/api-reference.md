@@ -784,6 +784,15 @@ sections; sending `null` for it removes the value. A `null` leaf in a patch is "
 key is removed from the overlay (and a parent left empty with it), so the source
 default applies again; it is never stored as a null.
 
+`extraction.image_transcription.enabled` is an editable live switch, default
+`true`. Set it to `false` through `POST /api/admin/server-config` to stop
+sending uploaded collection images to the model provider. Images stay pending
+with a disabled reason; already indexed text remains searchable. Turning it
+back on allows a reprocess to index them. Image transcription uses the scan-OCR
+provider ladder (`extraction.scan_ocr.provider`, then `extraction.facts.provider`,
+then the instance AI provider), so a stale static key does not override Vertex.
+The existing `AGNES_VISION_MODEL` override is read at each image transcription.
+
 A save that changes the effective BigQuery data project while no default
 BigQuery connection exists (setting `data_source.bigquery.project`, or removing
 it or the `bigquery` block so the static value applies) moves every BigQuery
@@ -1919,8 +1928,9 @@ the tool-name limit model APIs enforce. Returns `tools_registered` plus
 `tools_admin_only`, the number of registered tools recorded as mutating: the
 passthrough policy gate refuses those unless the caller is an admin or one of
 the caller's groups holds a grant with `allow_mutating=true` on that specific
-tool (`POST /api/admin/mcp-tools/{tool_id}/grants` — schema v121; agent
-profiles ride their owner's groups, still narrowed by connection scope), and
+tool (`POST /api/admin/mcp-tools/{tool_id}/grants` — schema v121; an agent
+needs its owner's groups' grant, narrowed by connection scope, and, when someone
+other than the owner drives it, that person's own groups' grant as well), and
 on an upstream that annotates nothing that is all of them — the caller needs
 to see that before promising analysts anything. A registration failure returns 502
 and rolls back the previous chat-tools state; a failed local config write
@@ -5857,7 +5867,9 @@ field ever being non-empty.
   across every one of their own chats, each with a `conversion` status
   (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
   PDF conversion was ever requested for it). A `POST` with `register_as_table`
-  whose file lands but cannot be read as a table still answers `200` with
+  requires a `.csv`, `.xlsx` or `.parquet` filename (case-insensitive); other
+  extensions answer `422` before the file is saved. A supported file
+  that lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
@@ -6133,7 +6145,8 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 `id ASC` tie-break, because files uploaded in one batch share a `created_at`
 and without it a page boundary would repeat or skip rows.
 
-**`GET /api/collections/search`** ranks chunks with a server-side cap
+**`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
+longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the
 caller's accessible collections a single request may rank — the point
 `scripts/bench_retrieval.py` measured at ~371 MB peak RSS. It composes with
@@ -6559,7 +6572,7 @@ that includes `data_identity` — a `description`-only PATCH is unaffected.
 CLI: `agnes app set-identity <slug> owner|viewer` prints
 `Data identity: <value>` plus a `Redeploy: …` line; the friendly PG-only
 message is `Requires the Postgres app-state backend…`. MCP:
-`data_app_set_data_identity(slug, data_identity)`.
+`data_app_set_data_identity(slug, data_identity)`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere via an `external_url`, with no git repo/runtime —
@@ -6989,7 +7002,8 @@ metered server-side.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
   the DuckDB backend.
-  Params: `q` (required), `k` (1–50,
+  Params: `q` (required, 1–2,000 characters; longer queries answer `422`
+  validation error), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server
@@ -7186,6 +7200,8 @@ Postgres app-state backend (typed `501 requires_postgres_backend` otherwise).
 token is read from a hidden prompt.
 
 ### `/api/mcp` — MCP passthrough and per-table query
+
+Successful passthrough calls forward text and structured data on SSE, Streamable HTTP and CLI stdio. With configured PII fields and structured data, the existing redaction policy replaces the text summary with serialized redacted records. MCP responses include `content` and `structuredContent`; the latter is the upstream object (or parsed JSON data), with configured PII redaction applied before forwarding. Non-object parsed JSON is carried as `{"data": <value>}` because MCP structured content is an object; absent data omits the structured channel and empty objects are retained. REST continues to return its existing `{is_error, text, data}` envelope.
 
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
 .../oauth/authorize` (human-only, grant-gated) 302s the caller's browser to
@@ -7736,6 +7752,14 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
 ### `/api/query` — Data queries
 
+Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
+Interrupted local and internal queries return `400` with
+`detail: "Query error: query timed out"`. Direct remote transports receive
+the remaining deadline and retain their shorter engine limits. BigQuery
+extension interruption is best effort, with its job timeout as a backstop.
+The limit covers statement execution, not the preparation of catalog routing,
+BigQuery dry runs or internal-table copies. It does not cap concurrent queries.
+
 A non-admin statement is refused `503 catalog_gate_unavailable` when Agnes
 cannot list the attached source catalogs. A refusal of a direct table path
 names a registered table only when the caller is granted it:
@@ -8191,7 +8215,10 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/sync/settings
 - /api/sync/status
 - /api/sync/table-subscriptions
-- /api/sync/trigger
+- /api/sync/trigger — a queued sync run includes remote-view rebuild failures
+  in its collected errors and operator alert. The affected rows in
+  `GET /api/admin/registry` expose `last_sync_status: "error"` and
+  `last_sync_error`; both analytics storage modes use the same behavior.
 
 ### `/api/telegram` — Telegram integration
 
@@ -8265,7 +8292,7 @@ only — mutations and token issuance stay owner-or-admin. For a caller who is n
 
 On a row the caller does not own, `slug` carries the agent's id (the owner's slug is only unique inside the owner's namespace) and the additive `owner_slug` carries the real slug so a client can match what a person sees in the web UI; own rows and the admin-manageable system agents have no `owner_slug`.
 
-Every single-agent read (the list endpoint omits it to stay cheap; the owner's own included) carries the run-start tool snapshot, labelled "Passthrough tools, checked at run start": `tools_label`, `tools_check` (`ok`, `failed` or `not_supported`), `tools_check_message` (set unless `ok`), `tools_checked_at`, `tools_engine`, `tools_unavailable` (tools the agent does not get for this person, each `{tool_id, name, source_id, source_name, reason, detail}`, where `reason` is a code of the effective-toolset resolver such as `no_grant_for_you`, `owner_only` or `source_hidden`, and `detail` is the sentence to show), `tools_limited` (offered but a call may be refused, each `{tool_id, name, source_id, source_name, code, message, remedy}`, for example `credential_missing` or, on an unattended API run, `approval_required`) and `tools_hidden_unavailable` (how many unavailable tools the person may not be told about). `tool_id` and `name` are `null` where the person could not see the tool themselves, and a name or connection they cannot see is never revealed. The check is one snapshot taken when a run starts (a row read through this route is a fresh check) and the same fields ride the `POST /api/chat/sessions` response, the `POST /api/v1/agents/{slug}/responses` `200`, the result of a scheduled, triggered or queued run, and are written into the agent's instructions at spawn. A `failed` check is never an empty list: every renderer says the check failed. On the Docker engine the resolver answers `not_supported`; there the earlier warning for people who do not own the agent is carried in `tools_unavailable`, and nothing else is added. `agnes agent show` and `agnes agent ask` print the snapshot as a warning.
+Every single-agent read (the list endpoint omits it to stay cheap; the owner's own included) carries the run-start tool snapshot, labelled "Passthrough tools, checked at run start": `tools_label`, `tools_check` (`ok`, `failed` or `not_supported`), `tools_check_message` (set unless `ok`), `tools_checked_at`, `tools_engine`, `tools_unavailable` (tools the agent does not get for this person, each `{tool_id, name, source_id, source_name, reason, detail}`, where `reason` is a code of the effective-toolset resolver such as `no_grant_for_you`, `owner_only` or `source_hidden`, and `detail` is the sentence to show), `tools_limited` (offered but a call may be refused, each `{tool_id, name, source_id, source_name, code, message, remedy}`, for example `credential_missing`, `mutating_not_allowed_for_you` (a tool that changes data, which this person's own groups may not change with) or, on an unattended API run, `approval_required`) and `tools_hidden_unavailable` (how many unavailable tools the person may not be told about). `tool_id` and `name` are `null` where the person could not see the tool themselves, and a name or connection they cannot see is never revealed. The check is one snapshot taken when a run starts (a row read through this route is a fresh check) and the same fields ride the `POST /api/chat/sessions` response, the `POST /api/v1/agents/{slug}/responses` `200`, the result of a scheduled, triggered or queued run, and are written into the agent's instructions at spawn. A `failed` check is never an empty list: every renderer says the check failed. On the Docker engine the resolver answers `not_supported`; there the earlier warning for people who do not own the agent is carried in `tools_unavailable`, and nothing else is added. `agnes agent show` and `agnes agent ask` print the snapshot as a warning.
 
 `PUT /api/v1/agents/{agent_id}` updates only supplied settings and accepts
 an interactive session or the caller's own full-surface personal access token

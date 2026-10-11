@@ -962,6 +962,7 @@ class SyncOrchestrator:
                     local_result=result,
                 )
             except Exception as e:
+                self.last_rebuild_errors["remote views"] = str(e)
                 logger.warning("DuckLake remote-view sync failed: %s", e)
         finally:
             # get_ducklake_write() hands back a cursor-per-caller (see
@@ -1277,23 +1278,38 @@ class SyncOrchestrator:
         # helpers are idempotent (skip already-attached) and only touch
         # sources with a remote-mode table_registry row — never a
         # live-in-place connector like Jira.
-        follow_bigquery_extract(write_conn)
-        stale_bigquery = withhold_stale_bigquery_extract(write_conn, remote_by_source)
-        _ensure_remote_extract_attach(
-            write_conn,
-            {
-                source: rows
-                for source, rows in remote_by_source.items()
-                if not (stale_bigquery and source == _BIGQUERY_EXTRACT_SOURCE)
-            },
-        )
-        if _reattach_remote_extensions(write_conn, extracts_dir, service_bigquery=True) and not stale_bigquery:
-            _detach_bigquery_extract(write_conn)
-            stale_bigquery = True
-
         owned = set(claimed_pairs or [])
-        expected_remote_names: set[str] = set()
         passthrough_views = _passthrough_view_names()
+        candidates = [
+            (source_name, row.get("name") or "")
+            for source_name, rows in remote_by_source.items()
+            if (only_source is None or source_name == only_source) and _validate_identifier(source_name, "source_name")
+            for row in rows
+            if _validate_identifier(row.get("name") or "", "table_name")
+            and (view_repo is None or (source_name, row["name"]) in owned)
+            and not _view_withheld_for_passthrough(source_name, row["name"], "remote", passthrough_views)
+        ]
+        try:
+            follow_bigquery_extract(write_conn)
+            stale_bigquery = withhold_stale_bigquery_extract(write_conn, remote_by_source)
+            _ensure_remote_extract_attach(
+                write_conn,
+                {
+                    source: rows
+                    for source, rows in remote_by_source.items()
+                    if not (stale_bigquery and source == _BIGQUERY_EXTRACT_SOURCE)
+                },
+            )
+            if _reattach_remote_extensions(write_conn, extracts_dir, service_bigquery=True) and not stale_bigquery:
+                _detach_bigquery_extract(write_conn)
+                stale_bigquery = True
+        except Exception as e:
+            for source_name, name in candidates:
+                self._record_remote_view_error(source_name, name, str(e))
+            logger.warning("DuckLake remote-view attachment failed: %s", e)
+            raise
+
+        expected_remote_names: set[str] = set()
         for source_name, rows in remote_by_source.items():
             if only_source is not None and source_name != only_source:
                 continue
@@ -1324,6 +1340,7 @@ class SyncOrchestrator:
                     )
                     expected_remote_names.add(name)
                 except Exception as e:
+                    self._record_remote_view_error(source_name, name, str(e))
                     logger.warning(
                         "DuckLake remote view create failed for %s.%s: %s",
                         source_name,
@@ -1373,6 +1390,22 @@ class SyncOrchestrator:
             except Exception as e:
                 logger.warning("DuckLake reconcile: could not drop stale lake.main view %s: %s", view_name, e)
 
+    def _record_remote_view_error(self, source_name: str, table_name: str, reason: str) -> None:
+        from src.repositories import sync_state_repo, table_registry_repo
+        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+        message = f"Remote view sync failed for {source_name}.{table_name}: {reason}"
+        self.last_rebuild_errors[f"{source_name}.{table_name}"] = message
+        try:
+            sync_key, sync_kind = resolve_sync_state_key_and_kind(
+                table_name, table_registry_repo().get_by_name(table_name)
+            )
+            sync_state_repo().set_error(sync_key, message, key_kind=sync_kind)
+        except Exception as e:
+            logger.warning(
+                "Could not persist remote view error for %s.%s: %s", source_name, table_name, e, exc_info=True
+            )
+
     def _attach_and_create_views(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -1413,6 +1446,7 @@ class SyncOrchestrator:
             # BigQuery one, so the dropped table's row would otherwise sit in
             # the extract and keep being republished.
             refused_remote_names: set[str] = set()
+            failed_remote_views: dict[str, str] = {}
 
             # Read _meta to know what's available
             meta_rows = conn.execute(
@@ -1446,6 +1480,8 @@ class SyncOrchestrator:
                     refused_remote_names.add(table_name)
                     continue
                 if table_name not in inner_objects:
+                    if query_mode == "remote":
+                        failed_remote_views[table_name] = "No inner object in the source extract"
                     # `_meta` row without an inner object. Post-#160 the
                     # BigQuery extractor no longer emits these for unsupported
                     # entity types (it skips both the view AND the _meta row),
@@ -1503,6 +1539,8 @@ class SyncOrchestrator:
                     )
                     tables.append(table_name)
                 except Exception as e:
+                    if query_mode == "remote":
+                        failed_remote_views[table_name] = str(e)
                     # Per-row catch so one bad row doesn't drop the rest of
                     # the source's master views from the rebuild.
                     logger.error(
@@ -1649,16 +1687,16 @@ class SyncOrchestrator:
             # `app/api/sync.py::_build_manifest_for_user` then defaults a
             # registry-less sync_state row to `query_mode='local'` and
             # advertises a parquet to `agnes pull` that does not exist.
-            # Everything else `meta_rows` carries is passed through
-            # unchanged — the other skips in the loop above (no inner object,
-            # a lost ownership claim, a failed CREATE VIEW) always did reach
-            # sync_state and still do.
             sync_meta_rows = (
                 meta_rows
-                if not refused_remote_names
-                else [row for row in meta_rows if row[0] not in refused_remote_names]
+                if not refused_remote_names and not failed_remote_views
+                else [
+                    row for row in meta_rows if row[0] not in refused_remote_names and row[0] not in failed_remote_views
+                ]
             )
             self._update_sync_state(sync_meta_rows, source_name)
+            for failed_name, reason in failed_remote_views.items():
+                self._record_remote_view_error(source_name, failed_name, reason)
 
         except Exception as e:
             logger.error("Failed to attach %s: %s", source_name, e)
