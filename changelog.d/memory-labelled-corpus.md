@@ -1,0 +1,2 @@
+### Internal
+- **A labelled corpus for corporate memory.** 44 synthetic conversations with per-signal labels and lessons, under `scripts/bench_memory/cbb/`, shared with the company-brain benchmark. `python -m scripts.bench_memory corpus` runs the real signal pass and improvement agent against a throwaway local database and reports proposal precision, recall on taught and corrected facts, proposals naming a person, contradiction handling, one proposal per lesson and the LLM cost per conversation.

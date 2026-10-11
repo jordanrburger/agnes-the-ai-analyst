@@ -49,6 +49,11 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["corpus"]:
+        from scripts.bench_memory.corpus_run import main as corpus_main
+
+        corpus_main(sys.argv[2:])
+        return
     args = _parser().parse_args()
     from dotenv import load_dotenv
 
