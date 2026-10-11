@@ -3855,6 +3855,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             pass
                         else:
                             await _notify_question_answer_refusal(ws, chat_id_v, rid, delivery)
+                elif kind == "ping":
+                    await _send_answer_frame(ws, chat_id_v, {"type": "pong"})
         except WebSocketDisconnect:
             return
         except RuntimeError:
@@ -4046,6 +4048,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                             pass
                         else:
                             await _notify_question_answer_refusal(ws, session_id, rid, delivery)
+                elif kind == "ping":
+                    await _send_answer_frame(ws, session_id, {"type": "pong"})
         except WebSocketDisconnect:
             return
 

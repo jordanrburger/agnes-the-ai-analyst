@@ -1112,6 +1112,43 @@ let _wsReconnectTimer = null;
 // spend the freshly reset budget. Same idiom as ``_openGeneration``.
 let _wsReconnectGen = 0;
 
+const WS_HEARTBEAT_INTERVAL_MS = 20000;
+const WS_HEARTBEAT_STALL_MS = 45000;
+let _wsPongSeen = false;
+
+function _armWsHeartbeat(sock, onStall) {
+  let pingSentAt = null;
+  const ping = () => {
+    pingSentAt = Date.now();
+    try {
+      sock.send(JSON.stringify({ type: "ping" }));
+    } catch (_) {
+      pingSentAt = null;
+    }
+  };
+  sock.addEventListener("open", ping);
+  const timer = setInterval(() => {
+    if (ws !== sock || sock.readyState > WebSocket.OPEN) {
+      clearInterval(timer);
+      return;
+    }
+    if (sock.readyState !== WebSocket.OPEN) return;
+    if (pingSentAt === null) {
+      ping();
+      return;
+    }
+    if (!_wsPongSeen || Date.now() - pingSentAt < WS_HEARTBEAT_STALL_MS) return;
+    clearInterval(timer);
+    onStall();
+  }, WS_HEARTBEAT_INTERVAL_MS);
+  return {
+    heard(frame) {
+      pingSentAt = null;
+      if (frame && frame.type === "pong") _wsPongSeen = true;
+    },
+  };
+}
+
 /** Drop a pending retry, invalidate one already awaiting, and restore the
  *  budget. This is the manual escape hatch from a spent budget — the user
  *  sending a message is the gesture kai-chat's ``resetReconnect`` button is. */
@@ -7960,8 +7997,19 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
     _journeyRetag("chat_first_token", prevSock, sock);
   }
-  sock.onmessage = (ev) => handleFrame(JSON.parse(ev.data));
-  sock.onclose = (ev) => {
+  const heartbeat = _armWsHeartbeat(sock, () => {
+    sock.onmessage = null;
+    sock.onclose = null;
+    try { sock.close(); } catch (_) {}
+    onSockClose({ code: 1006, reason: "" });
+  });
+  sock.onmessage = (ev) => {
+    const frame = JSON.parse(ev.data);
+    heartbeat.heard(frame);
+    if (frame && frame.type === "pong") return;
+    handleFrame(frame);
+  };
+  const onSockClose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
     // fires its event a task later, so every deliberate drop — openSession
     // switching conversations, _renderRestoreFailure, deleteChat,
@@ -8002,6 +8050,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (closeAction === "final") return;
     _scheduleWsReconnect(chatId);
   };
+  sock.onclose = onSockClose;
   _noteDurable(chatId, turnStatus);
   _turnWatcher.observe(chatId, openGen, turnStatus);
 }
