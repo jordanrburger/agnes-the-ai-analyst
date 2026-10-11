@@ -1207,6 +1207,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="image_transcription",
+        config_keys=("extraction", "image_transcription", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Transcribe images uploaded to collections using the scan OCR model-provider "
+            "selection. Enabled by default to preserve existing image search. Turning it "
+            "off prevents image uploads from reaching the model provider and leaves them "
+            "pending until transcription is enabled and they are reprocessed."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         config_keys=("extraction", "facts", "enabled"),
         env_var="AGNES_EXTRACTION_FACTS_ENABLED",

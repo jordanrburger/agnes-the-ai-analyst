@@ -201,6 +201,10 @@ _Avoid_: Guarantee mode, leak guarantee, cross-audience-leak posture
 
 ### Document Intake
 
+**Image Transcription**:
+Extracting the text in an uploaded image so the Document becomes searchable. An admin can disable it for the instance; disabled images remain pending until reprocessed with transcription enabled.
+_Avoid_: Image captioning
+
 **Document Intake**:
 Bringing Documents from an external system into Collections: crawling, converting, optionally anonymizing, and indexing them.
 _Avoid_: Extraction, ingest

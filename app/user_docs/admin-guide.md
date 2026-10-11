@@ -286,6 +286,13 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+To stop uploaded collection images from leaving the instance for text extraction,
+turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
+[Server config](/admin/server-config). It is on by default and changes apply to
+subsequent images without a restart. Disabled images stay pending; reprocess
+them after turning it on to make their text searchable. Image transcription
+uses the same provider selection as scanned-PDF OCR.
+
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
 change that needs a restart, or to free a job queue that a stuck job is

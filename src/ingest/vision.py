@@ -1,28 +1,13 @@
-"""Vision-based text extraction for Tier-2 inputs (images, scanned pages).
-
-The confidence-gated fallback from the design: when a file can't be read by the
-lightweight/Docling text path, hand the image to a multimodal model and use its
-transcription. GATED and best-effort — needs both the ``anthropic`` SDK and an
-API key; without either, ``extract_image_text`` returns ``None`` and the caller
-leaves the file ``pending`` (a later run, once configured, can pick it up). Never
-raises into the ingest path.
-
-Vision is a *fallback*, not the default: bulk vision-OCR is expensive, so only
-Tier-2 files (images today; scanned PDFs once page-rendering lands) take this
-route.
-"""
-
 from __future__ import annotations
 
 import base64
 import logging
 import os
 from dataclasses import dataclass
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
-_MODEL = os.environ.get("AGNES_VISION_MODEL", "claude-haiku-4-5-20251001")
+_FALLBACK_MODEL = "claude-haiku-4-5-20251001"
 _EXT_MEDIA = {
     "png": "image/png",
     "jpg": "image/jpeg",
@@ -37,33 +22,31 @@ _PROMPT = (
 )
 
 
-def _api_key() -> Optional[str]:
-    return os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("LLM_API_KEY")
+def image_transcription_enabled() -> bool:
+    from app.switches import switch_value
+
+    return bool(switch_value("image_transcription"))
 
 
-def _vertex() -> tuple | None:
-    """(project, region) when the instance runs LLM calls through Vertex."""
-    try:
-        from connectors.llm.factory import vertex_config_or_none
+def _model() -> str:
+    from connectors.llm.factory import resolve_model_tier
 
-        return vertex_config_or_none()
-    except Exception:  # noqa: BLE001 — best-effort gate; unavailable config means "no vertex"
-        return None
+    return resolve_model_tier(os.environ.get("AGNES_VISION_MODEL", "").strip() or _FALLBACK_MODEL)
 
 
 def vision_available() -> bool:
-    """True when the anthropic SDK plus a credential path (static key or
-    Vertex config) are present."""
-    if _api_key() is None and _vertex() is None:
+    if not image_transcription_enabled():
         return False
     try:
-        import anthropic  # noqa: F401
-    except Exception:
+        from src.ingest.scan_ocr import build_client
+
+        build_client(_model(), 120.0)
+    except Exception:  # noqa: BLE001
         return False
     return True
 
 
-def media_type_for(ext: str) -> Optional[str]:
+def media_type_for(ext: str) -> str | None:
     return _EXT_MEDIA.get(ext.lower().lstrip("."))
 
 
@@ -82,35 +65,31 @@ def _describe_error(exc: Exception) -> str:
 
 
 def transcribe_image(path: str, *, ext: str) -> VisionResult:
+    if not image_transcription_enabled():
+        return VisionResult(None, "disabled")
     media_type = media_type_for(ext)
     if media_type is None:
         return VisionResult(None, "unsupported", f"no vision media type for '.{ext}'")
-    key = _api_key()
-    vertex = _vertex() if key is None else None
-    if key is None and vertex is None:
-        return VisionResult(None, "unconfigured")
+    from src.anonymization_ner import resolve_llm_provider
+    from src.ingest.scan_ocr import ScanOcrUnavailable, build_client
+
     try:
-        import anthropic
-    except Exception:
+        provider = resolve_llm_provider("extraction", "scan_ocr", "provider")[0]
+        client, model = build_client(_model(), 120.0, resolved_provider=provider)
+    except ScanOcrUnavailable:
         return VisionResult(None, "unconfigured")
+    except Exception as exc:  # noqa: BLE001
+        return VisionResult(None, "failed", _describe_error(exc))
     try:
         with open(path, "rb") as f:
             data = base64.standard_b64encode(f.read()).decode("ascii")
-        model = _MODEL
-        if vertex is not None:
-            from connectors.llm.vertex_provider import create_vertex_client, to_vertex_model_id, vertex_region_for_model
-
-            client = create_vertex_client(project_id=vertex[0], region=vertex_region_for_model(_MODEL, vertex[1]))
-            model = to_vertex_model_id(_MODEL)
-        else:
-            client = anthropic.Anthropic(api_key=key)
         from src.observability import llm_context, trace_generation
         from src.observability.llm_tracing import provider_label
 
         with (
             llm_context(workload="vision"),
             trace_generation(
-                provider=provider_label("vertex" if vertex is not None else "anthropic"),
+                provider=provider_label(provider),
                 model=model,
                 purpose="image_caption",
             ) as cap,
@@ -147,11 +126,5 @@ def transcribe_image(path: str, *, ext: str) -> VisionResult:
         return VisionResult(None, "failed", _describe_error(exc))
 
 
-def extract_image_text(path: str, *, ext: str) -> Optional[str]:
-    """OCR/transcribe an image via a multimodal model. None when unavailable.
-
-    Returning None (never raising) keeps the ingest path resilient: no key, no
-    SDK, an unsupported media type, or an API error all degrade to "leave it
-    pending" rather than failing the file.
-    """
+def extract_image_text(path: str, *, ext: str) -> str | None:
     return transcribe_image(path, ext=ext).text

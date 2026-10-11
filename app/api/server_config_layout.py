@@ -1253,6 +1253,15 @@ FIELDS: dict[str, _Field] = {
         "started by change notifications; later ones wait, they are "
         "never dropped.",
     },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
+    },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
         "area": "knowledge",
