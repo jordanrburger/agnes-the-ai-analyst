@@ -1619,11 +1619,17 @@ def _as_utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
-def _active_notes_in_budget(agent_id: str, as_of: datetime | None) -> list[dict[str, Any]]:
-    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, select_in_budget
+def _active_notes_in_budget(agent: dict[str, Any], session: Any) -> list[dict[str, Any]]:
+    from app.chat.agent_profile import _MEMORY_BUDGET_CHARS, memory_reader_ids, memory_visible_to, select_in_budget
     from src.repositories import agent_memories_repo
 
-    notes = agent_memories_repo().list_active(agent_id)
+    readers = memory_reader_ids(session)
+    notes = [
+        note
+        for note in agent_memories_repo().list_active(agent["id"])
+        if memory_visible_to(note, agent.get("owner_user_id"), readers)
+    ]
+    as_of = getattr(session, "started_at", None)
     if as_of is not None:
         cutoff = _as_utc(as_of)
         notes = [note for note in notes if note.get("activated_at") is None or _as_utc(note["activated_at"]) <= cutoff]
@@ -1658,7 +1664,7 @@ def _user_memory_members(session: Any, agent: dict[str, Any]) -> dict[str, bytes
         from app.chat.user_memory_rules import render_user_memory_rules
 
         text = render_user_memory_rules(
-            _active_notes_in_budget(agent["id"], getattr(session, "started_at", None)),
+            _active_notes_in_budget(agent, session),
             write_mode=agent.get("memory_write_mode") or "propose",
         )
     except Exception:
