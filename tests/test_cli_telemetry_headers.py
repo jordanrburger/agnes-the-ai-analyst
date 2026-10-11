@@ -121,16 +121,42 @@ def test_headers_refuse_after_an_explicit_logout(tmp_path, monkeypatch):
     r = CliRunner().invoke(app, ["telemetry", "headers"])
     assert r.exit_code == 1
     assert r.stdout.strip() == "{}"
-    assert "No telemetry token stored. Run: agnes telemetry enable" in r.stderr
 
 
-def test_logout_without_a_cli_login_still_clears_the_local_telemetry_record(tmp_path, monkeypatch):
+def _logout_setup(tmp_path, monkeypatch, record_server="https://a.example.com"):
     monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_SERVER", "https://a.example.com")
     monkeypatch.delenv("AGNES_TOKEN", raising=False)
     from cli.lib import telemetry_token
 
-    telemetry_token.save(RECORD)
-    monkeypatch.setattr("cli.client.api_delete", lambda *a, **k: pytest.fail("no login to authorise a revoke"))
-    CliRunner().invoke(app, ["auth", "logout"])
-    assert telemetry_token.load() is None
+    telemetry_token.save({**RECORD, "server": record_server})
+    return telemetry_token
+
+
+@pytest.mark.parametrize(
+    "login,record_server,status,kept",
+    [
+        (True, "https://a.example.com", 204, False),
+        (True, "https://a.example.com", 404, False),
+        (True, "https://a.example.com", 500, True),
+        (False, "https://a.example.com", None, True),
+        (True, "https://other.example.com", None, True),
+    ],
+)
+def test_logout_keeps_the_telemetry_record_unless_the_revoke_is_confirmed(
+    tmp_path, monkeypatch, login, record_server, status, kept
+):
+    store = _logout_setup(tmp_path, monkeypatch, record_server)
+    if login:
+        sign_in(tmp_path)
+    paths = []
+
+    def fake_delete(path, **kw):
+        paths.append(path)
+        return type("R", (), {"status_code": status})()
+
+    monkeypatch.setattr("cli.client.api_delete", fake_delete)
+    assert CliRunner().invoke(app, ["auth", "logout"]).exit_code == 0
+    assert (store.load() is not None) is kept
+    if record_server != "https://a.example.com":
+        assert "/auth/tokens/1" not in paths

@@ -384,18 +384,30 @@ def _drop_telemetry_token(cli_token: str | None) -> None:
     record = telemetry_token.load()
     if record is None:
         return
+    stored = str(record.get("server") or "").rstrip("/")
+    if stored != (resolve_server_url() or "").rstrip("/"):
+        return
+    revoked = False
     if cli_token:
         try:
             from cli.client import api_delete
 
-            api_delete(
+            resp = api_delete(
                 f"/auth/tokens/{record['token_id']}",
                 timeout=BEST_EFFORT_TIMEOUT,
                 headers={"Authorization": f"Bearer {cli_token}"},
             )
+            revoked = resp.status_code in (200, 204, 404)
         except Exception:
-            pass
-    telemetry_token.clear()
+            revoked = False
+    if revoked:
+        telemetry_token.clear()
+        return
+    typer.echo(
+        "The telemetry token could not be revoked on the server, so it is still stored and valid. "
+        "Sign in and run `agnes telemetry disable` to revoke it.",
+        err=True,
+    )
 
 
 @auth_app.command()

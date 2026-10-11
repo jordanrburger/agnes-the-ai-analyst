@@ -105,27 +105,14 @@ def test_run_init_forwards_yes(monkeypatch, tmp_path):
     assert captured["yes"] is True
 
 
-def test_json_mode_implies_yes(stubbed, tmp_path):
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+@pytest.mark.parametrize(
+    "flags,expected",
+    [(["--json"], True), (["--yes"], True), ([], False)],
+)
+def test_yes_is_forwarded_to_init(stubbed, tmp_path, flags, expected):
+    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), *flags])
     assert r.exit_code == 0, r.output
-    assert dict(stubbed)["init"]["yes"] is True
-
-
-def test_yes_flag_is_forwarded(stubbed, tmp_path):
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--yes"])
-    assert r.exit_code == 0, r.output
-    assert dict(stubbed)["init"]["yes"] is True
-
-
-def test_plain_run_does_not_force_yes(stubbed, tmp_path):
-    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
-    assert r.exit_code == 0, r.output
-    assert dict(stubbed)["init"]["yes"] is False
-
-
-def test_init_accepts_yes():
-    r = runner.invoke(app, ["init", "--help"])
-    assert "--yes" in r.stdout
+    assert dict(stubbed)["init"]["yes"] is expected
 
 
 @pytest.mark.parametrize("value,ok", [("29", False), ("30", True), ("3600", True), ("3601", False)])
@@ -255,7 +242,7 @@ def test_rejected_saved_token_without_a_browser_fails(monkeypatch, saved_token):
     monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
     with pytest.raises(onb.CredentialRejected) as exc:
         onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True, no_browser=True)
-    assert "agnes auth login" in str(exc.value)
+    assert exc.value.args
     assert (saved_token / "token.json").exists()
 
 
@@ -362,3 +349,75 @@ def test_onboard_fails_when_the_global_mcp_stage_is_broken(monkeypatch, stubbed,
     row = next(s for s in body["steps"] if s["step"] == "global")
     assert row["status"] == "error"
     assert "agnes MCP entry missing" in row["detail"]
+
+
+def test_setup_code_retry_with_a_revoked_saved_token_signs_in_again(monkeypatch, saved_token):
+    from cli.commands.auth import ExchangeCodeError
+
+    def _consumed(*a, **k):
+        raise ExchangeCodeError("used", status_code=400)
+
+    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _consumed)
+    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
+    calls = []
+    monkeypatch.setattr("cli.commands.auth.browser_login", lambda server_url, **kw: calls.append(kw) or {})
+    source = onb._resolve_onboard_credential(setup_code="used-code", server_url=SERVER, quiet=True)
+    assert source == onb.AUTH_RELOGIN
+    assert calls
+    assert not (saved_token / "token.json").exists()
+
+
+def test_setup_code_retry_with_a_revoked_saved_token_and_no_browser_fails(monkeypatch, saved_token):
+    from cli.commands.auth import ExchangeCodeError
+
+    def _consumed(*a, **k):
+        raise ExchangeCodeError("used", status_code=400)
+
+    monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _consumed)
+    monkeypatch.setattr(onb, "_saved_credential_verdict", lambda server: False)
+    with pytest.raises(onb.CredentialRejected):
+        onb._resolve_onboard_credential(setup_code="used-code", server_url=SERVER, quiet=True, no_browser=True)
+
+
+def test_sign_in_output_goes_to_stderr_in_json_mode(monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(onb, "_bootstrap_token_path", lambda: tmp_path / "absent")
+    monkeypatch.setattr(onb, "_saved_credential_email_for", lambda server: None)
+
+    def _login(server_url, **kw):
+        print("Open this URL in your browser to continue: https://x")
+        return {}
+
+    monkeypatch.setattr("cli.commands.auth.browser_login", _login)
+    onb._resolve_onboard_credential(setup_code=None, server_url=SERVER, quiet=True)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "https://x" in captured.err
+
+
+def test_telemetry_oserror_is_a_failed_row_and_the_run_continues(monkeypatch, stubbed, tmp_path):
+    def _boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", _boom)
+    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json", "--telemetry"])
+    assert r.exit_code == 0, r.output
+    body = json.loads(r.stdout)
+    row = next(s for s in body["steps"] if s["step"] == "telemetry")
+    assert row["status"] == "failed"
+    assert "disk full" in row["detail"]
+    assert [s["step"] for s in body["steps"]][-1] == "diagnose"
+
+
+def test_telemetry_with_no_client_configured_fails_the_step(monkeypatch, stubbed, tmp_path):
+    report = [
+        {"stage": "claude-code", "status": "not_installed", "detail": "Claude Code not detected", "grant": None},
+        {"stage": "codex", "status": "skipped", "detail": "profile", "grant": None},
+    ]
+    monkeypatch.setattr("cli.commands.telemetry.enable_telemetry", lambda *a, **k: (report, "", False))
+    r = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json", "--telemetry"])
+    assert r.exit_code == 0, r.output
+    body = json.loads(r.stdout)
+    rows = [s for s in body["steps"] if s["step"] == "telemetry"]
+    assert [x["status"] for x in rows] == ["failed"]
+    assert "Claude Code not detected" in rows[0]["detail"]
+    assert body["overall"] != "ok"

@@ -307,6 +307,14 @@ def _discard_rejected_token() -> bool:
     return True
 
 
+def _discard_rejected_token_or_fail(server_url: str, no_browser: bool) -> None:
+    if no_browser or not _discard_rejected_token():
+        raise CredentialRejected(
+            f"{server_url} rejected the saved token (401). Run `agnes auth login --server {server_url}` "
+            "to sign in again, then re-run `agnes onboard`."
+        )
+
+
 def _saved_credential_verdict(server_url: str) -> bool | None:
     from cli.commands.doctor import probe_auth
 
@@ -360,21 +368,27 @@ def _resolve_onboard_credential(
     """
     from cli.commands.auth import ExchangeCodeError, browser_login, exchange_cli_auth_code
 
+    rejected = False
     if setup_code:
         token_name = f"onboard {socket.gethostname()}"[:80]
         try:
             with _quiet_stdout(quiet):
                 exchange_cli_auth_code(setup_code, server_url=server_url, token_name=token_name)
+            return AUTH_SETUP_CODE
         except ExchangeCodeError as exc:
             if exc.status_code is None:
                 typer.echo(f"Could not reach {server_url}: {exc}", err=True)
                 raise typer.Exit(1) from exc
-            # Safe retry: a re-run that pastes the SAME (now consumed) code is
-            # the normal way a person retries after a later step failed. The
-            # first exchange already stored a token, so continue with it
-            # instead of sending them back to the web page for a new code.
             saved_email = _saved_credential_email_for(server_url)
-            if saved_email is not None:
+            if saved_email is None:
+                typer.echo(
+                    f"Setup code rejected by {server_url}: {exc}\n"
+                    f"Open {server_url}/home and copy a fresh setup prompt, then re-run "
+                    "the command it gives you.",
+                    err=True,
+                )
+                raise typer.Exit(1) from exc
+            if _saved_credential_verdict(server_url) is not False:
                 if not quiet:
                     typer.echo(
                         f"The setup code was not accepted. Continuing with your existing sign-in "
@@ -382,28 +396,15 @@ def _resolve_onboard_credential(
                         err=True,
                     )
                 return AUTH_SAVED
-            typer.echo(
-                f"Setup code rejected by {server_url}: {exc}\n"
-                f"Open {server_url}/home and copy a fresh setup prompt, then re-run "
-                "the command it gives you.",
-                err=True,
-            )
-            raise typer.Exit(1) from exc
-        return AUTH_SETUP_CODE
-
-    if _bootstrap_token_path().is_file():
+            _discard_rejected_token_or_fail(server_url, no_browser)
+            rejected = True
+    elif _bootstrap_token_path().is_file():
         return AUTH_TOKEN_FILE
-
-    rejected = False
-    if _saved_credential_email_for(server_url) is not None:
+    elif _saved_credential_email_for(server_url) is not None:
         if _saved_credential_verdict(server_url) is not False:
             return AUTH_SAVED
+        _discard_rejected_token_or_fail(server_url, no_browser)
         rejected = True
-        if no_browser or not _discard_rejected_token():
-            raise CredentialRejected(
-                f"{server_url} rejected the saved token (401). Run `agnes auth login --server {server_url}` "
-                "to sign in again, then re-run `agnes onboard`."
-            )
 
     if not quiet:
         typer.echo(
@@ -412,7 +413,7 @@ def _resolve_onboard_credential(
             else "No credential found (no --setup-code, no bootstrap token, no saved token) "
             "— falling back to browser sign-in."
         )
-    with _quiet_stdout(quiet):
+    with contextlib.redirect_stdout(sys.stderr) if quiet else contextlib.nullcontext():
         browser_login(server_url, no_browser=no_browser, login_timeout=login_timeout)
     return AUTH_RELOGIN if rejected else AUTH_BROWSER_LOGIN
 
@@ -680,14 +681,16 @@ def _step_init(
 # Step 2 — catalog smoke
 # --------------------------------------------------------------------------- #
 def _step_telemetry(*, quiet: bool) -> list[dict]:
-    from cli.commands.telemetry import CLIENT_IDS, OK_STATUSES, TelemetryFailure, enable_telemetry
+    from cli.commands.telemetry import CLIENT_IDS, OK_STATUSES, enable_telemetry
 
     try:
         with _quiet_stdout(quiet):
-            report, _trailer, _ok = enable_telemetry(list(CLIENT_IDS), force=False, replace=False, as_json=None)
-    except TelemetryFailure as exc:
-        return [_row("telemetry", "failed", exc.message)]
-    return [
+            report, _trailer, ok = enable_telemetry(list(CLIENT_IDS), force=False, replace=False, as_json=None)
+    except typer.Exit as exc:
+        return [_row("telemetry", "failed", getattr(exc, "message", None) or f"exit_code={exc.exit_code}")]
+    except Exception as exc:  # noqa: BLE001
+        return [_row("telemetry", "failed", f"{type(exc).__name__}: {exc}")]
+    rows = [
         _row(
             "telemetry",
             row["status"] if row["status"] in OK_STATUSES else "failed",
@@ -695,6 +698,10 @@ def _step_telemetry(*, quiet: bool) -> list[dict]:
         )
         for row in report
     ]
+    if not ok and not any(r["status"] == "failed" for r in rows):
+        reasons = "; ".join(f"{r['detail'] or r['step']} ({r['status']})" for r in rows)
+        return [_row("telemetry", "failed", f"no client was configured for session telemetry: {reasons}")]
+    return rows
 
 
 def _step_catalog(*, quiet: bool) -> dict:

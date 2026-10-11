@@ -109,8 +109,10 @@ agnes auth status --json
 the server could not be reached, so the token is only stored, not verified.
 
 `agnes onboard --json` and `--yes` never prompt in the terminal. When a sign-in
-is needed, the browser flow still opens and waits up to `--login-timeout`, and
-`--no-browser` makes it fail instead.
+is needed, the browser flow still opens and waits up to `--login-timeout`. With
+`--no-browser` and no credential at all it prints the URL and waits up to
+`--login-timeout`; with a saved token the server rejected, `--no-browser` makes
+onboard exit 1 with the `auth` step failed.
 
 Reach for `agnes auth whoami [--json]` instead when you need the fuller
 identity payload (name, features, onboarding journey) or want a non-zero

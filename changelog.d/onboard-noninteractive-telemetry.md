@@ -5,7 +5,7 @@
 - `agnes auth status` reports `verified` (`true`, `false`, or `null` when the server was unreachable) and says so in text when the stored token was not verified.
 
 ### Changed
-- `agnes telemetry headers` answers with the stored telemetry token whenever a server is configured and the token belongs to it, even after the CLI login has expired. `agnes auth logout` now revokes the stored telemetry token (best effort) and removes the local record, so the helper refuses after an explicit logout.
+- `agnes telemetry headers` answers with the stored telemetry token whenever a server is configured and the token belongs to it, even after the CLI login has expired. `agnes auth logout` now revokes the stored telemetry token and removes the local record once the server confirms, so the helper refuses after an explicit logout; if the revoke fails or the record belongs to another server the record is kept and logout warns.
 
 ### Fixed
 - `agnes onboard` no longer exits 0 on a saved token the server rejects: it deletes the rejected `token.json` and signs in again (reported as an `auth` step), or, with `--no-browser`, fails with a failed `auth` step and a hint.
