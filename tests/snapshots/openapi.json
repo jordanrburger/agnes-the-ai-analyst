@@ -118888,7 +118888,7 @@
     },
     "/api/memory/open-questions": {
       "get": {
-        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. `distinct_users` is a lower bound when two wordings merge. An answered or dismissed\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered and dismissed questions too. Admin only.",
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. An answered or dismissed\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered and dismissed questions too. Admin only.",
         "operationId": "list_memory_open_questions_api_memory_open_questions_get",
         "parameters": [
           {
@@ -118966,7 +118966,7 @@
     },
     "/api/memory/open-questions/{question_id}/answer": {
       "post": {
-        "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored.",
+        "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored. A question that is already answered or dismissed answers\n`409 question_decided` until it is reopened.",
         "operationId": "answer_memory_open_question_api_memory_open_questions__question_id__answer_post",
         "parameters": [
           {
