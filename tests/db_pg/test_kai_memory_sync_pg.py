@@ -361,7 +361,7 @@ def test_a_returning_note_with_new_text_is_changed_and_restores_nothing(env):
     assert result["superseded"] == 0
     assert env["enqueues"] == 2
     assert proposals.get(item["proposal_id"])["evidence"][0]["withdrawn_at"] is not None
-    assert proposals.get(retire["id"])["status"] == "unverified"
+    assert proposals.get(retire["id"])["status"] == "drafted"
 
 
 def test_an_edited_note_withdraws_its_old_text_and_opens_a_changed_upstream_retire(env):

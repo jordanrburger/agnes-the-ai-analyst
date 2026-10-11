@@ -168,7 +168,14 @@ def _reaches_everyone_scope(user_id: str, conn: Optional[duckdb.DuckDBPyConnecti
         # value nothing reads.
         return True
     row = users_repo().get_by_id(user_id)
-    return is_person(row) if row else True
+    if not row:
+        return True
+    from app.auth.system_users import is_check_runner
+    from src.service_accounts import SYSTEM_IDENTITY_KIND
+
+    if is_check_runner(row.get("email")) and row.get("kind") == SYSTEM_IDENTITY_KIND:
+        return True
+    return is_person(row)
 
 
 def is_user_admin(user_id: str, conn: Optional[duckdb.DuckDBPyConnection] = None) -> bool:

@@ -569,6 +569,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _corporate_memory_check_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-check row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted on DuckDB).
@@ -908,6 +921,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "corporate-memory-improve": {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
+    },
+    "corporate-memory-check": {
+        "kind": "corporate-memory-check",
+        "idempotency_key": "corporate-memory-check",
     },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
@@ -1424,6 +1441,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["corporate-memory-improve"],
+            )
+        )
+
+    check_sched = _corporate_memory_check_schedule()
+    if check_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-check",
+                check_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-check"],
             )
         )
 

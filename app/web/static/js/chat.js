@@ -12,6 +12,8 @@ import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
   QUIESCE_COPY,
+  SOCKET_STOP_ACK_MS,
+  SOCKET_STOP_SETTLING_FRAMES,
   STOP_COPY,
   TURN_COPY,
   TURN_OUTCOME_COPY,
@@ -21,16 +23,17 @@ import {
   reconcileStillValid,
   chooseStopTransport,
   createStopLine,
+  noStopTargetCopy,
   shouldSendSocketCancel,
+  socketStopCopy,
   stopContextHolds,
   stopEntryFromDecision,
+  stopSignalCopy,
   wsCloseAction,
   stopPollDelay,
   stopTargetIds,
   stopTargetsFromStatus,
   turnStateReconcileAction,
-  SOCKET_PROBE_CHECK_MS,
-  createSocketProbe,
 } from "./chat_turn_status.js";
 import {
   chatErrorCopy,
@@ -1113,6 +1116,53 @@ let _wsReconnectTimer = null;
 // match again — so the stale callback would close the replacement socket and
 // spend the freshly reset budget. Same idiom as ``_openGeneration``.
 let _wsReconnectGen = 0;
+
+const WS_HEARTBEAT_INTERVAL_MS = 20000;
+const WS_HEARTBEAT_STALL_MS = 45000;
+const WS_HEARTBEAT_UNCONFIRMED_STALL_MS = 90000;
+const WS_HEARTBEAT_IDLE_PONGS = 2;
+
+function _wsStallDeadline(confirmed, frameSeen) {
+  if (confirmed) return WS_HEARTBEAT_STALL_MS;
+  return !frameSeen && _turnInFlight ? WS_HEARTBEAT_UNCONFIRMED_STALL_MS : null;
+}
+
+function _armWsHeartbeat(sock, onStall) {
+  let pingSentAt = null;
+  let confirmed = false;
+  let frameSeen = false;
+  const ping = () => {
+    pingSentAt = Date.now();
+    try {
+      sock.send(JSON.stringify({ type: "ping" }));
+    } catch (_) {
+      pingSentAt = null;
+    }
+  };
+  sock.addEventListener("open", ping);
+  const timer = setInterval(() => {
+    if (ws !== sock || sock.readyState > WebSocket.OPEN) {
+      clearInterval(timer);
+      return;
+    }
+    if (sock.readyState !== WebSocket.OPEN) return;
+    if (pingSentAt === null) {
+      ping();
+      return;
+    }
+    const deadline = _wsStallDeadline(confirmed, frameSeen);
+    if (deadline === null || Date.now() - pingSentAt < deadline) return;
+    clearInterval(timer);
+    onStall();
+  }, WS_HEARTBEAT_INTERVAL_MS);
+  return {
+    heard(frame) {
+      pingSentAt = null;
+      frameSeen = true;
+      if (frame && (frame.type === "pong" || (frame.type === "ready" && frame.heartbeat === true))) confirmed = true;
+    },
+  };
+}
 
 /** Drop a pending retry, invalidate one already awaiting, and restore the
  *  budget. This is the manual escape hatch from a spent budget — the user
@@ -7654,45 +7704,9 @@ function _stopTurnWatcher() {
 
 document.addEventListener("visibilitychange", () => _turnWatcher.visibilityChanged());
 
-function _replaceUnresponsiveSocket() {
-  const sock = ws;
-  const chatId = currentChatId;
-  if (!sock || !chatId) return;
-  sock.onmessage = null;
-  sock.onclose = null;
-  try {
-    sock.close();
-  } catch (_) {}
-  resetServerReady(chatId);
-  _scheduleWsReconnect(chatId);
-}
-
 function _awaitingSubmitAnswer(chatId) {
   return _pendingSubmitsFor(chatId).some(([, p]) => !p.unsent);
 }
-
-const _socketProbe = createSocketProbe({
-  now: () => Date.now(),
-  sendPing: () => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
-    try {
-      ws.send(JSON.stringify({ type: "ping" }));
-      return true;
-    } catch (_) {
-      return false;
-    }
-  },
-  isActive: () =>
-    !!ws &&
-    ws.readyState === WebSocket.OPEN &&
-    _serverReadySettled &&
-    _turnInFlight &&
-    !!currentChatId,
-  awaitingSubmit: () => !!currentChatId && _awaitingSubmitAnswer(currentChatId),
-  onDead: _replaceUnresponsiveSocket,
-  onStale: _replaceUnresponsiveSocket,
-});
-setInterval(() => _socketProbe.check(), SOCKET_PROBE_CHECK_MS);
 
 /** Open (or resume) a chat session.
  *
@@ -8002,8 +8016,26 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
     _journeyRetag("chat_first_token", prevSock, sock);
   }
-  _socketProbe.reset();
-  sock.onmessage = (ev) => handleFrame(JSON.parse(ev.data));
+  const dropSocket = () => {
+    const reportClose = sock.onclose;
+    sock.onmessage = null;
+    sock.onclose = null;
+    try { sock.close(); } catch (_) {}
+    if (reportClose) reportClose({ code: 1006, reason: "" });
+  };
+  const heartbeat = _armWsHeartbeat(sock, dropSocket);
+  let idlePongs = 0;
+  sock.onmessage = (ev) => {
+    const frame = JSON.parse(ev.data);
+    heartbeat.heard(frame);
+    if (frame && frame.type === "pong") {
+      idlePongs = frame.turn_in_flight === false && _turnInFlight && !_awaitingSubmitAnswer(chatId) ? idlePongs + 1 : 0;
+      if (idlePongs >= WS_HEARTBEAT_IDLE_PONGS) dropSocket();
+      return;
+    }
+    idlePongs = 0;
+    handleFrame(frame);
+  };
   sock.onclose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
     // fires its event a task later, so every deliberate drop — openSession
@@ -8050,7 +8082,6 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
 }
 
 function handleFrame(frame) {
-  _socketProbe.noteFrame();
   // Track last-seen seq per session (wave-2F task 2/3 — see
   // lastSeenSeqByChat above). Additive/back-compat: a frame with no `seq`
   // (rollout window, or a frame kind the server doesn't stamp) just isn't
@@ -8086,7 +8117,11 @@ function handleFrame(frame) {
   // co-driver's frames say nothing about THIS submit (Devin Review on
   // #2701; clearing on them lost the draft when the failure came later).
   if (_HINT_ENDING_FRAME_TYPES.has(frame.type)) clearActivityHint();
+  if (SOCKET_STOP_SETTLING_FRAMES.has(frame.type)) _clearSocketStopWait();
   switch (frame.type) {
+    case "cancel_result":
+      _settleSocketStop(frame.outcome);
+      break;
     case "ready":
     case "runner_ready":
       _stopTurnWatcher();
@@ -8262,9 +8297,6 @@ function handleFrame(frame) {
       break;
     case "turn_state":
       applyTurnStateFrame(frame);
-      break;
-    case "pong":
-      _socketProbe.pong(frame);
       break;
     case "approval_request":
       renderApprovalRequest(frame);
@@ -14710,9 +14742,65 @@ document.addEventListener("keydown", (e) => {
 $("cancel-btn").onclick = () => { requestStop(); };
 
 let _stopGeneration = 0;
+let _socketStopWait = null;
 
-function _sendSocketCancel(socket = ws) {
-  socket?.send(JSON.stringify({ type: "cancel" }));
+function _clearSocketStopWait() {
+  if (_socketStopWait) clearTimeout(_socketStopWait.timer);
+  _socketStopWait = null;
+}
+
+function _settleSocketStop(outcome) {
+  if (!_socketStopWait) return;
+  const { chatId } = _socketStopWait;
+  _clearSocketStopWait();
+  const copy = socketStopCopy(outcome);
+  if (copy && chatId === currentChatId) setStatus(copy, outcome === "published" ? "info" : "warn");
+}
+
+async function _stopRunningTurnOverHttp(chatId) {
+  let result;
+  try {
+    result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {
+      method: "POST",
+      body: JSON.stringify({ turn_ids: [] }),
+    });
+  } catch (err) {
+    if (err && [401, 403, 404].includes(err.status)) {
+      handleExpiredSession(err);
+      return;
+    }
+    if (chatId === currentChatId) setStatus(STOP_COPY.unconfirmed, "error");
+    return;
+  }
+  const copy = stopSignalCopy(result && result.signal);
+  if (chatId !== currentChatId || (copy === STOP_COPY.sent && !_turnInFlight)) return;
+  setStatus(copy, "warn");
+}
+
+function _sendSocketCancel(chatId, socket = ws) {
+  const waiting = _socketStopWait && _socketStopWait.chatId === chatId && _socketStopWait.socket === socket;
+  if (waiting && socket.readyState === WebSocket.OPEN) return;
+  _clearSocketStopWait();
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    _stopRunningTurnOverHttp(chatId);
+    return;
+  }
+  try {
+    socket.send(JSON.stringify({ type: "cancel" }));
+  } catch (_) {
+    _stopRunningTurnOverHttp(chatId);
+    return;
+  }
+  const timer = setTimeout(() => {
+    if (!_socketStopWait || _socketStopWait.timer !== timer) return;
+    _socketStopWait = null;
+    if (chatId === currentChatId) _stopRunningTurnOverHttp(chatId);
+  }, SOCKET_STOP_ACK_MS);
+  _socketStopWait = { chatId, socket, timer };
+}
+
+function _reportStopContextLost(chatId) {
+  if (chatId === currentChatId) setStatus(STOP_COPY.unconfirmed, "error");
 }
 
 async function _stopTargets(chatId) {
@@ -14724,7 +14812,7 @@ async function _stopTargets(chatId) {
   const query = known.length ? `?turn_ids=${encodeURIComponent(known.join(","))}` : "";
   const status = await api(`/api/chat/sessions/${chatId}/status${query}`);
   const untracked = !(status.turns || []).length && status.state === "running";
-  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked };
+  return { ids: stopTargetsFromStatus(known, status.turns, _turnInFlight), untracked, state: status.state };
 }
 
 async function _pollStopConfirmation(chatId, ids, generation, startedAt, attempt = 0) {
@@ -14761,14 +14849,16 @@ async function requestStop() {
     return;
   }
   if (transport === "socket") {
-    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(clickedSocket);
+    if (shouldSendSocketCancel({ transport, holds: holds() })) _sendSocketCancel(chatId, clickedSocket);
+    else _reportStopContextLost(chatId);
     return;
   }
   const generation = ++_stopGeneration;
   try {
-    const { ids, untracked } = await _stopTargets(chatId);
+    const { ids, untracked, state } = await _stopTargets(chatId);
     if (!ids.length) {
-      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(clickedSocket);
+      if (shouldSendSocketCancel({ transport, holds: holds(), ids, untracked })) _sendSocketCancel(chatId, clickedSocket);
+      else if (chatId === currentChatId) setStatus(noStopTargetCopy(state), "warn");
       return;
     }
     const result = await api(`/api/chat/sessions/${chatId}/turns/cancel`, {

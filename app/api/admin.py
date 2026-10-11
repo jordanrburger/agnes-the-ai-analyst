@@ -4018,16 +4018,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "review",
             "hint": (
                 "Who applies a memory proposal. review (default): a person decides every one. "
-                "auto: a create or update proposal is applied without a person when enough "
-                "distinct users support it, its memory check passed, it names one domain and "
-                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
-                "checks are not built yet, so auto currently applies nothing."
+                "Under auto, a create or update proposal is applied without a person only when "
+                "its memory check verified it, at least min_distinct_users people support it, it "
+                "names one domain and its audience is not narrower than everyone. Retirements and "
+                "conflicts always wait for a person."
             ),
         },
         "min_distinct_users": {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "check_daily_budget_usd": {
+            "kind": "float",
+            "default": 5.0,
+            "hint": "USD per UTC day for memory checks (drafting and check runs). 0 runs no checks, so every proposal waits for a person. Clamped 0-1000.",
+        },
+        "check_runs_per_arm": {
+            "kind": "int",
+            "default": 3,
+            "hint": "How many times each memory check runs without and with the proposal. Clamped 1-10.",
+        },
+        "check_margin": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
         },
         "trust_upstream_approval": {
             "kind": "bool",
@@ -4036,8 +4051,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Apply a note a Keboola Kai project already approved without a person. Only a create or "
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
-                "approval_policy are not consulted. Everything else still waits for a person. Memory "
-                "checks are not built yet, so this currently applies nothing."
+                "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
     },

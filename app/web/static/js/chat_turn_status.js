@@ -15,7 +15,32 @@ export const STOP_COPY = Object.freeze({
   confirmedAfterAnswer: "Stopped \u2014 the answer had already finished",
   unconfirmed: "Stop not confirmed \u2014 the answer may still be running",
   unknown: "Could not check whether Stop is available \u2014 try again",
+  sent: "Stop sent \u2014 reload to see where the answer ended",
+  nothingRunning: "Nothing is running to stop",
 });
+
+export const SOCKET_STOP_ACK_MS = 5000;
+
+const STOP_SIGNAL_SENT = new Set(["delivered", "forwarded", "published"]);
+const STOP_SIGNAL_NOTHING_RUNNING = new Set(["no_runner", "not_running", "not_running_here"]);
+
+export function stopSignalCopy(signal) {
+  if (STOP_SIGNAL_SENT.has(signal)) return STOP_COPY.sent;
+  if (STOP_SIGNAL_NOTHING_RUNNING.has(signal)) return STOP_COPY.nothingRunning;
+  return STOP_COPY.unconfirmed;
+}
+
+export function socketStopCopy(outcome) {
+  if (outcome === "delivered") return null;
+  if (outcome === "published") return STOP_COPY.requested;
+  return stopSignalCopy(outcome);
+}
+
+export function noStopTargetCopy(state) {
+  return state === "running" || state === "possibly_running" ? STOP_COPY.unconfirmed : STOP_COPY.nothingRunning;
+}
+
+export const SOCKET_STOP_SETTLING_FRAMES = new Set(["cancelled", "done", "assistant_message"]);
 
 export const STOP_POLL_MS = 3000;
 export const STOP_POLL_MAX_MS = 30000;
@@ -419,62 +444,4 @@ export function shouldSendSocketCancel({ transport, holds, ids = [], untracked =
   if (!holds) return false;
   if (transport === "socket") return true;
   return transport === "http" && ids.length === 0 && untracked === true;
-}
-
-export const SOCKET_PROBE_CHECK_MS = 5000;
-export const SOCKET_PROBE_AFTER_MS = 20000;
-export const SOCKET_PROBE_DEADLINE_MS = 15000;
-export const SOCKET_PROBE_SUBMIT_DEADLINE_MS = 45000;
-export const SOCKET_PROBE_STALE_RECHECK_MS = 3000;
-export const SOCKET_PROBE_STALE_PONGS = 2;
-
-export function createSocketProbe({ now, sendPing, isActive, awaitingSubmit = () => false, onDead, onStale }) {
-  let lastFrameAt = now();
-  let pingAt = null;
-  let stalePongs = 0;
-
-  function reset() {
-    lastFrameAt = now();
-    pingAt = null;
-    stalePongs = 0;
-  }
-
-  function noteFrame() {
-    lastFrameAt = now();
-  }
-
-  function check() {
-    if (!isActive()) {
-      reset();
-      return;
-    }
-    const t = now();
-    if (pingAt !== null && lastFrameAt > pingAt) pingAt = null;
-    if (pingAt !== null) {
-      const deadline = awaitingSubmit() ? SOCKET_PROBE_SUBMIT_DEADLINE_MS : SOCKET_PROBE_DEADLINE_MS;
-      if (t - pingAt >= deadline) {
-        reset();
-        onDead();
-      }
-      return;
-    }
-    if (t - lastFrameAt >= SOCKET_PROBE_AFTER_MS && sendPing()) pingAt = t;
-  }
-
-  function pong(frame) {
-    pingAt = null;
-    if (!isActive() || awaitingSubmit() || !frame || frame.turn_in_flight !== false) {
-      stalePongs = 0;
-      return;
-    }
-    stalePongs += 1;
-    if (stalePongs >= SOCKET_PROBE_STALE_PONGS) {
-      reset();
-      onStale();
-      return;
-    }
-    lastFrameAt = now() - SOCKET_PROBE_AFTER_MS + SOCKET_PROBE_STALE_RECHECK_MS;
-  }
-
-  return { reset, noteFrame, check, pong };
 }

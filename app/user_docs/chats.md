@@ -149,11 +149,11 @@ pauses while the tab is in the background.
 ### If the connection goes quiet while an answer is being written
 
 A connection can stop delivering without closing, for example after a network
-change or when your computer wakes from sleep. While an answer is being written
-and nothing has arrived for about twenty seconds, the page checks with
-{{ brand }}. If the connection does not answer, or the answer has already
-finished, the page reconnects by itself and shows the answer as it stands; you
-do not need to reload. A long step that is still running is left alone.
+change or when your computer wakes from sleep. The page checks the connection
+with {{ brand }} every twenty seconds. If the connection stops answering, or it
+answers but the answer you are waiting for has already finished, the page
+reconnects by itself and shows the answer as it stands; you do not need to
+reload. A long step that is still running is left alone.
 
 ### If the server restarts while an answer is being written
 
@@ -181,6 +181,13 @@ the stopped answer are marked "Not answered — send again". If {{ brand }} cann
 get that proof after several tries, the page says "Stop not confirmed" and the
 answer may still be running; it never claims the answer stopped. Proof that
 arrives later still turns it into "Stopped". In a terminal, `agnes chat stop <conversation id>` does the same.
+
+Without durable answers, Stop goes over the page's live connection. If that
+connection has dropped, or the server does not answer within a few seconds,
+the page sends Stop to the server directly instead and says "Stop sent — reload
+to see where the answer ended". When nothing is running on the server, it says
+"Nothing is running to stop"; when it cannot reach the server at all, it says
+"Stop not confirmed". Stop never ends silently.
 
 ### If you send messages very quickly
 

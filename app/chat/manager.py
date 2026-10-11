@@ -76,7 +76,7 @@ from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
 from app.chat.sources import verdict as sources_verdict
-from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
+from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
@@ -1313,6 +1313,7 @@ STOP_RECONNECT_CLOSE_CODE = 1012
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+CANCEL_NOT_RUNNING = "not_running"
 
 
 def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | None:
@@ -1879,7 +1880,7 @@ class ChatManager:
             agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
         try:
             surface = str(getattr(live.surface, "value", live.surface) or "")
-            workload = workload_for_surface(surface)
+            workload, purpose = turn_labels(surface, live.user_email)
             live.turn_span = _otel.start_turn_span(
                 session_id=live.chat_id,
                 turn_id=live.turn_id,
@@ -1901,6 +1902,7 @@ class ChatManager:
                     surface=surface,
                     workload=workload,
                     message_id=message_id,
+                    purpose=purpose,
                 ),
             )
         except Exception:
@@ -3716,7 +3718,9 @@ class ChatManager:
         # that guess — a turn that finished in between (or a ticket minted by a
         # replica with no manager, which always reports False) is reconciled
         # here instead of leaving a spinner nothing will ever clear.
-        await ws.send_json(stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await ws.send_json(
+            stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     def _load_agent_row(self, agent_id: str | None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
@@ -4075,8 +4079,11 @@ class ChatManager:
             # memories on the line above.
             self._narrow_session_memory_rules(session, agent_row, session_dir)
 
-        from app.chat.memory_rules import record_session_memory_delivery
+        from app.chat.memory_rules import record_session_memory_delivery, render_check_session_rules
 
+        check_files = await asyncio.to_thread(render_check_session_rules, session)
+        if check_files is not None:
+            self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
@@ -5243,7 +5250,9 @@ class ChatManager:
         # hosts the runner — is what corrects it (review on #2466;
         # without it a joiner reconnecting mid-answer saw no spinner/Stop
         # control).
-        await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await sink.send_json(
+            stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
@@ -8489,6 +8498,7 @@ class ChatManager:
                                     chat_id,
                                     expected_turn_id=entry.get("turn_id") or None,
                                     run_id=entry.get("run_id") or None,
+                                    running_only=bool(entry.get("running_only")),
                                 )
                             except Exception:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
@@ -9107,7 +9117,14 @@ class ChatManager:
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
 
-    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None, run_id: str | None = None) -> str:
+    async def cancel(
+        self,
+        chat_id: str,
+        *,
+        expected_turn_id: str | None = None,
+        run_id: str | None = None,
+        running_only: bool = False,
+    ) -> str:
         """Cancel ``chat_id``'s in-flight turn. Returns what happened, one of
         :data:`CANCEL_DELIVERED`, :data:`CANCEL_TURN_CHANGED`,
         :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
@@ -9147,7 +9164,15 @@ class ChatManager:
                 this_gw = routing.this_gateway_id()
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)
                 if owner is not None and owner != this_gw:
-                    target = {k: v for k, v in {"turn_id": expected_turn_id, "run_id": run_id}.items() if v}
+                    target = {
+                        k: v
+                        for k, v in {
+                            "turn_id": expected_turn_id,
+                            "run_id": run_id,
+                            "running_only": "1" if running_only else None,
+                        }.items()
+                        if v
+                    }
                     await inbound.publish_control(chat_id, "cancel", **({"extra": target} if target else {}))
                     return CANCEL_PUBLISHED
             return CANCEL_NO_RUNNER
@@ -9156,6 +9181,8 @@ class ChatManager:
             frame["turn_id"] = expected_turn_id
         payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
+            if running_only and not live.turns_undone:
+                return CANCEL_NOT_RUNNING
             # Inside the lock, never before it: this is the only point at
             # which "the turn I mean is still outstanding" is still true when
             # the cancel frame goes out.

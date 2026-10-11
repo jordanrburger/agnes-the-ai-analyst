@@ -5821,7 +5821,12 @@ field ever being non-empty.
   dispatched into and only while the request, the turn and the sandbox still
   match; turns of that sandbox queued behind it end as not answered. With
   `chat_durable_turns` off the signal is sent and nothing is recorded
-  (`durable: false`). Owner or live participant only; anyone else, any
+  (`durable: false`). An empty `turn_ids` (or none) stops whatever turn is
+  running, as the socket Stop does, and is accepted only for a conversation
+  durable turns do not track (`422` otherwise); it answers `turns: []` and
+  `signal`: `delivered` or `forwarded` (`202`, the stop reached the running
+  turn), `no_runner`, `not_running` or `not_running_here` (`200`, nothing was running; an idle session is never marked cancelled), or
+  `pending_retry` (`200`, the signal could not be sent). Owner or live participant only; anyone else, any
   restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions
@@ -7362,6 +7367,8 @@ the page is `/me/profile`.
   `agnes pull` writes (`403 no_grant` without a `memory_domain` grant). While
   `corporate_memory_v2.enabled` is off, or on the DuckDB backend, both are
   empty: there is no legacy fallback.
+- /api/memory/checks
+- /api/memory/checks/{check_id}
 - /api/memory/domains
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
@@ -7377,6 +7384,7 @@ the page is `/me/profile`.
   the caller.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
+- /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/signals
 
 The legacy `knowledge_items` routes (list, create, vote, my-votes,
@@ -7415,7 +7423,33 @@ decided proposal answers `409 proposal_not_open`. An unknown body field is a
 curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
 curation grant gives them curator scope while paused).
 
-All six routes need a person's own credential: a browser session or the
+`GET /api/memory/proposals/{proposal_id}` (and the `proposal` in a PATCH
+response) carries `verification`: the proposal's latest memory-check
+evaluation as `{evaluation_id, status, reason, baseline_rate, candidate_rate,
+runs_per_arm, margin, cost_usd, started_at, finished_at}`, or `null` when it
+was never evaluated. `POST /api/memory/proposals/{proposal_id}/evaluations`
+(no body) puts an `unverified` or `verified` proposal back in the queue and
+answers `202 {proposal_id, status: "drafted"}`; the next check tick (within
+ten minutes) evaluates it again, past the limit the automatic retries keep.
+Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
+`404 proposal_not_found`, and a curator outside the proposal's domains
+`403 not_a_curator`. The request is audited as
+`memory_check.evaluation_requested`.
+
+`GET /api/memory/checks` (`proposal_id`, `item_id`, `status` — `active`
+(default), `superseded` or `retired` — and `limit`, 1-200, default 50) lists
+memory checks oldest first as `{checks: [{id, title, question, expectations,
+origin, proposal_id, item_id, status, runs_per_check, created_at}]}`; a
+curator sees a check only when its proposal and its item (whichever it has)
+are each in a domain they curate.
+`GET /api/memory/checks/{check_id}` adds `runs`, the check's latest 20 runs
+newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
+`cost_usd`, `created_at`, `evaluation_id`); an unknown check answers
+`404 check_not_found` and one outside a curator's domains `403 not_a_curator`.
+No MCP tool exposes these three routes: an agent never runs or reads the
+checks that decide what goes into its own memory.
+
+All nine routes need a person's own credential: a browser session or the
 person's own personal access token. A credential acting for someone — a web-chat
 runner or brokered chat token, an MCP-OAuth connector token, an agent or
 co-session token, an agent PAT, a delegated PAT, a service account, the
@@ -7431,7 +7465,7 @@ reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
-`404 item_not_found`. All six routes are
+`404 item_not_found`. All nine routes are
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,

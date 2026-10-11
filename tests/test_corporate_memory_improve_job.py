@@ -38,7 +38,7 @@ def test_runs_the_agent_with_the_profile_policy(monkeypatch):
         "status": "ok",
         "created": 1,
         "stopped_early": False,
-        "checks": {"status": "not_available", "milestone": "M4", "proposal_ids": []},
+        "checks": {"status": "disabled", "reason": "corporate_memory_v2 disabled", "proposal_ids": []},
     }
     assert seen == {"extractor": ("extractor", "m1"), "policy": "policy", "embed": None}
 
@@ -114,7 +114,11 @@ def test_the_job_hands_its_proposals_to_the_memory_check_hook(monkeypatch):
     seen = {}
     _ready(monkeypatch, mod, seen)
     out = mod.run_corporate_memory_improve({"only": "direct"})
-    assert out["checks"] == {"status": "not_available", "milestone": "M4", "proposal_ids": ["prop_1"]}
+    assert out["checks"] == {
+        "status": "disabled",
+        "reason": "corporate_memory_v2 disabled",
+        "proposal_ids": ["prop_1"],
+    }
 
 
 def test_enqueue_direct_improvement_queues_one_job(monkeypatch):

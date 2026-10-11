@@ -2439,7 +2439,7 @@ _MAX_STOP_TURN_ID_LENGTH = 128
 
 class TurnCancelBody(BaseModel):
     turn_ids: list[Annotated[str, Field(min_length=1, max_length=_MAX_STOP_TURN_ID_LENGTH)]] = Field(
-        min_length=1, max_length=_MAX_STOP_TURN_IDS
+        default_factory=list, max_length=_MAX_STOP_TURN_IDS
     )
 
 
@@ -2453,6 +2453,7 @@ class TurnCancelResponse(BaseModel):
     turns: list[TurnCancelItem]
     durable: bool
     poll_url: str
+    signal: str | None = None
 
 
 def _signal_only_cancel(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]]:
@@ -2465,6 +2466,19 @@ def _signal_only_cancel(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any
             signal = agent_run_cancel.SIGNAL_PENDING_RETRY
         decisions.append({"turn_id": turn_id, "state": "requested", "signal": signal})
     return decisions
+
+
+def _signal_running_turn(chat_id: str) -> str:
+    try:
+        return agent_run_cancel.signal_run(chat_id, None, "", running_only=True)
+    except Exception:
+        logger.warning("chat %s: the stop signal for the running turn could not be sent", chat_id, exc_info=True)
+        return agent_run_cancel.SIGNAL_PENDING_RETRY
+
+
+def _conversation_tracked(chat_id: str) -> bool:
+    snapshot = turn_snapshot(chat_id, [])
+    return snapshot is not None and snapshot.tracked
 
 
 @router.post("/sessions/{chat_id}/turns/cancel", response_model=TurnCancelResponse)
@@ -2481,7 +2495,12 @@ async def cancel_turns(
     until its execution is proven over, and only then `stopped`; `finished`
     means it had already ended with proof. Owner or live co-drive participant
     only, anyone else (and any restricted principal) a uniform 404; a turn id
-    that does not belong to this conversation is `not_found`."""
+    that does not belong to this conversation is `not_found`. An empty
+    `turn_ids` stops whatever turn is running, the same as the socket Stop, and
+    is accepted only for a conversation durable turns do not track; `signal`
+    then says whether the stop reached the running turn (`delivered`,
+    `forwarded`) or nothing was running (`no_runner`, `not_running`,
+    `not_running_here`)."""
     _hide_restricted_principal(user)
     refuse_driving_another_session(request, user, chat_id)
     repo = _get_repo(request)
@@ -2491,6 +2510,21 @@ async def cancel_turns(
     if session_audience.hidden_under_view_as(s, user):
         raise HTTPException(404)
     durable = durable_turns_enabled()
+    if not body.turn_ids:
+        if durable and await asyncio.to_thread(_conversation_tracked, chat_id):
+            raise HTTPException(422, "turn_ids needs at least one turn id for a conversation with durable turns")
+        signal = await asyncio.to_thread(_signal_running_turn, chat_id)
+        log_safe(
+            user_id=user["id"],
+            action="chat.turn.cancel",
+            resource=f"session:{chat_id}",
+            params={"turn_ids": [], "states": [], "signal": signal},
+        )
+        if signal in (agent_run_cancel.SIGNAL_DELIVERED, agent_run_cancel.SIGNAL_FORWARDED):
+            response.status_code = 202
+        return TurnCancelResponse(
+            turns=[], durable=False, poll_url=f"/api/chat/sessions/{chat_id}/status", signal=signal
+        )
     if durable:
         decisions = await asyncio.to_thread(agent_run_cancel.request_turn_cancel, chat_id, body.turn_ids, user["id"])
     else:
@@ -3825,7 +3859,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         budget=refusal_budget,
                     )
                 elif kind == "cancel":
-                    await mgr.cancel(chat_id_v)
+                    outcome = await mgr.cancel(chat_id_v, running_only=True)
+                    await _send_answer_frame(ws, chat_id_v, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     rid = frame.get("request_id")
                     dec = frame.get("decision")
@@ -4019,7 +4054,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                         ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
-                    await mgr.cancel(session_id)
+                    outcome = await mgr.cancel(session_id, running_only=True)
+                    await _send_answer_frame(ws, session_id, {"type": "cancel_result", "outcome": outcome})
                 elif kind == "approval_decision":
                     # Co-drive participants may approve: they can already
                     # steer the session (arbitrary user messages), so this

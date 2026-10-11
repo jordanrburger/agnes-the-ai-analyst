@@ -1452,8 +1452,12 @@ def _memory_rule_members(
     if not user_email:
         return {}
 
-    from app.chat.memory_rules import RULES_SUBDIR, render_memory_rule_files
+    from app.chat.memory_rules import RULES_SUBDIR, render_check_session_rules, render_memory_rule_files
     from app.chat.session_identity import content_principal, narrows_the_caller
+
+    check_files = render_check_session_rules(session)
+    if check_files is not None:
+        return {f"{RULES_SUBDIR}/{name}": text.encode("utf-8") for name, text in check_files.items()}
 
     principal = None
     if getattr(session, "agent_id", None):
