@@ -21,7 +21,7 @@ wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extra
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
-wkRuntime -> apiNotify "admin-queue-notifications" "in-process"
+wkRuntime -> apiNotify "admin-queue-notifications and sharepoint-crawl-watch" "in-process"
 
 wkProductJobs -> gwChatManager "Runs the agent turn on the live ChatManager" "in-process"
 wkProductJobs -> apiNotify "Retries undelivered support reports and comments" "in-process"
