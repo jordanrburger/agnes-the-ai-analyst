@@ -1496,11 +1496,18 @@ def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env
 
 def test_disable_removal_is_bounded_and_a_stall_keeps_the_flag_on(monkeypatch, env):
     CliRunner().invoke(gs_module.global_app, ["enable"])
-    monkeypatch.setattr(gs_module, "_mcp_entry_state", lambda: "ours")
+    ours = subprocess.CompletedProcess(
+        args=[],
+        returncode=0,
+        stdout=_mcp_get_stdout("User config (available in all your projects)", command=env["agnes_bin"]),
+        stderr="",
+    )
     removes = []
     real = env["rec"].run
 
     def stalled(cmd, *a, **k):
+        if list(cmd[1:4]) == ["mcp", "get", "agnes"]:
+            return ours
         if list(cmd[1:3]) == ["mcp", "remove"]:
             removes.append(k.get("timeout"))
             raise subprocess.TimeoutExpired(cmd=cmd, timeout=k.get("timeout"))
