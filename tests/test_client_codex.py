@@ -552,28 +552,20 @@ def test_local_tools_are_all_stdio_server_tools():
     assert set(C.LOCAL_TOOLS) <= registered
 
 
-def test_windows_headers_helper_is_unquoted_without_spaces(codex_env, monkeypatch):
+@pytest.mark.parametrize(
+    ("platform", "launcher", "expected"),
+    [
+        ("win32", r"C:\Users\u\.local\bin\agnes.EXE", r"C:\Users\u\.local\bin\agnes.EXE mcp headers"),
+        ("win32", r"C:\Users\my user\bin\agnes.EXE", r'"C:\Users\my user\bin\agnes.EXE" mcp headers'),
+        ("linux", "/opt/my bin/agnes", "'/opt/my bin/agnes' mcp headers"),
+    ],
+)
+def test_headers_helper_quotes_the_launcher_per_platform(codex_env, monkeypatch, platform, launcher, expected):
     from cli.clients import codex as C
 
-    monkeypatch.setattr(C.sys, "platform", "win32")
-    monkeypatch.setattr(C, "_launcher", lambda: r"C:\Users\u\.local\bin\agnes.EXE")
-    assert C._headers_helper() == r"C:\Users\u\.local\bin\agnes.EXE mcp headers"
-
-
-def test_windows_headers_helper_is_double_quoted_with_spaces(codex_env, monkeypatch):
-    from cli.clients import codex as C
-
-    monkeypatch.setattr(C.sys, "platform", "win32")
-    monkeypatch.setattr(C, "_launcher", lambda: r"C:\Users\my user\bin\agnes.EXE")
-    assert C._headers_helper() == r'"C:\Users\my user\bin\agnes.EXE" mcp headers'
-
-
-def test_posix_headers_helper_keeps_shlex_quoting(codex_env, monkeypatch):
-    from cli.clients import codex as C
-
-    monkeypatch.setattr(C.sys, "platform", "linux")
-    monkeypatch.setattr(C, "_launcher", lambda: "/opt/my bin/agnes")
-    assert C._headers_helper() == "'/opt/my bin/agnes' mcp headers"
+    monkeypatch.setattr(C.sys, "platform", platform)
+    monkeypatch.setattr(C, "_launcher", lambda: launcher)
+    assert C._headers_helper() == expected
 
 
 def test_windows_headers_helper_written_is_not_seen_as_drift(codex_env, monkeypatch):

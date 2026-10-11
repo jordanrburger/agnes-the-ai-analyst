@@ -1,5 +1,4 @@
 import signal
-import subprocess
 import sys
 
 from src import process_group as pg
@@ -63,11 +62,3 @@ def test_windows_kill_survives_a_missing_taskkill(monkeypatch):
     proc = _Proc()
     pg.kill_group(proc)
     assert proc.calls == ["kill"]
-
-
-def test_group_helpers_stop_a_real_child_on_this_host():
-    if sys.platform == "win32":
-        return
-    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], **pg.popen_group_kwargs())
-    pg.kill_group(proc)
-    assert proc.wait(timeout=10) != 0

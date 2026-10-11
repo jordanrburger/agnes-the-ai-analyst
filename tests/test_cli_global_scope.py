@@ -1474,19 +1474,16 @@ def _payload_helper(monkeypatch, platform, binary, profile="default"):
     return json.loads(gs_module._http_mcp_payload("https://x.example/api/mcp/http"))["headersHelper"]
 
 
-def test_http_helper_on_windows_is_unquoted_without_spaces(monkeypatch, env):
-    helper = _payload_helper(monkeypatch, "win32", r"C:\Users\u\.local\bin\agnes.EXE")
-    assert helper == r"C:\Users\u\.local\bin\agnes.EXE mcp headers"
-
-
-def test_http_helper_on_windows_is_double_quoted_with_spaces(monkeypatch, env):
-    helper = _payload_helper(monkeypatch, "win32", r"C:\Users\my user\bin\agnes.EXE")
-    assert helper == r'"C:\Users\my user\bin\agnes.EXE" mcp headers'
-
-
-def test_http_helper_on_posix_keeps_shlex_quoting(monkeypatch, env):
-    helper = _payload_helper(monkeypatch, "linux", "/opt/my bin/agnes")
-    assert helper == "'/opt/my bin/agnes' mcp headers"
+@pytest.mark.parametrize(
+    ("platform", "binary", "expected"),
+    [
+        ("win32", r"C:\Users\u\.local\bin\agnes.EXE", r"C:\Users\u\.local\bin\agnes.EXE mcp headers"),
+        ("win32", r"C:\Users\my user\bin\agnes.EXE", r'"C:\Users\my user\bin\agnes.EXE" mcp headers'),
+        ("linux", "/opt/my bin/agnes", "'/opt/my bin/agnes' mcp headers"),
+    ],
+)
+def test_http_helper_quotes_the_launcher_per_platform(monkeypatch, env, platform, binary, expected):
+    assert _payload_helper(monkeypatch, platform, binary) == expected
 
 
 def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env, tmp_path):
