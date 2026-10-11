@@ -269,6 +269,15 @@ FIELDS: dict[str, _Field] = {
         "control": "number",
         "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
     },
+    "query.timeout_s": {
+        "label": "Query timeout",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "basic",
+        "unit": "seconds",
+        "control": "number",
+        "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -1252,6 +1261,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Minimum seconds between crawls of one SharePoint connection "
         "started by change notifications; later ones wait, they are "
         "never dropped.",
+    },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",

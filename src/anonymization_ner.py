@@ -738,7 +738,13 @@ def resolve_llm_provider(*own_setting_path: str) -> tuple[str, str]:
     return "anthropic", "ai.provider"
 
 
-def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, ...] = ()) -> tuple[Any, str]:
+def build_client(
+    model: str,
+    timeout_s: float,
+    *,
+    own_setting_path: tuple[str, ...] = (),
+    resolved_provider: str | None = None,
+) -> tuple[Any, str]:
     """Build the Anthropic (direct or Vertex) client for ``model``; returns
     ``(client, model)``.
 
@@ -763,7 +769,7 @@ def build_client(model: str, timeout_s: float, *, own_setting_path: tuple[str, .
     somewhere that cannot read them and silently override an operator's
     explicit per-stage model choice.
     """
-    provider, _source = resolve_llm_provider(*own_setting_path)
+    provider = resolved_provider or resolve_llm_provider(*own_setting_path)[0]
 
     if provider == "vertex":
         vertex = _vertex_config()

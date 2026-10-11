@@ -1595,6 +1595,8 @@ sharepoint:
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
 extraction:
+  image_transcription:
+    enabled: true
   # How many `corpus-extraction` jobs the extraction lane runs at once
   # (Stage 1 of Agnes-owned extraction parallelism). Different connections
   # only — the per-connection idempotency key

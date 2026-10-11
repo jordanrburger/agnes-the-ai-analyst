@@ -1465,7 +1465,7 @@ def data_app_set_data_identity(
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
-    ``PATCH /api/data-apps/{slug}`` and ``agnes app set-identity``.
+    ``PATCH /api/data-apps/{slug}`` and ``agnes app set-identity``. A draft inherits its parent app's data identity when it is created and follows later changes to it.
     Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
     instance raises a ``requires_postgres_backend`` error.
     """

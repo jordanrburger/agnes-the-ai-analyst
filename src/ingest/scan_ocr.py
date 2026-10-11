@@ -91,9 +91,7 @@ per run; see :func:`ScanTranscriber._ensure_client`). The model is resolved
 from configuration (``extraction.scan_ocr.model`` → ``extraction.model`` →
 the existing ``AGNES_VISION_MODEL`` knob → :data:`FALLBACK_MODEL`) through
 ``connectors.llm.factory.resolve_model_tier``, so ``haiku``/``sonnet``/``opus``
-work as well as a pinned id. (``src/ingest/vision.py::extract_image_text``
-walks a similar-looking but INDEPENDENT ladder for ad hoc image ingest — it
-still resolves a static key ahead of Vertex, and is out of scope here.)
+work as well as a pinned id.
 
 A provider refusal Agnes recognizes as PERMANENT — a 400/401/403, or the
 closed-set ``workspace_limit``/``quota_exceeded``/``billing_disabled``
@@ -850,7 +848,7 @@ def encode_page_image(pil_image: Any) -> tuple[bytes, str]:
 _PROVIDER_SETTING_PATH = ("extraction", "scan_ocr", "provider")
 
 
-def build_client(model: str, timeout_s: float) -> tuple[Any, str]:
+def build_client(model: str, timeout_s: float, *, resolved_provider: str | None = None) -> tuple[Any, str]:
     """Build the Anthropic (direct or Vertex) client for ``model``; returns
     ``(client, model)``.
 
@@ -865,7 +863,7 @@ def build_client(model: str, timeout_s: float) -> tuple[Any, str]:
     from src.anonymization_ner import DetectionUnavailable, build_client as _build
 
     try:
-        return _build(model, timeout_s, own_setting_path=_PROVIDER_SETTING_PATH)
+        return _build(model, timeout_s, own_setting_path=_PROVIDER_SETTING_PATH, resolved_provider=resolved_provider)
     except DetectionUnavailable as exc:
         raise ScanOcrUnavailable(
             f"scan OCR needs LLM credentials: {exc}. Set extraction.scan_ocr.enabled "
