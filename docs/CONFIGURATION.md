@@ -459,6 +459,9 @@ full reference.
 | Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
+| Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
+| Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
@@ -470,6 +473,8 @@ read on every call via the `corporate_memory_v2` switch, so a save needs no
 restart. While it is off (the default), or on the DuckDB backend, no
 corporate memory is delivered to anyone: the memory bundle and `agnes pull`'s
 domain bundles are empty. See [`corporate-memory-v2.md`](corporate-memory-v2.md).
+`check_daily_budget_usd: 0` runs no memory checks, and every proposal then
+waits for a person.
 
 The legacy `corporate_memory:` section (`distribution_mode`, `approval_mode`,
 `auto_publish_min_confidence`, `review_period_months`, `notify_on_new_items`,

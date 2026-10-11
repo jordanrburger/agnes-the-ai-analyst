@@ -38,10 +38,10 @@ def instance(pg_engine_with_schema, monkeypatch, tmp_path):
     db_pg.get_engine()
     import app.api.agent_memory as am
     import app.worker.kinds_corporate_memory as job
-    from src.corporate_memory import explicit_capture, review
+    from src.corporate_memory import checks, explicit_capture, review
 
     config = {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
-    for module in (explicit_capture, review, job):
+    for module in (checks, explicit_capture, review, job):
         monkeypatch.setattr(module, "get_memory_config", lambda: config)
     monkeypatch.setattr(explicit_capture, "get_session_analysis_config", lambda: {"model": "m"})
     queued = []
@@ -93,9 +93,9 @@ def test_suggest_for_everyone_reaches_the_review_queue(instance, monkeypatch):
     suggest_memory_note(note=agent_memories_repo().get(note["id"]), user_id="u1", content=None, cfg=ChatConfig())
     assert queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
-    assert result["checks"]["status"] == "not_available"
+    assert result["checks"]["status"] == "disabled"
     proposal = improvement_proposals_repo().get(result["proposal_ids"][0])
-    assert proposal["status"] == "unverified"
+    assert proposal["status"] == "drafted"
     assert [(e["source"], e["thread_id"], e["user_id"]) for e in proposal["evidence"]] == [("chat", "s1", "u1")]
     assert proposal["support_distinct_users"] == 1
 

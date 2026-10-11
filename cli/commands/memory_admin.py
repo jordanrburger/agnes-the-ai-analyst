@@ -27,6 +27,9 @@ memory_admin_app.add_typer(proposals_app, name="proposals")
 items_app = typer.Typer(help="Browse and retire memory items (rebuilt corporate memory)", no_args_is_help=True)
 memory_admin_app.add_typer(items_app, name="items")
 
+checks_app = typer.Typer(help="List and re-run memory checks (rebuilt corporate memory)", no_args_is_help=True)
+memory_admin_app.add_typer(checks_app, name="checks")
+
 
 def _plain_excerpt(value: object) -> str:
     """A note's own words, with nothing that can rewrite the admin's terminal.
@@ -109,7 +112,7 @@ def _echo_json(payload) -> None:
 
 @proposals_app.command("list")
 def proposals_list(
-    status: Optional[str] = typer.Option(None, "--status", help="unverified, verified, rejected or applied"),
+    status: Optional[str] = typer.Option(None, "--status", help="drafted, evaluating, unverified, verified, rejected or applied"),
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
@@ -272,3 +275,69 @@ def items_retire(
     if resp.status_code != 200:
         _fail(resp, "retire memory item")
     typer.echo(f"{item_id}: {resp.json()['status']}")
+
+
+def _fail_not_found(resp, what: str, hint: str) -> None:
+    if resp.status_code == 404:
+        typer.echo(f"Failed to {what}: not found. {hint}", err=True)
+        raise typer.Exit(1)
+    _fail(resp, what)
+
+
+@checks_app.command("list")
+def checks_list(
+    proposal: Optional[str] = typer.Option(None, "--proposal", help="Proposal id"),
+    item: Optional[str] = typer.Option(None, "--item", help="Memory item id"),
+    status: str = typer.Option("active", "--status", help="active, superseded or retired"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List memory checks, oldest first."""
+    params: dict = {"limit": limit, "status": status}
+    if proposal:
+        params["proposal_id"] = proposal
+    if item:
+        params["item_id"] = item
+    resp = api_get("/api/memory/checks", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "list memory checks")
+    rows = resp.json()["checks"]
+    if as_json:
+        _echo_json(rows)
+        return
+    for row in rows:
+        target = row.get("item_id") or row.get("proposal_id") or "-"
+        typer.echo(f"{row['id']}  {row['status']:<10}  {_plain_excerpt(target)}  {_plain_excerpt(row['title'])}")
+
+
+@checks_app.command("show")
+def checks_show(check_id: str, as_json: bool = typer.Option(False, "--json")):
+    """Show one memory check with its latest runs."""
+    from cli.query_hints import memory_check_not_found_hint
+
+    resp = api_get(f"/api/memory/checks/{check_id}")
+    if resp.status_code != 200:
+        _fail_not_found(resp, "show memory check", memory_check_not_found_hint())
+    row = resp.json()
+    if as_json:
+        _echo_json(row)
+        return
+    typer.echo(f"{row['id']}  {row['status']}  {_plain_excerpt(row['title'])}")
+    typer.echo(f"Question: {_plain_excerpt(row['question'])}")
+    typer.echo(f"Proposal: {row.get('proposal_id') or '-'}  Item: {row.get('item_id') or '-'}")
+    for run in row["runs"]:
+        typer.echo(
+            f"  {run['evaluation_id']}  {run['arm']:<9}  {run['role']:<10}  {run.get('verdict') or 'open':<6}  "
+            f"{run['passes']}/{run['attempts']}  ${run['cost_usd']:.2f}"
+        )
+
+
+@checks_app.command("run")
+def checks_run(proposal: str = typer.Option(..., "--proposal", help="Proposal id")):
+    """Queue a memory proposal's checks to run again on the next check tick."""
+    from cli.query_hints import memory_proposal_not_found_hint
+
+    resp = api_post(f"/api/memory/proposals/{proposal}/evaluations")
+    if resp.status_code != 202:
+        _fail_not_found(resp, "queue memory proposal", memory_proposal_not_found_hint())
+    typer.echo(f"{proposal}: queued; the next check tick (within 10 minutes) evaluates it")

@@ -4,6 +4,8 @@ from datetime import UTC, datetime
 
 import pytest
 
+from src.repositories.improvement_proposals_pg import OPEN_STATUSES
+
 pytestmark = pytest.mark.pg
 
 KAI = "keboola_kai_memory"
@@ -81,7 +83,7 @@ def _open_proposals(proposals, item_id, action):
     return [
         p
         for p in proposals.list(limit=None)
-        if p["target_id"] == item_id and p["action"] == action and p["status"] in ("unverified", "verified")
+        if p["target_id"] == item_id and p["action"] == action and p["status"] in OPEN_STATUSES
     ]
 
 
@@ -102,7 +104,7 @@ def test_an_item_whose_only_evidence_is_one_note_gets_a_retire_proposal(store):
     retire = proposals.get(retire_id)
     assert retire["action"] == "retire"
     assert retire["target_id"] == item["id"]
-    assert retire["status"] == "unverified"
+    assert retire["status"] == "drafted"
     assert retire["created_by"] == IMPROVEMENT_AGENT_ACTOR
     assert retire["payload"] == {
         "title": "fiscal year",
@@ -233,7 +235,7 @@ def test_support_on_an_open_proposal_drops_once_its_evidence_is_withdrawn(store)
     assert result["withdrawn_evidence"] == 1
     assert result["retire_proposals"] == result["update_proposals"] == result["recheck_items"] == []
     after = proposals.get(proposal["id"])
-    assert after["status"] == "unverified"
+    assert after["status"] == "drafted"
     assert after["support_distinct_users"] == 1
     withdrawn = [e for e in after["evidence"] if e["source"] == KAI]
     assert len(withdrawn) == 1 and withdrawn[0]["withdrawn_at"] is not None

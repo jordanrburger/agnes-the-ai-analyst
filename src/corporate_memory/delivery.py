@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
+from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
 from src.memory_rules import item_identity, one_line
 from src.repositories import use_pg
 
@@ -163,23 +165,42 @@ def audience_for(subject: Any) -> DeliveryAudience:
     return DeliveryAudience(groups=groups, domain_ids=frozenset(granted))
 
 
-def select_items(audience: DeliveryAudience, *, domain_id: str | None = None) -> list[dict]:
+def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
     from src.repositories import memory_items_repo
 
-    return [
-        item for item in memory_items_repo().list_active_for_delivery() if admits(audience, item, domain_id=domain_id)
-    ]
+    wanted = {i for i in item_ids if i}
+    if not wanted:
+        return {}
+    return {row["id"]: row for row in memory_items_repo().list_active_for_delivery() if row["id"] in wanted}
 
 
-def agent_bundle(subject: Any, *, budget_tokens: int, now: datetime | None = None) -> dict:
+def select_items(
+    audience: DeliveryAudience, *, domain_id: str | None = None, overlay: CandidateOverlay | None = None
+) -> list[dict]:
+    from src.repositories import memory_items_repo
+
+    rows = apply_overlay(memory_items_repo().list_active_for_delivery(), overlay)
+    return [item for item in rows if admits(audience, item, domain_id=domain_id)]
+
+
+def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
+    candidate = overlay.support if overlay else {}
+    return {**base, **{k: max(v, base.get(k, 0)) for k, v in candidate.items()}}
+
+
+def agent_bundle(
+    subject: Any, *, budget_tokens: int, now: datetime | None = None, delivery: CheckDelivery | None = None
+) -> dict:
     from src.repositories import memory_item_usage_repo, memory_items_repo
 
-    items = select_items(audience_for(subject))
-    ids = [item["id"] for item in items]
+    audience = delivery.audience if delivery else audience_for(subject)
+    overlay = delivery.overlay if delivery else None
+    items = select_items(audience, overlay=overlay)
+    ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
-    support = memory_items_repo().support_counts(ids)
+    support = _with_candidate_support(memory_items_repo().support_counts(ids), overlay)
     recent = memory_item_usage_repo().recent_use_counts(
         ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock
     )

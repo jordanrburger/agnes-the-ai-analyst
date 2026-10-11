@@ -381,7 +381,7 @@ def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(s
     assert (stats["created"], stats["attached"], stats["fallbacks"]) == (1, 0, 1)
     created = [p for p in proposals.list() if p["id"] != target_id]
     assert len(created) == 1 and created[0]["action"] == "create"
-    assert created[0]["status"] == "unverified"
+    assert created[0]["status"] == "drafted"
     rejected = proposals.get(target_id)
     assert rejected["status"] == "rejected"
     assert len(rejected["evidence"]) == 1
