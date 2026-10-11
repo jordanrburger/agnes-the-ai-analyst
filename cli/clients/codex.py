@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from cli.lib.launcher_quote import quote_launcher
 from cli.lib.marketplace import clone_dir, marketplace_name
 from src.clients import CODEX
 from src.process_group import kill_group, popen_group_kwargs
@@ -401,14 +401,8 @@ def _server_url() -> str | None:
     return f"{origin}{MCP_SERVER_PATH}" if origin else None
 
 
-def _quote_launcher(path: str) -> str:
-    if sys.platform == "win32":
-        return subprocess.list2cmdline([path])
-    return shlex.quote(path)
-
-
 def _headers_helper() -> str:
-    return f"{_quote_launcher(_launcher())} {HEADERS_SUBCOMMAND}"
+    return f"{quote_launcher(_launcher())} {HEADERS_SUBCOMMAND}"
 
 
 def _server_body(url: str) -> str:

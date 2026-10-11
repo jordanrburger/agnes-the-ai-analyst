@@ -11,7 +11,6 @@ keyword; the command name is registered as `global` in cli/main.py.
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -25,6 +24,7 @@ import typer
 from cli.client import api_get
 from cli.config import get_token, load_config, save_config
 from cli.error_render import render_error
+from cli.lib.launcher_quote import quote_launcher
 from cli.lib.user_scope import (
     GLOBAL_CONTEXT_HOOK_CMD,
     GLOBAL_UPDATE_HOOK_CMD,
@@ -238,7 +238,7 @@ def _http_mcp_url() -> str | None:
 
 
 def _http_mcp_payload(url: str) -> str:
-    helper = " ".join([shlex.quote(_agnes_binary()), *_profile_args(), "mcp", "headers"])
+    helper = " ".join([quote_launcher(_agnes_binary()), *_profile_args(), "mcp", "headers"])
     return json.dumps({"type": "http", "url": url, "headersHelper": helper})
 
 

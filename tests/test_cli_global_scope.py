@@ -1466,3 +1466,33 @@ def test_unverifiable_entry_is_a_failed_stage_and_a_nonzero_exit(monkeypatch, en
     stage = next(r for r in json.loads(result.output)["report"] if r["stage"] == "mcp")
     assert stage["status"] == "error"
     assert "left untouched" in stage["detail"]
+
+
+def _payload_helper(monkeypatch, platform, binary, profile="default"):
+    monkeypatch.setattr(gs_module.sys, "platform", platform)
+    monkeypatch.setattr(gs_module, "_agnes_binary", lambda: binary)
+    monkeypatch.setattr(gs_module, "_profile", lambda: profile)
+    return json.loads(gs_module._http_mcp_payload("https://x.example/api/mcp/http"))["headersHelper"]
+
+
+def test_http_helper_on_windows_is_unquoted_without_spaces(monkeypatch, env):
+    helper = _payload_helper(monkeypatch, "win32", r"C:\Users\u\.local\bin\agnes.EXE")
+    assert helper == r"C:\Users\u\.local\bin\agnes.EXE mcp headers"
+
+
+def test_http_helper_on_windows_is_double_quoted_with_spaces(monkeypatch, env):
+    helper = _payload_helper(monkeypatch, "win32", r"C:\Users\my user\bin\agnes.EXE")
+    assert helper == r'"C:\Users\my user\bin\agnes.EXE" mcp headers'
+
+
+def test_http_helper_on_posix_keeps_shlex_quoting(monkeypatch, env):
+    helper = _payload_helper(monkeypatch, "linux", "/opt/my bin/agnes")
+    assert helper == "'/opt/my bin/agnes' mcp headers"
+
+
+def test_windows_quoted_http_helper_is_still_recognised_as_ours(monkeypatch, env, tmp_path):
+    helper = _payload_helper(monkeypatch, "win32", r"C:\Users\my user\bin\agnes.EXE")
+    claude_json = tmp_path / "claude.json"
+    claude_json.write_text(json.dumps({"mcpServers": {"agnes_server": {"headersHelper": helper}}}))
+    monkeypatch.setattr("cli.lib.session_paths.claude_json_path", lambda: claude_json)
+    assert gs_module._recorded_http_mcp_is_ours() is True

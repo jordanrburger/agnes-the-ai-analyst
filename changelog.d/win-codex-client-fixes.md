@@ -5,3 +5,4 @@
 - The Codex stdio MCP server now exposes `catalog`, `schema` and `describe`, so Codex can list and inspect tables without shelling out.
 - The Codex skills kit links `.agents/skills/*` with directory junctions (copies as a last resort) on Windows, where standard users cannot create symlinks.
 - `claude mcp get/add/remove` calls made by `agnes global enable` wait up to 120 s and retry once on timeout; an MCP entry that still cannot be verified now fails the `mcp` stage and the exit code instead of passing silently.
+- The Claude HTTP MCP `headersHelper` is quoted per platform like the Codex one (shared helper), so it also works on Windows.
