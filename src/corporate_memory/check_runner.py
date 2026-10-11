@@ -390,7 +390,7 @@ def _attempt_problem(outcome, attempt: Mapping) -> str | None:
     return None
 
 
-def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str) -> str:
+def _run_attempt(executor, check: Mapping, run: Mapping, ordinal: int, arm: str, proposal_id: str | None) -> str:
     repo = memory_checks_repo()
     lost: list[str] = []
 

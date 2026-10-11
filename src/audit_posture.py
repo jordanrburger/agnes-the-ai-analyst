@@ -1777,6 +1777,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/memory/pipeline": "exempt:ui_support",
+    "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     # -- app.api.memory_domain_suggestions --
@@ -2541,6 +2543,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-collector": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
+    "corporate-memory-recheck": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",

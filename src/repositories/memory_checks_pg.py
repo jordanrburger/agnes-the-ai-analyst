@@ -296,6 +296,18 @@ class MemoryChecksPgRepository:
             )
             return _row(conn.execute(sa.select(evaluations).where(evaluations.c.id == evaluation_id)).one())
 
+    def running_recheck(self, item_id: str) -> dict | None:
+        evaluations = self._evaluations
+        with self._engine.connect() as conn:
+            row = conn.execute(
+                sa.select(evaluations).where(
+                    evaluations.c.item_id == item_id,
+                    evaluations.c.trigger == TRIGGER_RECHECK,
+                    evaluations.c.status == EVALUATION_RUNNING,
+                )
+            ).first()
+        return _row(row) if row is not None else None
+
     def latest_recheck(self, item_id: str) -> dict | None:
         evaluations = self._evaluations
         with self._engine.connect() as conn:

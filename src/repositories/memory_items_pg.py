@@ -11,7 +11,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision
+from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
 
 ITEM_ACTIVE = "active"
 ITEM_RETIRED = "retired"
@@ -27,6 +27,15 @@ _DUE_FOR_RECHECK = sa.text(
     "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
     "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
     "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
+)
+_CHAT_CONVERSATIONS = sa.text(
+    "SELECT f.source, f.thread_id, f.task_succeeded, a.topic_id, "
+    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+    "AS attributed "
+    "FROM session_facets f "
+    "LEFT JOIN session_topic_assignments a ON a.run_id = :run_id AND a.source = f.source "
+    "AND a.thread_id = f.thread_id "
+    "WHERE f.source = 'chat' AND f.conversation_end >= :since AND f.conversation_end < :until"
 )
 _STALE_CANDIDATES = sa.text(
     "SELECT i.id, i.current_revision AS revision FROM memory_items i "
@@ -360,4 +369,17 @@ class MemoryItemsPgRepository:
         cutoff = now - timedelta(days=stale_after_days)
         with self._engine.connect() as conn:
             rows = conn.execute(_STALE_CANDIDATES, {"cutoff": cutoff, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
+    def delivered_count(self, *, since: datetime, until: datetime) -> int:
+        usage = MemoryItemUsage.__table__
+        stmt = sa.select(sa.func.count(sa.distinct(usage.c.item_id))).where(
+            usage.c.kind == "delivered", usage.c.first_seen_at >= since, usage.c.first_seen_at < until
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
+
+    def chat_conversations(self, *, since: datetime, until: datetime, run_id: str | None) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_CHAT_CONVERSATIONS, {"since": since, "until": until, "run_id": run_id})
             return [dict(r._mapping) for r in rows]

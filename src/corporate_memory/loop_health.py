@@ -1,0 +1,66 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timedelta
+from typing import Any
+
+from src.corporate_memory.check_budget import CHECK_WORKLOAD, spent_today
+from src.repositories import improvement_proposals_repo, jobs_repo, llm_calls_repo, memory_signals_repo
+from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
+
+STAGE_KINDS = ("session-facets", "corporate-memory-improve", "corporate-memory-check", "corporate-memory-recheck")
+RECENT_RUNS = 10
+LEXICAL_FALLBACK = "lexical"
+
+
+def _summary(result: Any) -> dict[str, int | str]:
+    if not isinstance(result, Mapping):
+        return {}
+    return {
+        str(k): v for k, v in result.items() if isinstance(v, (int, str)) and not isinstance(v, bool)
+    }
+
+
+def _stage(kind: str, counts: Mapping[str, Mapping[str, int]]) -> dict:
+    recent = jobs_repo().list(kind=kind, limit=RECENT_RUNS)
+    return {
+        "kind": kind,
+        "counts": dict(counts.get(kind) or {}),
+        "recent": [
+            {
+                "status": job.get("status"),
+                "created_at": job.get("created_at"),
+                "finished_at": job.get("finished_at"),
+                "error": job.get("error"),
+                "summary": _summary((job.get("payload_json") or {}).get("result")),
+            }
+            for job in recent
+        ],
+    }
+
+
+def _embeddings() -> dict:
+    from src.ingest.embeddings import embedding_capability
+
+    available = bool(embedding_capability())
+    return {"available": available, "fallback": None if available else LEXICAL_FALLBACK}
+
+
+def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
+    since = now - timedelta(days=days)
+    counts = jobs_repo().counts_by_kind(list(STAGE_KINDS))
+    cost = llm_calls_repo().cost_summary(since=since, by="purpose", workload=CHECK_WORKLOAD)
+    return {
+        "days": days,
+        "stages": [_stage(kind, counts) for kind in STAGE_KINDS],
+        "cost": [
+            {"purpose": row.get("key"), "calls": int(row.get("calls") or 0), "cost_usd": float(row.get("cost_usd") or 0)}
+            for row in cost
+        ],
+        "check_budget_usd": float(config.get("check_daily_budget_usd") or 0.0),
+        "check_spent_today_usd": spent_today(now),
+        "signals": memory_signals_repo().volume_since(since),
+        "judgement": improvement_proposals_repo().judgement_since(since),
+        "embeddings": _embeddings(),
+        "kai": memory_signals_repo().external_counts(source=KAI_MEMORY_SOURCE),
+    }
