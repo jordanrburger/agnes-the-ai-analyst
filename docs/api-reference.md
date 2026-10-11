@@ -784,6 +784,15 @@ sections; sending `null` for it removes the value. A `null` leaf in a patch is "
 key is removed from the overlay (and a parent left empty with it), so the source
 default applies again; it is never stored as a null.
 
+`extraction.image_transcription.enabled` is an editable live switch, default
+`true`. Set it to `false` through `POST /api/admin/server-config` to stop
+sending uploaded collection images to the model provider. Images stay pending
+with a disabled reason; already indexed text remains searchable. Turning it
+back on allows a reprocess to index them. Image transcription uses the scan-OCR
+provider ladder (`extraction.scan_ocr.provider`, then `extraction.facts.provider`,
+then the instance AI provider), so a stale static key does not override Vertex.
+The existing `AGNES_VISION_MODEL` override is read at each image transcription.
+
 A save that changes the effective BigQuery data project while no default
 BigQuery connection exists (setting `data_source.bigquery.project`, or removing
 it or the `bigquery` block so the static value applies) moves every BigQuery
@@ -6200,6 +6209,8 @@ the column but leaves populating existing rows to
 see `docs/migrations.md`), and until then those rows rank through a per-row
 fallback — slower, identical results.
 
+The MCP tools `collections_search`, `knowledge_search` and `collection_file_read` add `untrusted: true` and a `notice` to their results. Search prose and nonempty file text are wrapped in nonce-delimited untrusted-content fences after truncation; the search output budget includes the fences. File offsets and `total_chars` continue to count the original text. REST search and preview responses retain their plain text.
+
 `…/files/{file_id}/preview` returns one file's text a page at a time.
 Optional `offset` (characters, default `0`) and `limit` (default and maximum
 20 000; both clamped, never a `422`) select the page; the response echoes the
@@ -6561,7 +6572,7 @@ that includes `data_identity` — a `description`-only PATCH is unaffected.
 CLI: `agnes app set-identity <slug> owner|viewer` prints
 `Data identity: <value>` plus a `Redeploy: …` line; the friendly PG-only
 message is `Requires the Postgres app-state backend…`. MCP:
-`data_app_set_data_identity(slug, data_identity)`.
+`data_app_set_data_identity(slug, data_identity)`. A draft inherits its parent app's data identity when it is created and follows later changes to it. Set it on the parent: a direct PATCH on a draft answers `400 draft_has_no_data_identity`, and the per-draft redeploy outcomes of a parent's change are under `redeploy.drafts`.
 
 **Linked (externally-hosted) apps (v108):** a `repo_mode='linked'` row points at
 an app running elsewhere via an `external_url`, with no git repo/runtime —
@@ -7741,6 +7752,13 @@ Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.re
 
 ### `/api/query` — Data queries
 
+Successful internal-table queries write `query.internal` under the original
+principal's audit identity: agent owner, data-app viewer, or no individual user
+for a shared session. `params.principal` names `kind`, `session_id`, `agent_id`,
+`owner_user_id`, `caller_user_id` and `viewer_user_id` (absent identifiers are
+`null`). The shared-session and agent row filters continue to return no
+internal rows; audit attribution does not grant the owner's access.
+
 Execution uses the live admin setting `query.timeout_s` (default 600 seconds).
 Interrupted local and internal queries return `400` with
 `detail: "Query error: query timed out"`. Direct remote transports receive
@@ -7941,6 +7959,8 @@ opens it and waits for the connection.
 - /api/source-credentials/{connection}/connect
 
 ### `/api/stack` — Stack subscriptions
+
+`resource_id` on `POST /api/stack/subscribe` and `DELETE /api/stack/subscription/{resource_type}/{resource_id}` accepts the resource id or its slug; an unknown reference answers `404 no_such_resource` to an admin and `403 no_grant` (subscribe) to anyone else, and a reference matching two different resources answers `409 ambiguous_resource_reference`. For a non-admin, the reference is resolved only among the resources `GET /api/stack` lists for them, so a resource it does not list is answered exactly like an unknown one (`403 no_grant` on subscribe, a silent `204` on unsubscribe) even when its slug equals a listed resource's id; an unsubscribe of an unlisted reference still drops the caller's own subscription to it, so a resource hidden after the subscription does not download again once shown.
 
 - /api/stack
 - /api/stack/browse
@@ -8204,7 +8224,10 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/sync/settings
 - /api/sync/status
 - /api/sync/table-subscriptions
-- /api/sync/trigger
+- /api/sync/trigger — a queued sync run includes remote-view rebuild failures
+  in its collected errors and operator alert. The affected rows in
+  `GET /api/admin/registry` expose `last_sync_status: "error"` and
+  `last_sync_error`; both analytics storage modes use the same behavior.
 
 ### `/api/telegram` — Telegram integration
 
@@ -8921,3 +8944,28 @@ The `/api/admin/artifacts/gc` GC trigger is documented above under
 CLI group also
 covers `agnes admin artifacts usage` and `agnes admin artifacts transfer
 ID --to USER`.
+
+
+### Chat message length (SR-M21)
+
+`chat.max_message_chars` limits each submitted chat message to 100,000 characters by default. It is a positive integer, editable in `/admin/server-config`, read per call without a restart; invalid saves return `422`. Over-limit WebSocket messages are refused before persistence with an `error` frame whose `kind` is `message_too_long`; the connection stays open. Slack chat ingress uses the same live limit. Telegram notification commands are outside the chat-message limit. Agent jobs rejected after a live-limit change expose `message_too_long`; waiting durable response calls return `422`.
+
+`POST /api/v1/sessions/{session_id}/messages` and `POST /api/v1/agents/{slug}/responses` reject over-limit `input` with HTTP 422 and a validation error of type `message_too_long`. Structured-output instructions count toward the delivered message's limit; if expansion or a concurrent settings change exceeds it at dispatch, the response is HTTP 422 with `detail.code: message_too_long`. Other recognized session sender-limit refusals return HTTP 429 with their reason in `detail.code`. No refused message is persisted. Use file uploads for long documents.
+
+
+### `/api/upload/local-md` — CLAUDE.local.md upload limit
+
+`POST` accepts at most `upload.local_md_max_bytes` UTF-8 bytes (default
+1048576, 1 MiB). The admin setting applies on each request without a restart.
+Oversized content is refused before writing, with `422` and
+`detail: {error: "local_md_too_large", max_bytes: <limit>, bytes: <size>}`.
+The previously saved file is preserved. `GET /api/health` advertises the
+current limit in `upload_limits.local_md_max_bytes`; `agnes push` reads it
+and skips oversized notes with a warning, including in quiet mode.
+The CLI bounds the original file before token redaction. If it cannot read
+the live limit, it conservatively uses 1 MiB for that run, which can skip
+a file accepted by a higher server limit; retry after the health probe recovers.
+Dry-run reports the same file-size skip. The admin save endpoint accepts
+only positive integers (excluding booleans), or `null` to restore the default.
+Invalid manually edited settings use the default. This content limit does
+not impose a global limit on HTTP JSON parsing.

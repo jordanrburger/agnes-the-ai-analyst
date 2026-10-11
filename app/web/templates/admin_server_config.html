@@ -1197,6 +1197,7 @@ function isSecretField(key, kind) {
 // Section copy — kept short; the issue's Scope section explains the rest.
 const SECTION_META = {
   instance: { title: "Instance", help: "Branding shown in the header and emails." },
+  upload: { title: "Uploads", help: "Size limits for personal notes uploaded by analysts. Changes apply without a restart." },
   data_source: { title: "Data source", help: "Switch source type or update connection details. Optional BQ + Keboola knobs render below as structured fields with hints; expand each to edit." },
   email: { title: "Email (SMTP)", help: "SMTP relay for magic-link login. Leave blank to disable." },
   telegram: { title: "Telegram", help: "Bot credentials for notifications." },
@@ -1922,7 +1923,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features", "query"] },
-  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
+  { label: "Integrations", sections: ["telegram", "ai", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "wallet", "session_analysis", "corporate_memory_v2", "upload", "semantic_layer", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention", "observability", "data_apps", "agent_runtime", "knowledge"], bespoke: [
     { id: "otlp-export-section", title: "Trace export — headers, test & policy" },
   ]},
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually

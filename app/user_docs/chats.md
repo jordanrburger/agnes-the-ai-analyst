@@ -507,3 +507,8 @@ web chat; {{ brand }} posts a link to continue there when that happens.
   have is faster and more exact than describing it.
 - **Archive rather than delete** when you are tidying up — you can always
   restore an archived conversation.
+
+
+## Long messages
+
+One message can contain up to 100,000 characters by default. Longer messages are refused with a message-too-long notice and are not added to the conversation. Upload large documents as files instead. Your admin can change this limit in [Server config](/admin/server-config), under `chat.max_message_chars`; the next message uses the updated limit without a restart. The same limit applies when you send from Slack or use the agent API.

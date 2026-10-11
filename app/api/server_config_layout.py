@@ -260,6 +260,24 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "chat.max_message_chars": {
+        "label": "Characters per message",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "characters",
+        "control": "number",
+        "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
+    },
+    "upload.local_md_max_bytes": {
+        "label": "CLAUDE.local.md upload limit",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of CLAUDE.local.md sent by agnes push. Positive integer; changes apply without a restart.",
+    },
     "query.timeout_s": {
         "label": "Query timeout",
         "area": "costs",
@@ -1252,6 +1270,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Minimum seconds between crawls of one SharePoint connection "
         "started by change notifications; later ones wait, they are "
         "never dropped.",
+    },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",

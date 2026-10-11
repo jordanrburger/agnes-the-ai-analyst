@@ -347,6 +347,22 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
+### CLAUDE.local.md uploads
+
+`upload.local_md_max_bytes` defaults to 1048576 (1 MiB), in UTF-8 bytes.
+The server and the CLI read it for each upload run; it is editable in
+`/admin/server-config` without a restart. Admin saves require a positive
+integer, excluding booleans; `null` restores the default. Invalid manually
+edited values use the default. `agnes push` skips oversized notes with a warning while
+continuing other uploads. The server refuses oversized notes with
+`422 local_md_too_large` before replacing the existing file. Global HTTP-body
+admission and JSON-parsing limits are separate work.
+
+The CLI bounds the original file before redacting tokens. When the health
+probe cannot read the live limit, the CLI uses 1 MiB for that run and may
+skip a file the server would accept; retry once the health probe recovers.
+Dry-run reports the same size-based skip.
+
 ### SQL execution time
 
 `query.timeout_s` limits execution of queries sent to `POST /api/query`.
@@ -805,3 +821,8 @@ Three URL variables with distinct jobs:
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market guardrail pipeline.
 - `infra/modules/customer-instance/variables.tf` — Terraform knobs the upstream
   module exposes (incl. `home_route`).
+
+
+### Chat message length
+
+`chat.max_message_chars` is a positive integer with a default of `100000`. The shared sender gate and agent request validators read it on every call. It is editable in `/admin/server-config` and applies without restarting any process. Invalid or non-positive values fall back to the default. This is a character limit, not a byte limit. Large documents should use file uploads.

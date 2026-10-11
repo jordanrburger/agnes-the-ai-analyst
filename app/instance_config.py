@@ -4024,3 +4024,17 @@ def get_session_analysis_clustering_config() -> dict | None:
     resolved["refit_drift_threshold"] = max(_DRIFT_THRESHOLD_LO, min(_DRIFT_THRESHOLD_HI, drift))
 
     return resolved
+
+
+def chat_message_max_chars() -> int:
+    raw = get_value("chat", "max_message_chars", default=100000)
+    if not isinstance(raw, int) or isinstance(raw, bool) or raw <= 0:
+        return 100000
+    return raw
+
+
+def local_md_max_bytes() -> int:
+    value = get_value("upload", "local_md_max_bytes", default=1_048_576)
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 1_048_576

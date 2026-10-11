@@ -15,6 +15,8 @@ services:
       - ./config:/app/config:ro
       # - ./custom-connectors:/app/connectors/custom:ro  # Tier A: AI-generated connectors
     env_file: .env
+    labels:
+      com.datadoghq.ad.check.id: agnes-app
     environment:
       - DATA_DIR=/data
       # The tag this deployment follows, exactly as the image reference below

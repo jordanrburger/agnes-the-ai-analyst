@@ -311,7 +311,7 @@ The middleware wrapping every route on every role: request id, audit timing and 
 
 *Component · Python, Prometheus*
 
-The /metrics Prometheus exposition (HTTP, job queue, coordination and readiness collectors labelled by role and replica), JSON logging with request-to-job correlation, and the dev-only query panels. A collector never raises into a scrape.
+The /metrics Prometheus exposition (HTTP, job queue, chat start latency, coordination and readiness collectors labelled by role and replica), JSON logging with request-to-job correlation, and the dev-only query panels. A collector never raises into a scrape.
 
 - Uses:
   - → `apiLlmObservability` LLM observability and cost — OTLP export setup per entry point [in-process]
@@ -319,6 +319,7 @@ The /metrics Prometheus exposition (HTTP, job queue, coordination and readiness 
   - → `coordination` Coordination backend — Coordination health collector [Redis]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels [in-process]
+  - ← `gwChatManager` ChatManager — Chat start-latency histograms [in-process]
   - ← `wkRuntime` Job runtime — Claim, failure, duration and running-job metrics [in-process]
 
 ##### Egress allowlists and outbound safety — `apiEgressSafety`
@@ -1708,6 +1709,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwWorkspace` Workspace and profile staging — Prepares the session workdir before spawn [in-process]
   - → `gwArtifacts` Artifact harvest — Harvests the files a turn produced [in-process]
   - → `gwGrounding` Answer grounding and suggestions — Builds the sources block from the turn's tool calls [in-process]
+  - → `apiTelemetry` Metrics, logging and debug panels — Chat start-latency histograms [in-process]
   - → `gwAgentRuns` Agent runs — Records agent turns as agent_runs rows [in-process]
   - → `gwTurnHandoff` Turn handoff and model credentials — Publishes the turn record; reads broker-metered usage [in-process]
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
