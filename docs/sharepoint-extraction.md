@@ -678,7 +678,14 @@ The two sources measure the run-rate differently. The database path reads the
 *new* empty-text documents per day. The admin API has no first-seen date to
 offer, so that path counts the `convert_empty` outcomes in the run reports
 whose run started inside the window — a document re-crawled by a `resync`
-counts once per run — and the report says so under its RUN-RATE line.
+counts once per run — and the report says so under its RUN-RATE line. Both
+are honest lower bounds where the data is capped, and the report marks them
+with `≥`: a connection's persisted backlog holds at most 5 000 entries (the
+oldest are evicted), the API's window reads at most 500 runs, and a run's
+itemised failure list is cut at 5 000. A document that later converted with
+text leaves the backlog, so the database run-rate is new demand net of what
+a re-crawl already resolved; a connection whose breakdown cannot be read is
+reported as unknown and left out of the totals rather than counted as zero.
 
 Page counts do not exist before OCR has run, so pages are estimated from file
 size (`--bytes-per-page`, default 100 kB) when the backlog entry carries one

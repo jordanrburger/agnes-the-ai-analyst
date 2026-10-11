@@ -64,7 +64,9 @@ SIZE_BUCKETS = (
 BASIS_FIRST_SEEN = "first_seen"
 BASIS_RUN_REPORTS = "run_reports"
 
-_DSN_WITH_PASSWORD = re.compile(r"^[a-z][a-z0-9+.-]*://[^/@\s]*:[^/@\s]+@", re.IGNORECASE)
+_DSN_WITH_PASSWORD = re.compile(r"^[a-z][a-z0-9+.-]*://[^/@\s]*:[^/@\s]+@|\bpassword\s*=", re.IGNORECASE)
+BACKLOG_CAP = 5_000
+RUNS_CAP = 500
 
 
 @dataclass(frozen=True)
@@ -105,8 +107,18 @@ def resolve_dsn(value: str | None) -> str | None:
         return None
     if value.startswith("env:"):
         return os.environ.get(value[4:]) or None
-    if _DSN_WITH_PASSWORD.match(value):
+    if _DSN_WITH_PASSWORD.search(value):
         _die("--dsn embeds a password; pass --dsn env:NAME or set DATABASE_URL instead of putting it on argv")
+    return value
+
+
+def check_base_url(value: str) -> str:
+    parsed = urllib.parse.urlsplit(value)
+    local = parsed.hostname in ("localhost", "127.0.0.1", "::1")
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and local):
+        _die(
+            "--base-url must be https:// (plain http sends the admin token in the clear); http is allowed for localhost only"
+        )
     return value
 
 
@@ -181,6 +193,9 @@ def _connection_row(connection_id: str, connection_name: str) -> dict[str, Any]:
         "new_last_30d": 0,
         "new_last_7d": 0,
         "first_seen_unknown": 0,
+        "rate_unknown": False,
+        "rate_lower_bound": False,
+        "backlog_capped": False,
     }
 
 
@@ -197,9 +212,11 @@ def _finish_summary(
     for row in rows:
         row["by_extension"] = dict(Counter(row["by_extension"]).most_common())
         row["size_buckets"] = dict(row["size_buckets"])
+        row["backlog_capped"] = row["backlog_documents"] >= BACKLOG_CAP
+    known = [r for r in rows if not r["rate_unknown"]]
     total = sum(r["backlog_documents"] for r in rows)
-    new_30 = sum(r["new_last_30d"] for r in rows)
-    new_7 = sum(r["new_last_7d"] for r in rows)
+    new_30 = sum(r["new_last_30d"] for r in known)
+    new_7 = sum(r["new_last_7d"] for r in known)
     return {
         "as_of": now.isoformat(),
         "run_rate_basis": basis,
@@ -213,6 +230,9 @@ def _finish_summary(
             "per_day_30d": round(new_30 / since_days, 3),
             "per_day_7d": round(new_7 / recent_days, 3),
             "first_seen_unknown": sum(r["first_seen_unknown"] for r in rows),
+            "rate_unknown_connections": len(rows) - len(known),
+            "rate_lower_bound": any(r["rate_lower_bound"] for r in known),
+            "backlog_capped_connections": sum(1 for r in rows if r["backlog_capped"]),
         },
         "new_per_day": dict(sorted(by_day.items())),
     }
@@ -267,26 +287,30 @@ def page_totals(
 ) -> dict:
     since = now - timedelta(days=since_days)
     totals: dict[str, dict[str, float]] = {
-        "backlog": {"documents": 0, "pages_full": 0, "pages_preview": 0},
-        "daily": {"documents": 0.0, "pages_full": 0.0, "pages_preview": 0.0},
+        "backlog": {"documents": 0, "pages_full": 0, "pages_preview": 0, "classify_calls": 0},
+        "daily": {"documents": 0.0, "pages_full": 0.0, "pages_preview": 0.0, "classify_calls": 0.0},
     }
     for e in entries:
         pages = pages_for(e.size_bytes, assumptions)
         full = min(pages, assumptions.max_pages)
         preview = min(pages, assumptions.preview_pages)
+        classify = 1 if pages > assumptions.preview_pages else 0
         totals["backlog"]["documents"] += 1
         totals["backlog"]["pages_full"] += full
         totals["backlog"]["pages_preview"] += preview
+        totals["backlog"]["classify_calls"] += classify
         if daily_documents is None and e.first_seen_at is not None and e.first_seen_at >= since:
             totals["daily"]["documents"] += 1 / since_days
             totals["daily"]["pages_full"] += full / since_days
             totals["daily"]["pages_preview"] += preview / since_days
+            totals["daily"]["classify_calls"] += classify / since_days
     if daily_documents is not None:
         default_pages = pages_for(None, assumptions)
         totals["daily"]["documents"] = daily_documents
         totals["daily"]["pages_full"] = daily_documents * min(default_pages, assumptions.max_pages)
         totals["daily"]["pages_preview"] = daily_documents * min(default_pages, assumptions.preview_pages)
-    for key in ("documents", "pages_full", "pages_preview"):
+        totals["daily"]["classify_calls"] = daily_documents if default_pages > assumptions.preview_pages else 0.0
+    for key in ("documents", "pages_full", "pages_preview", "classify_calls"):
         totals["daily"][key] = round(totals["daily"][key], 3)
     return totals
 
@@ -315,7 +339,7 @@ def estimate(
         for scope in ("backlog", "daily"):
             p = pages[scope]
             row[scope] = {
-                "triage_floor_usd": round(p["pages_preview"] * per_page + p["documents"] * per_classify, 2),
+                "triage_floor_usd": round(p["pages_preview"] * per_page + p["classify_calls"] * per_classify, 2),
                 "full_ceiling_usd": round(p["pages_full"] * per_page, 2),
             }
         rows.append(row)
@@ -366,13 +390,21 @@ def collect_from_api(client: Client, *, now: datetime, since_days: int, recent_d
         out["backlog_documents"] = int(row.get("empty_items_count") or 0)
         quoted = urllib.parse.quote(cid, safe="")
         for key, days in (("new_last_30d", since_days), ("new_last_7d", recent_days)):
-            since = (now - timedelta(days=days)).date().isoformat()
-            q = urllib.parse.urlencode({"since": since})
+            q = urllib.parse.urlencode({"since": (now - timedelta(days=days)).isoformat()})
             status, breakdown = client.get(f"/api/admin/sharepoint/connections/{quoted}/extraction/breakdown?{q}")
             if status != 200 or not isinstance(breakdown, dict):
-                continue
-            empty = (breakdown.get("failures") or {}).get("empty_text") or {}
+                out["rate_unknown"] = True
+                print(
+                    f"warning: breakdown for connection {cid} answered {status}; its run-rate is unknown",
+                    file=sys.stderr,
+                )
+                break
+            failures = breakdown.get("failures") or {}
+            empty = failures.get("empty_text") or {}
             out[key] = int(empty.get("count") or 0)
+            considered = int((breakdown.get("runs") or {}).get("considered") or 0)
+            if failures.get("truncated") or considered >= RUNS_CAP:
+                out["rate_lower_bound"] = True
             if key == "new_last_30d":
                 out["by_extension"] = Counter({str(k): int(v) for k, v in (empty.get("by_extension") or {}).items()})
         rows.append(out)
@@ -479,6 +511,10 @@ def render(report: dict) -> str:
         f"({t['per_day_30d']}/day); {t['new_last_7d']} in the last {s['recent_days']} days ({t['per_day_7d']}/day)"
     )
     if first_seen:
+        out.append(
+            "  basis: first-seen dates of entries still in the backlog — a document that later converted with "
+            "text has left it, so this is new demand net of what a re-crawl already resolved"
+        )
         if t["first_seen_unknown"]:
             out.append(
                 f"  {t['first_seen_unknown']} backlog entries carry no first-seen date and are outside the run-rate"
@@ -488,6 +524,21 @@ def render(report: dict) -> str:
             "  basis: empty-text outcomes in the run reports of the window (per run, by run start) — "
             "a document re-crawled by a resync counts once per run; the database source counts first-seen dates"
         )
+    if t.get("rate_lower_bound"):
+        out.append(
+            f"  ≥ the run reports behind this window were capped ({RUNS_CAP} runs or an itemised failure list "
+            "cut off), so the run-rate is a lower bound"
+        )
+    if t.get("rate_unknown_connections"):
+        out.append(
+            f"  ? {t['rate_unknown_connections']} connection(s) answered no breakdown; their run-rate is unknown "
+            "and excluded from the totals and the daily estimate"
+        )
+    if t.get("backlog_capped_connections"):
+        out.append(
+            f"  ≥ {t['backlog_capped_connections']} connection(s) sit at the persisted backlog cap of {BACKLOG_CAP:,} "
+            "entries (the oldest are evicted), so their backlog is a lower bound"
+        )
     out.append("")
     ext_header = "extensions (backlog) / size buckets" if first_seen else "extensions (window)"
     out.append(f"{'connection':<22} {'backlog':>8} {'new/30d':>8} {'new/7d':>7}  {ext_header}")
@@ -495,10 +546,13 @@ def render(report: dict) -> str:
         ext = ", ".join(f"{k}:{v}" for k, v in list(row["by_extension"].items())[:5]) or "-"
         buckets = ", ".join(f"{k}:{v}" for k, v in row["size_buckets"].items())
         tail = f"{ext} | {buckets}" if buckets else ext
-        out.append(
-            f"{row['connection_name'][:22]:<22} {row['backlog_documents']:>8} {row['new_last_30d']:>8} "
-            f"{row['new_last_7d']:>7}  {tail}"
-        )
+        backlog = f"{'≥' if row.get('backlog_capped') else ''}{row['backlog_documents']}"
+        if row.get("rate_unknown"):
+            new_30, new_7 = "?", "?"
+        else:
+            mark = "≥" if row.get("rate_lower_bound") else ""
+            new_30, new_7 = f"{mark}{row['new_last_30d']}", f"{mark}{row['new_last_7d']}"
+        out.append(f"{row['connection_name'][:22]:<22} {backlog:>8} {new_30:>8} {new_7:>7}  {tail}")
     if s["new_per_day"]:
         out.append("")
         out.append("new empty-text documents per day (first seen):")
@@ -532,9 +586,11 @@ def render(report: dict) -> str:
         )
     for model in unpriced:
         out.append(f"  ? {model} is not in the pricing table and is priced at the default (most expensive) tier")
-    out.append("  floor = triage on and every document stops after the preview; ceiling = every document")
-    out.append("  transcribed up to max_pages. The first day's scan_ocr block (continued vs stopped) says where")
-    out.append("  between the two the real bill lands.")
+    out.append("  floor = triage on and every document stops after the preview (a document that fits in the preview")
+    out.append("  is transcribed whole and never classified); ceiling = every document transcribed up to max_pages.")
+    out.append(
+        "  The first day's scan_ocr block (continued vs stopped) says where between the two the real bill lands."
+    )
     return "\n".join(out)
 
 
@@ -603,6 +659,7 @@ def main(argv: list[str] | None = None) -> int:
     now = datetime.now(UTC)
 
     if args.base_url:
+        check_base_url(args.base_url)
         token = resolve_token(args.token)
         if not token:
             _die(f"no admin token: {args.token} is unset")
@@ -616,7 +673,9 @@ def main(argv: list[str] | None = None) -> int:
             engine = read_only_engine(dsn)
             entries = collect_from_db(engine)
         except Exception as exc:  # noqa: BLE001
-            _die(f"could not read the database: {type(exc).__name__}: {exc}")
+            _die(
+                f"could not read the database ({type(exc).__name__}); the driver's message is withheld because it can carry the DSN"
+            )
         summary = summarize(entries, now=now, since_days=args.since_days, recent_days=args.recent_days)
         source = "database (read-only transactions)"
     else:

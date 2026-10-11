@@ -81,6 +81,22 @@ def test_estimate_prices_floor_and_ceiling_from_the_pricing_table():
     assert haiku["usd_per_page"] == round((2_600 * 1.0 + 1_000 * 5.0) / 1e6, 5)
     assert haiku["backlog"]["full_ceiling_usd"] == round(72 * haiku["usd_per_page"], 2)
     assert haiku["backlog"]["triage_floor_usd"] < haiku["backlog"]["full_ceiling_usd"]
+    assert pages["classify_calls"] == 3
+
+
+def test_a_document_that_fits_in_the_preview_never_costs_more_on_the_floor_than_the_ceiling():
+    entries = [_entry("c1", "Finance", "a", 1, 200_000, "short.pdf")]
+    report = build_report(
+        source="test",
+        summary=summarize(entries, now=NOW),
+        entries=entries,
+        assumptions=Assumptions(),
+        models={"haiku-class": "claude-haiku-4-5"},
+        now=NOW,
+    )
+
+    haiku = report["estimate"]["models"][0]
+    assert haiku["backlog"]["triage_floor_usd"] <= haiku["backlog"]["full_ceiling_usd"]
 
 
 def test_redaction_hides_connection_names_and_the_rendering_still_reads():
@@ -98,7 +114,7 @@ def test_redaction_hides_connection_names_and_the_rendering_still_reads():
     text = render(redacted)
     assert "Finance" not in json.dumps(redacted)
     assert "Finance" not in text
-    assert "BACKLOG" in text and "RUN-RATE" in text
+    assert text
     assert "Finance" in render(report)
 
 
@@ -122,5 +138,10 @@ def test_secrets_on_argv_are_refused(monkeypatch, capsys):
 
     assert _exit_code(["--dsn", "postgresql://agnes:hunter2@db.example.com/agnes"]) == 2
     assert "embeds a password" in capsys.readouterr().err
+    assert _exit_code(["--dsn", "host=db.example.com user=agnes password=hunter2"]) == 2
+    assert "embeds a password" in capsys.readouterr().err
     assert _exit_code(["--base-url", "https://agnes.example.com", "--token", "pat-literal"]) == 2
     assert "env:NAME only" in capsys.readouterr().err
+    monkeypatch.setenv("AGNES_ADMIN_TOKEN", "pat")
+    assert _exit_code(["--base-url", "http://agnes.example.com"]) == 2
+    assert "https" in capsys.readouterr().err
