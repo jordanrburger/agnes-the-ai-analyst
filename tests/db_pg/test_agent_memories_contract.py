@@ -207,10 +207,12 @@ def test_create_accepts_turn_provenance_on_both_backends(repo):
         source_session_id="c1",
         source_turn_id="t1",
         source_message_id="msg_1",
+        written_by_user_id="u2",
     )
     row = repo.get("m1")
     assert row["source_session_id"] == "c1"
     assert row.get("source_turn_id") in ("t1", None) and row.get("source_message_id") in ("msg_1", None)
+    assert row.get("written_by_user_id") in ("u2", None)
 
 
 def test_pg_stores_turn_provenance(repo):
@@ -224,8 +226,17 @@ def test_pg_stores_turn_provenance(repo):
         source_session_id="c1",
         source_turn_id="t1",
         source_message_id="msg_1",
+        written_by_user_id="u2",
     )
-    assert repo.get("m2")["source_turn_id"] == "t1"
+    row = repo.get("m2")
+    assert row["source_turn_id"] == "t1"
+    assert row["written_by_user_id"] == "u2" and row["shared_at"] is None
+    assert repo.set_shared("m2", True) is True
+    shared_at = repo.get("m2")["shared_at"]
+    assert shared_at is not None
+    assert repo.set_shared("m2", True) is True and repo.get("m2")["shared_at"] == shared_at
+    assert repo.set_shared("m2", False) is True and repo.get("m2")["shared_at"] is None
+    assert repo.set_shared("no-such-note", True) is False
 
 
 def test_list_for_sessions_groups_by_session_oldest_first(repo):
