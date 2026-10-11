@@ -4,11 +4,7 @@ Mirrors ``app.auth.group_sync`` (the Google Workspace sync) — same shape:
 ``fetch_user_groups`` is the read primitive, ``apply_user_groups`` combines
 that fetch with a prefix filter and the ``user_group_members`` write, and
 both are called from the OAuth callback (``app/auth/providers/microsoft.py``)
-on every sign-in. **This is the ONLY writer that syncs Entra group
-membership on login** — the separate, runtime-configured ``sso``
-(``entra_oidc``) provider (``app/auth/providers/sso.py``) does not call
-into this module; see that module's own docstring and
-``docs/auth-microsoft-oauth.md`` for why.
+on every sign-in.
 
 The mechanics differ from Google's, because the two providers hand the
 caller different things:
@@ -97,6 +93,7 @@ _SWITCH_NAME = "microsoft_group_sync"
 #: property to groups only, same intent as this module's own
 #: ``@odata.type`` filter below (kept as defense in depth).
 GRAPH_TRANSITIVE_MEMBER_OF_GROUPS_URL = "https://graph.microsoft.com/v1.0/me/transitiveMemberOf/microsoft.graph.group"
+GRAPH_GROUP_SCOPE = "GroupMember.Read.All"
 _SELECT_FIELDS = "id,mail,displayName"
 _REQUEST_TIMEOUT_S = 10
 # Defense in depth against a malformed/malicious @odata.nextLink loop —
@@ -293,15 +290,18 @@ def apply_user_groups(user_id: str, email: str, access_token: str, conn) -> Sync
     ``conn`` points at. The Microsoft OAuth callback always passes ``None``.
     """
     del conn  # unused — see docstring
-    result = SyncResult()
-
     if not group_sync_enabled():
         logger.debug("Microsoft group sync disabled; skipping Graph call for %s", email)
-        return result
+        return SyncResult()
 
+    return mirror_user_groups(user_id, email, access_token, os.environ.get(PREFIX_ENV, ""))
+
+
+def mirror_user_groups(user_id: str, email: str, access_token: str, prefix: str) -> SyncResult:
     from src.repositories import user_group_members_repo, user_groups_repo
 
-    prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
+    result = SyncResult()
+    prefix = prefix.strip().lower()
 
     try:
         fetched_groups = fetch_user_groups(access_token)

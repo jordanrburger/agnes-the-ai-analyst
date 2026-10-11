@@ -674,6 +674,118 @@ def test_callback_deactivated_user(sso_pg, monkeypatch, pg_engine):
 
 
 # ---------------------------------------------------------------------------
+# Entra group sync on SSO sign-in (Graph HTTP faked)
+# ---------------------------------------------------------------------------
+
+
+class _GraphResponse:
+    def __init__(self, status: int, body: dict):
+        self.status_code = status
+        self._body = body
+
+    def raise_for_status(self):
+        import requests
+
+        if self.status_code >= 400:
+            raise requests.HTTPError(f"{self.status_code}")
+
+    def json(self):
+        return self._body
+
+
+def _fake_graph(monkeypatch, response: _GraphResponse) -> list:
+    calls: list = []
+    monkeypatch.delenv("AGNES_MICROSOFT_GRAPH_MOCK_GROUPS", raising=False)
+
+    def fake_get(url, headers=None, timeout=None):
+        calls.append(headers)
+        return response
+
+    monkeypatch.setattr("app.auth.microsoft_group_sync.requests.get", fake_get)
+    return calls
+
+
+def _set_sso_group_sync(client, admin_token, enabled: bool):
+    r = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"auth": {"sso": {"group_sync_enabled": enabled}}}, "confirm_danger": True},
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r.status_code == 200, r.text
+
+
+def _signed_in_sso(client, monkeypatch):
+    fake = _install_fake_client(monkeypatch, token={"userinfo": _userinfo(), "access_token": "graph-token"})
+    client.get("/auth/sso/login", follow_redirects=False)
+    r = client.get(f"/auth/sso/callback?code=x&state={fake.last_state}", follow_redirects=False)
+    return fake, r
+
+
+def _microsoft_sync_groups(user_id: str) -> list[str]:
+    from src.repositories import user_group_members_repo
+
+    rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    return sorted(row["name"] for row in rows if row["source"] == "microsoft_sync")
+
+
+def test_callback_entra_group_sync_on_mirrors_microsoft_sync_memberships(sso_pg, monkeypatch):
+    client, admin_token = sso_pg
+    _set_sso_group_sync(client, admin_token, True)
+    calls = _fake_graph(
+        monkeypatch,
+        _GraphResponse(
+            200,
+            {
+                "value": [
+                    {"@odata.type": "#microsoft.graph.group", "id": "g-1", "mail": "eng@fabrikam.com"},
+                    {"@odata.type": "#microsoft.graph.group", "id": "g-2", "displayName": "Finance"},
+                ]
+            },
+        ),
+    )
+    fake, r = _signed_in_sso(client, monkeypatch)
+
+    assert fake.authorize_kwargs["scope"] == "openid email profile GroupMember.Read.All"
+    assert r.status_code == 302 and "access_token" in r.headers.get("set-cookie", "")
+    assert calls == [{"Authorization": "Bearer graph-token"}]
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_email("user@fabrikam.com")
+    assert _microsoft_sync_groups(user["id"]) == ["entra:g-1", "entra:g-2"]
+
+
+def test_callback_entra_group_sync_off_requests_no_scope_and_writes_nothing(sso_pg, monkeypatch):
+    client, _ = sso_pg
+    calls = _fake_graph(monkeypatch, _GraphResponse(200, {"value": [{"id": "g-1"}]}))
+    fake, r = _signed_in_sso(client, monkeypatch)
+
+    assert "scope" not in fake.authorize_kwargs
+    assert r.status_code == 302 and "access_token" in r.headers.get("set-cookie", "")
+    assert calls == []
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_email("user@fabrikam.com")
+    assert _microsoft_sync_groups(user["id"]) == []
+
+
+def test_callback_entra_group_sync_graph_failure_keeps_memberships_and_signs_in(sso_pg, monkeypatch):
+    client, admin_token = sso_pg
+    _set_sso_group_sync(client, admin_token, True)
+    _fake_graph(monkeypatch, _GraphResponse(200, {"value": [{"id": "g-1", "mail": "eng@fabrikam.com"}]}))
+    _signed_in_sso(client, monkeypatch)
+    client.cookies.clear()
+
+    _fake_graph(monkeypatch, _GraphResponse(403, {"error": {"code": "Authorization_RequestDenied"}}))
+    _, r = _signed_in_sso(client, monkeypatch)
+
+    assert r.status_code == 302 and "access_token" in r.headers.get("set-cookie", "")
+    from src.repositories import users_repo
+
+    user = users_repo().get_by_email("user@fabrikam.com")
+    assert _microsoft_sync_groups(user["id"]) == ["entra:g-1"]
+
+
+# ---------------------------------------------------------------------------
 # admin test sign-in (?mode=test)
 # ---------------------------------------------------------------------------
 
