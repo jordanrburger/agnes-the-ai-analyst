@@ -406,7 +406,7 @@ ADMIN_NAV_SECTIONS: list[dict] = [
             {
                 "label": "Corporate memory",
                 "href": "/admin/corporate-memory",
-                "gloss": "Approve knowledge from analyst sessions",
+                "gloss": "Create and share memory domains",
                 "match": ["/admin/corporate-memory"],
             },
             {

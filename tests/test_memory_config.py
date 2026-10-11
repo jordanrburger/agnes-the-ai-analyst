@@ -45,6 +45,7 @@ def test_memory_is_on_when_enabled(monkeypatch):
         "enabled": True,
         "approval_policy": "review",
         "min_distinct_users": 2,
+        "trust_upstream_approval": False,
         **CHECK_DEFAULTS,
     }
 
@@ -99,6 +100,15 @@ def test_min_distinct_users_is_clamped(monkeypatch, raw, expected):
     assert get_memory_config()["min_distinct_users"] == expected
 
 
+@pytest.mark.parametrize(("raw", "expected"), [(None, False), (True, True), ("true", True), ("false", False), ("", False)])
+def test_trust_upstream_approval_is_an_opt_in(monkeypatch, raw, expected):
+    values = {"enabled": True}
+    if raw is not None:
+        values["trust_upstream_approval"] = raw
+    _patch_config(monkeypatch, values)
+    assert get_memory_config()["trust_upstream_approval"] is expected
+
+
 def test_the_policy_keys_are_editable_in_server_config():
     from app.api.admin import _KNOWN_FIELDS
 
@@ -108,6 +118,8 @@ def test_the_policy_keys_are_editable_in_server_config():
     assert fields["approval_policy"]["default"] == "review"
     assert fields["min_distinct_users"]["kind"] == "int"
     assert fields["min_distinct_users"]["default"] == 2
+    assert fields["trust_upstream_approval"]["kind"] == "bool"
+    assert fields["trust_upstream_approval"]["default"] is False
 
 
 def test_the_switch_is_live_and_has_no_environment_variable():
@@ -117,5 +129,10 @@ def test_the_switch_is_live_and_has_no_environment_variable():
     assert switch.config_keys == ("corporate_memory_v2", "enabled")
     assert switch.env_var == ""
     assert switch.effect == "live"
+    trust = get_switch("memory_trust_upstream_approval")
+    assert trust.config_keys == ("corporate_memory_v2", "trust_upstream_approval")
+    assert trust.env_var == ""
+    assert trust.effect == "live"
+    assert trust.default is False
     assert switch.default is False
     assert switch.editable is True

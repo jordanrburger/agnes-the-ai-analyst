@@ -136,7 +136,7 @@
     transition: color .14s ease, background .14s ease, border-color .14s ease;
   }
   .file__dl:hover, .file__dl:focus-visible {
-    color: var(--ds-primary); background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    color: var(--ds-primary); background: var(--ds-state-hover);
     border-color: color-mix(in srgb, var(--ds-primary) 30%, transparent);
   }
   .file__dl svg { width: 15px; height: 15px; }
@@ -374,7 +374,7 @@
   <p class="files-search__note" role="note">This SharePoint link is not a folder of this collection that you can reindex.</p>
   {% endif %}
   {% if folder_reindex %}
-  <div class="folder-reindex" id="folder-reindex" data-collection-id="{{ collection.id }}" data-path="{{ folder_reindex.path }}"{% if folder_reindex.link %} data-link="{{ folder_reindex.link }}"{% endif %}>
+  <div class="folder-reindex" id="folder-reindex" data-collection-id="{{ collection.id }}" data-path="{{ folder_reindex.path }}"{% if folder_reindex.link %} data-link="{{ folder_reindex.link }}"{% endif %}{% if folder_reindex.active_job_id %} data-active-job="{{ folder_reindex.active_job_id }}"{% endif %}>
     {{ ds.button("Reindex folder “" ~ folder_reindex.path ~ "”", variant="secondary", size="sm", attrs='id="folder-reindex-btn"') }}
     <span class="folder-reindex__status" id="folder-reindex-status" role="status" aria-live="polite">
       {%- if folder_reindex.up_to_date_as_of -%}
@@ -983,6 +983,13 @@
           poll(res.body.job_id);
         })
         .catch(function (err) { fail(err.message); });
+    }
+
+    var activeJob = box.getAttribute("data-active-job");
+    if (activeJob) {
+      button.disabled = true;
+      show("Queued");
+      poll(activeJob);
     }
 
     button.addEventListener("click", function () {

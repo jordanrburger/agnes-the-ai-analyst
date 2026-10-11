@@ -1,16 +1,10 @@
 """Unified knowledge search endpoint (K2, #797).
 
 REST surface for ``src.search.unified.unified_search``: resolves the caller's
-grant sets fail-closed (collection grants, memory-domain grants + audience
-groups, ``can_access_table``) and fans the query out over Collections chunks,
-knowledge items, and table catalog cards. See the module docstring in
+grant sets fail-closed (collection grants, the corporate memory audience,
+``can_access_table``) and fans the query out over Collections chunks, memory
+items, and table catalog cards. See the module docstring in
 ``src/search/unified.py`` for merge semantics.
-
-Grant resolution goes through the repository factories (``is_user_admin``,
-``user_group_members_repo``, ``resource_grants_repo``) rather than
-``app.api.memory``'s raw-conn helpers, so the endpoint filters correctly on
-the Postgres backend too — the raw ``Depends(_get_db)`` connection reads
-empty state tables there (the backend-split bug class).
 """
 
 from __future__ import annotations
@@ -46,7 +40,6 @@ from src.repositories import (
     file_corpora_repo,
     resource_grants_repo,
     table_registry_repo,
-    user_group_members_repo,
 )
 from src.search.unified import unified_search
 
@@ -177,32 +170,6 @@ def _open_route(result: dict, corpus_slugs: dict[str, str] | None = None) -> dic
         library_kind = _SEARCH_KIND_TO_LIBRARY_KIND[result_type]
         return {"native": {"destination": "library", "key": f"{library_kind}:{item_id}"}}
     return {"path": _result_web_path(result, corpus_slugs)}
-
-
-def _resolve_knowledge_grants(user) -> tuple[list[str] | None, list[str] | None]:
-    """(user_groups, granted_domains) for the knowledge source, factory-routed.
-
-    Semantics mirror ``app.api.memory._effective_groups`` /
-    ``_caller_granted_memory_domains``: ``None``/``None`` for privileged
-    viewers (no filter), ``group:<name>`` audience tokens + granted
-    ``memory_domains.id`` values otherwise, ``[]``/``[]`` fail-closed for a
-    caller with no memberships. A restricted principal (co-session or
-    agent-session) never gets admin god-mode — its domain set comes from the
-    live intersection.
-    """
-    if isinstance(user, PRINCIPAL_TYPES):
-        return [], list(user.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset()))
-    user_id = user.get("id")
-    if not user_id:
-        return [], []
-    if is_user_admin(user_id):
-        return None, None
-    memberships = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    groups = [f"group:{m['name']}" for m in memberships]
-    group_ids = [m["group_id"] for m in memberships]
-    grants = resource_grants_repo().list_for_groups(group_ids, resource_type="memory_domain") if group_ids else []
-    domains = sorted({g["resource_id"] for g in grants})
-    return groups, domains
 
 
 def _accessible_plugins(user) -> list[dict[str, Any]]:
@@ -388,7 +355,6 @@ async def knowledge_search(
             logger.warning("knowledge search: chunk leg unavailable, degrading to empty: %s", exc)
             chunk_degraded = True
 
-    groups, domains = _resolve_knowledge_grants(user)
     # Resolve the caller's accessible table-id set ONCE per request instead of
     # calling `can_access_table` per row (FAI-132 N+1 collapse: ~115 stack
     # resolutions -> 1). `None` means admin/all, mirroring `can_access_table`.
@@ -459,8 +425,6 @@ async def knowledge_search(
     results = unified_search(
         q,
         corpus_ids=corpus_ids,
-        user_groups=groups,
-        granted_domains=domains,
         tables=tables,
         metrics=metrics,
         plugins=plugins,

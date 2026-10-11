@@ -28,7 +28,6 @@ _QUEUE_NOUNS: dict[str, tuple[str, str]] = {
     "store_submissions": ("store submission", "store submissions"),
     "store_verification": ("verification request", "verification requests"),
     "agent_share_requests": ("agent share request", "agent share requests"),
-    "memory_items": ("Corporate Memory item", "Corporate Memory items"),
     "studio_suggestions": ("Studio suggestion", "Studio suggestions"),
     "issue_reports": ("issue report", "issue reports"),
 }
@@ -103,15 +102,6 @@ def _share_card(row: dict) -> dict:
     }
 
 
-def _memory_card(row: dict) -> dict:
-    who = _person(row.get("source_person")) or _humanize(row.get("category") or row.get("domain")) or None
-    return {
-        "title": row.get("title") or "Untitled",
-        "body": _join("New memory item", who),
-        "url": f"/admin/corporate-memory#item-{quote(str(row['id']), safe='')}",
-    }
-
-
 def _studio_card(row: dict) -> dict:
     return {
         "title": row.get("payload_name") or "Untitled",
@@ -133,7 +123,6 @@ _CARDS: dict[str, Callable[[dict], dict]] = {
     "store_submissions": _submission_card,
     "store_verification": _verification_card,
     "agent_share_requests": _share_card,
-    "memory_items": _memory_card,
     "studio_suggestions": _studio_card,
     "issue_reports": _issue_card,
 }
@@ -164,12 +153,6 @@ _OUTCOMES: dict[str, dict[str, Callable[[str | None], str]]] = {
         "withdrawn": lambda actor: _by("Withdrawn", actor),
         "pending": lambda actor: "Agent deleted",
     },
-    "memory_items": {
-        "approved": lambda actor: _by("Approved", actor),
-        "rejected": lambda actor: _by("Rejected", actor),
-        "revoked": lambda actor: "Revoked",
-        "expired": lambda actor: "Expired",
-    },
     "studio_suggestions": {
         "approved": lambda actor: _by("Approved", actor),
         "rejected": lambda actor: _by("Rejected", actor),
@@ -193,14 +176,6 @@ def _decision_queue_keys() -> list[str]:
     from app.web.admin_signals import ZONE_NEEDS_YOU, signals_for_zone
 
     return [spec.key for spec in signals_for_zone(ZONE_NEEDS_YOU) if spec.severity == "action"]
-
-
-def _silenced(queue_key: str) -> bool:
-    if queue_key != "memory_items":
-        return False
-    from app.instance_config import get_value
-
-    return not get_value("corporate_memory", "notify_on_new_items", default=True)
 
 
 def _announce_backlog(inbox: Any, recipient_ids: list[str], resolved: Any, backlog: int, *, rearm: bool) -> None:
@@ -346,7 +321,7 @@ def _run_queue(
     rolled_out: bool,
 ) -> int:
     waiting_ids = items.waiting_ids(queue_key)
-    if _silenced(queue_key) or (resolved is None and waiting_ids):
+    if resolved is None and waiting_ids:
         _reset_queue(inbox, state, queue_key)
         return 0
     event_key = queue_event_key(queue_key)

@@ -350,12 +350,16 @@ The organization's shared knowledge about how to read its data — rules, caveat
 _Avoid_: Knowledge base (alone), shared memory, memory (alone)
 
 **Memory Signal**:
-A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose; one captured without that choice never counts as support. Input to Corporate Memory, never delivered to agents on its own.
+A sign, found by session analysis in a conversation, that a person taught or corrected knowledge about the organization, that what is written down about its data is wrong, out of date or silent, or that knowledge the conversation needed is missing — stored with a verbatim quote as evidence wherever one exists. A fact a person states in chat and chooses to suggest for everyone is also a Memory Signal (an explicit capture), recorded the moment they choose; one captured without that choice never counts as support. A note an external knowledge base has already approved (today, Keboola Kai's approved notes) is a Memory Signal too, marked Approved Upstream; deleting or editing the note upstream withdraws the evidence for its old text. Input to Corporate Memory, never delivered to agents on its own.
 _Avoid_: Signal (alone), lesson, insight
+
+**Approved Upstream**:
+The mark on a Memory Signal or Improvement Proposal whose knowledge an external knowledge base's own reviewers have already approved. By default a person still reviews it; an instance may opt in to trusting it, and then only once memory checks have verified it.
+_Avoid_: Pre-approved
 
 **Memory Item**:
 One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them.
-_Avoid_: Knowledge item (the legacy store), memory (alone), fact
+_Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Improvement Proposal**:
 A proposed change to what shapes agent behavior, with its evidence and how many distinct users support it, waiting for a reviewer or an explicit policy. For memory it creates, updates or retires an item, or resolves a conflict between items. Nothing changes an item except an applied proposal or a reviewer retiring it.
@@ -642,6 +646,14 @@ _Avoid_: Metric spec, approval scope
 **Certified Query**:
 A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
 _Avoid_: Verified query, approved query, saved query
+
+**Certification Request**:
+A request, filed by a person or an agent, for a metric or certified query to be certified. An open request for the same ask is never duplicated: asking again adds a vote. An admin resolves it as an approved metric, a certified query, a duplicate of another request or declined, and the requester and voters are told.
+_Avoid_: Approval request, ticket
+
+**Metric Reference**:
+The coupling of an approved metric to a Certified Query: the metric's contract, run for a stated period as the query's owner, must give the single value the query was certified with. It lapses, without revoking the approval, when that certification is no longer current.
+_Avoid_: Metric certification, metric link
 
 ## MCP
 

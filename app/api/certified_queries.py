@@ -14,7 +14,13 @@ from app.auth.dependencies import _get_db, get_current_user, require_person_cred
 from app.auth.session_principal import PRINCIPAL_TYPES
 from src.audit_helpers import client_kind_from_user, log_safe
 from src.rbac import get_accessible_tables, table_not_in_stack_message
-from src.repositories import certified_queries_repo, metric_repo, table_registry_repo, users_repo
+from src.repositories import (
+    certified_queries_repo,
+    metric_reference_links_repo,
+    metric_repo,
+    table_registry_repo,
+    users_repo,
+)
 from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
 from src.semantic import certified_query_checks as checks
@@ -93,7 +99,11 @@ class CertifiedQuerySummary(BaseModel):
     title: str
     question: str
     parameters: list[dict[str, Any]]
-    metric_id: str | None = None
+    metric_id: str | None = Field(
+        default=None,
+        description="Informational label only. It couples nothing; a metric is coupled to a query on the metric "
+        "(PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.",
+    )
     owner: OwnerRef | None = None
     definition_hash: str
     created_by: str
@@ -114,6 +124,7 @@ class CertifiedQueryCheckHealth(BaseModel):
 class CertifiedQueryDetail(CertifiedQuerySummary):
     sql: str
     reference: CertifiedQueryReference | None = None
+    linked_metric_ids: list[str] = Field(default_factory=list)
     check: CertifiedQueryCheckHealth | None = None
 
 
@@ -176,6 +187,7 @@ def _query_tables(sql: str, catalog: _CatalogSnapshot) -> list[str] | None:
 class _Reach:
     def __init__(self, user: Any, conn: duckdb.DuckDBPyConnection | None):
         self.user = user
+        self.conn = conn
         self.allowed = get_accessible_tables(user, conn)
         self.allowed_set = None if self.allowed is None else set(self.allowed)
         self.catalog = _CatalogSnapshot()
@@ -276,6 +288,13 @@ def _summary(
     }
 
 
+def _linked_metric_ids(query_id: str, user: Any, reach: _Reach) -> list[str]:
+    from app.api.metric_catalog import readable_metric
+
+    links = metric_reference_links_repo().list_for_query(query_id)
+    return [link["metric_id"] for link in links if readable_metric(link["metric_id"], user, reach.conn) is not None]
+
+
 def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     repo = certified_queries_repo()
     cert = repo.newest_active_certifications([query["id"]]).get(query["id"])
@@ -283,6 +302,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
     body = _summary(query, cert, emails, user)
     body["sql"] = query["sql"]
     body["reference"] = None
+    body["linked_metric_ids"] = _linked_metric_ids(query["id"], user, reach)
     body["check"] = None
     if cert is not None:
         body["check"] = checks.evaluate_health(
@@ -390,6 +410,11 @@ def _audit(user: dict, action: str, query_id: str, **params: Any) -> None:
     )
 
 
+def _search_text(query: dict[str, Any]) -> str:
+    fields = (query["title"], query["slug"], query["question"], query.get("metric_id") or "")
+    return "\n".join(fields).casefold()
+
+
 def _encode_cursor(query: dict[str, Any]) -> str:
     raw = f"{query['created_at'].isoformat()}|{query['id']}"
     return base64.urlsafe_b64encode(raw.encode()).decode()
@@ -407,6 +432,8 @@ def _decode_cursor(cursor: str) -> tuple[datetime, str]:
 def list_certified_queries(
     owner: Literal["all", "mine"] = Query("all"),
     state: Literal["all", "certified", "stale", "uncertified"] = Query("all"),
+    q: str | None = Query(None, max_length=200),
+    metric_id: str | None = Query(None, max_length=256),
     limit: int = Query(100, ge=1, le=MAX_LIST),
     cursor: str | None = Query(None, max_length=200),
     user: Any = Depends(_pg_ready_read),
@@ -415,6 +442,8 @@ def list_certified_queries(
     """List certified queries the caller can read, with their certification state.
 
     A query is listed only when the caller can read every table its SQL reads.
+    `q` keeps queries whose title, slug, question or metric id contains it (case-insensitive)
+    and `metric_id` keeps those linked to that metric; both apply after the visibility rule.
     Metadata only: the SQL and the reference result are on the detail route.
     Pages follow `next_cursor` while `has_more` is true.
     """
@@ -426,7 +455,14 @@ def list_certified_queries(
         rows = [q for q in rows if (q["created_at"], q["id"]) > after]
     rows = [q for q in rows if reach.readable(q["sql"])]
     if owner == "mine":
-        rows = [q for q in rows if isinstance(user, dict) and q.get("owner_user_id") == user.get("id")]
+        rows = [row for row in rows if isinstance(user, dict) and row.get("owner_user_id") == user.get("id")]
+    if metric_id:
+        coupled = metric_reference_links_repo().get(metric_id)
+        coupled_id = coupled["certified_query_id"] if coupled else None
+        rows = [row for row in rows if row.get("metric_id") == metric_id or row["id"] == coupled_id]
+    needle = (q or "").strip().casefold()
+    if needle:
+        rows = [row for row in rows if needle in _search_text(row)]
     certs = repo.newest_active_certifications([q["id"] for q in rows])
     emails = _emails(rows, certs)
     pairs = [(q, _summary(q, certs.get(q["id"]), emails, user)) for q in rows]

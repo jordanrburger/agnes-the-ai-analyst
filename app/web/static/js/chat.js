@@ -1662,7 +1662,8 @@ function _syncSubjectLine(subject) {
   const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
   if (url) link.href = url;
   else link.removeAttribute("href");
-  version.textContent = Number.isInteger(subject.version) ? `\u00b7 v${subject.version}` : "";
+  const shownVersion = _dockedSubject(subject).version;
+  version.textContent = Number.isInteger(shownVersion) ? `\u00b7 v${shownVersion}` : "";
   line.hidden = false;
 }
 
@@ -1893,6 +1894,13 @@ function _continueLegacyCompanionInNewChat() {
     });
 }
 
+async function _startFreshBoundArtifactChat(ref) {
+  const inputGenAtStart = _composerInputGen;
+  const sessionId = await newChat(null, ref, { ask: true });
+  if (sessionId) _prefillArtifactStarter(ref, null, sessionId, inputGenAtStart);
+  return sessionId;
+}
+
 let _newBoundConversationPending = null;
 
 function _startNewBoundArtifactConversation() {
@@ -1903,7 +1911,7 @@ function _startNewBoundArtifactConversation() {
   const btn = $("chat-subject-new");
   if (btn) btn.disabled = true;
   _newBoundConversationPending = Promise.resolve()
-    .then(() => newChat(null, target.ref, { ask: true }))
+    .then(() => _startFreshBoundArtifactChat(target.ref))
     .catch((err) => {
       if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
     })
@@ -1912,6 +1920,21 @@ function _startNewBoundArtifactConversation() {
       if (btn) btn.disabled = false;
     });
   return _newBoundConversationPending;
+}
+
+let _pendingDockVersion = null;
+let _dockedVersion = null;
+
+function _dockedSubject(subject) {
+  if (!subject || !_dockedVersion || _dockedVersion.chatId !== currentChatId) return subject;
+  return Object.assign({}, subject, { version: _dockedVersion.version });
+}
+
+function _takePendingDockVersion() {
+  const pending = _pendingDockVersion;
+  if (!pending || pending.chatId !== currentChatId) return null;
+  _pendingDockVersion = null;
+  return pending.version;
 }
 
 function _syncArtifactDock(subject) {
@@ -1932,16 +1955,43 @@ function _syncArtifactDock(subject) {
     }
     return;
   }
+  const requested = _takePendingDockVersion();
+  if (requested) _dockedVersion = { chatId: currentChatId, version: requested };
+  const shown = _dockedSubject(subject);
   if (_dockChatId === currentChatId) {
+    if (requested) {
+      _showBesideChat(shown);
+      return;
+    }
     _setArtifactDockOpen(!_dockDismissed);
     return;
   }
   _dockChatId = currentChatId;
   _dockDismissed = false;
-  const target = window.ArtifactDock.targetFrom(subject);
+  const target = window.ArtifactDock.targetFrom(shown);
   _setArtifactDockOpen(true);
   _artifactDock.show(target);
   _syncArtifactsStrip(_lastArtifactsStrip);
+}
+
+function _adoptPublishedVersion(artifacts, previous) {
+  const meta = _boundDiscussMeta();
+  const subject = meta && meta.subject;
+  const target = subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(subject) : null;
+  if (!target || !Array.isArray(artifacts)) return;
+  const matches = (item) => item && (item.share_id === target.ref || item.artifact_id === target.ref);
+  const published = artifacts.find((item) => matches(item)
+    && Array.isArray(item.roles) && item.roles.includes("new version"));
+  if (!published) return;
+  const before = Array.isArray(previous) ? previous.find(matches) : null;
+  const hadPublished = !!before && Array.isArray(before.roles) && before.roles.includes("new version");
+  if (hadPublished && before.new_version === published.new_version) return;
+  const version = Number.isInteger(published.new_version) ? published.new_version : published.head_version;
+  if (!Number.isInteger(version) || version <= target.version) return;
+  meta.subject = Object.assign({}, subject, { version });
+  _syncSubjectLine(meta.subject);
+  const pinned = !!_dockedVersion && _dockedVersion.chatId === currentChatId;
+  if (!pinned && !_dockDismissed) _showBesideChat(meta.subject);
 }
 
 function _showBesideChatButton(item, cls) {
@@ -1977,7 +2027,7 @@ function _renderArtifactChatClosed(reason) {
     action: {
       label: "Start a new conversation",
       onClick: () => {
-        const start = target ? newChat(null, target.ref, { ask: true }) : newChat();
+        const start = target ? _startFreshBoundArtifactChat(target.ref) : newChat();
         Promise.resolve(start).catch((err) => {
           if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
         });
@@ -1997,31 +2047,25 @@ async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = n
     }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
-  let result;
-  if (row && !row.artifact_chat.refused) {
-    if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
-    await openSession(row.id);
-    result = { sessionId: row.id, created: false };
-  } else {
+  const dockVersion = Number.isInteger(version) && version >= 1 ? version : null;
+  try {
+    if (row && !row.artifact_chat.refused) {
+      if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
+      if (dockVersion) _pendingDockVersion = { chatId: row.id, version: dockVersion };
+      await openSession(row.id);
+      return { sessionId: row.id, created: false };
+    }
     let sessionId;
     try {
-      sessionId = await newChat(null, ref, { ask: true });
+      sessionId = await newChat(null, ref, { ask: true, dockVersion });
     } catch (err) {
       if (!err || err.status !== 501) throw err;
       return { sessionId: await newChat(null, ref), created: true };
     }
-    result = { sessionId, created: true };
+    return { sessionId, created: true };
+  } finally {
+    _pendingDockVersion = null;
   }
-  _dockRequestedVersion(version, result.sessionId);
-  return result;
-}
-
-function _dockRequestedVersion(version, sessionId) {
-  if (!Number.isInteger(version) || version < 1) return;
-  if (!sessionId || currentChatId !== sessionId) return;
-  const meta = _boundDiscussMeta();
-  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
-  _showBesideChat(Object.assign({}, meta.subject, { version }));
 }
 
 {
@@ -2049,7 +2093,7 @@ if (_artifactDock) {
         _dockDismissed = false;
         _setArtifactDockOpen(true);
       } else if (meta && meta.subject) {
-        _showBesideChat(meta.subject);
+        _showBesideChat(_dockedSubject(meta.subject));
       }
     });
   }
@@ -2165,25 +2209,26 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtSt
   if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
-  // The Editor's suggested questions (issue #2983) stand in for the generic
-  // starter: none is inserted when their chips are showing or the created
-  // row already carries questions (the chips come with the history fetch,
-  // which may be after `newChat` resolved). A fold request is the person's
-  // explicit ask and is pre-filled regardless — the chips then leave it be.
-  if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;
-  _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
-  _starterPrefillGen = commentId ? null : _composerInputGen;
-  autosizeComposer();
-  if (!_composerFocusRaisesKeyboard()) ta.focus();
-  if (!commentId) return;
+  const insertStarter = () => {
+    if (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions()) return;
+    _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+    _starterPrefillGen = _composerInputGen;
+    autosizeComposer();
+    if (!_composerFocusRaisesKeyboard()) ta.focus();
+  };
+  if (!commentId) {
+    insertStarter();
+    return;
+  }
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
-    // Still the conversation the request was asked for, still untouched,
-    // still not under way.
-    if (!fold || currentChatId !== sessionId) return;
+    if (currentChatId !== sessionId) return;
     if (_sessionHasTurns || _turnInFlight) return;
-    if (_composerInputGen !== untouched) return;
-    if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
+    if (_composerInputGen !== untouched || ta.value.trim()) return;
+    if (!fold) {
+      insertStarter();
+      return;
+    }
     _setComposerText(ta, fold.text);
     autosizeComposer();
     if (!_composerFocusRaisesKeyboard()) ta.focus();
@@ -3567,34 +3612,6 @@ function _releaseComposer(ta, sentText) {
   }
 }
 
-/** Ask memory for a follow-up under the turn `article` carries and, if one
- *  comes back, redraw the chips with it appended as a third, badged chip
- *  (spec 2026-09-16 §2.5). Silent on every failure: a suggestion that could
- *  not be fetched was never promised. Skipped when the conversation has moved
- *  on by the time the answer arrives. */
-async function _loadMemoryFollowUp(article, modelActions) {
-  const turnId = article && article.dataset && article.dataset.turnId;
-  if (!turnId || !currentChatId) return;
-  let data = null;
-  try {
-    data = await api(
-      `/api/chat/sessions/${encodeURIComponent(currentChatId)}/next-actions/memory?turn_id=${encodeURIComponent(turnId)}`,
-    );
-  } catch (_) {
-    return;
-  }
-  const fu = data && Array.isArray(data.follow_ups) ? data.follow_ups[0] : null;
-  if (!fu || !fu.text || article !== lastAssistantArticle) return;
-  const bubble = article.querySelector(".msg-bubble");
-  if (!bubble) return;
-  const badgeText = fu.domains && fu.domains.length ? `${fu.domains.join(", ")} memory` : "memory";
-  // The row holds `_NEXT_ACTIONS_MAX` chips and memory is the third: when the
-  // model wrote three, the last model chip yields its slot rather than the
-  // row growing to four.
-  const kept = (modelActions || []).slice(0, Math.max(0, _NEXT_ACTIONS_MAX - 1));
-  renderNextActions(bubble, [...kept, { text: fu.text, source: "memory", item_id: fu.item_id, badge: badgeText }]);
-}
-
 function renderNextActions(bubble, actions, pending = false) {
   _clearNextActions();
   if (!bubble || !actions || actions.length === 0) return;
@@ -3609,10 +3626,6 @@ function renderNextActions(bubble, actions, pending = false) {
   heading.textContent = "Suggested actions";
   row.appendChild(heading);
   for (const entry of actions) {
-    // A model chip arrives as a plain string; a follow-up served from
-    // corporate memory (spec 2026-09-16 §2.5) as `{text, source: "memory",
-    // item_id, badge}`. The provenance rides on the button's dataset so the
-    // send path can say which chip — and whose — the reader took.
     const action = typeof entry === "string" ? entry : String(entry.text || "");
     if (!action) continue;
     const source = typeof entry === "string" ? "model" : entry.source || "model";
@@ -3649,8 +3662,6 @@ function renderNextActions(bubble, actions, pending = false) {
     label.textContent = action;
     text.appendChild(label);
     if (badge) {
-      // Provenance for a memory chip — the item's domain names, or plain
-      // "memory" — as text only, under the title (the wrapper is a column).
       const b = document.createElement("span");
       b.className = "rdb-action-badge";
       b.textContent = badge;
@@ -5672,12 +5683,17 @@ function _renderAgentSelectMenu(filter) {
   // "Your agents" only appears once there is a second group to tell it from.
   const hasShared = rows.some(a => a._shared);
   let ownList = null;
+  let firstOption = null;
+  let anyCurrent = false;
   for (const a of rows) {
     const li = document.createElement("li");
     li.className = "cloud-chat-agent-select-item";
     li.setAttribute("role", "option");
-    li.tabIndex = 0;
     const isCurrent = a.is_default ? currentId === null : a.id === currentId;
+    li.tabIndex = isCurrent ? 0 : -1;
+    li.dataset.agentKey = a.is_default ? "" : String(a.id);
+    if (!firstOption) firstOption = li;
+    if (isCurrent) anyCurrent = true;
     li.setAttribute("aria-selected", isCurrent ? "true" : "false");
     if (isCurrent) li.classList.add("is-current");
 
@@ -5753,7 +5769,12 @@ function _renderAgentSelectMenu(filter) {
     };
     li.addEventListener("click", choose);
     li.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); }
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        choose();
+        const trigger = $("chat-agent-select-btn");
+        if (trigger) trigger.focus();
+      }
     });
     if (a._shared) {
       if (!sharedList) {
@@ -5798,6 +5819,54 @@ function _renderAgentSelectMenu(filter) {
         list.appendChild(li);
       }
     }
+  }
+  if (firstOption && !anyCurrent) firstOption.tabIndex = 0;
+}
+
+function _agentSelectOptions() {
+  const list = $("chat-agent-select-list");
+  return list ? Array.from(list.querySelectorAll('[role="option"]')) : [];
+}
+
+function _focusAgentOption(option) {
+  if (!option) return;
+  for (const o of _agentSelectOptions()) o.tabIndex = o === option ? 0 : -1;
+  option.focus();
+}
+
+let _agentTypeahead = "";
+let _agentTypeaheadAt = 0;
+
+function _onAgentListKey(e) {
+  const options = _agentSelectOptions();
+  const at = options.indexOf(document.activeElement);
+  if (at < 0) return;
+  const filter = $("chat-agent-select-filter");
+  if (e.key === "ArrowDown") {
+    e.preventDefault();
+    _focusAgentOption(options[Math.min(at + 1, options.length - 1)]);
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    if (at === 0 && filter && !filter.hidden) filter.focus();
+    else _focusAgentOption(options[Math.max(at - 1, 0)]);
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    _focusAgentOption(options[0]);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    _focusAgentOption(options[options.length - 1]);
+  } else if (e.key === "Tab") {
+    _closeAgentSelect();
+  } else if (e.key.length === 1 && e.key !== " " && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const now = Date.now();
+    _agentTypeahead = (now - _agentTypeaheadAt > 700 ? "" : _agentTypeahead) + e.key.toLowerCase();
+    _agentTypeaheadAt = now;
+    const nameOf = o => (o.querySelector(".cloud-chat-agent-select-item-name") || o).textContent.trim().toLowerCase();
+    const query = /^(.)\1+$/.test(_agentTypeahead) ? _agentTypeahead[0] : _agentTypeahead;
+    const from = query.length > 1 ? at : at + 1;
+    const ordered = options.slice(from).concat(options.slice(0, from));
+    const hit = ordered.find(o => nameOf(o).startsWith(query));
+    if (hit) _focusAgentOption(hit);
   }
 }
 
@@ -6513,6 +6582,24 @@ async function initAgentSelect() {
   const menu = $("chat-agent-select-menu");
   const filter = $("chat-agent-select-filter");
   if (btn && menu) {
+    const focusedKey = () => {
+      const el = document.activeElement;
+      return el && el.getAttribute("role") === "option" && menu.contains(el) ? el.dataset.agentKey : null;
+    };
+    const focusChosen = (edge) => {
+      const options = _agentSelectOptions();
+      const start = options.find(o => o.tabIndex === 0);
+      _focusAgentOption(edge === "last" ? options[options.length - 1] : (start || options[0]));
+    };
+    btn.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (btn.disabled) return;
+      e.preventDefault();
+      if (menu.hidden) btn.click();
+      focusChosen(e.key === "ArrowUp" ? "last" : "first");
+    });
+    const list = $("chat-agent-select-list");
+    if (list) list.addEventListener("keydown", _onAgentListKey);
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (!menu.hidden) { _closeAgentSelect(); return; }
@@ -6557,14 +6644,28 @@ async function initAgentSelect() {
         `${Math.max(140, Math.round(_side - _chrome))}px`,
       );
       if (filter && !filter.hidden) filter.focus();
+      else if (e.detail === 0) focusChosen("first");
       _refreshAgents().then(() => {
-        if (!menu.hidden) _renderAgentSelectMenu(filter ? filter.value : "");
+        if (!menu.hidden) {
+          const key = focusedKey();
+          _renderAgentSelectMenu(filter ? filter.value : "");
+          if (key !== null) {
+            const again = _agentSelectOptions().find(o => o.dataset.agentKey === key);
+            if (again) _focusAgentOption(again);
+            else focusChosen("first");
+          }
+        }
         _syncAgentSelect();
       });
     });
     if (filter) {
       filter.addEventListener("input", () => _renderAgentSelectMenu(filter.value));
       filter.addEventListener("click", (e) => e.stopPropagation());
+      filter.addEventListener("keydown", (e) => {
+        if (e.key !== "ArrowDown") return;
+        e.preventDefault();
+        focusChosen("first");
+      });
     }
     document.addEventListener("click", (e) => {
       if (menu.hidden) return;
@@ -6769,7 +6870,7 @@ async function _followersStillUploaded(followerIds) {
   }
 }
 
-async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [], onAttached = null } = {}) {
+async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null, attachUploadIds = [], onAttached = null } = {}) {
   _flushUserNoteDismissals();
   await _releaseEmptyCurrentSession();
   const following = _chipsThatFollowANewChat();
@@ -6835,6 +6936,7 @@ async function newChat(agentSlug, artifactId, { ask = false, attachUploadIds = [
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
+  if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -7207,9 +7309,6 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     if (lastTurnMsg && lastTurnMsg.role === "assistant" && lastAssistantArticle) {
       const modelActions = extractNextActions(lastTurnMsg.content || "").actions;
       renderNextActions(lastAssistantArticle.querySelector(".msg-bubble"), modelActions);
-      // A newly approved follow-up shows under yesterday's answer on reload —
-      // the chips are about what to do NOW (spec 2026-09-16 §2.4).
-      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     }
   }
   // Only _historyPos needs re-syncing here — the else branch above grew
@@ -10465,7 +10564,6 @@ function _resetStreamingState() {
   renderNextActions(body.closest(".msg-bubble"), modelActions);
   attachMessageActions(article, stripNextActionsFence(text));
   _markLatestAssistant(article);
-  _loadMemoryFollowUp(article, modelActions);
   maybeMakeCollapsible(article);
 }
 
@@ -10532,6 +10630,7 @@ function finalizeAssistantMessage(frame) {
   onboardingNoteAnswered();
   // "Artifacts in this conversation", as of this answer — the server's list
   // (see _syncArtifactsStrip); a frame without one leaves the strip alone.
+  if (frame && Array.isArray(frame.artifacts)) _adoptPublishedVersion(frame.artifacts, _lastArtifactsStrip);
   if (frame && Array.isArray(frame.artifacts)) _syncArtifactsStrip(frame.artifacts);
   const content = (frame && frame.content) || _turnSealedText + currentAssistantText;
   // A turn short enough to finish before the painter's first tick paints its
@@ -10572,9 +10671,6 @@ function finalizeAssistantMessage(frame) {
     if (frame && frame.turn_id) article.dataset.turnId = frame.turn_id;
     attachMessageActions(article, stripNextActionsFence(content));
     _markLatestAssistant(article);
-    // After the tail is marked, so the memory chip lands only if this is
-    // still the conversation's last answer when the fetch returns.
-    _loadMemoryFollowUp(article, modelActions);
     // Every other finish path caps an over-long answer; this one must too, or
     // a turn that ends on a tool card leaves its final segment uncapped.
     maybeMakeCollapsible(article);
@@ -10605,7 +10701,6 @@ function finalizeAssistantMessage(frame) {
     // but nobody copying "the answer" wants it cut at the last tool card.
     attachMessageActions(currentAssistantArticle, stripNextActionsFence(content));
     _markLatestAssistant(currentAssistantArticle);
-    _loadMemoryFollowUp(currentAssistantArticle, modelActions);
     maybeMakeCollapsible(currentAssistantArticle);
     currentAssistantArticle = null;
     currentAssistantBody = null;
@@ -10631,7 +10726,6 @@ function finalizeAssistantMessage(frame) {
       const modelActions = extractNextActions(content).actions;
       renderNextActions(bubble, modelActions);
       renderFactsScopeLine(bubble);
-      _loadMemoryFollowUp(lastAssistantArticle, modelActions);
     } else {
       // No bubble to attach the line to (renderMessage found nothing) — the
       // tally must still not bleed into the next turn.
@@ -16807,8 +16901,9 @@ if (_recoveredDraftAttachments.length) {
     clearDialogError(artifactErrorEl);
     artifactStatusEl.hidden = false;
     try {
-      const qs = new URLSearchParams({ view: "all", include_trashed: "false", sort: "updated", limit: String(ARTIFACT_PAGE) });
+      const qs = new URLSearchParams({ view: "all", include_trashed: "false", limit: String(ARTIFACT_PAGE) });
       if (q) qs.set("q", q.slice(0, 200));
+      else qs.set("sort", "updated");
       const res = await fetch(`/api/artifacts?${qs.toString()}`, { credentials: "same-origin" });
       if (seq !== _artifactLoadSeq) return;
       if (!res.ok) {
@@ -18145,7 +18240,7 @@ if (_recoveredDraftAttachments.length) {
       const _composerGenAtStart = _composerInputGen;
       _adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })
         .then(({ sessionId, created }) => {
-          if (created && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
+          if (sessionId && (created || _foldCommentId)) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
         })
         .catch((err) => {
           console.error("chat: could not open the conversation for this artifact", err);

@@ -127,6 +127,46 @@ def test_the_reviewer_sees_an_unconfirmed_explicit_capture_on_its_evidence(api):
     assert plain_detail.json()["evidence"][0]["confirmed_by_user"] is None
 
 
+def test_the_reviewer_sees_when_an_evidence_row_was_withdrawn(api):
+    from datetime import datetime
+
+    from src.repositories import improvement_proposals_repo
+
+    def kai(thread_id):
+        return {
+            "evidence_kind": "signal",
+            "source": "keboola_kai_memory",
+            "thread_id": thread_id,
+            "user_id": None,
+            "signal_kind": "user_taught",
+            "statement": "Our fiscal year starts in July.",
+            "approved_upstream": True,
+        }
+
+    repo = improvement_proposals_repo()
+    proposal = repo.create(
+        action="create",
+        subject="fiscal year",
+        target_id=None,
+        payload={
+            "title": "fiscal year",
+            "statement": "Our fiscal year starts in July.",
+            "entities": [],
+            "audience": "all",
+            "domain_ids": ["md_finance"],
+            "conflict_item_ids": [],
+        },
+        evidence=[kai("conn1/n1"), kai("conn1/n2")],
+    )
+    repo.withdraw_evidence_rows(source="keboola_kai_memory", thread_id="conn1/n1")
+    detail = api["client"].get(f"/api/memory/proposals/{proposal['id']}", headers=api["admin"])
+    assert detail.status_code == 200, detail.text
+    by_thread = {e["thread_id"]: e for e in detail.json()["evidence"]}
+    assert isinstance(by_thread["conn1/n1"]["withdrawn_at"], str)
+    datetime.fromisoformat(by_thread["conn1/n1"]["withdrawn_at"])
+    assert by_thread["conn1/n2"]["withdrawn_at"] is None
+
+
 def test_a_proposal_shows_its_audience_hint_to_the_reviewer(api):
     team = api["propose"](hint="team")
     plain = api["propose"]()

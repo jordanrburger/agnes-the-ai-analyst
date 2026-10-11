@@ -1365,6 +1365,11 @@ def _semantic_source_credentials(config: dict) -> tuple[str, str, tuple[Any, str
     )
 
 
+def semantic_source_credentials(config: dict) -> tuple[str, str]:
+    url, token, _expected = _semantic_source_credentials(config)
+    return url, token
+
+
 def resolve_semantic_source_credentials(config: dict) -> tuple[str, str]:
     """``(stack_url, token)`` for a ``connection``-kind Keboola semantic
     source, preflighted (master token + project binding)."""

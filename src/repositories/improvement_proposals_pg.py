@@ -17,7 +17,8 @@ from src.models.memory_checks import MemoryCheckEvaluation
 
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
-EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer")
+EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
+EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL)
 STATUS_DRAFTED = "drafted"
 STATUS_EVALUATING = "evaluating"
 STATUS_UNVERIFIED = "unverified"
@@ -38,6 +39,7 @@ _EVIDENCE_FIELDS = (
     "conversation_end",
     "legacy_item_id",
     "confirmed_by_user",
+    "approved_upstream",
 )
 
 
@@ -119,6 +121,7 @@ class ImprovementProposalsPgRepository:
                 self._evidence.c.proposal_id == proposal_id,
                 self._evidence.c.user_id.is_not(None),
                 self._evidence.c.confirmed_by_user.is_not(False),
+                self._evidence.c.withdrawn_at.is_(None),
             )
             .scalar_subquery()
         )
@@ -171,6 +174,115 @@ class ImprovementProposalsPgRepository:
             self._refresh_support(c, proposal_id)
             return added
 
+    def _set_withdrawn(
+        self, *, source: str, thread_id: str, withdrawn: bool, statement: str | None, conn: Connection | None
+    ) -> list[str]:
+        evidence = self._evidence
+        state = evidence.c.withdrawn_at.is_(None) if withdrawn else evidence.c.withdrawn_at.is_not(None)
+        matching = sa.and_(
+            evidence.c.source == source,
+            evidence.c.thread_id == thread_id,
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+            state,
+        )
+        with self._conn(conn) as c:
+            c.execute(
+                sa.select(self._proposals.c.id)
+                .where(self._proposals.c.id.in_(sa.select(evidence.c.proposal_id).where(matching)))
+                .order_by(self._proposals.c.id)
+                .with_for_update()
+            ).all()
+            if statement is not None:
+                wanted = normalise_statement(statement)
+                candidates = c.execute(sa.select(evidence.c.id, evidence.c.statement).where(matching)).all()
+                ids = [row.id for row in candidates if normalise_statement(row.statement) == wanted]
+                if not ids:
+                    return []
+                matching = sa.and_(matching, evidence.c.id.in_(ids))
+            rows = c.execute(
+                sa.update(evidence)
+                .where(matching)
+                .values(withdrawn_at=sa.func.now() if withdrawn else None)
+                .returning(evidence.c.proposal_id)
+            ).all()
+            proposal_ids = sorted(row.proposal_id for row in rows)
+            for proposal_id in dict.fromkeys(proposal_ids):
+                self._refresh_support(c, proposal_id)
+            return proposal_ids
+
+    def withdraw_evidence_rows(
+        self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
+    ) -> list[str]:
+        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=True, statement=statement, conn=conn)
+
+    def restore_evidence(
+        self, *, source: str, thread_id: str, statement: str | None = None, conn: Connection | None = None
+    ) -> list[str]:
+        return self._set_withdrawn(source=source, thread_id=thread_id, withdrawn=False, statement=statement, conn=conn)
+
+    def open_withdrawal_proposals(
+        self, *, source: str, thread_id: str, created_by: str, statement: str | None = None
+    ) -> list[str]:
+        proposals, evidence = self._proposals, self._evidence
+        candidates = (
+            sa.select(proposals.c.id)
+            .where(
+                proposals.c.created_by == created_by,
+                proposals.c.status.in_(OPEN_STATUSES),
+                proposals.c.id.in_(
+                    sa.select(evidence.c.proposal_id).where(
+                        evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL,
+                        evidence.c.source == source,
+                        evidence.c.thread_id == thread_id,
+                    )
+                ),
+            )
+        )
+        stmt = (
+            sa.select(evidence.c.proposal_id, evidence.c.source, evidence.c.thread_id, evidence.c.statement)
+            .where(evidence.c.proposal_id.in_(candidates), evidence.c.evidence_kind == EVIDENCE_KIND_WITHDRAWAL)
+            .order_by(evidence.c.proposal_id)
+        )
+        wanted = None if statement is None else normalise_statement(statement)
+        verdict: dict[str, bool] = {}
+        with self._engine.connect() as conn:
+            for row in conn.execute(stmt):
+                own = (row.source, row.thread_id) == (source, thread_id) and (
+                    wanted is None or normalise_statement(row.statement) == wanted
+                )
+                verdict[row.proposal_id] = verdict.get(row.proposal_id, True) and own
+        return [proposal_id for proposal_id, own in verdict.items() if own]
+
+    def with_live_evidence(self, proposal_ids: Sequence[str], *, conn: Connection) -> set[str]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return set()
+        evidence = self._evidence
+        stmt = sa.select(sa.distinct(evidence.c.proposal_id)).where(
+            evidence.c.proposal_id.in_(wanted),
+            evidence.c.withdrawn_at.is_(None),
+            evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
+        )
+        return {row[0] for row in conn.execute(stmt)}
+
+    def has_open_for_target(
+        self, *, target_id: str, action: str, evidence_kind: str | None = None, conn: Connection
+    ) -> bool:
+        proposals = self._proposals
+        stmt = sa.select(proposals.c.id).where(
+            proposals.c.target_kind == TARGET_KIND_MEMORY,
+            proposals.c.target_id == target_id,
+            proposals.c.action == action,
+            proposals.c.status.in_(OPEN_STATUSES),
+        )
+        if evidence_kind is not None:
+            stmt = stmt.where(
+                proposals.c.id.in_(
+                    sa.select(self._evidence.c.proposal_id).where(self._evidence.c.evidence_kind == evidence_kind)
+                )
+            )
+        return conn.execute(stmt.limit(1)).first() is not None
+
     def delete_evidence_for_threads(self, keys: Sequence[tuple[str, str]]) -> int:
         wanted = [(source, thread_id) for source, thread_id in dict.fromkeys(keys) if source and thread_id]
         evidence = self._evidence
@@ -198,6 +310,7 @@ class ImprovementProposalsPgRepository:
             .where(
                 evidence.c.source == source,
                 evidence.c.thread_id == thread_id,
+                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
             )
         )
@@ -213,6 +326,7 @@ class ImprovementProposalsPgRepository:
             .join(proposals, proposals.c.id == evidence.c.proposal_id)
             .where(
                 _normalised(evidence.c.statement) == statement_norm,
+                evidence.c.evidence_kind != EVIDENCE_KIND_WITHDRAWAL,
                 proposals.c.target_kind == TARGET_KIND_MEMORY,
                 proposals.c.status.in_(OPEN_STATUSES),
             )

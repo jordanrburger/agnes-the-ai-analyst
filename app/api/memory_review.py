@@ -41,6 +41,7 @@ class MemoryEvidenceOut(BaseModel):
     conversation_end: str | None
     legacy_item_id: str | None
     confirmed_by_user: bool | None = None
+    withdrawn_at: str | None = None
 
 
 class SemanticEditOut(BaseModel):
@@ -285,7 +286,9 @@ def _verification(proposal_id: str) -> MemoryVerificationOut | None:
 
 def _proposal(row: dict[str, Any]) -> MemoryProposalOut:
     evidence = [
-        MemoryEvidenceOut.model_validate(_fields(MemoryEvidenceOut, e, "conversation_end"))
+        MemoryEvidenceOut.model_validate(
+            {**_fields(MemoryEvidenceOut, e, "conversation_end"), "withdrawn_at": _iso(e.get("withdrawn_at"))}
+        )
         for e in row.get("evidence") or []
     ]
     return MemoryProposalOut.model_validate(

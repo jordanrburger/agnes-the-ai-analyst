@@ -1,13 +1,8 @@
 """Deliver corporate memory to a chat sandbox as ``.claude/rules/km_*.md``.
 
 The sandbox half of the channel ``agnes pull`` has always written on a laptop
-(``cli/lib/pull.py::_fetch_and_write_rules``). Before #2293 it did not exist:
-an item an admin approved, marked *required* and granted to a group reached
-every analyst workspace and no chat session at all — ``GET /api/stack``
-reported the domain ``materialized: true`` while nothing in the sandbox
-filesystem held the item, and the agent could only find it by choosing to call
-``knowledge_search``. An admin curating the library for the people on the web
-chat was curating for nobody.
+(``cli/lib/pull.py::_fetch_and_write_rules``), so an active memory item reaches
+a chat session the same way it reaches an analyst workspace.
 
 One renderer, two runtimes — the same shape as ``app/chat/workspace_prompt.py``:
 
@@ -59,8 +54,7 @@ def render_memory_rule_files(
     RBAC comes from ``app.api.memory.build_agent_bundle``, the same selection
     ``GET /api/memory/bundle`` answers with, so a sandbox can never receive an
     item the caller's own ``agnes pull`` would not: audience groups, domain
-    grants, the personal opt-out, ``distribution_mode`` and the token budget
-    are applied there, once.
+    grants and the token budget are applied there, once.
 
     ``principal`` is the session's effective identity
     (``app.chat.session_identity.content_principal``) when it NARROWS the
@@ -70,9 +64,9 @@ def render_memory_rule_files(
     can reach, which is text its declared scope exists to withhold. The tool
     seams enforce the narrower authority at call time either way; the file on
     disk is the part that has to be narrowed here, and only here.
-    ``build_agent_bundle`` already understands a principal — ``_effective_
-    groups`` and ``_caller_granted_memory_domains`` both branch on it — so this
-    passes it through rather than re-deriving anything.
+    ``build_agent_bundle`` already understands a principal (through
+    ``src.corporate_memory.delivery.audience_for``), so this passes it through
+    rather than re-deriving anything.
 
     Omit it for a plain solo session, where the caller's own grants ARE the
     answer (and for the workspace convergence, whose files belong to the user,

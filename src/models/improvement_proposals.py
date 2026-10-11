@@ -57,6 +57,8 @@ class ImprovementProposalEvidence(Base):
     conversation_end: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     legacy_item_id: Mapped[str | None] = mapped_column(String, nullable=True)
     confirmed_by_user: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    approved_upstream: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    withdrawn_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )

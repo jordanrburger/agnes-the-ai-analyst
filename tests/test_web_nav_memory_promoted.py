@@ -14,7 +14,34 @@ inventory — one is not a substitute for the other.
 
 from __future__ import annotations
 
-from tests.test_web_memory_unified import _grant, _make_domain
+import uuid
+
+
+def _make_domain(slug: str, name: str) -> str:
+    from src.repositories import memory_domains_repo
+
+    return memory_domains_repo().create(
+        slug=slug, name=name, description=f"{name} desc", icon=None, color=None, created_by="test"
+    )
+
+
+def _grant(group_name: str, resource_id: str, requirement: str, users: list[str]) -> None:
+    from src.db import get_system_db
+    from src.repositories.user_group_members import UserGroupMembersRepository
+
+    conn = get_system_db()
+    try:
+        group_id = conn.execute("SELECT id FROM user_groups WHERE name = ?", [group_name]).fetchone()[0]
+        for user in users:
+            UserGroupMembersRepository(conn).add_member(user, group_id, source="test")
+        conn.execute(
+            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
+            "requirement, assigned_at, assigned_by) "
+            "VALUES (?, ?, 'memory_domain', ?, ?, CURRENT_TIMESTAMP, 'test')",
+            [str(uuid.uuid4()), group_id, resource_id, requirement],
+        )
+    finally:
+        conn.close()
 
 
 def _auth(token: str) -> dict:

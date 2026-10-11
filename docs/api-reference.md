@@ -769,7 +769,7 @@ Platform-wide settings live here, including the data source connection configura
 
 `POST /api/admin/server-config` accepts a `sections` object keyed by section name
 (`instance`, `data_source`, `email`, `telegram`, `theme`, `server`, `auth`,
-`ai`, `corporate_memory`, `materialize`, `marketplace`, `connectors`,
+`ai`, `materialize`, `marketplace`, `connectors`,
 `extraction`, `query`, plus the config section of every editable feature switch —
 `access_policies`, `acl_sync`, `chat`, `facts`, `features`, `guardrails`,
 `library`, `mcp`, `session_analysis`, `sharepoint`, `studio`; the exact set is
@@ -1383,9 +1383,15 @@ grant. Sources registered earlier are not changed.
 
 - /api/admin/memory-domains
 - /api/admin/memory-domains/{domain_id}
-- /api/admin/memory-domains/{domain_id}/items
-- /api/admin/memory-domains/{domain_id}/items/{item_id}
 - /api/admin/memory-domains/{domain_id}/restore
+
+`POST /api/admin/memory-domains` creates an empty domain and returns `{id}`; it
+no longer takes `content` / `content_title` (no seeded first item). Items enter
+a domain only through an approved proposal (`PATCH
+/api/memory/proposals/{proposal_id}` with `domain_ids`). The per-domain item
+routes `POST /api/admin/memory-domains/{domain_id}/items` and `DELETE
+/api/admin/memory-domains/{domain_id}/items/{item_id}` were removed with the
+legacy store (#3838).
 
 ### `/api/admin/memory-domain-suggestions` — Domain suggestion review (admin)
 
@@ -5444,7 +5450,6 @@ agents receive annotations already merged into `semantic_model_get` and
 - /api/admin/run-jira-consistency-check
 - /api/admin/run-jira-sla-poll
 - /api/admin/run-knowledge-digests
-- /api/admin/run-knowledge-migration
 - /api/admin/run-knowledge-packaging — see the dedicated section below (thin enqueue, not synchronous)
 - /api/admin/run-reap-stuck-reviews
 - /api/admin/run-retention-prune
@@ -5548,7 +5553,7 @@ the DuckDB backend every route answers a typed `501 requires_postgres_backend`.
   rendered as literals; the bound statement must equal the template with those
   literals substituted, and passes the same SELECT-only checks as `POST /api/query`.
   Remote-engine tables are not accepted.
-- `GET /api/certified-queries` (`owner=all|mine`, `state`, `limit`, `cursor`) lists the queries
+- `GET /api/certified-queries` (`owner=all|mine`, `state`, `q`, `metric_id`, `limit`, `cursor`) lists the queries
   whose every table the caller can read, oldest first: metadata and `certification` only,
   as `{data, has_more, next_cursor}`.
   `GET /api/certified-queries/{query_id}` adds `sql` and, to an admin or the account the certification ran as (a new owner sees it only after certifying again),
@@ -5600,6 +5605,47 @@ Audited as `certified_query.create`, `.update`, `.delete`, `.certify`, `.revoke`
 `.owner_assign`, `.owner_remove` and `.check_request`; the audit rows hold ids and hashes, never SQL or
 results. The CLI is `agnes certified-query`; agents read through the MCP tools
 `certified_queries_list` and `certified_query_get` (the reference result is not returned).
+
+### `/api/certification-requests` — Certification requests
+
+- /api/certification-requests
+- /api/certification-requests/suggestions
+- /api/certification-requests/{request_id}/vote
+- /api/admin/certification-requests
+- /api/admin/certification-requests/{request_id}/resolve
+
+A certification request asks for a metric or certified query to be certified. It is a
+`kind='certification_request'` row of the `semantic_feedback` table, so it never appears in
+the "answer looked wrong" queue. Postgres app-state only: on the DuckDB backend every route
+answers a typed `501 requires_postgres_backend`.
+
+- `GET /api/certification-requests/suggestions?q=` (any signed-in caller) returns
+  `{metrics, certified_queries, requests}`: metrics (with their approval state) and certified
+  queries whose tables the caller can read, and open requests for the same ask. Nothing the
+  caller cannot read is searched. Offer these before filing.
+- `POST /api/certification-requests` (any signed-in caller, a person or an agent) takes
+  `question`, exactly one of `metric_id`, `certified_query_id` or `proposed_metric_description` (`422 single_target_required` otherwise),
+  an optional `example_expected_value` (at most 500 characters) and an optional
+  `occurrence` `{artifact_id, version_number?, query_name?, result_id?}`. The caller must be
+  able to read the metric, the certified query and the artifact (404 otherwise). An open
+  request for the same metric, certified query or normalized description is never duplicated:
+  the call adds the caller's vote and the occurrence to it and answers `200` with
+  `outcome: voted`; a new request answers `201` with `outcome: created`. Result values and
+  evidence are never stored. Filing approves nothing.
+- `POST /api/certification-requests/{request_id}/vote` adds the caller's vote to an open
+  request (idempotent).
+- `GET /api/admin/certification-requests?status=open|resolved|all` (admin, person credential)
+  is the queue: open first, then by votes, then by age, with requester and occurrences.
+- `POST /api/admin/certification-requests/{request_id}/resolve` (admin, person credential)
+  takes `resolution_kind` (`approved_metric` and `certified_query` with the `resolution_ref` of
+  what answers it, `duplicate` with the open request it merges into, whose votes and
+  occurrences are carried over; `409 duplicate_target_closed` if it is already resolved, or `declined`). `approved_metric` needs the metric's current approval to be `approved` (`409 metric_not_approved`) and `certified_query` a `certified` query (`409 certified_query_not_certified`) and an optional `resolution_note`. The requester
+  and every voter are notified. `409 already_resolved` when it was closed already.
+
+Audited as `certification_request.file`, `.vote` and `.resolve`. The CLI is
+`agnes certification-request suggest|file|vote|list|resolve`; agents use the MCP tools
+`certification_request_suggest` and `certification_request_file` (an agent files, a human
+resolves) and an admin reads the queue with `certification_request_list`.
 
 ### `/api/chat` — Chat sessions
 
@@ -5658,7 +5704,6 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/cost
 - /api/chat/sessions/{chat_id}/feedback
 - /api/chat/sessions/{chat_id}/next-actions/accept
-- /api/chat/sessions/{chat_id}/next-actions/memory
 - /api/chat/sessions/{chat_id}/open-in-full-chat — `POST`. Legacy only:
   copies an `artifact-companion` conversation (the retired "Ask Agnes"
   page's chat — none is created any more; `/chat` offers it as "Continue in
@@ -6913,12 +6958,13 @@ metered server-side.
 ### `/api/knowledge` — Unified knowledge search
 
 - /api/knowledge/search — one query fanned out across document Collections
-  (hybrid lexical+vector), corporate-memory knowledge items (fulltext),
+  (hybrid lexical+vector), corporate memory items (lexical),
   table catalog cards, business metrics and the glossary; typed results
   (`chunk | knowledge | table | metric | glossary | plugin`) with
   citations, RBAC fail-closed per source (an agent or session sees only glossary terms of semantic models it can read).
-  With `corporate_memory_v2.enabled` on (Postgres), `knowledge` hits are memory items and
-  carry `revision`.
+  `knowledge` hits are the memory items that reach the caller and carry
+  `revision`; there are none while `corporate_memory_v2.enabled` is off or on
+  the DuckDB backend.
   Params: `q` (required), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
@@ -7040,7 +7086,9 @@ list|show|add|remove` is the CLI façade, and `library_list`/`library_show`/
   access block: `{row: <row>, detail: <kind-specific fields>, access:
   <row.access>}`. `detail` varies by `kind` (a plugin's version/tagline/use
   cases/inner skills-agents-commands-MCP-servers, a data package's tables
-  with per-table `sync_state`/`last_synced_at` and sync state, a hosted
+  with per-table `sync_state`/`last_synced_at` and sync state, a memory
+  domain's active items that reach the caller (`{id, title, content, status,
+  revision, audience}`, empty while `corporate_memory_v2` is off), a hosted
   app's state and URL, a connection's `scope`, `auth_kind`, `state` and
   `tools: [{name, description, mutating, allowed}]` (`allowed` is `false`
   for a tool that changes data when no group of the caller is allowed to
@@ -7303,62 +7351,42 @@ the page is `/me/profile`.
 
 ### `/api/memory` — Corporate memory (knowledge base)
 
-- /api/memory
 - /api/memory-domain-suggestions
 - /api/memory-domain-suggestions/mine
-- /api/memory/admin/approve
-- /api/memory/admin/audit
-- /api/memory/admin/batch
-- /api/memory/admin/bulk-reject
-- /api/memory/admin/bulk-update
-- /api/memory/admin/contradictions
-- /api/memory/admin/contradictions/{contradiction_id}/resolve
 - /api/memory/admin/detection-runs
-- /api/memory/admin/duplicate-candidates
-- /api/memory/admin/duplicate-candidates/resolve
-- /api/memory/admin/edit
-- /api/memory/admin/mandate
-- /api/memory/admin/pending
-- /api/memory/admin/reject
-- /api/memory/admin/revoke
-- /api/memory/admin/{item_id}
 - /api/memory/bundle
-  With `corporate_memory_v2.enabled` on (Postgres), the bundle and the
-  per-domain variant are selected from memory items — see
-  `docs/corporate-memory-v2.md` → *Delivery (M3)*; `mandatory` is then always
-  empty and each `approved` entry carries `revision`.
+  The token-budgeted bundle of memory items that reach the caller, selected
+  from memory items — see `docs/corporate-memory-v2.md` → *Delivery (M3)*;
+  `mandatory` is always empty (kept for older clients) and each `approved`
+  entry carries `revision`. `?domain=<slug>` returns the per-domain markdown
+  `agnes pull` writes (`403 no_grant` without a `memory_domain` grant). While
+  `corporate_memory_v2.enabled` is off, or on the DuckDB backend, both are
+  empty: there is no legacy fallback.
 - /api/memory/checks
 - /api/memory/checks/{check_id}
 - /api/memory/domains
 - /api/memory/domains/{slug}
+  The domain's metadata and the active memory items in it that reach the
+  caller (an admin sees every active item), each
+  `{id, title, content, status, revision, audience}`. Empty while
+  `corporate_memory_v2` is off.
 - /api/memory/items
 - /api/memory/items/{item_id}
-- /api/memory/items/{item_id}/mark-mandatory
-- /api/memory/items/{item_id}/mark-unmandatory
 - /api/memory/items/{item_id}/retire
-- /api/memory/my-contributions
-- /api/memory/my-votes
 - /api/memory/overview
+  Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
+  domain with `items_count`, the number of its active memory items that reach
+  the caller.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
 - /api/memory/signals
-- /api/memory/stats
-- /api/memory/tree
-- /api/memory/{item_id}/dismiss
-- /api/memory/{item_id}/personal
-- /api/memory/{item_id}/provenance
-- /api/memory/{item_id}/vote
 
-`PATCH /api/memory/admin/{item_id}` also accepts `follow_ups` — a replace-all
-list of `{text, applies_to}` where `applies_to` holds typed catalog refs
-(`table:<id>`, `metric:<id>`, `glossary:<term>`, `document:<name>`), at most
-12 entries of 200 characters. They are the prompts the web chat offers as a
-"memory" chip under an answer whose `sources` block cites one of the refs
-(spec `docs/superpowers/specs/2026-09-16-next-actions-memory-loop-design.md`).
-Postgres-only: supplying `follow_ups` on a DuckDB-backed instance is the typed
-`501`, raised before any other field is written. List reads carry
-`follow_ups` on every item (`[]` on DuckDB).
+The legacy `knowledge_items` routes (list, create, vote, my-votes,
+my-contributions, personal, dismiss, provenance, stats, tree, every
+`/api/memory/admin/*` route except `detection-runs`, and
+`/api/memory/items/{item_id}/mark-mandatory|mark-unmandatory`) were removed
+with the legacy store in M7 part B (#3838).
 
 `GET /api/memory/signals` lists the memory signals session analysis records
 when `corporate_memory_v2.enabled` is on — admin only. Query params: `limit` (1-200,
@@ -7465,6 +7493,7 @@ retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 - /api/metrics/{metric_id}
 - /api/metric-approvals/{metric_id}
 - /api/metric-approvals/{metric_id}/preview
+- /api/metric-approvals/{metric_id}/reference
 - /api/metric-approvals/{metric_id}/revoke
 
 Everything on this family that concerns approvals sits behind the `metric_governance` switch
@@ -7524,13 +7553,43 @@ personal access token; sandbox and agent credentials get 403.
   not the owner approves with `admin_override` recorded.
 - `POST /api/metric-approvals/{metric_id}/revoke` (owner or admin) takes a
   `reason` and revokes the metric's non-revoked approvals.
+- `PUT /api/metric-approvals/{metric_id}/reference` (metric owner or admin, and also the
+  certification's reference owner or an admin: `403 reference_owner_required`; person credential)
+  couples the metric to a certified query's result. The body is
+  `certified_query_id` (an id or a slug) and `reference_request`: `from` and `to`
+  (ISO dates, a half-open period), optional `filters`, `dimensions` (must be empty)
+  and `grain` (must be null); the comparison is scalar only. The metric must be
+  `approved` (`409 approval_required`) and the query certified and current
+  (`409 certification_required`, `409 certification_stale`). The metric's approved
+  contract is compiled with the request and run as the certification's reference
+  owner through the same authorized query path as the certification; its `value` is
+  compared with the certification's expected result, which must hold exactly one
+  row with a `value` column (`422 reference_not_scalar`), under the certification's
+  tolerance. A NULL equals only a NULL, and an empty result equals only an expected
+  empty result. A difference answers `422 reference_mismatch` with a bounded `diff`,
+  a failed run `422 reference_execution_failed`. A successful call replaces any
+  earlier coupling and answers the approval block, whose `reference` member holds the
+  link, `last_comparison` and `last_compared_at`. `DELETE` on the same path answers
+  `204` and removes the coupling (`404 reference_not_set`); existing approvals are kept.
 
 - `PUT /api/metric-approvals/{metric_id}/policy` (owner or admin) takes
   `refresh_on_open` and sets whether reports may refresh the metric's verified
   numbers when a reader opens them. It returns the `approval` block, which
   carries `refresh_on_open`. The policy is outside the definition hash.
 
-Audited as `metric.approve`, `metric.revoke` and `metric.policy_update`. Postgres app-state only.
+Approving a coupled metric repeats the comparison against the candidate contract
+before the approval is created (a mismatch shows its `diff` only to the reference owner or an admin) and records `reference_certification_id` and
+`reference_request_hash` on it; `409 reference_changed` means the certification or
+the coupling moved while it ran. `approval.reference.state` is `ok` or `lapsed`; it
+lapses, with a `reason`, when the certified query is deleted, its certification is
+revoked, stale or replaced by a newer one, or its scheduled check last failed.
+This is informational: a lapse never revokes the approval. The association lives on
+the metric; `metric_id` on a certified query is an informational label that couples
+nothing, and `linked_metric_ids` on the query's detail lists the metrics that
+reference it.
+
+Audited as `metric.approve`, `metric.revoke`, `metric.policy_update`, `metric.reference_set` and
+`metric.reference_clear`. Postgres app-state only.
 
 ### `/api/my-stack` — User stack subscriptions
 
@@ -7917,22 +7976,16 @@ conversation's spend is the owner's business alone). `?window=` accepts
 Postgres-only, same as the admin route. CLI: `agnes chat cost <chat_id>`.
 
 `POST /api/chat/sessions/{chat_id}/next-actions/accept` records that the
-reader sent a suggested follow-up (`{turn_id, text, source: "model"|"memory",
-item_id?, edited}`) — the accept signal of the next-actions ↔ corporate-memory
-loop. Gated like feedback (owner or live participant, 404 for a stranger, the
-turn must be the session's own). The text must be one the turn actually
-offered — the answer's own `next_actions` lines, or the memory follow-up served
-under it — else `400 next_action_unknown`; the reader's own words never travel,
-only the `edited` boolean. Writes one `chat.next_action.accept` usage event.
-Postgres-only (typed `501` on DuckDB: the signal keys on `turn_id`).
-
-`GET /api/chat/sessions/{chat_id}/next-actions/memory?turn_id=` returns at most
-one follow-up corporate memory offers under that turn, as `{follow_ups: [{text,
-item_id, item_title, domains}]}` — keyed on the answer's `sources` refs and
-gated by the memory bundle's own visibility predicate, the session agent's
-memory scope, the caller's query reach, and deduplicated against the answer's
-own chips. Empty when nothing qualifies. Writes one `chat.next_action.offer`
-usage event per offered follow-up. Postgres-only (typed `501` on DuckDB).
+reader sent a suggested follow-up (`{turn_id, text, source: "model", item_id?,
+edited}`; `source` accepts only `"model"`, and any other value is a `422`).
+Gated like feedback (owner or live participant, 404 for a stranger, the
+turn must be the session's own). The text must be one of the answer's own
+`next_actions` lines, else `400 next_action_unknown`; the reader's own words
+never travel, only the `edited` boolean. Writes one `chat.next_action.accept`
+usage event. Postgres-only (typed `501` on DuckDB: the signal keys on
+`turn_id`). The memory-sourced follow-ups and their
+`GET /api/chat/sessions/{chat_id}/next-actions/memory` route were removed with
+the legacy corporate memory (#3838).
 
 `POST /api/store/entities/builder/preview-agent` backs that builder's Preview
 tab for agent TEMPLATES. A template is a system prompt, so trying one means

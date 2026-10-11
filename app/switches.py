@@ -554,7 +554,23 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
+            "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="memory_trust_upstream_approval",
+        config_keys=("corporate_memory_v2", "trust_upstream_approval"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Applies a create or update proposal that came from a note Keboola Kai already approved without a "
+            "second person, when its memory check passes, it names one domain, has no conflict or directive "
+            "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
+            "`corporate_memory_v2` on."
         ),
     ),
     Switch(

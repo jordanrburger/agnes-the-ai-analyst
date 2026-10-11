@@ -230,13 +230,26 @@ class MemoryItemsPgRepository:
         with self._engine.connect() as own:
             return self._get(own, item_id)
 
-    def list_revisions(self, item_id: str) -> list[dict]:
+    def list_revisions(self, item_id: str, *, conn: Connection | None = None) -> list[dict]:
         revisions = self._revisions
-        with self._engine.connect() as conn:
-            rows = conn.execute(
-                sa.select(revisions).where(revisions.c.item_id == item_id).order_by(revisions.c.revision)
-            )
-            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in rows]
+        stmt = sa.select(revisions).where(revisions.c.item_id == item_id).order_by(revisions.c.revision)
+        if conn is not None:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in conn.execute(stmt)]
+        with self._engine.connect() as own:
+            return [{**r._mapping, "domain_ids": list(r.domain_ids or [])} for r in own.execute(stmt)]
+
+    def active_ids_from_proposals(self, proposal_ids: Sequence[str], *, conn: Connection) -> list[str]:
+        wanted = list(dict.fromkeys(proposal_ids))
+        if not wanted:
+            return []
+        items, revisions = self._items, self._revisions
+        stmt = (
+            sa.select(sa.distinct(items.c.id))
+            .join(revisions, revisions.c.item_id == items.c.id)
+            .where(revisions.c.proposal_id.in_(wanted), items.c.status == ITEM_ACTIVE)
+            .order_by(items.c.id)
+        )
+        return [row[0] for row in conn.execute(stmt)]
 
     def list_items(
         self, *, status: str | None = None, domain_id: str | None = None, limit: int | None = 50
@@ -276,7 +289,11 @@ class MemoryItemsPgRepository:
         stmt = (
             sa.select(revisions.c.item_id, sa.func.count(sa.distinct(evidence.c.user_id)))
             .join(evidence, evidence.c.proposal_id == revisions.c.proposal_id)
-            .where(revisions.c.item_id.in_(wanted), evidence.c.user_id.is_not(None))
+            .where(
+                revisions.c.item_id.in_(wanted),
+                evidence.c.user_id.is_not(None),
+                evidence.c.withdrawn_at.is_(None),
+            )
             .group_by(revisions.c.item_id)
         )
         with self._engine.connect() as conn:

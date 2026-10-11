@@ -566,19 +566,14 @@ def test_export_import_round_trips_real_fts_index_schemas(system_db):
         pytest.skip("fts extension not loadable in this environment")
 
     from src.repositories.glossary import GlossaryRepository
-    from src.repositories.knowledge import KnowledgeRepository
 
-    KnowledgeRepository(conn).create(
-        id="k1", title="release process", content="how we cut a release", category="process"
+    conn.execute(
+        "INSERT INTO knowledge_items (id, title, content, category) VALUES (?, ?, ?, ?), (?, ?, ?, ?)",
+        ["k1", "release process", "how we cut a release", "process", "k2", "onboarding", "new hire checklist", "process"],
     )
-    KnowledgeRepository(conn).create(id="k2", title="onboarding", content="new hire checklist", category="process")
     GlossaryRepository(conn).create(id="g1", term="MRR", definition="Monthly recurring revenue")
     GlossaryRepository(conn).create(id="g2", term="ARR", definition="Annual recurring revenue")
 
-    # KnowledgeRepository.create / GlossaryRepository.create already rebuild
-    # their index as a side effect of the insert above; call the src/fts.py
-    # helpers explicitly too so this test's intent — real FTS artifacts,
-    # built the same way production builds them — isn't implicit.
     assert ensure_knowledge_fts_index(conn) is True
     assert ensure_glossary_fts_index(conn) is True
 

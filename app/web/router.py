@@ -86,7 +86,6 @@ from app.services.activity_summary import (
     resolve_activity_view,
     resolve_period_days,
 )
-from app.services.data_packages_overview import domain_description
 from app.services.package_overview import (
     resolve_simulate_preview_ctx,
 )
@@ -100,7 +99,6 @@ from src.repositories import (
     corpus_files_repo,
     data_packages_repo,
     file_corpora_repo,
-    knowledge_repo,
     memory_domains_repo,
     metric_repo,
     news_template_repo,
@@ -2167,25 +2165,6 @@ async def admin_news_editor(
         news_versions=repo.list_versions(limit=50),
     )
     return templates.TemplateResponse(request, "admin/news_editor.html", ctx)
-
-
-def _resolve_in_stack_is_local(explicit: bool | None) -> bool:
-    """Whether `in_stack` on these cards means "a local copy exists".
-
-    True only under auto-membership, where membership follows from the grant
-    and the subscribe control is left governing the download alone. Under the
-    classic subscribe model the key means membership again, so the wording and
-    the removal semantics keyed off this flag (#1206) must stay off: "Remove
-    local copy" on a control that unsubscribes tells the user they are freeing
-    disk while they are giving up access.
-
-    Callers may pass an explicit value; ``None`` asks the instance.
-    """
-    if explicit is not None:
-        return explicit
-    from app.instance_config import get_stack_auto_membership
-
-    return get_stack_auto_membership()
 
 
 def _facts_repo_if_available() -> Any | None:
@@ -4626,57 +4605,20 @@ def library_graph_section(
     return templates.TemplateResponse(request, template, ctx)
 
 
-def _memory_domain_entry_dict(
-    entry,
-    drilldown_url: str,
-    items_count: int = 0,
-    required_count: int = 0,
-    in_stack_is_local: bool | None = None,
-) -> dict:
-    """Adapt a ResourceEntry (memory_domain) → template entry dict.
+def _memory_band_has_row(user: dict, conn) -> bool:
+    from app.api.stack_views import domain_item_audience
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+    from src.corporate_memory.domain_items import counts_by_domain
 
-    Always renders a meta line (`N items · K required` — even `0 items`)
-    and a description fallback so seeded canonical domains without an
-    admin-authored description don't render as half-empty cards.
-    """
-    meta = f"{items_count} item{'s' if items_count != 1 else ''}"
-    if required_count:
-        meta += f" · {required_count} required"
-    description = domain_description(entry.description, entry.name)
-    return {
-        "id": entry.id,
-        "name": entry.name,
-        "description": description,
-        "icon": entry.icon or "🎯",
-        "color": entry.color or "#e0f2fe",
-        "cover_image_url": getattr(entry, "cover_image_url", None),
-        # v51: status surfaces as the cover-corner pill. Memory Domains
-        # have no per-card category (the domain IS the category).
-        "status": getattr(entry, "status", None) or "prod",
-        "category": None,
-        "requirement": entry.requirement,
-        "in_stack": getattr(entry, "materialized", False),
-        # #1206: says OUT LOUD what the line above did quietly. Under
-        # auto-membership `in_stack` no longer means "in the caller's
-        # stack" — every granted resource already is — it means "a local
-        # copy exists". The card macro cannot infer that from the key
-        # name, so it read the old meaning and invited you to "Add to
-        # stack" a package listed under My Stack.
-        #
-        # Gated on the membership mode rather than hardcoded True. Under the
-        # classic subscribe model `in_stack` means membership again, and the
-        # flag would have the card offer "Remove local copy" for a control
-        # that actually unsubscribes — the user loses ACCESS believing they
-        # are freeing disk. Consumers that do not re-point the key omit the
-        # flag and keep the old wording; classic is one of them.
-        "in_stack_is_local": _resolve_in_stack_is_local(in_stack_is_local),
-        "meta": meta,
-        # The same fact as a NUMBER — see `table_count` on the package dict.
-        "items_count": items_count,
-        "tags": [],
-        "drilldown_url": drilldown_url,
-        "footer_left": (f"View {items_count} item{'s' if items_count != 1 else ''} →" if items_count else "Open →"),
-    }
+    try:
+        counts = counts_by_domain(domain_item_audience(user, conn))
+        return any(
+            counts.get(e.id, 0) > 0 or e.requirement == "required"
+            for e in StackResolver(conn).browse(user["id"], ResourceType.MEMORY_DOMAIN)
+        )
+    except Exception:
+        return True
 
 
 @router.get("/corporate-memory", response_class=HTMLResponse)
@@ -4685,161 +4627,15 @@ async def corporate_memory(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Curated Memory web view — any authenticated user.
-
-    v49 (Task 8.4): the top-level page is a Browse of memory domains
-    using the shared `_stack_card.html` macro; the per-item richness
-    (votes, contributors, tags, edit, dismiss) moves to /memory/d/<slug>
-    (Task 8.5). The admin review queue lives separately at
-    /admin/corporate-memory behind require_admin.
-
-    Gating matches the underlying ``/api/memory/*`` endpoints, which
-    already run on ``get_current_user`` — CLI / agent flows that POST a
-    knowledge item or read ``/api/memory`` work for any authenticated
-    user, so the web view does too. Admin-only affordances on this page
-    (the pending-review banner) stay gated server-side: ``is_admin_view``
-    zeroes ``pending_review_count`` for non-admins.
-    """
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-
-    # Memory has its own named page once the switch is on — unconditionally,
-    # unlike the Library-band redirect below: that one only fires when the
-    # band would hold a row, because an EMPTY band disappears and would
-    # otherwise strand the caller here with nothing saying where the page
-    # went. /memory has its own empty state for exactly that case, so the
-    # guard the band redirect needs is not needed here (design doc §3.4).
+    """Retired per-domain Memory browse. 302 to `/memory` when named browse
+    destinations are on, else to the Library's Memory band when it holds a row
+    for the caller; otherwise the Memory listing renders here with its own
+    empty state."""
     if get_named_browse_destinations_enabled():
         return RedirectResponse(url="/memory", status_code=302)
-
-    # Rail: the Library's Memory band IS this page now (counts, add-to-stack,
-    # the empty-domain rule all moved there — spec 2026-08-12). 302, not 308,
-    # so a later layout flip is not cached permanently. Topnav serves the
-    # frozen pre-redesign page below, untouched.
-    if get_ui_layout() == "rail":
-        # ...but ONLY when that band will actually contain a row for this
-        # caller. The band drops a granted domain whose known item count is
-        # zero unless the mandate is `required`, so a caller with no grants —
-        # or only empty optional ones — would land on a Library with no Memory
-        # band and nothing saying where the page went. `/apps` already guards
-        # its twin redirect this way; asymmetry there was the finding.
-        # Anything unreadable counts as "redirect" rather than stranding the
-        # caller here: the band renders rows without counts when the count
-        # read fails, so it is the surface with more to say, not less.
-        try:
-            _c = memory_domains_repo().count_items_by_domain()
-        except Exception:
-            _c = None
-        try:
-            _band_has_row = any(
-                _c is None or _c.get(e.id, (0, 0))[0] > 0 or e.requirement == "required"
-                for e in StackResolver(conn).browse(user["id"], ResourceType.MEMORY_DOMAIN)
-            )
-        except Exception:
-            _band_has_row = True
-        if _band_has_row:
-            return RedirectResponse(url="/library?section=memory_domain", status_code=302)
-
-    resolver = StackResolver(conn)
-    domains_repo = memory_domains_repo()
-    repo = knowledge_repo()
-
-    # Per-domain counts (items + required) computed once and indexed by id.
-    dom_meta: dict[str, dict] = {}
-    try:
-        from app.api.memory import _is_privileged_viewer
-
-        counts = domains_repo.count_items_by_domain(
-            privileged=bool(_is_privileged_viewer(user, conn)),
-            viewer_email=user.get("email"),
-        )
-        for d in domains_repo.list(limit=10000):
-            items_count, required_count = counts.get(d["id"], (0, 0))
-            dom_meta[d["id"]] = {
-                "items_count": items_count,
-                "required_count": required_count,
-                "slug": d["slug"],
-            }
-    except Exception as e:
-        logger.warning("could not enumerate memory_domains: %s", e)
-
-    is_admin_view = is_user_admin(user["id"], conn)
-
-    # Stack-membership mode — same fork as /catalog (spec
-    # 2026-08-07-default-chrome-ux-parity): classic (default) restores the
-    # pre-redesign behavior verbatim (admin god-mode Browse, full granted
-    # list); auto-membership browses grant-scoped for everyone (auditing
-    # lives at /admin/data-packages) and reshapes Browse to addable-only.
-    # For MY STACK we always call the resolver — admins who POST
-    # /api/stack/subscribe expect to see those subscriptions in their
-    # stack tab.
-    from app.instance_config import get_stack_auto_membership
-
-    auto_membership = get_stack_auto_membership()
-    if is_admin_view and not auto_membership:
-        browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)
-    else:
-        browse_entries = resolver.browse(user["id"], ResourceType.MEMORY_DOMAIN)
-    stack_entries = resolver.stack(user["id"], ResourceType.MEMORY_DOMAIN)
-
-    # Required-first grouping mirrors /catalog (first-demo feedback);
-    # under auto-membership it applies to BOTH grids — see /catalog's
-    # ``_req_first_key`` comment — while classic keeps the pre-redesign
-    # contract (Browse only).
-    def _req_first_key(e):
-        return (0 if e.requirement == "required" else 1, e.name or "")
-
-    browse_entries = sorted(browse_entries, key=_req_first_key)
-    if auto_membership:
-        stack_entries = sorted(stack_entries, key=_req_first_key)
-
-    # Catalog reshape (auto-membership only): every granted domain is
-    # already in_stack=True there, so the Browse grid — "things you can
-    # ADD" — only shows entries NOT already in the caller's stack. Classic
-    # renders the full granted set, pre-redesign style.
-    addable_entries = [e for e in browse_entries if not e.in_stack] if auto_membership else browse_entries
-
-    def _adapt(e):
-        meta = dom_meta.get(e.id, {})
-        slug = meta.get("slug")
-        return _memory_domain_entry_dict(
-            e,
-            drilldown_url=f"/memory/d/{slug}" if slug else f"/corporate-memory#{e.id}",
-            items_count=meta.get("items_count", 0),
-            required_count=meta.get("required_count", 0),
-        )
-
-    # Hide empty domains from the user-facing browse list — a domain with
-    # zero items has nothing for an analyst to opt-into. Admins manage
-    # empty placeholders from /admin/corporate-memory#domains. Required
-    # domains (items_count == 0 but still mandated) stay visible so the
-    # mandate is honored even if the items were just deleted.
-    def _has_content(e):
-        meta = dom_meta.get(e.id, {})
-        return meta.get("items_count", 0) > 0 or e.requirement == "required"
-
-    entries = [_adapt(e) for e in addable_entries if _has_content(e)]
-    stack_entries_adapted = [_adapt(e) for e in stack_entries if _has_content(e)]
-
-    # Pending banner contract (issue #176) — admin-only, counts items in
-    # status='pending'. Kept identical to the legacy route so the page test
-    # (test_corporate_memory_page.py) keeps passing.
-    pending_count = 0
-    if is_admin_view:
-        try:
-            pending_count = repo.count_items(statuses=["pending"])
-        except Exception:
-            pending_count = 0
-
-    ctx = _build_context(
-        request,
-        user=user,
-        entries=entries,
-        stack_entries=stack_entries_adapted,
-        pending_review_count=pending_count,
-        is_km_admin=is_admin_view,
-    )
-    return templates.TemplateResponse(request, "corporate_memory.html", ctx)
+    if await run_in_threadpool(_memory_band_has_row, user, conn):
+        return RedirectResponse(url="/library?section=memory_domain", status_code=302)
+    return await run_in_threadpool(_render_library, request, user, conn, destination=MEMORY)
 
 
 @router.get("/memory/d/{slug}", response_class=HTMLResponse)
@@ -4849,19 +4645,14 @@ async def memory_domain_detail(
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
-    """Per-domain drill-down — header + per-item richness (Task 8.5).
-
-    Preserves the full per-item affordance set from the legacy /corporate-
-    memory page: votes, contributors, tags, category/source/required
-    badges, dismiss/undismiss, mark-personal toggle, admin edit link.
-    """
+    """Per-domain drill-down: header, stack membership and the active memory
+    items in the domain that the caller receives."""
+    from app.api.stack_views import domain_detail_payload
     from app.auth.access import can_access
     from app.resource_types import ResourceType
     from app.services.stack_resolver import StackResolver
 
-    domains_repo = memory_domains_repo()
-    repo = knowledge_repo()
-    domain = domains_repo.get_by_slug(slug)
+    domain = memory_domains_repo().get_by_slug(slug)
     if not domain:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     if not (
@@ -4885,66 +4676,15 @@ async def memory_domain_detail(
     in_stack = effective_required or user_stack_subscriptions_repo().is_subscribed(
         user["id"], ResourceType.MEMORY_DOMAIN.value, domain["id"]
     )
-
-    # Hydrate items with votes + contributors + dismissed-by-me + tags.
-    summaries = domains_repo.list_items_of_domain(domain["id"], limit=10000)
-    dismissed_set = set(repo.list_dismissed_ids(user["id"])) if user.get("id") else set()
-    items: list[dict] = []
-    required_count = 0
-    for s in summaries:
-        it = repo.get_by_id(s["id"])
-        if not it:
-            continue
-        if it.get("is_required"):
-            required_count += 1
-        votes = repo.get_votes(it["id"])
-        it["upvotes"] = votes["upvotes"]
-        it["downvotes"] = votes["downvotes"]
-        it["dismissed_by_me"] = it["id"] in dismissed_set
-        # Contributor avatars from source_user (single contributor today).
-        su = (it.get("source_user") or "").strip()
-        if su:
-            name = su.split("@", 1)[0]
-            parts = [p for p in name.replace(".", " ").replace("_", " ").split() if p]
-            if len(parts) >= 2:
-                initials = (parts[0][0] + parts[1][0]).upper()
-            elif parts:
-                initials = parts[0][:2].upper()
-            else:
-                initials = name[:2].upper()
-            it["contributors_display"] = [{"name": name, "initials": initials}]
-        else:
-            it["contributors_display"] = []
-        items.append(it)
-
-    # Sort: required first, then by created_at desc (stable + predictable).
-    items.sort(
-        key=lambda r: (
-            not r.get("is_required"),
-            -((r.get("created_at") or 0).timestamp() if hasattr(r.get("created_at") or 0, "timestamp") else 0),
-        )
-    )
-    # Tag user with is_admin flag for template-side admin affordances.
-    user_render = dict(user)
-    user_render["is_admin"] = is_user_admin(user["id"], conn)
-
-    # Follow-up prompts (spec 2026-09-16 §2.2) — one bulk read, `[]` per item
-    # on a DuckDB-backed instance; a mined row's evidence counts only for admins.
-    from app.api.memory import _attach_follow_ups
-
-    _attach_follow_ups(items, include_evidence=bool(user_render["is_admin"]))
+    payload = domain_detail_payload(domain["id"], user, conn) or {"items": []}
 
     ctx = _build_context(
         request,
-        user=user_render,
+        user=user,
         domain=domain,
-        items=items,
-        required_count=required_count,
+        items=payload["items"],
         effective_requirement="required" if effective_required else "available",
         in_stack=in_stack,
-        # Where the visitor came from, so the hero's back link returns THERE
-        # rather than always to the memory listing (the Library links in with
-        # ?source=library). Same value the view event already carries.
         source=source_hint,
     )
     return templates.TemplateResponse(request, "memory_domain_detail.html", ctx)
@@ -5478,92 +5218,11 @@ async def corporate_memory_admin(
     request: Request,
     user: dict = Depends(require_admin),
 ):
-    """Curated Memory review queue — admin-only.
-
-    The governance surface paired with the user-facing ``/corporate-memory``
-    page: pending items awaiting review, contradictions, duplicate
-    candidates, and the audit trail. Reached from the Admin nav dropdown.
-    """
-    repo = knowledge_repo()
-    pending = repo.list_items(statuses=["pending"], limit=100)
-    all_items = repo.list_items(limit=10000)
-    status_counts = {}
-    for item in all_items:
-        s = item.get("status", "unknown")
-        status_counts[s] = status_counts.get(s, 0) + 1
-
-    # Contradictions tab is server-rendered (no JS fetch on this tab — see
-    # admin_corporate_memory.html). Fetch the unresolved set and enrich each
-    # entry with the title/sensitivity of both sides so the template doesn't
-    # need to re-query per row.
-    contradictions = repo.list_contradictions(resolved=False)
-    item_lookup = {it["id"]: it for it in all_items}
-    for c in contradictions:
-        for side in ("item_a_id", "item_b_id"):
-            base = item_lookup.get(c.get(side)) or {}
-            target = "item_a" if side == "item_a_id" else "item_b"
-            c[target] = {
-                "title": base.get("title", ""),
-                "content": base.get("content", ""),
-                "domain": base.get("domain"),
-                "sensitivity": base.get("sensitivity"),
-                "status": base.get("status"),
-                "hidden": base.get("is_personal", False),
-            }
-
-    # Duplicate-candidate badge count (issue #62) — unresolved relations only.
-    duplicates_count = repo.count_relations(relation_type="likely_duplicate", resolved=False, open_items_only=True)
-
-    # Mandate-form audience picker needs RBAC user_groups, not the
-    # `corporate_memory.groups` YAML section — those are unrelated.
-    # Template expects an array of {name, members_count} so it can render
-    # `<option value="group:<name>">` rows in the per-item mandate form;
-    # the previous shape (`{}` from the YAML config) crashed renderItemCard
-    # with "GROUPS.map is not a function" the moment any pending item rendered.
-    _groups_repo = user_groups_repo()
-    _members_repo = user_group_members_repo()
-    user_groups_for_ui = [
-        {"name": g["name"], "members_count": _members_repo.count_members(g["id"])} for g in _groups_repo.list_all()
-    ]
-
-    # Existing-value pools for the per-item edit form pickers. Before, Category /
-    # Audience / Tags were free-text required inputs — admins had to remember the
-    # exact category slug or audience expression, and tags couldn't be discovered.
-    # We surface what's already in the store as `<datalist>` suggestions (Category
-    # / Tags) and a `<select>` (Audience built from RBAC groups) without losing
-    # free-text entry for fresh values.
-    edit_categories = sorted({i.get("category") for i in all_items if i.get("category")})
-    edit_tags = sorted({t for i in all_items for t in (i.get("tags") or []) if t})
-
-    knowledge_json_exists = (
-        Path(os.environ.get("DATA_DIR", "./data")) / "corporate-memory" / "knowledge.json"
-    ).exists()
-
+    """Memory domains admin — admin-only: create, edit, share and delete the
+    domains corporate memory items are grouped in."""
     ctx = _build_context(
         request,
         user=user,
-        pending_items=pending,
-        stats={
-            "total": len(all_items),
-            "by_status": status_counts,
-            "pending": len(pending),
-            "pending_count": status_counts.get("pending", 0),
-            "approved_count": status_counts.get("approved", 0),
-            # v49: 'mandatory' as a status is gone — count items with the
-            # ``is_required`` flag set instead. ``status_counts`` is built off
-            # the status column so it can never produce a 'mandatory' bucket
-            # again; project from the items list directly.
-            "mandatory_count": sum(1 for i in all_items if i.get("is_required") is True),
-            "knowledge_count": len(all_items),
-            "contradictions": len(contradictions),
-            "duplicates": duplicates_count,
-        },
-        groups=user_groups_for_ui,
-        edit_categories=edit_categories,
-        edit_tags=edit_tags,
-        contradictions=contradictions,
-        audit_entries=[],
-        knowledge_json_exists=knowledge_json_exists,
         preview_ctx=_simulate_preview_ctx(request),
     )
     return templates.TemplateResponse(request, "admin_corporate_memory.html", ctx)

@@ -222,6 +222,15 @@ def _caller_may_remember() -> bool:
     return user_memory.caller_may_remember(f"Bearer {access.token}")
 
 
+def _caller_in_artifact_chat() -> bool:
+    access = get_access_token()
+    if access is None or not access.token:
+        return False
+    from app.chat.artifact_delegation_guard import token_is_artifact_conversation
+
+    return token_is_artifact_conversation(access.token)
+
+
 def _oauth_client_registration_options() -> ClientRegistrationOptions:
     return ClientRegistrationOptions(enabled=True, valid_scopes=["read"], default_scopes=["read"])
 
@@ -728,6 +737,7 @@ def _register_dynamic_tools(mcp: MCPServer) -> None:
             caller_id_fn=_current_caller_id,
             caller_agent_fn=_current_caller_agent_id,
             caller_may_remember_fn=_caller_may_remember,
+            caller_in_artifact_chat_fn=_caller_in_artifact_chat,
             admin_closed_fn=_admin_gate_closed,
             passthrough_caller_fn=_current_passthrough_caller,
         )

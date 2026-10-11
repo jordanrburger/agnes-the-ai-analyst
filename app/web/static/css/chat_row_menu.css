@@ -35,7 +35,7 @@
   padding: 6px;
   background: var(--ds-surface);
   border: 1px solid var(--ds-border);
-  border-radius: 12px;
+  border-radius: var(--ds-radius-xl);
   box-shadow: var(--ds-shadow-md);
 }
 .chat-rowmenu[hidden] {
@@ -70,7 +70,7 @@
 }
 .chat-rowmenu__item:hover,
 .chat-rowmenu__item:focus-visible {
-  background: var(--ds-surface-dim);
+  background: var(--ds-state-hover);
 }
 .chat-rowmenu__item:focus-visible {
   outline: var(--ds-focus-outline);

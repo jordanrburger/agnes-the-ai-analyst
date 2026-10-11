@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/certification-requests": ("certification-request file", "certification_request_file"),
+    "/api/certification-requests/suggestions": ("certification-request suggest", "certification_request_suggest"),
+    "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
@@ -779,11 +782,6 @@ _REPORTS_REASON = (
     "CLI/MCP analogue (mirrors the grandfathered /api/admin/adoption dashboard "
     "aggregates)"
 )
-_KNOWLEDGE_MIGRATION_REASON = (
-    "one-time retroactive migration trigger (pre-v0.71.60 knowledge.json → DB) — "
-    "idempotent admin-only POST, no analyst CLI/MCP analogue; endpoint is "
-    "temporary and will be removed once all instances have migrated"
-)
 _MCP_CONNECT_REASON = (
     "user-facing PAT generator for headless MCP clients (Cursor, Copilot) — "
     "web UI flow that issues a connector token and returns ready-to-paste config "
@@ -1201,6 +1199,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/certification-requests/{request_id}/vote": (
+        "voting is a person's signal of demand, reached by `agnes certification-request vote`; an agent that "
+        "files the same ask is counted as a vote by `certification_request_file`, so there is no separate MCP tool"
+    ),
+    "/api/admin/certification-requests/{request_id}/resolve": (
+        "resolving a request is an admin decision, reached by `agnes certification-request resolve`; an agent "
+        "may file but never resolve, so there is no MCP tool"
+    ),
     "/api/certified-queries/{query_id}/certification": (
         "certifying a query is an owner/admin decision that runs it as its owner, reached by "
         "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
@@ -1241,6 +1247,11 @@ _EXEMPT: dict[str, str] = {
     "/api/metric-approvals/{metric_id}/preview": (
         "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
         "needs is the `approval` block of `metric_get`, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/reference": (
+        "coupling a metric to a certified query is an owner/admin governance decision, reached by "
+        "`agnes admin metrics reference`; an agent reads the link in `approval.reference` of `metric_get` "
+        "and cannot change it, so there is no MCP tool"
     ),
     "/api/metric-approvals/{metric_id}/policy": (
         "the owner's refresh-on-open switch, reached by `agnes admin metrics policy`; an agent reads it in the "
@@ -2582,15 +2593,6 @@ _EXEMPT: dict[str, str] = {
     "/api/collections/{collection_id}/files": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}": _COLLECTIONS_FILES_REASON,
     "/api/collections/{collection_id}/files/{file_id}/raw": _LIBRARY_RAW_REASON,
-    "/api/memory/admin/bulk-reject": (
-        "admin governance action (issue #1957) — mirrors the grandfathered "
-        "/api/memory/admin/bulk-update, which carries no CLI/MCP surface "
-        "either. The Review Queue's per-item reject already has a CLI path "
-        "(`agnes admin memory reject`, via the grandfathered /admin/batch); "
-        "this endpoint only tightens the audit/scoping contract for the web "
-        "review queue's multi-select and adds no capability an analyst or "
-        "agent would invoke directly."
-    ),
     "/api/memory/overview": (
         "composite read behind the /corporate-memory SPA page (issue #3132): "
         "the same Browse/Yours domain lists and admin pending-review count "
@@ -2706,7 +2708,6 @@ _EXEMPT: dict[str, str] = {
     "/api/admin/adoption/users/{user_id}/top-tools": _ADOPTION_REASON,
     "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/disable": _BUILTIN_DISABLE_REASON,
     "/api/marketplaces/{marketplace_id}/plugins/{plugin_name}/enable": _BUILTIN_DISABLE_REASON,
-    "/api/admin/run-knowledge-migration": _KNOWLEDGE_MIGRATION_REASON,
     "/api/admin/datasource-secrets": (
         "Admin-only vault-backed credential store for datasource secrets "
         "(Keboola token, BigQuery SA JSON). Write-only, no analyst CLI/MCP analogue — "
@@ -3460,15 +3461,6 @@ _EXEMPT: dict[str, str] = {
         "the WS frames; the admin read side is GET /api/admin/telemetry/"
         "next-actions with `agnes admin telemetry next-actions`; an agent "
         "accepting its own suggestions is not a signal"
-    ),
-    # The memory follow-up chip under an answer (spec 2026-09-16 §2.4): a
-    # web-chat UI affordance keyed on the live turn id; the follow-ups it
-    # serves are authored through the memory item PATCH.
-    "/api/chat/sessions/{chat_id}/next-actions/memory": (
-        "web-chat UI affordance keyed on the live turn id: the memory "
-        "follow-up drawn under an answer; the same follow-ups are authored "
-        "through PATCH /api/memory/admin/{item_id} with `agnes admin memory "
-        "edit --follow-up`"
     ),
     # Chats page (/chats) archive lifecycle. Same class as pin/title: these
     # manage how the WEB inventory presents the caller's own conversations.

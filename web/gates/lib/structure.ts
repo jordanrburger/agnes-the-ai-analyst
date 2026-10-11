@@ -9,7 +9,10 @@ export const CONTENT_ROOT = '.admin-main'
 
 export const APP_CONTENT_ROOT = '.container, main.idx'
 
-export function contentRootFor(chrome: 'admin' | 'app'): string {
+export const BARE_CONTENT_ROOT = 'main'
+
+export function contentRootFor(chrome: 'admin' | 'app' | 'bare'): string {
+  if (chrome === 'bare') return BARE_CONTENT_ROOT
   return chrome === 'app' ? APP_CONTENT_ROOT : CONTENT_ROOT
 }
 

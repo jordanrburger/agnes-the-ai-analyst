@@ -225,7 +225,9 @@ async def get_metric(
         return with_description_text(decode_json_objects(metric))
     from app.api.metric_catalog import detail_extras
 
-    block = approval_block(metric)
+    from app.api.certified_queries import can_see_reference
+
+    block = approval_block(metric, lambda cert: cert is not None and can_see_reference(user, cert))
     return {
         **with_description_text(decode_json_objects(metric)),
         "approval": block,
@@ -286,11 +288,13 @@ def _drop_governance(metric_id: str, user: dict) -> None:
         metric_approvals_repo,
         metric_execution_policies_repo,
         metric_owners_repo,
+        metric_reference_links_repo,
     )
 
     try:
         metric_execution_policies_repo().delete(metric_id)
         revoked = metric_approvals_repo().revoke_active(metric_id, user["id"], "metric deleted")
+        metric_reference_links_repo().delete(metric_id)
         owner = metric_owners_repo().get(metric_id)
         if owner:
             metric_owners_repo().delete(metric_id)

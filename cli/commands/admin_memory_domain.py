@@ -7,8 +7,6 @@ Mirrors ``cli/commands/admin_data_package.py``. Each subcommand maps
   - ``create``     → ``POST /api/admin/memory-domains``
   - ``edit``       → ``PUT /api/admin/memory-domains/{id}``
   - ``delete``     → ``DELETE /api/admin/memory-domains/{id}``
-  - ``add-item``   → ``POST /api/admin/memory-domains/{id}/items``
-  - ``remove-item`` → ``DELETE /api/admin/memory-domains/{id}/items/{item_id}``
 
 Same ``--yes`` confirmation pattern as Data Package destructive ops.
 """
@@ -145,8 +143,7 @@ def delete_domain(
     domain_ref: str = typer.Argument(..., help="Domain id or slug"),
     yes: bool = typer.Option(False, "--yes", "-y"),
 ):
-    """Delete a Memory Domain. Items are not deleted; only the
-    domain-membership junction is cleared."""
+    """Delete a Memory Domain. Memory items are not deleted."""
     domain_id = _resolve_domain_id(domain_ref)
     if not yes:
         confirm = typer.confirm(f"Delete memory_domain {domain_id}?")
@@ -156,44 +153,3 @@ def delete_domain(
     if resp.status_code not in (200, 204):
         _fail(resp)
     typer.echo(f"Deleted memory_domain {domain_id}")
-
-
-@admin_memory_domain_app.command("add-item")
-def add_item(
-    domain_ref: str = typer.Argument(..., help="Domain id or slug"),
-    item_id: str = typer.Argument(..., help="Knowledge item id"),
-):
-    """Tag a knowledge item with this domain."""
-    domain_id = _resolve_domain_id(domain_ref)
-    resp = api_post(
-        f"/api/admin/memory-domains/{domain_id}/items",
-        json={"item_id": item_id},
-    )
-    if resp.status_code != 200:
-        _fail(resp)
-    body = resp.json() or {}
-    added = body.get("added", False)
-    if added:
-        typer.echo(f"Added item {item_id} to memory_domain {domain_id}")
-    else:
-        typer.echo(f"Item {item_id} was already in memory_domain {domain_id}")
-
-
-@admin_memory_domain_app.command("remove-item")
-def remove_item(
-    domain_ref: str = typer.Argument(..., help="Domain id or slug"),
-    item_id: str = typer.Argument(..., help="Knowledge item id"),
-    yes: bool = typer.Option(False, "--yes", "-y"),
-):
-    """Untag a knowledge item from this domain."""
-    domain_id = _resolve_domain_id(domain_ref)
-    if not yes:
-        confirm = typer.confirm(
-            f"Remove item {item_id} from memory_domain {domain_id}?"
-        )
-        if not confirm:
-            raise typer.Abort()
-    resp = api_delete(f"/api/admin/memory-domains/{domain_id}/items/{item_id}")
-    if resp.status_code not in (200, 204):
-        _fail(resp)
-    typer.echo(f"Removed item {item_id} from memory_domain {domain_id}")
