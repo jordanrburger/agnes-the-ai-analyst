@@ -1802,7 +1802,7 @@ async def _propagate_data_identity_to_drafts(repo, parent: dict, data_identity: 
                 {
                     "slug": draft_slug,
                     "redeploy": {"triggered": False, "detail": "busy"},
-                    "data_identity": draft.get("data_identity"),
+                    "data_identity": data_identity_of(draft),
                 }
             )
             continue
