@@ -4563,10 +4563,10 @@ class TestKnownTargetTotals:
     def test_a_scope_counts_distinct_files_across_every_target_its_last_plan_gave_it(self, monkeypatch):
         items = self._Items(
             {
-                "crawl:drv:A": {"f1", "f2", "f3"},  # scope A's root/remainder, already holding f3 after a merge
-                "crawl:drv:A1": {"f3", "f4"},  # scope A's retired packed folder
+                "crawl:drv:A": {"f1", "f2", "f3"},
+                "crawl:drv:A1": {"f3", "f4"},
                 "crawl:drv:B": {"g1"},
-                "crawl:drv:Z": {"z1", "z2"},  # nobody's
+                "crawl:drv:Z": {"z1", "z2"},
             }
         )
         monkeypatch.setattr("src.repositories.sharepoint_crawl_items_repo", lambda: items)
@@ -4582,8 +4582,8 @@ class TestKnownTargetTotals:
         scopes = [
             {"source_scope_id": "sA"},
             {"source_scope_id": "sB"},
-            {"source_scope_id": "sC"},  # never crawled
-            {"source_scope_id": "drv"},  # whole drive: left to _known_folder_counts
+            {"source_scope_id": "sC"},
+            {"source_scope_id": "drv"},
         ]
         targets = {
             "sA": [crawler.DriveTarget("drv", None, root_item_id="A")],
@@ -4594,7 +4594,7 @@ class TestKnownTargetTotals:
 
         totals = crawler._known_target_totals("conn1", scopes, targets)
 
-        assert totals == {"drv:A": 4, "drv:B": 1}  # f3 counted once
+        assert totals == {"drv:A": 4, "drv:B": 1}
         assert "crawl:drv" not in items.asked
 
     def test_a_count_lookup_failure_yields_no_signal(self, monkeypatch):
@@ -4645,10 +4645,8 @@ class TestAdoptRetiredTargetState:
         crawler._adopt_retired_target_state("conn1", previous, current)
 
         root = crawler.load_state("conn1", shard_key="b!drive1:scopeRoot")
-        assert dict(root["ctags"]) == {"graph:rem": "c0", "graph:packed": "c1"}  # never overwrites its own
+        assert dict(root["ctags"]) == {"graph:rem": "c0", "graph:packed": "c1"}
         assert root["delta_links"] == {"b!drive1:scopeRoot": "https://graph/root?t=keep"}
-        # Retry entries are re-keyed to the new target, or replay (which
-        # matches on `state_key`) would never pick them up.
         assert root["failed_items"]["graph:broken"]["state_key"] == "b!drive1:scopeRoot"
         assert root["empty_items"]["graph:scan"]["state_key"] == "b!drive1:scopeRoot"
 
@@ -8108,7 +8106,7 @@ class TestCrawlTargetsShardSeam:
             legacy_ctags={"graph:item1": "ctag-1"},
         )
         ingestor = FakeIngestor()
-        FakeIngestor._collection_of["graph:item1"] = "col1"  # ingested here before sharding
+        FakeIngestor._collection_of["graph:item1"] = "col1"
         # THIS shard's own row has never seen the item — only the legacy
         # connection-level seed knows its cTag.
         state = self._minimal_state()
@@ -8118,8 +8116,6 @@ class TestCrawlTargetsShardSeam:
         assert ingestor.ingested == []
         assert stats.unchanged == 1
         assert not any(url.endswith("/content") for url in seen)
-        # The hit is recorded in THIS target's own row, so its next bare walk
-        # no longer depends on the seed (#2954).
         assert dict(state["ctags"]) == {"graph:item1": "ctag-1"}
 
     @pytest.mark.parametrize("stored_ctag, ingested", [("ctag-1", []), ("ctag-0", ["graph:item1"])])
@@ -8200,7 +8196,7 @@ class TestCrawlTargetsShardSeam:
             legacy_ctags={"graph:item1": "ctag-1"},
         )
         ingestor = FakeIngestor()
-        FakeIngestor._collection_of["graph:item1"] = "zone-col"  # lives in another collection
+        FakeIngestor._collection_of["graph:item1"] = "zone-col"
         state = self._minimal_state()
 
         stats = self._crawl(ctx, target, state, ingestor=ingestor)
@@ -10272,8 +10268,6 @@ class TestPlannerAndShardChildrenAreSuperseded(_AutoParallelCrawlPlannerHelpers)
 
         repo.claim_run_generation = _claim_that_fails_the_first_time  # type: ignore[method-assign]
         monkeypatch.setattr("src.repositories.source_connections_repo", lambda: repo)
-        # One job per planned shard, so the per-child assertions below see
-        # both children rather than one bundle of them.
         monkeypatch.setattr(crawler, "_MAX_SCOPES_PER_BUNDLE", 1)
 
         competing: List[int] = []

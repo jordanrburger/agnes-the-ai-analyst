@@ -222,11 +222,6 @@ def test_has_ctag_matches_only_the_named_kinds_and_the_exact_ctag(pg_engine, mon
     assert repo.has_ctag("conn-a", [], "graph:1", "c1") is False
 
 
-# ---------------------------------------------------------------------------
-# distinct_ctag_count — the shard planner's per-scope size signal
-# ---------------------------------------------------------------------------
-
-
 def test_distinct_ctag_count_counts_each_file_once_across_the_requested_kinds(pg_engine, monkeypatch):
     repo = _make_repo(pg_engine, monkeypatch)
     repo.apply_delta(
@@ -250,8 +245,6 @@ def test_distinct_ctag_count_counts_each_file_once_across_the_requested_kinds(pg
         "conn2", "crawl:drv:a", ctags=_delta(set_entries={"x": "c"}), failed=_EMPTY_DELTA, empty=_EMPTY_DELTA
     )
 
-    # s2 is in both rows (counted once); s3 has only a failed entry; drv:z and
-    # conn2 are not asked for.
     assert repo.distinct_ctag_count("conn1", ["crawl:drv:a", "crawl:drv:b", "crawl:drv:none"]) == 3
 
 

@@ -745,8 +745,6 @@ async def compute_shard_plan(
 
         known_target_total = known_target_totals.get(cache_key)
         if known_target_total is not None and int(known_target_total) <= target_docs:
-            # This target's OWN size is known and fits — one whole-subtree
-            # shard, no listing call (#2954).
             plan = plan_shards(
                 [],
                 drive_id=drive_id,

@@ -195,9 +195,6 @@ _DEFAULT_SHARD_TARGET_DOCS = 5000
 #: ``connectors.sharepoint.shard_plan.plan_shards``'s own ``max_shards``
 #: default; passed through explicitly so the two never drift apart.
 _MAX_SHARDS = 32
-#: Upper bound on how many small single-target shards one bundled shard job
-#: carries (#2954) — keeps one job's own run bounded (and its failure
-#: blast radius small) even when every scope in it is tiny.
 _MAX_SCOPES_PER_BUNDLE = 25
 #: The child job kind a sharded site's planner enqueues — registered in
 #: ``app/worker/kinds.py``, same EXTRACTION lane as ``corpus-extraction``.
@@ -5517,10 +5514,6 @@ async def _process_item(
         seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
     if already and not own_ctag:
-        # A seed hit says the content was ingested SOMEWHERE on this
-        # connection, not that it is in the collection this item now routes
-        # to (a move into or out of a permission zone keeps its cTag). Trust
-        # it only when the file resolves here; otherwise ingest it as new.
         already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
         already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
@@ -5568,10 +5561,6 @@ async def _process_item(
         else:
             stats.add(unchanged=1)
         if ctag and stable_id not in ctags:
-            # Matched through the read-only legacy seed — and confirmed to
-            # resolve in this collection above: record it in THIS target's
-            # own row, so the next bare walk of this target (a re-plan, a
-            # 410, `resync`) finds it without the seed (#2954).
             with _state_lock:
                 ctags[stable_id] = ctag
         return
@@ -8430,9 +8419,6 @@ def _adopt_retired_target_state(
                         if stable_id in into:
                             continue
                         if isinstance(value, dict) and value.get("state_key"):
-                            # A retry entry names the target that replays it
-                            # (`_retry_failed_items`/`_retry_empty_items` match
-                            # on it) — it now belongs to the new target.
                             value = {**value, "state_key": new_key}
                         into[stable_id] = value
                         adopted += 1
@@ -8736,9 +8722,6 @@ async def _plan_or_run_inline(
     shard_defs = bundle_whole_scope_shards(shard_defs, target_docs=target_docs, max_scopes=_MAX_SCOPES_PER_BUNDLE)
 
     if shard_defs:
-        # Before `_enqueue_shard_plan` overwrites the persisted plan: the
-        # previous plan is the only record of which targets each scope used
-        # to crawl under.
         _adopt_retired_target_state(
             connection_id, (load_state(connection_id).get("shard_plan") or {}).get("shards") or [], shard_defs
         )
@@ -9182,9 +9165,6 @@ async def _run_shard_crawl_async(
     """
     connection_id = str(connection["id"])
     shard_scope_id = str(shard.get("scope_id") or "")
-    # A bundled shard (#2954) carries several small scopes, each target
-    # naming its own `scope_id`; an ordinary shard's targets all belong to
-    # the shard's one `scope_id`. Grouped in first-seen order.
     scope_order: List[str] = []
     targets_by_scope_id: Dict[str, List[Dict[str, Any]]] = {}
     scope_root_paths: Dict[str, str] = {}
@@ -9203,9 +9183,6 @@ async def _run_shard_crawl_async(
             f"sharepoint crawl: shard's scope {missing[0]!r} is no longer a confirmed scope on connection "
             f"{connection_id!r} — it may have been removed since this shard was planned"
         )
-    # A bundle whose scope was removed since planning still crawls the
-    # scopes that remain; the removed one is reported, not fatal to its
-    # bundle-mates.
     scope_errors: List[Dict[str, Any]] = [
         {"scope_id": sid, "error": "no longer a confirmed scope on this connection — skipped"} for sid in missing
     ]
@@ -9607,14 +9584,6 @@ def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
     state = load_state(connection_id)
     state["last_run"] = aggregated
     # The legacy connection-level `ctags` seed (`_ScopeContext.legacy_
-    # ctags`) is deliberately KEPT. It is only consulted when a target walks
-    # from a bare delta (a re-plan, a 410, `resync`), and an incremental
-    # walk never re-offers an unchanged file, so no finalize can know every
-    # seed entry has been copied into a target's own row. Clearing it here
-    # used to make the next bare walk re-download every file the crawler
-    # last saw before sharding, and it ran on failed finalizes too (#2954).
-    # A stale entry is harmless: a target's own row is checked first, and a
-    # changed file carries a new cTag.
     save_state(connection_id, state)
 
     error: Optional[str] = None
@@ -9773,9 +9742,6 @@ async def preview_shard_plan(
             "scope_errors": scope_errors,
         }
 
-    # Same attribution + bundling a real trigger applies
-    # (`_plan_or_run_inline`), so the preview shows the jobs a run would
-    # actually enqueue.
     shard_defs: List[Dict[str, Any]] = []
     loose_root_files: List[str] = []
     for scope_id, drive_plan in zip(scope_ids, plan["drives"]):
@@ -9798,9 +9764,6 @@ async def preview_shard_plan(
         shards_out.append(
             {
                 "drive_id": shard.get("drive_id") or str(shard["targets"][0].get("drive_id") or ""),
-                # Final position — the index `_enqueue_shard_plan` numbers
-                # jobs by, so a previewed index names the shard a re-run
-                # by index would actually run.
                 "index": position,
                 "label": shard["label"],
                 "signal": shard.get("signal") or SIGNAL_NONE,

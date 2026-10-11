@@ -1032,14 +1032,14 @@ class TestBundleWholeScopeShards:
 
         bundled = shard_plan.bundle_whole_scope_shards(shards, target_docs=3000, max_scopes=50)
 
-        assert len(bundled) == 4  # 3+3+3+1 scopes of 1000 docs each
+        assert len(bundled) == 4
         assert all(b["expected"] <= 3000 for b in bundled)
         keys = [t["state_key"] for b in bundled for t in b["targets"]]
         assert sorted(keys) == sorted(t["state_key"] for s in shards for t in s["targets"])
         for b in bundled:
             if len(b["targets"]) > 1:
                 for t in b["targets"]:
-                    assert t["scope_id"] == t["path"]  # each target remembers its own scope
+                    assert t["scope_id"] == t["path"]
             assert b["exclude_prefixes"] == []
 
     def test_max_scopes_caps_a_bundle(self):
