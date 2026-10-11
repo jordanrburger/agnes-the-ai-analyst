@@ -452,7 +452,7 @@ def protect_knowledge_content(payload: dict, *, search: bool = False) -> dict:
                 **hit,
                 **{
                     field: fence_untrusted(hit[field])
-                    for field in SEARCH_TEXT_FIELDS
+                    for field in (*SEARCH_TEXT_FIELDS, "filename", "section_path", "title", "name")
                     if isinstance(hit.get(field), str) and hit[field]
                 },
             }
@@ -579,14 +579,16 @@ def _compact_search_results(
     # the oversized shape would recreate the client's refusal this helper
     # exists to prevent, so answer with the smallest honest thing — what
     # happened and which knob fixes it (Devin Review on #2046).
-    return {
-        "results": [],
-        "truncated": True,
-        "truncated_note": (
-            f"{tool_name}: {total} result(s) withheld — the {effective:,}-character tool output budget "
-            f"({SEARCH_MAX_CHARS_ENV}) is smaller than the response envelope itself; raise it."
-        ),
-    }
+    return finish(
+        {
+            "results": [],
+            "truncated": True,
+            "truncated_note": (
+                f"{tool_name}: {total} result(s) withheld — the {effective:,}-character tool output budget "
+                f"({SEARCH_MAX_CHARS_ENV}) is smaller than the response envelope itself; raise it."
+            ),
+        }
+    )
 
 
 def compact_listing(
