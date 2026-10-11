@@ -255,6 +255,7 @@ def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
         "select * from (with orders as (select 1 as n) select n from orders) c join orders o on true where x in unnest(@arr)",
         "select * from sales.orders",
         "select * from `my-prj`.sales.orders where x in unnest(@arr)",
+        "select * from `orders`.sales.orders where x in unnest(@arr)",
         'select * from bq."sales"."orders"',
     ],
 )

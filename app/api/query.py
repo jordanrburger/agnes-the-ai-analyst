@@ -521,14 +521,14 @@ def _table_reference_names(sql_lower: str) -> frozenset[str] | None:
     scopes = _googlesql_cte_scopes(mask_engine_sql(sql_lower, dialect="bigquery", mask_identifiers=False))
     masked = _mask_backticks(sql_lower)
     names: set[str] = set()
-    for offset, parts in entries:
+    for offset, end, parts in entries:
         name = parts[-1].lower()
         if len(parts) == 1 and any(
             visible_from < offset <= block_end for visible_from, block_end in scopes.get(name, ())
         ):
             continue
-        occurrence = _name_reference_re(name).search(sql_lower, offset)
-        if occurrence is None or masked[occurrence.start() : occurrence.end()] != name:
+        occurrences = _name_reference_re(name).finditer(sql_lower, offset, end)
+        if not any(masked[m.start() : m.end()] == name for m in occurrences):
             continue
         names.add(name)
     return frozenset(names)

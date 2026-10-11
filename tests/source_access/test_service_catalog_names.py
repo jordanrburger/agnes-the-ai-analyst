@@ -402,5 +402,6 @@ def test_table_position_entries_point_at_each_reference():
     masked = mask_engine_sql(sql, dialect="bigquery", mask_identifiers=False)
     entries = table_position_entries(sql)
     assert entries
-    for offset, parts in entries:
+    for offset, end, parts in entries:
         assert masked[offset:].lstrip("`").startswith(parts[0])
+        assert masked[offset:end].rstrip("`").endswith(parts[-1])

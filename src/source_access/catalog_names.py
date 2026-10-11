@@ -135,7 +135,7 @@ def _violation(parts: list[str], names: frozenset[str]) -> str | None:
     return None
 
 
-def _scan(masked: str, visit: Callable[[list[str], int], str | None]) -> str | None:
+def _scan(masked: str, visit: Callable[[list[str], int, int], str | None]) -> str | None:
     state = _Scan()
     tokenized = _tokens_with_starts(masked)
     tokens = [(kind, text) for kind, text, _start in tokenized]
@@ -154,7 +154,7 @@ def _scan(masked: str, visit: Callable[[list[str], int], str | None]) -> str | N
             table = frame.expect_table and not (len(parts) == 1 and single in _CLAUSE_WORDS)
             calls = end < len(tokens) and tokens[end] == ("other", "(")
             if table and not calls:
-                found = visit(parts, starts[i])
+                found = visit(parts, starts[i], starts[end - 1] + len(tokens[end - 1][1]))
                 if found:
                     return found
             if table:
@@ -216,17 +216,17 @@ def _keyword(state: _Scan, frame: _Frame, word: str) -> None:
 
 
 def table_position_names(sql: str) -> list[list[str]]:
-    return [parts for _start, parts in table_position_entries(sql)]
+    return [parts for _start, _end, parts in table_position_entries(sql)]
 
 
-def table_position_entries(sql: str) -> list[tuple[int, list[str]]]:
+def table_position_entries(sql: str) -> list[tuple[int, int, list[str]]]:
     from src.sql_masking import mask_engine_sql
 
     masked = mask_engine_sql(sql or "", dialect="bigquery", mask_identifiers=False)
-    found: list[tuple[int, list[str]]] = []
+    found: list[tuple[int, int, list[str]]] = []
 
-    def _collect(parts: list[str], start: int) -> None:
-        found.append((start, [p.strip() for p in parts]))
+    def _collect(parts: list[str], start: int, end: int) -> None:
+        found.append((start, end, [p.strip() for p in parts]))
 
     if _scan(masked, _collect) is not None:
         raise ValueError("unbalanced parenthesis")
@@ -266,7 +266,7 @@ def physical_reference(sql: str, *, catalog_names: Iterable[str] = ()) -> str | 
     if "`" in masked:
         return "a backtick-quoted name"
     names = frozenset(n.lower() for n in catalog_names if n)
-    return _scan(masked, lambda parts, _start: _violation(parts, names))
+    return _scan(masked, lambda parts, _start, _end: _violation(parts, names))
 
 
 def _catalog_names() -> list[str]:
