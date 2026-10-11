@@ -1,8 +1,9 @@
-# Group sources: Okta
+# Group sources: Okta and Microsoft Entra ID
 
-Agnes can read each user's groups from the Okta API and mirror them as groups
-in Agnes. [`auth-groups.md`](auth-groups.md) covers the Google Workspace group
-sync; this page covers Okta.
+Agnes can read each user's groups from a directory's API with an app
+credential and mirror them as groups in Agnes, independently of how the user
+signs in. [`auth-groups.md`](auth-groups.md) covers the Google Workspace group
+sync; this page covers Okta and, further down, [Microsoft Entra ID](#microsoft-entra-id).
 
 ## What it does
 
@@ -217,3 +218,148 @@ group-source okta`.
   it answers `409 not_google_account` for an account without a Google origin.
 - **Test** and **Turn on** each allow 20 requests per hour per client IP;
   the two limits are counted separately.
+
+## Microsoft Entra ID
+
+The Entra group source reads each user's transitive Entra groups through
+Microsoft Graph with an app registration's client credentials, at most every
+15 minutes per active user, whatever door the person signs in through:
+the built-in `microsoft` provider, the runtime `sso` provider's Entra preset,
+or Google. It exists because the sign-in-time sync in
+[`auth-microsoft-oauth.md`](auth-microsoft-oauth.md#entra-group-sync-off-by-default)
+reaches Agnes only at sign-in: a person moved out of an Entra group kept the
+Agnes group, every grant on it and every `$user_groups` policy, until their
+next sign-in, and a long-lived session or PAT held it for weeks.
+
+### One truth, one writer sentinel
+
+The source writes the **same rows the sign-in sync writes**: memberships with
+`source='microsoft_sync'`, groups keyed `entra:<object id>`, created by
+`system:microsoft-sync`. A refresh replaces the user's whole `microsoft_sync`
+set, so a membership a Microsoft sign-in wrote is removed by the next
+background refresh that no longer sees it, within 15 minutes. A separate
+source name would have left the sign-in rows standing after the directory
+said the group was gone, which is the problem this source exists to close.
+The SharePoint ACL mirror keys the same Entra groups identically
+(`src/entra_identity.py`), so all three writers converge on one row per
+group; a group row the sign-in sync or the ACL mirror created is adopted,
+never duplicated, and a row with that key created by anyone else is skipped.
+
+### Set it up
+
+The admin enters the tenant and client IDs, stores the client secret, and
+sees which groups Agnes found before turning the source on. The source needs
+the Postgres app-state backend; on the DuckDB backend its endpoints answer
+`501 requires_postgres_backend`.
+
+| Step | Panel (`/admin/server-config`, Group sync card) | CLI |
+|---|---|---|
+| 1. Ask the Entra admin for an app registration (request text below) | **Copy request for your Entra admin** | `agnes admin group-source entra request` |
+| 2. Enter the directory (tenant) ID and the application (client) ID | Tenant ID and Client ID, then **Save** | `agnes admin group-source entra set --tenant-id <guid> --client-id <guid>` |
+| 3. Store the client secret | Client secret | `agnes admin group-source entra set-secret` (hidden prompt) |
+| 4. Test: Agnes looks up your own address and lists the groups it found | **Test with my login** | `agnes admin group-source entra test` (`--login` for another address) |
+| 5. Optionally set a group prefix, then turn the source on | Group name prefix, **Save**, then **Switch group sync on** | `agnes admin group-source entra set --group-prefix <prefix>`, then `agnes admin group-source entra enable` |
+
+Both IDs are GUIDs as shown on the app registration's Overview page; a
+verified domain is not accepted for the tenant, because the binding below
+compares the tenant ID a sign-in token carries (`tid`) with the configured
+one. The client secret is stored encrypted in the vault, so the server needs
+`AGNES_VAULT_KEY` before it can be saved; it is never returned by any
+endpoint. Rotating it does not turn the source off (the new secret is already
+valid at Entra); removing it does. Changing the tenant or client ID turns the
+source off until the next passing test; nothing is removed meanwhile, so
+memberships read from the previous tenant stand until **Switch off** removes
+them (accounts bound to the previous tenant are then `other_tenant` and
+untouched until an admin unlinks them or the source is turned off).
+
+Other commands: `agnes admin group-source entra status`, `disable`,
+`clear-secret`, `bindings` and `unlink`.
+
+### What the Entra admin does
+
+1. Entra admin center → **App registrations** → **New registration** (any
+   name, no redirect URI; this app never signs anyone in).
+2. **Certificates & secrets** → create a client secret; send it back together
+   with the **Directory (tenant) ID** and **Application (client) ID** from the
+   Overview page.
+3. **API permissions** → **Add a permission** → **Microsoft Graph** →
+   **Application permissions** → `User.Read.All` and `GroupMember.Read.All`.
+4. **Grant admin consent** for the tenant on the same page.
+
+`User.Read.All` is what lets the app look a user up by address and read
+`accountEnabled`; `GroupMember.Read.All` is what
+`GET /users/{id}/transitiveMemberOf` needs. Graph's documented alternatives
+(`Group.Read.All`, `Directory.Read.All`) are wider and work too. Without
+admin consent every call answers `403` and the outcome is
+`unavailable:permission_missing`.
+
+### Who gets groups, and how a user is identified
+
+Only accounts Agnes has some proof for: a recorded Microsoft sign-in (the
+built-in provider now records the token's `oid`/`tid` for the account on
+every sign-in), an external SSO identity, a Google sign-in, or memberships
+the Microsoft sign-in sync already wrote. Password and magic-link accounts
+with none of those are recorded as `not_eligible`. An account whose last
+Microsoft sign-in predates this source and that holds no Entra group becomes
+eligible at its next sign-in.
+
+Agnes binds an account to one Entra user and then queries by object ID:
+
+- a Microsoft sign-in binds the token's own `oid` (strongest, no lookup);
+- an `sso` Entra identity in the same tenant binds its subject;
+- otherwise the first refresh looks the account's email up as
+  `userPrincipalName` or `mail` (case-insensitive) — zero hits is
+  `user_gone`, two or more is `unavailable:ambiguous_login`.
+
+From then on a renamed address keeps working and a recycled address does not
+hand one person's groups to another: a bound Entra user that no longer exists
+while another Entra user now holds the address is a `conflict`, its groups are
+cleared, and an admin reviews it (`bindings --conflicts`) and unlinks it.
+
+A person whose Microsoft or SSO sign-in is through a **different tenant** than
+the configured one is left alone: the refresh records `other_tenant` and
+touches nothing, so the groups their sign-in mirrors stand instead of two
+tenants overwriting each other every 15 minutes. The sign-in path mirrors
+the tenant the person actually uses; point the source at that tenant.
+Group names: each group becomes `entra:<object id>` with
+`Mirrored from Microsoft Entra group <mail or display name> (<id>)` as its
+description, read-only in `/admin/access`. The prefix, when set, matches the
+group's `mail` or, failing that, its `displayName`, case-insensitively — the
+same rule as `AGNES_MICROSOFT_GROUP_PREFIX`.
+
+### Outcomes
+
+| Outcome | Meaning | Fix |
+|---|---|---|
+| `applied` | The groups were read and mirrored. | None. |
+| `user_gone` | No Entra user has the address, or the bound account is deleted or `accountEnabled` is false. Entra memberships are removed. | Re-enable the user in Entra, or make the address match. |
+| `not_eligible` | No Microsoft, SSO or Google sign-in is recorded for the account and it holds no Entra group. | Sign in through the identity provider once. |
+| `conflict` | The bound Entra user is gone and another Entra user has this address. Groups are cleared. | Unlink the account. |
+| `other_tenant` | The account signs in through another Entra tenant; its groups are left to the sign-in sync. | Configure the source for the tenant people sign in with. |
+| `unavailable:not_configured` | Tenant ID, client ID or client secret is missing. | Enter them, store the secret. |
+| `unavailable:client_rejected` / `client_not_found` / `tenant_not_found` | Entra did not issue a token for these IDs and this secret. | Check the IDs and the secret against the app registration. |
+| `unavailable:secret_expired` | The client secret has expired. | Create a new one on the app registration and store it. |
+| `unavailable:permission_missing` | Graph answered `403`. | Grant the two application permissions and admin consent. |
+| `unavailable:unauthorized` | Graph rejected the token. | Check the client ID and the secret. |
+| `unavailable:rate_limited` / `server_error` / `network` / `bad_response` | Graph could not be used right now. Memberships stay. | Retry later; check egress to `graph.microsoft.com` and `login.microsoftonline.com`. |
+| `unavailable:too_many_groups` | More than 50 pages of 999 groups. | Remove the user from some groups. |
+| `unavailable:ambiguous_login` | More than one Entra user has the address. | Remove the duplicate in Entra. |
+| `unavailable:binding_conflict` | Another account is already bound to this Entra user. | Unlink the other account. |
+
+### Turning it off
+
+**Switch group sync off** (`agnes admin group-source entra disable`) removes
+every `microsoft_sync` membership — including those a Microsoft sign-in
+wrote, since they are the same rows — while groups and their grants stay. The
+sign-in sync, if enabled, writes them again at each person's next sign-in,
+and turning the source back on restores them within 15 minutes of each
+user's next request.
+
+### Limits
+
+- One token request an hour, and per active user every 15 minutes one user
+  lookup plus one group listing request per 999 groups.
+- Global Microsoft cloud only (`graph.microsoft.com`); national clouds are not
+  supported.
+- **Test** and **Switch on** each allow 20 requests per hour per client IP.
+

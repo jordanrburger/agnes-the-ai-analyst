@@ -737,6 +737,7 @@ from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -2261,7 +2262,9 @@ async def lifespan(app):
                     # the provider's handles translate the engine's SSE stream
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
-                    provider = KaiEngineProvider(base_url=app.state.chat_config.kai_agent_url)
+                    provider = KaiEngineProvider(
+                        base_url=app.state.chat_config.kai_agent_url, chat_config=app.state.chat_config
+                    )
                     # `daily_anthropic_spend_usd` and `max_session_tokens` are
                     # metered on this provider too, from the usage the broker
                     # observes while forwarding the engine's LLM calls
@@ -3416,6 +3419,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)

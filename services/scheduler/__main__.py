@@ -634,6 +634,18 @@ def _admin_queue_notifications_schedule() -> "str | None":
     return "every 5m"
 
 
+def _sharepoint_crawl_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
+        return None
+    return "every 1h"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -954,6 +966,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "sharepoint-crawl-watch": {
+        "kind": "sharepoint-crawl-watch",
+        "idempotency_key": "sharepoint-crawl-watch",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -1526,6 +1542,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    crawl_watch_sched = _sharepoint_crawl_watch_schedule()
+    if crawl_watch_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-crawl-watch",
+                crawl_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-crawl-watch"],
             )
         )
 

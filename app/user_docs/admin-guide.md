@@ -205,7 +205,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
 - [Marketplaces](/admin/marketplaces): register the git repositories of
   Claude Code plugins and skills that the instance ingests. They sync
   nightly, and you can sync one on demand. Grant plugins to groups from
-  [Access](/admin/access).
+  [Access](/admin/access). A private repository needs an access token: use
+  one owned by a shared or bot account rather than a person, read-only on
+  that one repository, and record its expiry in the token form (or with
+  `agnes admin marketplace set-token <slug> --expires-at YYYY-MM-DD`). The
+  Token column then shows who set it and counts down to the expiry, turns
+  amber seven days before and red once it has passed, and a sync the host
+  rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a catalog of popular
   servers; pick one, connect it, choose which of its tools to turn on and

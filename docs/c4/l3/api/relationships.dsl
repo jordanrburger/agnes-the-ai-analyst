@@ -43,7 +43,7 @@ apiAuthProviders -> coordination "Auth rate-limit buckets" "Redis"
 apiAuthProviders -> apiPatResolver "Mints the session JWT and signs connect state" "in-process"
 
 apiGroupSync -> googleWorkspace "Directory groups.list" "HTTPS"
-apiGroupSync -> entra "transitiveMemberOf" "Microsoft Graph"
+apiGroupSync -> entra "transitiveMemberOf with the sign-in token or app-only client credentials" "Microsoft Graph"
 apiGroupSync -> oidcIdp "Okta users and groups" "HTTPS"
 apiGroupSync -> appState "Source-owned groups, memberships and sync snapshots" "SQL"
 
@@ -63,8 +63,9 @@ apiGrants -> apiLibraryModels "Stack-gates every non-admin table check through t
 apiGrants -> apiRepositories "resource_grants, groups and memberships" "in-process"
 
 apiIdentityApi -> apiAccess "Admin and resource gates" "in-process"
-apiIdentityApi -> apiConfig "SSO client secret and Okta key" "in-process"
+apiIdentityApi -> apiConfig "SSO client secret, Okta key and Entra client secret" "in-process"
 apiIdentityApi -> oidcIdp "Validates SSO discovery and tests the Okta client" "HTTPS"
+apiIdentityApi -> entra "Tests the Entra group source client" "Microsoft Graph"
 apiIdentityApi -> appState "Users, groups, members, grants and tokens" "SQL"
 apiIdentityApi -> apiSessionTelemetry "Purges a deleted user's sessions, usage rows and transcripts" "in-process"
 apiIdentityApi -> gwChatApi "Stops a deleted user's live chat sessions before the purge" "in-process"
