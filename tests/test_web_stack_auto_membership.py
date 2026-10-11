@@ -179,3 +179,68 @@ class TestSubscribeResolvesReference:
         r = c.delete("/api/stack/subscription/data_package/slug-unsub-pkg", headers=_auth(token))
         assert r.status_code == 204, r.text
         assert self._stored_ids(seeded_app, token)[pkg_id]["materialized"] is False
+
+
+class TestHiddenRequiredResourceIsNotDisclosed:
+    def _hidden_required(self):
+        from src.db import get_system_db
+        from src.repositories.data_packages import DataPackagesRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from app.services.stack_resolver import HIDDEN_STATUSES
+
+        conn = get_system_db()
+        DataPackagesRepository(conn).create(
+            name="Hidden Req",
+            slug="hidden-required-pkg",
+            description="d",
+            icon=None,
+            color=None,
+            created_by="test",
+            status=sorted(HIDDEN_STATUSES)[0],
+        )
+        pkg_id = conn.execute("SELECT id FROM data_packages WHERE slug = 'hidden-required-pkg'").fetchone()[0]
+        gid = conn.execute("SELECT id FROM user_groups WHERE name = 'Everyone'").fetchone()[0]
+        for member in ("analyst1", "admin1"):
+            UserGroupMembersRepository(conn).add_member(member, gid, source="test")
+        conn.execute(
+            "INSERT INTO resource_grants(id, group_id, resource_type, resource_id, "
+            "requirement, assigned_at, assigned_by) "
+            "VALUES (?, ?, 'data_package', ?, 'required', CURRENT_TIMESTAMP, 'test')",
+            [str(uuid.uuid4()), gid, pkg_id],
+        )
+        conn.close()
+
+    def _answer(self, r):
+        return (r.status_code, r.content)
+
+    def test_non_admin_delete_matches_unknown(self, seeded_app):
+        self._hidden_required()
+        c = seeded_app["client"]
+        h = _auth(seeded_app["analyst_token"])
+        hidden = c.delete("/api/stack/subscription/data_package/hidden-required-pkg", headers=h)
+        unknown = c.delete("/api/stack/subscription/data_package/no-such-package", headers=h)
+        assert self._answer(hidden) == self._answer(unknown)
+        assert hidden.status_code == 204
+
+    def test_non_admin_subscribe_matches_unknown(self, seeded_app):
+        self._hidden_required()
+        c = seeded_app["client"]
+        h = _auth(seeded_app["analyst_token"])
+        answers = []
+        for ref in ("hidden-required-pkg", "no-such-package"):
+            r = c.post(
+                "/api/stack/subscribe",
+                json={"resource_type": "data_package", "resource_id": ref},
+                headers=h,
+            )
+            answers.append((r.status_code, r.json()["detail"]))
+        assert answers[0] == answers[1] == (403, "no_grant")
+
+    def test_admin_delete_still_reports_required(self, seeded_app):
+        self._hidden_required()
+        r = seeded_app["client"].delete(
+            "/api/stack/subscription/data_package/hidden-required-pkg",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 400
+        assert "cannot_remove_required" in r.text

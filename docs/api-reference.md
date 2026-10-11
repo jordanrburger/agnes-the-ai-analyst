@@ -7846,7 +7846,7 @@ opens it and waits for the connection.
 
 ### `/api/stack` — Stack subscriptions
 
-`resource_id` on `POST /api/stack/subscribe` and `DELETE /api/stack/subscription/{resource_type}/{resource_id}` accepts the resource id or its slug; an unknown reference answers `404 no_such_resource` to an admin and `403 no_grant` (subscribe) to anyone else, and a reference matching two different resources answers `409 ambiguous_resource_reference`.
+`resource_id` on `POST /api/stack/subscribe` and `DELETE /api/stack/subscription/{resource_type}/{resource_id}` accepts the resource id or its slug; an unknown reference answers `404 no_such_resource` to an admin and `403 no_grant` (subscribe) to anyone else, and a reference matching two different resources answers `409 ambiguous_resource_reference`. For a non-admin, a resource that `GET /api/stack` does not list for them is answered exactly like an unknown one (`403 no_grant` on subscribe, a silent `204` on unsubscribe).
 
 - /api/stack
 - /api/stack/browse

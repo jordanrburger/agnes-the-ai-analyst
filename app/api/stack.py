@@ -219,6 +219,10 @@ def _resolve_resource_id(rt: ResourceType, reference: str) -> Optional[str]:
     return row["id"] if row else None
 
 
+def _visible_to_non_admin(user: dict, rt: ResourceType, resource_id: str) -> bool:
+    return resource_id in {e.id for e in StackResolver().browse(user["id"], rt)}
+
+
 def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     """The mutation body of ``POST /api/stack/subscribe`` — see the route's
     own docstring for the auto-membership vs. classic semantics.
@@ -234,6 +238,8 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
             raise HTTPException(status_code=404, detail="no_such_resource")
         raise HTTPException(status_code=403, detail="no_grant")
     resource_id = resolved
+    if not is_user_admin(user["id"]) and not _visible_to_non_admin(user, rt, resource_id):
+        raise HTTPException(status_code=403, detail="no_grant")
     if not can_access(user["id"], rt.value, resource_id):
         raise HTTPException(status_code=403, detail="no_grant")
     resolver = StackResolver()
@@ -257,6 +263,8 @@ def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None
         if is_user_admin(user["id"]):
             raise HTTPException(status_code=404, detail="no_such_resource")
     else:
+        if not is_user_admin(user["id"]) and not _visible_to_non_admin(user, rt, resolved):
+            return
         resource_id = resolved
     resolver = StackResolver()
     resolver.remove_from_stack(user["id"], rt, resource_id)

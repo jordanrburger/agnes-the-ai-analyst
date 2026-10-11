@@ -244,7 +244,7 @@ def stack_add(
                 raise typer.Exit(1)
             if detail == "ambiguous_resource_reference":
                 typer.echo(
-                    f"'{resource_id}' matches two {rt} resources (one by id, one by slug). Use the {rt} id from `agnes stack browse`.",
+                    f"'{resource_id}' is both the id of one {rt} and the slug of another, so the two cannot be told apart. An admin has to change that slug before either can be addressed by it.",
                     err=True,
                 )
                 raise typer.Exit(1)
@@ -293,7 +293,7 @@ def stack_remove(
             raise typer.Exit(1)
         if detail == "ambiguous_resource_reference":
             typer.echo(
-                f"'{resource_id}' matches two {rt} resources (one by id, one by slug). Use the {rt} id from `agnes stack browse`.",
+                f"'{resource_id}' is both the id of one {rt} and the slug of another, so the two cannot be told apart. An admin has to change that slug before either can be addressed by it.",
                 err=True,
             )
             raise typer.Exit(1)
