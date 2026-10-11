@@ -326,14 +326,6 @@ def _owner_ids_for_type(
     result for that row's granter``, not hard-coded to the agent's owner.
     "Owner" below means "whichever identity this call is checking".
 
-    Plain group grants for every type, plus the derivations that reflect
-    how a real user actually holds data access — both deliberately
-    god-mode-free (SR-1: an admin identity's agent gets the admin's
-    *explicit* grants, never the short-circuit):
-
-    - COLLECTION: group grants ∪ collections the identity created (ownership
-      grants access — ``accessible_collection_ids``).
-
     ``owner_pkgs`` lets the caller pass this identity's package set in when it
     has already resolved it. :func:`resolve_agent_authority` may call this
     for the owner AND for one or more granters per request, so leaving each
