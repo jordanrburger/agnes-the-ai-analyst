@@ -5858,7 +5858,9 @@ field ever being non-empty.
   across every one of their own chats, each with a `conversion` status
   (`pending`, `ready`, `failed`, `refused`, `unavailable`, or `null` when no
   PDF conversion was ever requested for it). A `POST` with `register_as_table`
-  whose file lands but cannot be read as a table still answers `200` with
+  requires a `.csv`, `.xlsx` or `.parquet` filename (case-insensitive); other
+  extensions answer `422` before the file is saved. A supported file
+  that lands but cannot be read as a table still answers `200` with
   the file kept: `table_name` is `null` and `registration_error` says why
   (`agnes chat upload --as-table` exits non-zero on that answer)
 - /api/chat/uploads/{upload_id}/attach — `POST`, widens an existing upload's
