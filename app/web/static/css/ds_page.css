@@ -215,7 +215,7 @@
   .ds-badge.badge-ok     { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .ds-badge.badge-ok::before     { background: var(--ds-accent-success-ink); }
   .ds-badge.badge-warn   { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
-  .ds-badge.badge-warn::before   { background: var(--ds-accent-warn-line); }
+  .ds-badge.badge-warn::before   { background: var(--ds-accent-warn-icon); }
   .ds-badge.badge-danger { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
   .ds-badge.badge-danger::before { background: var(--ds-accent-danger-line); }
   /* The file-source card's error-category badges are BUTTONS (they open the
@@ -1273,7 +1273,7 @@
      being observed — a run past its checkpoint window renders `stalled`
      with a static warn dot, never an unbounded pulse. */
   .ext-dot--live { animation: ext-pulse 1.6s var(--ds-ease-standard) infinite; }
-  .ext-dot--warn { background: var(--ds-accent-warn-ink); }
+  .ext-dot--warn { background: var(--ds-accent-warn-icon); }
   .ext-dot--danger { background: var(--ds-accent-danger-ink); }
   .ext-dot--ok { background: var(--ds-accent-success-ink); }
   .ext-dot--idle { background: var(--ds-text-muted); }

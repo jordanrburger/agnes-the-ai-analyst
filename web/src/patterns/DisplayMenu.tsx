@@ -74,7 +74,7 @@ function DisplayMenuBody({
       <Button
         type="button"
         variant="invisible"
-        size="small"
+        size={compact ? 'icon-sm' : 'small'}
         aria-label={compact ? `Display${changed ? ' (changed)' : ''}` : undefined}
       >
         <SlidersHorizontal aria-hidden size={16} />

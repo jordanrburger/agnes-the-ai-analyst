@@ -440,7 +440,7 @@ export function FacetFilter<T>({
       {trigger === 'add' ? (
         <ToolbarButton
           ref={button}
-          className={n > 0 ? 'tb-btn--icon' : undefined}
+          iconOnly={n > 0}
           icon={<Plus aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
@@ -454,7 +454,7 @@ export function FacetFilter<T>({
       ) : trigger === 'icon' ? (
         <ToolbarButton
           ref={button}
-          className="tb-btn--icon"
+          iconOnly
           icon={<ListFilter aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
@@ -469,6 +469,7 @@ export function FacetFilter<T>({
           icon={<ListFilter aria-hidden size={16} />}
           aria-haspopup="true"
           aria-expanded={open}
+          aria-label={n > 0 ? `Filter, ${n} applied` : undefined}
           active={n > 0}
           count={n}
           onClick={toggleMenu}

@@ -165,6 +165,7 @@
     var noResultsEl = cfg.noResults ? qs(cfg.noResults) : null;
     var chipsEl = cfg.chips ? qs(cfg.chips) : null;
     var filterBtn = cfg.filterBtn ? qs(cfg.filterBtn) : null;
+    var filterBaseLabel = filterBtn ? filterBtn.getAttribute('aria-label') : null;
     var menuEl = cfg.menu ? qs(cfg.menu) : null;
     var facets = cfg.facets || [];
 
@@ -820,7 +821,10 @@
       if (filterBtn) {
         var badge = filterBtn.querySelector('.fbar-filter__n');
         filterBtn.classList.toggle('is-active', n > 0);
-        if (badge) { badge.textContent = n; badge.hidden = n === 0; }
+        if (badge) { badge.textContent = n > 0 ? String(n) : ''; badge.hidden = n === 0; }
+        if (n > 0) filterBtn.setAttribute('aria-label', (filterBaseLabel || 'Filter') + ', ' + n + ' applied');
+        else if (filterBaseLabel) filterBtn.setAttribute('aria-label', filterBaseLabel);
+        else filterBtn.removeAttribute('aria-label');
       }
       renderChips();
       syncCatCounts();
