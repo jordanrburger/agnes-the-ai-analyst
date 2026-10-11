@@ -7709,8 +7709,7 @@ def test_message_length_refusal_preserves_history_and_reads_live_limit(manager, 
         manager._provider.spawn = AsyncMock(return_value=handle)
         session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
-        attach_task = asyncio.create_task(manager.attach(session.id, ws))
-        await _wait_until(lambda: session.id in manager._live)
+        await manager.attach(session.id, ws)
         with pytest.raises(RuntimeError, match="^message_too_long$"):
             await manager.send_user_message(session.id, "é" * 6)
         assert not manager._repo.list_messages(session.id)
@@ -7722,7 +7721,6 @@ def test_message_length_refusal_preserves_history_and_reads_live_limit(manager, 
         assert contents == ["é" * 5, "é" * 6]
         await manager.kill(session.id, reason="test_done")
         handle.emit_eof()
-        await attach_task
 
     asyncio.run(_run())
 
