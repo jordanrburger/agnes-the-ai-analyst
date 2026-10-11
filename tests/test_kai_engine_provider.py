@@ -5017,6 +5017,15 @@ def _large_document_chat(tmp_path, monkeypatch):
     return session_dir, {"AGNES_SESSION_ID": chat_id, "AGNES_USER_EMAIL": "u@x"}
 
 
+def _set_live_part_limit(tmp_path, limit):
+    from app import instance_config
+
+    state = tmp_path / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    (state / "instance.yaml").write_text(f"chat:\n  sidecar_max_parts: {limit}\n")
+    instance_config.reset_cache()
+
+
 def _provider_with_cap(engine, cap=None):
     config = ChatConfig(sidecar_max_parts=cap) if cap else ChatConfig()
     return KaiEngineProvider(
@@ -5058,11 +5067,8 @@ def test_a_capped_document_is_resent_once_the_part_limit_is_raised(tmp_path, mon
 
 
 def test_an_open_chat_resends_a_capped_document_once_the_part_limit_is_raised(tmp_path, monkeypatch):
-    from app.chat import kai_engine_provider as kep
-
     session_dir, env = _large_document_chat(tmp_path, monkeypatch)
-    live_limit = [2]
-    monkeypatch.setattr(kep.chat_config_live, "sidecar_max_parts", lambda config: live_limit[0])
+    _set_live_part_limit(tmp_path, 2)
 
     async def _run():
         engine = FakeEngine()
@@ -5079,7 +5085,7 @@ def test_an_open_chat_resends_a_capped_document_once_the_part_limit_is_raised(tm
             await _drain_until_done(handle)
         before = len(engine.chat_requests)
 
-        live_limit[0] = 6
+        _set_live_part_limit(tmp_path, 6)
         await _send(handle, {"type": "user_msg", "text": "and what about the risks?"})
         await _drain_until_done(handle)
         await handle.kill()
