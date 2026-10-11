@@ -1,3 +1,4 @@
+import { defaultStringifySearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { FacetSelection } from '../../patterns'
 
@@ -39,4 +40,8 @@ export function useListState(search: ListSearch, update: (patch: ListSearch) => 
     })
   }
   return { term, setTerm, selection, setSelection }
+}
+
+export function viewHref(path: string, search: ListSearch, view: string | undefined): string {
+  return path + defaultStringifySearch({ ...search, view })
 }

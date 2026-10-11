@@ -16,7 +16,12 @@ import {
   PROPOSAL_VIEWS,
   type ProposalView,
 } from '../../../features/improvement/proposal-columns'
-import { listSearch, useListState, type ListSearch } from '../../../features/improvement/listState'
+import {
+  listSearch,
+  useListState,
+  viewHref,
+  type ListSearch,
+} from '../../../features/improvement/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
 
 const SUBTITLE =
@@ -77,7 +82,7 @@ function ReviewRoute() {
             id: v.id,
             label: v.label,
             count: all?.filter((row) => inView(row, v.id)).length,
-            href: v.id === 'waiting' ? IMPROVEMENT_PATH : `${IMPROVEMENT_PATH}?view=${v.id}`,
+            href: viewHref(IMPROVEMENT_PATH, search, v.id === 'waiting' ? undefined : v.id),
           }))}
           activeId={view}
           onSelect={(id) =>

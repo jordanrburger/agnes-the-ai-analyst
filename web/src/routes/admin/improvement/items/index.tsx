@@ -14,6 +14,7 @@ import { improvementTabs, itemPath, ITEMS_PATH } from '../../../../features/impr
 import {
   listSearch,
   useListState,
+  viewHref,
   type ListSearch,
 } from '../../../../features/improvement/listState'
 import type { Item } from '../../../../features/improvement/types'
@@ -63,7 +64,7 @@ function ItemsRoute() {
           views={ITEM_VIEWS.map((v) => ({
             id: v.id,
             label: v.label,
-            href: v.id === 'active' ? ITEMS_PATH : `${ITEMS_PATH}?view=${v.id}`,
+            href: viewHref(ITEMS_PATH, search, v.id === 'active' ? undefined : v.id),
           }))}
           activeId={view}
           onSelect={(id) =>
