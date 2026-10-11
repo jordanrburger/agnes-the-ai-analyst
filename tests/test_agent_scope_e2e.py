@@ -404,13 +404,12 @@ def test_agent_reads_an_in_scope_table_through_the_v2_endpoints(scoped_agent_env
 
 @pytest.fixture
 def shared_agent_env(scoped_agent_env):
-    from src.repositories import agents_repo, chat_session_repo, ticket_repo
-    from src.repositories.users import UserRepository
+    from src.repositories import agents_repo, chat_session_repo, ticket_repo, users_repo
     from tests.conftest import grant_table_via_package
 
     env = scoped_agent_env
+    users_repo().create(id="caller1", email="caller@test.com", name="Caller")
     conn = get_system_db()
-    UserRepository(conn).create(id="caller1", email="caller@test.com", name="Caller")
     grant_table_via_package(conn, env["t1_id"], "caller1", group_name="e2e-shared-agent-caller-pkg")
     _grant_table_direct(conn, env["t1_id"], "caller1", "e2e-shared-agent-caller-direct")
     conn.close()

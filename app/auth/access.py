@@ -1210,7 +1210,7 @@ def mint_agent_session_jwt(session_id: str, *, ttl: int = 3600) -> str:
 
     The resolver (``app.auth.pat_resolver``) rebuilds the agent's resolved
     authority live per request
-    (``src.agent_scope_intersection.resolve_caller_authority``), so narrowing
+    (``src.agent_scope_intersection.resolve_agent_authority``), so narrowing
     an agent or revoking a grant takes effect on the very next request — no
     stale-replay window.
 

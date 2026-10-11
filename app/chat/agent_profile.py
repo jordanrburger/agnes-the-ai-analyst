@@ -26,7 +26,7 @@ v96 schema) into the existing spawn-time `ChatProfile` mechanism
    Live enforcement lives elsewhere: the broker mints an ``agent_session``
    JWT for a narrowing agent (``app/api/broker.py::_mint_identity_jwt``),
    the resolver turns it into an ``AgentPrincipal`` whose ``intersection`` is
-   ``resolve_caller_authority(agent_id, caller)`` — the agent's OWN resolved
+   ``resolve_agent_authority(agent_id)`` — the agent's OWN resolved
    authority per ``agent_scope.granted_by`` (C2.2's D-C2 resolution;
    ``src/agent_scope_intersection.py``, recomputed live per request) — and
    the tables/marketplace/MCP seams honor that principal directly. This

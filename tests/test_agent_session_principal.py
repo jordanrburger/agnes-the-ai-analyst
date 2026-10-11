@@ -470,26 +470,20 @@ def test_broker_misconfigured_agent_mode_takes_enforced_path(e2e_env):
 
 
 def _grant_tables(user_id, table_ids):
-    from src.repositories.resource_grants import ResourceGrantsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
 
-    conn = get_system_db()
-    group = UserGroupsRepository(conn).create(name=f"grp_{uuid.uuid4().hex[:8]}", created_by="test")
-    UserGroupMembersRepository(conn).add_member(user_id, group["id"], source="admin", added_by="test")
+    group = user_groups_repo().create(name=f"grp_{uuid.uuid4().hex[:8]}", created_by="test")
+    user_group_members_repo().add_member(user_id, group["id"], source="admin", added_by="test")
     for table_id in table_ids:
-        ResourceGrantsRepository(conn).create(group["id"], "table", table_id, assigned_by="test")
-    conn.close()
+        resource_grants_repo().create(group["id"], "table", table_id, assigned_by="test")
 
 
 def _make_admin(user_id):
     from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories import user_group_members_repo, user_groups_repo
 
-    conn = get_system_db()
-    admin_gid = conn.execute("SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]).fetchone()[0]
-    UserGroupMembersRepository(conn).add_member(user_id, admin_gid, source="system_seed")
-    conn.close()
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member(user_id, admin_group["id"], source="system_seed")
 
 
 def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env):

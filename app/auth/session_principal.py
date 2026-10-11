@@ -34,7 +34,7 @@ class AgentPrincipal:
     """Auth subject of a live agent-scoped session (V1d).
 
     Effective authority = the agent's own resolved authority
-    (``resolve_caller_authority``, C2.2) — a *restriction* of its owner's
+    (``resolve_agent_authority``, C2.2) — a *restriction* of its owner's
     self-declared access, never an elevation of it, and never the Admin
     god-mode short-circuit: a self-declared item (including one an admin
     OWNER declared for their own agent) always narrows to that identity's
