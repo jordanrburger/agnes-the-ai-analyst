@@ -616,7 +616,7 @@ async def _handle_mention(app, event: dict) -> None:
     first = repo.get_slack_thread_session(channel, thread_ts)
     anchor = mine if mine is not None else first
 
-    if mine is None and first is not None and getattr(first, "agent_id", None) is None:
+    if first is not None and getattr(first, "agent_id", None) is None and first.user_email != user_email:
         owner_row = users_repo().get_by_email(first.user_email)
         owner_slack_id = owner_row.get("slack_user_id") if owner_row else None
         owner_ref = f"<@{owner_slack_id}>" if owner_slack_id else "another user"

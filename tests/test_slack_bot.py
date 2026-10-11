@@ -1021,6 +1021,35 @@ def test_mention_ownership_reject_ephemeral(monkeypatch):
     assert mgr.created == []
 
 
+def test_mention_human_thread_stays_its_first_starters_after_a_racing_second_session(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    posts = []
+
+    async def _fake_ep(ch, u, txt):
+        posts.append(txt)
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", _fake_ep)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    _seed_bound_chat_user(conn, email="first@x", slack_id="U_FIRST")
+    _seed_bound_chat_user(conn, email="racer@x", slack_id="U_RACER")
+    _allow_channel(conn)
+    conn.execute(
+        "INSERT INTO chat_sessions(id, user_email, surface, slack_channel_id, slack_thread_ts, title, started_at) "
+        "VALUES ('s_first', 'first@x', 'slack_thread', 'C_OK', '9.21', NULL, TIMESTAMP '2026-01-01 00:00:00'), "
+        "('s_racer', 'racer@x', 'slack_thread', 'C_OK', '9.21', NULL, TIMESTAMP '2026-01-01 00:00:01')"
+    )
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    event = {"channel": "C_OK", "ts": "9.22", "thread_ts": "9.21", "user": "U_RACER", "text": "<@U07BOT> hi"}
+    asyncio.run(ev._handle_mention(app, event))
+    assert posts and "belongs to <@U_FIRST>" in posts[0]
+    assert mgr.created == [] and mgr.sent == []
+
+
 def test_mention_same_thread_reuses_session(monkeypatch):
     """A second mention in the same thread by the OWNER must NOT be rejected
     (no ownership reject) and proceeds to send. (Real dedup to a single row is
