@@ -6133,7 +6133,8 @@ value falls back to `oldest` rather than erroring. Every ordering carries an
 `id ASC` tie-break, because files uploaded in one batch share a `created_at`
 and without it a page boundary would repeat or skip rows.
 
-**`GET /api/collections/search`** ranks chunks with a server-side cap
+**`GET /api/collections/search`** accepts `q` of at most 2,000 characters; a
+longer query answers `422` validation error before ranking. It ranks chunks with a server-side cap
 (`collections.search_max_chunks`, default 25000) on how many chunks of the
 caller's accessible collections a single request may rank — the point
 `scripts/bench_retrieval.py` measured at ~371 MB peak RSS. It composes with
@@ -6987,7 +6988,8 @@ metered server-side.
   `knowledge` hits are the memory items that reach the caller and carry
   `revision`; there are none while `corporate_memory_v2.enabled` is off or on
   the DuckDB backend.
-  Params: `q` (required), `k` (1–50,
+  Params: `q` (required, 1–2,000 characters; longer queries answer `422`
+  validation error), `k` (1–50,
   default 10). Triple-surface: `agnes search` + MCP tool `knowledge_search`.
   The CLI's scope is `auto` by default (`--scope auto|server|local`; the
   older `--local` is a frozen alias for `--scope local`): the server

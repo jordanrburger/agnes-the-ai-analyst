@@ -52,7 +52,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
@@ -453,7 +453,7 @@ def _truncated_note(cap: int | None, source: str | None) -> str:
 
 @router.get("/search")
 async def search_collections(
-    q: str,
+    q: str = Query(..., max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = 10,
     corpus_id: str | None = None,
     path_prefix: str | None = None,
