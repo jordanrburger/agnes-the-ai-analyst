@@ -9583,7 +9583,6 @@ def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
 
     state = load_state(connection_id)
     state["last_run"] = aggregated
-    # The legacy connection-level `ctags` seed (`_ScopeContext.legacy_
     save_state(connection_id, state)
 
     error: Optional[str] = None
