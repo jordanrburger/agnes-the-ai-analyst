@@ -1,0 +1,10 @@
+id: club-renewal-annual
+statement: Club memberships renew annually.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations: []
+questions: []

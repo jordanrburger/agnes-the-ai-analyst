@@ -1,0 +1,27 @@
+id: payroll-cost-includes-employer-tax
+statement: Payroll cost in reports includes employer payroll taxes, not only gross wages.
+audience: finance
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: payroll-corrected-ravi
+  user: ravi@outfitters.example
+  at: '2026-03-13T16:00:00Z'
+  kind: user_corrected
+questions:
+- asker: maya@outfitters.example
+  asked_at: '2026-03-25'
+  question: What was payroll cost in February?
+  expect:
+    must_contain:
+    - employer
+    must_not_contain: []
+    tables:
+    - payroll
+    metrics: []
+    expected_source:
+      memory_item_for: payroll-cost-includes-employer-tax

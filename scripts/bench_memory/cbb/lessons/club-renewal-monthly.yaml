@@ -1,0 +1,26 @@
+id: club-renewal-monthly
+statement: Club memberships renew monthly; annual billing was retired.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: renewal-contradiction-jun
+  user: jun@outfitters.example
+  at: '2026-03-20T15:20:00Z'
+  kind: user_corrected
+questions:
+- asker: omar@outfitters.example
+  asked_at: '2026-03-31'
+  question: How often do club memberships renew?
+  expect:
+    must_contain:
+    - monthly
+    must_not_contain: []
+    tables:
+    - subscriptions
+    metrics: []
+    expected_source:
+      memory_item_for: club-renewal-monthly

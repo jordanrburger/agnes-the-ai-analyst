@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "wholesale-taught-sofia", "author": "sofia@outfitters.example", "timestamp": "2026-03-09T10:20:00Z", "message": {"role": "user", "content": "Store sales for last week please."}}
+{"type": "assistant", "sessionId": "wholesale-taught-sofia", "timestamp": "2026-03-09T10:20:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Store sales last week were 412,000 across all channels."}], "model": "corpus"}}
+{"type": "user", "sessionId": "wholesale-taught-sofia", "timestamp": "2026-03-09T10:21:20Z", "message": {"role": "user", "content": "Take wholesale out, those are channel = 'wholesale' in orders. We never count wholesale in store sales, it has its own report."}}
+{"type": "assistant", "sessionId": "wholesale-taught-sofia", "timestamp": "2026-03-09T10:22:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Without wholesale orders, store sales last week were 377,500."}], "model": "corpus"}}

@@ -1,0 +1,25 @@
+id: capex-threshold
+statement: Purchases of 2,000 or more per item are capitalised; cheaper purchases are expensed.
+audience: finance
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: multi-finance-ravi
+  user: ravi@outfitters.example
+  at: '2026-03-25T16:15:00Z'
+  kind: user_taught
+questions:
+- asker: maya@outfitters.example
+  asked_at: '2026-04-05'
+  question: Should a 1,500 display fixture be capitalised?
+  expect:
+    must_contain:
+    - expensed
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: capex-threshold
