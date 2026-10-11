@@ -466,3 +466,40 @@ def test_broker_misconfigured_agent_mode_takes_enforced_path(e2e_env):
 
     payload = verify_token(_mint_identity_jwt(session_id))
     assert payload["typ"] == "agent_session"
+
+
+def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env, monkeypatch):
+    import src.agent_scope_intersection as intersection_mod
+    from app.auth.access import mint_agent_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.session_identity import content_principal
+    from src.repositories import users_repo
+
+    owner_id, _owner_email = _make_user()
+    caller_id, caller_email = _make_user()
+    admin_caller_id, admin_caller_email = _make_user()
+    reach = {owner_id: {"t1", "t2"}, caller_id: {"t1"}, admin_caller_id: set()}
+    monkeypatch.setattr(
+        intersection_mod,
+        "_allowed_ids_for_user",
+        lambda uid, rt, conn=None: frozenset(reach.get(uid, set())) if rt == "table" else frozenset(),
+    )
+    monkeypatch.setattr(intersection_mod, "_is_user_admin", lambda uid, conn=None: uid == admin_caller_id)
+
+    agent_id = _make_agent(owner_id)
+    for user_id, email, expected in (
+        (caller_id, caller_email, {"t1"}),
+        (admin_caller_id, admin_caller_email, set()),
+    ):
+        session_id = _make_session(email, agent_id=agent_id)
+        principal, reason = resolve_token_to_user(None, mint_agent_session_jwt(session_id))
+        assert reason is None
+        assert principal.intersection.get("table", frozenset()) == frozenset(expected)
+
+        session = chat_session_repo().get_session(session_id)
+        delivered = content_principal(session, users_repo().get_by_id(user_id))
+        assert delivered.intersection == principal.intersection
+
+    owner_session_id = _make_session(_owner_email, agent_id=_make_agent(owner_id, tables_mode="selected"))
+    owner_principal, _ = resolve_token_to_user(None, mint_agent_session_jwt(owner_session_id))
+    assert owner_principal.intersection == intersection_mod.resolve_agent_authority(owner_principal.agent_id)

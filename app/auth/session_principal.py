@@ -34,7 +34,7 @@ class AgentPrincipal:
     """Auth subject of a live agent-scoped session (V1d).
 
     Effective authority = the agent's own resolved authority
-    (``resolve_agent_authority``, C2.2) — a *restriction* of its owner's
+    (``resolve_caller_authority``, C2.2) — a *restriction* of its owner's
     self-declared access, never an elevation of it, and never the Admin
     god-mode short-circuit: a self-declared item (including one an admin
     OWNER declared for their own agent) always narrows to that identity's
@@ -51,11 +51,7 @@ class AgentPrincipal:
     identity of whoever is actually DRIVING this turn — the agent's OWNER
     when they run their own agent, but a different user when the agent was
     shared to them via a ``ResourceType.AGENT`` grant. Kept ALONGSIDE
-    ``owner_user_id``/``owner_email`` (never replacing them): the agent's
-    *authority* (``intersection``, above) still derives from the owner/
-    granter per C2.2's ``resolve_agent_authority`` — only *row-level access
-    policies* (``src/access_policy.py``) bind to the caller, so each user
-    sharing one agent sees their own rows. Default ``None`` for callers that
+    ``owner_user_id``/``owner_email`` (never replacing them). Default ``None`` for callers that
     construct this dataclass without a distinct caller identity (tests, and
     any resolution path predating C2.3); ``src/access_policy.py`` falls back
     to the owner identity in that case, which reproduces the exact pre-C2.3

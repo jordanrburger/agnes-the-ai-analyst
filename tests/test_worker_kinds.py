@@ -870,7 +870,8 @@ def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own
     seen: dict = {}
     monkeypatch.setattr("app.instance_config.feature_enabled", lambda *a, **k: True)
     monkeypatch.setattr(
-        "src.agent_scope_intersection.resolve_agent_authority", lambda agent_id: {"collection": frozenset({"col1"})}
+        "src.agent_scope_intersection.resolve_caller_authority",
+        lambda agent_id, caller_id: {"collection": frozenset({"col1"})} if caller_id == "caller1" else {},
     )
 
     def _run(payload, *, can_access):
@@ -879,6 +880,8 @@ def test_a_folder_reindex_an_agent_asked_for_is_rechecked_against_the_agents_own
 
     monkeypatch.setattr("connectors.sharepoint.folder_reindex.run_folder_reindex", _run)
 
-    kinds._run_sharepoint_folder_reindex({"requested_by": "u1", "requested_by_agent": "agent_1"})
+    kinds._run_sharepoint_folder_reindex(
+        {"requested_by": "u1", "requested_by_agent": "agent_1", "requested_by_caller": "caller1"}
+    )
 
     assert seen == {"col1": True, "col2": False}
