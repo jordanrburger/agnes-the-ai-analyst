@@ -2700,6 +2700,16 @@ async def library_page(
     return await run_in_threadpool(_render_library, request, user, conn, destination=None)
 
 
+def _received_memory_items(user: dict) -> int | None:
+    from app.api.memory_received import received_item_count
+
+    try:
+        return received_item_count(user)
+    except Exception:
+        logger.exception("memory destination: the received-items count is unavailable")
+        return None
+
+
 def _render_library(
     request: Request,
     user: dict,
@@ -3105,6 +3115,7 @@ def _render_library(
             "add_label": destination.add_label,
             "show_definitions": destination.show_definitions,
             "default_view": destination.default_view,
+            "received_items": _received_memory_items(user) if destination.key == MEMORY.key else None,
         }
 
     from app.instance_config import feature_enabled

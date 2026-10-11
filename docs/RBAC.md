@@ -22,7 +22,7 @@ The practical consequences:
 - **Grants are deterministic and flat.** No nesting, no inheritance, no negative grants. A user's access is the union over their groups — there is no way to express "everything in this package except one table". Split the package instead.
 - **Grants are table-level.** A group either can or cannot see a whole registered table — there is no row- or column-grain grant in this model. The internal `agnes_sessions` / `agnes_telemetry` / `agnes_audit` tables additionally carry a hard-coded per-row filter, applied at query time on top of whatever the grant said (`connectors/internal/access.py`); that mechanism is specific to those tables, not a general primitive. Reaching those tables at all is an ordinary Data-Package grant — see [Internal usage tables](#internal-usage-tables-the-agnes-usage-package).
 
-To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
+To limit what an *agent* can reach, use agent scopes (an agent's effective authority is owner grants ∩ agent scope, and additionally ∩ the caller's own grants when someone other than the owner runs it, enforced live at every brokered request) — but the same boundary applies underneath: the agent inherits whatever the connection's upstream principal can see.
 
 ### Table grants: agent-scope and co-session ceilings
 

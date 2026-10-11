@@ -3881,6 +3881,50 @@ def get_session_analysis_config() -> dict | None:
 
 APPROVAL_POLICIES = ("review", "auto")
 MEMORY_MIN_DISTINCT_USERS_BOUNDS = (2, 1, 50)
+MEMORY_CHECK_BUDGET_BOUNDS = (5.0, 0.0, 1000.0)
+MEMORY_CHECK_RUNS_BOUNDS = (3, 1, 10)
+MEMORY_CHECK_MARGIN_BOUNDS = (0.5, 0.1, 1.0)
+MEMORY_CHECK_PARALLEL_BOUNDS = (4, 1, 16)
+
+
+def _clamped_float(raw: object, *, default: float, lo: float, hi: float) -> float:
+    try:
+        value = float(raw)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return default
+    if math.isnan(value) or math.isinf(value):
+        return default
+    return min(max(value, lo), hi)
+
+
+def _memory_check_config() -> dict:
+    budget, budget_lo, budget_hi = MEMORY_CHECK_BUDGET_BOUNDS
+    runs, runs_lo, runs_hi = MEMORY_CHECK_RUNS_BOUNDS
+    margin, margin_lo, margin_hi = MEMORY_CHECK_MARGIN_BOUNDS
+    parallel, parallel_lo, parallel_hi = MEMORY_CHECK_PARALLEL_BOUNDS
+    return {
+        "check_daily_budget_usd": _clamped_float(
+            get_value("corporate_memory_v2", "check_daily_budget_usd", default=budget),
+            default=budget,
+            lo=budget_lo,
+            hi=budget_hi,
+        ),
+        "check_runs_per_arm": _clamped_int(
+            get_value("corporate_memory_v2", "check_runs_per_arm", default=runs), default=runs, lo=runs_lo, hi=runs_hi
+        ),
+        "check_margin": _clamped_float(
+            get_value("corporate_memory_v2", "check_margin", default=margin),
+            default=margin,
+            lo=margin_lo,
+            hi=margin_hi,
+        ),
+        "check_parallel_attempts": _clamped_int(
+            get_value("corporate_memory_v2", "check_parallel_attempts", default=parallel),
+            default=parallel,
+            lo=parallel_lo,
+            hi=parallel_hi,
+        ),
+    }
 
 
 def get_memory_config() -> dict | None:
@@ -3899,6 +3943,7 @@ def get_memory_config() -> dict | None:
             lo=lo,
             hi=hi,
         ),
+        **_memory_check_config(),
         "trust_upstream_approval": bool(switch_value("memory_trust_upstream_approval")),
     }
 

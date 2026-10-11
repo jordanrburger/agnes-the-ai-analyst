@@ -12,6 +12,8 @@ import { StateView } from '../../../patterns/StateView'
 type SsoConfig = components['schemas']['SsoConfigStatus']
 type OktaStatus = components['schemas']['OktaSourceStatus']
 type OktaTest = components['schemas']['OktaTestResult']
+type EntraStatus = components['schemas']['EntraSourceStatus']
+type EntraTest = components['schemas']['EntraTestResult']
 
 const POSTGRES_ONLY = 'Needs the full server setup (a Postgres database). Ask whoever runs Agnes.'
 const CLASSIC = '/admin/server-config/classic'
@@ -252,7 +254,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   <Button
                     key={p.id}
                     size="small"
-                    variant={shown.preset === p.id ? 'primary' : 'outline'}
+                    variant={shown.preset === p.id ? 'primary' : 'secondary'}
                     aria-pressed={shown.preset === p.id}
                     disabled={busy}
                     onClick={() => void run(() => commit({ preset: p.id }))}
@@ -270,7 +272,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   {cfg.enabled ? (
                     <Button
                       size="small"
-                      variant="outline"
+                      variant="secondary"
                       disabled={busy}
                       onClick={() => setAsking('off')}
                     >
@@ -279,7 +281,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                   ) : (
                     <Button
                       size="small"
-                      variant="outline"
+                      variant="secondary"
                       disabled={busy || !secretSet}
                       onClick={() => void setOffered(true)}
                     >
@@ -287,7 +289,7 @@ function SsoConnection({ api }: { api: ApiClient }) {
                     </Button>
                   )}
                   {ready && (
-                    <Button size="small" variant="outline" asChild>
+                    <Button size="small" variant="secondary" asChild>
                       <a href="/auth/sso/login?mode=test" target="_blank" rel="noopener">
                         Try a real sign-in ↗
                       </a>
@@ -629,7 +631,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
               <Button
                 key={m.id}
                 size="small"
-                variant={s.membership_mode === m.id ? 'primary' : 'outline'}
+                variant={s.membership_mode === m.id ? 'primary' : 'secondary'}
                 aria-pressed={s.membership_mode === m.id}
                 disabled={busy || !s.domain}
                 onClick={() => {
@@ -650,7 +652,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           <Actions>
             <Button
               size="small"
-              variant="outline"
+              variant="secondary"
               disabled={busy || !s.domain || !s.vault_ready}
               onClick={() => (s.key_present ? setAsking('key') : void newKey())}
             >
@@ -658,7 +660,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             </Button>
             <Button
               size="small"
-              variant="outline"
+              variant="secondary"
               disabled={busy || !s.key_present}
               onClick={() => void copyRequest()}
             >
@@ -667,7 +669,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
             {s.enabled ? (
               <Button
                 size="small"
-                variant="outline"
+                variant="secondary"
                 disabled={busy}
                 onClick={() => setAsking('off')}
               >
@@ -677,7 +679,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
               <>
                 <Button
                   size="small"
-                  variant="outline"
+                  variant="secondary"
                   disabled={busy || !ready}
                   onClick={() => void turnOn()}
                 >
@@ -738,6 +740,7 @@ function OktaConnection({ api }: { api: ApiClient }) {
           value: s.group_prefix,
           placeholder: 'agnes-',
           hint: 'Optional. Only groups starting with this are copied.',
+          allowEmpty: true,
           onSave: (v) => saveConfig({ group_prefix: v }),
         },
         {
@@ -773,6 +776,301 @@ function OktaConnection({ api }: { api: ApiClient }) {
   )
 }
 
+const ENTRA_ID = 'card-entra-group-source-section'
+const ENTRA_TITLE = 'Entra group sync'
+const ENTRA_ABOUT =
+  "Read each person's Microsoft Entra groups in the background, so someone removed from a group loses the access it gave within 15 minutes, whichever way they sign in."
+const ENTRA_KEY = ['server-config', 'entra-group-source']
+
+function describeEntraTest(t: EntraTest): { ok: boolean; text: string } {
+  if (!t.ok)
+    return { ok: false, text: t.hint || 'Entra did not accept the test. Check the settings.' }
+  const n = t.groups.length
+  const base = `${t.login} is in ${n} group${n === 1 ? '' : 's'}.`
+  const skipped = t.groups.filter((g) => !g.mirrored).length
+  return { ok: true, text: skipped ? `${base} ${skipped} would be skipped.` : base }
+}
+
+function EntraConnection({ api }: { api: ApiClient }) {
+  const queryClient = useQueryClient()
+  const query = useQuery({
+    queryKey: ENTRA_KEY,
+    queryFn: () => unwrap(api.GET('/api/admin/group-sources/entra')),
+    retry: false,
+  })
+  const [msg, setMsg] = useState<Msg>(null)
+  const [asking, setAsking] = useState<'off' | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (query.isError && isPostgresOnly(query.error))
+    return <CalmCard id={ENTRA_ID} title={ENTRA_TITLE} about={ENTRA_ABOUT} />
+  const s: EntraStatus | undefined = query.data
+  if (!s) {
+    return query.isError ? (
+      <p className="settings__error" role="alert">
+        Couldn't load Entra group sync. Reload the page to try again.
+      </p>
+    ) : (
+      <StateView state="loading" message="Loading Entra group sync…" />
+    )
+  }
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: ['server-config'] })
+  const ready = !!s.tenant_id && !!s.client_id && s.secret_present
+
+  const saveConfig = async (patch: {
+    tenant_id?: string
+    client_id?: string
+    group_prefix?: string
+  }): Promise<string> => {
+    const body = {
+      tenant_id: s.tenant_id,
+      client_id: s.client_id,
+      group_prefix: s.group_prefix,
+      ...patch,
+    }
+    if (!body.tenant_id.trim()) throw new Error('Enter the directory (tenant) ID first.')
+    try {
+      await unwrap(api.PUT('/api/admin/group-sources/entra/config', { body }))
+    } catch (err) {
+      throw new Error(plain(err), { cause: err })
+    }
+    await refresh()
+    return 'Saved.'
+  }
+
+  const run = async (action: () => Promise<string>) => {
+    setBusy(true)
+    setMsg(null)
+    try {
+      setMsg({ ok: true, text: await action() })
+    } catch (err) {
+      setMsg({ ok: false, text: plain(err) })
+    } finally {
+      setBusy(false)
+      setAsking(null)
+    }
+  }
+
+  const turnOn = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/entra/state', { body: { enabled: true } }),
+      )
+      await refresh()
+      if (!r.enabled) {
+        throw new Error(
+          r.test
+            ? `Not switched on: ${describeEntraTest(r.test).text}`
+            : 'Not switched on. Run the test to see why.',
+        )
+      }
+      return 'Switched on. Groups are read from Entra every 15 minutes.'
+    })
+
+  const turnOff = () =>
+    run(async () => {
+      const r = await unwrap(
+        api.PUT('/api/admin/group-sources/entra/state', { body: { enabled: false } }),
+      )
+      await refresh()
+      return `Switched off. ${r.removed_memberships} group membership${r.removed_memberships === 1 ? '' : 's'} that came from Entra removed.`
+    })
+
+  const copyRequest = () =>
+    run(async () => {
+      try {
+        await navigator.clipboard.writeText(s.it_request)
+      } catch {
+        throw new Error('The request could not be copied.')
+      }
+      return 'Request copied. Send it to your Entra admin.'
+    })
+
+  let status: { tone: ConnectionTone; text: string }
+  if (s.enabled && s.last_failure_outcome)
+    status = { tone: 'bad', text: 'Last group refresh failed' }
+  else if (s.enabled) status = { tone: 'ok', text: 'On' }
+  else if (s.tenant_id || s.client_id || s.secret_present)
+    status = ready
+      ? { tone: 'off', text: 'Ready, switched off' }
+      : { tone: 'warn', text: 'Setup unfinished' }
+  else status = { tone: 'off', text: 'Not set up' }
+
+  const noteLines = [
+    !s.vault_ready && NO_VAULT,
+    !s.tenant_id &&
+      'Start by sending the request to your Entra admin, then enter the tenant and client IDs they send back.',
+    !!s.tenant_id && !s.client_id && 'Next: enter the application (client) ID.',
+    !!s.tenant_id && !!s.client_id && !s.secret_present && 'Next: add the client secret.',
+    ready && !s.enabled && 'Next: run the test, then switch group sync on.',
+    !s.enabled &&
+      s.entra_memberships > 0 &&
+      `${s.entra_memberships} memberships that came from Entra remain. Removing them clears them out.`,
+    s.per_user_problems > 0 &&
+      `${s.per_user_problems} accounts could not be matched to one Entra user.`,
+    s.not_eligible_users > 0 &&
+      `${s.not_eligible_users} accounts get no Entra groups because no Microsoft, Google or company sign-on has been recorded for them.`,
+    s.conflicts > 0 &&
+      `${s.conflicts} identity conflict${s.conflicts === 1 ? '' : 's'}: an Entra user is linked to a different account. Review them with "agnes admin group-source entra bindings --conflicts".`,
+  ].filter(Boolean) as string[]
+
+  const facts: { label: string; value: ReactNode }[] = [
+    { label: 'Client secret', value: s.secret_present ? 'Stored' : 'None yet' },
+    { label: 'Linked accounts', value: String(s.bound_users) },
+  ]
+  if (s.last_failure_outcome)
+    facts.push({
+      label: 'Last failure',
+      value: s.last_failure_at
+        ? `${timeAgo(String(s.last_failure_at))} (${s.last_failure_outcome})`
+        : s.last_failure_outcome,
+    })
+  else if (s.last_success_at)
+    facts.push({ label: 'Last refresh', value: timeAgo(String(s.last_success_at)) })
+
+  return (
+    <TrackedConnectionCard
+      id={ENTRA_ID}
+      ready={ready}
+      title={ENTRA_TITLE}
+      about={ENTRA_ABOUT}
+      status={status}
+      facts={facts}
+      note={
+        <>
+          {noteLines.map((n) => (
+            <p key={n}>{n}</p>
+          ))}
+          <Actions>
+            <Button
+              size="small"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => void copyRequest()}
+            >
+              Copy request for your Entra admin
+            </Button>
+            {s.enabled ? (
+              <Button
+                size="small"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setAsking('off')}
+              >
+                Switch group sync off…
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="small"
+                  variant="secondary"
+                  disabled={busy || !ready}
+                  onClick={() => void turnOn()}
+                >
+                  Switch group sync on
+                </Button>
+                {s.entra_memberships > 0 && (
+                  <Button
+                    size="small"
+                    variant="inline"
+                    disabled={busy}
+                    onClick={() => setAsking('off')}
+                  >
+                    Remove Entra memberships…
+                  </Button>
+                )}
+              </>
+            )}
+          </Actions>
+          <Message msg={msg} />
+          <ConfirmAction
+            open={asking === 'off'}
+            title="Switch group sync off?"
+            body="Every group membership that came from Entra is removed, including those written when people signed in with Microsoft. The groups and the access they grant stay."
+            confirmLabel="Switch off"
+            busyLabel="Switching off…"
+            busy={busy}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void turnOff()}
+          />
+        </>
+      }
+      fields={[
+        {
+          label: 'Directory (tenant) ID',
+          value: s.tenant_id,
+          placeholder: '11111111-2222-3333-4444-555555555555',
+          hint: 'From the app registration overview. Changing it switches group sync off.',
+          onSave: (v) => saveConfig({ tenant_id: v }),
+        },
+        {
+          label: 'Application (client) ID',
+          value: s.client_id,
+          hint: 'From the app registration overview.',
+          onSave: (v) => saveConfig({ client_id: v }),
+        },
+        {
+          label: 'Group name prefix',
+          value: s.group_prefix,
+          placeholder: 'agnes-',
+          hint: 'Optional. Only groups whose mail (or name, for a group without mail) starts with this are copied.',
+          allowEmpty: true,
+          onSave: (v) => saveConfig({ group_prefix: v }),
+        },
+      ]}
+      keyField={
+        !s.vault_ready
+          ? undefined
+          : {
+              label: 'Client secret',
+              stored: s.secret_present,
+              placeholder: s.secret_present
+                ? 'Paste a new secret to replace it'
+                : 'Paste the client secret',
+              onSave: async (value) => {
+                try {
+                  await unwrap(
+                    api.PUT('/api/admin/group-sources/entra/client-secret', { body: { value } }),
+                  )
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Saved. Testing it now…'
+              },
+              onRemove: async () => {
+                try {
+                  await unwrap(api.DELETE('/api/admin/group-sources/entra/client-secret'))
+                } catch (err) {
+                  throw new Error(plain(err), { cause: err })
+                }
+                await refresh()
+                return 'Secret removed. Group sync is off until a new one is added.'
+              },
+              removeNote:
+                'Group sync switches off until a new secret is added. Memberships already copied stay until you switch group sync off.',
+            }
+      }
+      test={{
+        label: 'Test with my login',
+        blockedReason: ready
+          ? undefined
+          : 'Enter the tenant and client IDs and add the client secret first.',
+        run: async () => {
+          try {
+            return describeEntraTest(
+              await unwrap(api.POST('/api/admin/group-sources/entra/test', { body: {} })),
+            )
+          } catch (err) {
+            return { ok: false, text: plain(err) }
+          }
+        },
+      }}
+    />
+  )
+}
+
 export const signOnModules: ConnectionModule[] = [
   {
     area: 'access',
@@ -783,5 +1081,10 @@ export const signOnModules: ConnectionModule[] = [
     area: 'access',
     replaces: ['group-sources-section'],
     render: ({ api }) => <OktaConnection api={api} />,
+  },
+  {
+    area: 'access',
+    replaces: ['entra-group-source-section'],
+    render: ({ api }) => <EntraConnection api={api} />,
   },
 ]

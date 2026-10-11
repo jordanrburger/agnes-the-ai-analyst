@@ -123,6 +123,11 @@ export const CARD_COPY: Record<string, { title?: string; about: string }> = {
     title: 'Group sync',
     about: 'Brings in groups from Okta so access follows your company directory.',
   },
+  'entra-group-source-section': {
+    title: 'Entra group sync',
+    about:
+      'Reads groups from Microsoft Entra in the background so access follows your company directory.',
+  },
   'artifact-summaries-section': {
     title: 'Artifact summaries',
     about: 'Writes short summaries for artifacts that have none.',

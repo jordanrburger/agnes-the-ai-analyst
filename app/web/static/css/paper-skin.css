@@ -77,15 +77,21 @@
     border-color: var(--ds-primary-hover, var(--ds-primary-dark));
 }
 
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary,
-:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
-    background: var(--ds-surface);
-    border-color: var(--ds-border);
-    color: var(--ds-text-primary);
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary {
+    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    border-color: transparent;
+    color: var(--ds-primary);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-secondary:hover {
-    background: linear-gradient(var(--ds-state-hover), var(--ds-state-hover)), var(--ds-surface);
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
+}
+
+:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--ds-text-primary);
 }
 
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .btn-ghost:hover {

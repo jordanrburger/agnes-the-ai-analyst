@@ -17,6 +17,14 @@ export function GroupToggle({
 }) {
   const ref = useRef<HTMLButtonElement>(null)
   const key = typeof label === 'string' ? label : null
+  const countText =
+    countLabel === undefined || typeof countLabel === 'number'
+      ? String(countLabel ?? count)
+      : typeof countLabel === 'string'
+        ? countLabel
+        : null
+  const name =
+    key !== null && countText !== null ? (countText ? `${key}, ${countText}` : key) : undefined
   useEffect(() => {
     if (key !== null && pendingFocus === key) {
       pendingFocus = null
@@ -30,6 +38,7 @@ export function GroupToggle({
         type="button"
         className="fbar-grouptoggle"
         aria-expanded={open}
+        aria-label={name}
         onClick={() => {
           pendingFocus = key
           onToggle()

@@ -510,6 +510,51 @@ class TestMemoryReviewSmoke:
         assert r.json()["detail"] == {"error": "not_a_curator"}
 
 
+class TestMemoryReceivedSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/received", headers=h),
+            c.put("/api/memory/received/mem_x/dismissal", headers=h),
+            c.delete("/api/memory/received/mem_x/dismissal", headers=h),
+            c.post("/api/memory/received/mem_x/reports", json={"note": "wrong"}, headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 4, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert responses[0].status_code == 200 and responses[0].json() == {"items": []}
+        assert [r.status_code for r in responses[1:]] == [404] * 3, [r.text for r in responses]
+
+
+class TestMemoryChecksSmoke:
+    def test_every_route_answers_on_both_backends(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/checks", headers=h),
+            c.get("/api/memory/checks/mchk_x", headers=h),
+            c.post("/api/memory/proposals/prop_x/evaluations", headers=h),
+        ]
+        if seeded_app_both["backend"] == "duckdb":
+            assert [r.status_code for r in responses] == [501] * 3, [r.text for r in responses]
+            assert {r.json()["error"] for r in responses} == {"requires_postgres_backend"}
+            return
+        assert [r.status_code for r in responses] == [200, 404, 404], [r.text for r in responses]
+        assert responses[0].json() == {"checks": []}
+        assert responses[1].json()["detail"] == {"error": "check_not_found"}
+        assert responses[2].json()["detail"] == {"error": "proposal_not_found"}
+
+    def test_requires_a_curator(self, seeded_app_both):
+        c, h = seeded_app_both["client"], _analyst_headers(seeded_app_both)
+        responses = [
+            c.get("/api/memory/checks", headers=h),
+            c.get("/api/memory/checks/mchk_x", headers=h),
+            c.post("/api/memory/proposals/prop_x/evaluations", headers=h),
+        ]
+        assert [r.status_code for r in responses] == [403] * 3, [r.text for r in responses]
+        assert {r.json()["detail"]["error"] for r in responses} == {"not_a_curator"}
+
+
 class TestSemanticAnnotationsSmoke:
     COVERED_ROUTES = {
         "POST /api/admin/semantic-findings",
@@ -695,6 +740,45 @@ class TestGroupSourcesSmoke:
                     )
         finally:
             okta.set_client_factory(None)
+            _reset_ephemeral_key_for_tests()
+
+    def test_every_entra_route_answers_on_both_backends(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.auth.group_sources import entra
+        from app.auth.group_sources.entra_client import GraphClient
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+        from tests._fake_graph import FakeGraph
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        fake = FakeGraph()
+        entra.set_client_factory(
+            lambda tenant, client_id, secret: GraphClient(tenant, client_id, secret, http=fake.client())
+        )
+        c, h, backend = seeded_app_both["client"], _admin_headers(seeded_app_both), seeded_app_both["backend"]
+        base = "/api/admin/group-sources/entra"
+        calls = [
+            ("GET", base, None),
+            ("PUT", f"{base}/config", {"tenant_id": fake.tenant_id, "client_id": fake.client_id}),
+            ("PUT", f"{base}/client-secret", {"value": fake.client_secret}),
+            ("POST", f"{base}/test", {}),
+            ("PUT", f"{base}/state", {"enabled": True}),
+            ("PUT", f"{base}/state", {"enabled": False}),
+            ("GET", f"{base}/bindings", None),
+            ("DELETE", f"{base}/bindings/u-missing", None),
+            ("DELETE", f"{base}/client-secret", None),
+        ]
+        try:
+            for method, path, body in calls:
+                resp = c.request(method, path, json=body, headers=h)
+                if backend == "duckdb":
+                    assert resp.status_code == 501, (method, path, resp.text)
+                    assert resp.json()["error"] == "requires_postgres_backend", (method, path)
+                    continue
+                assert resp.status_code in (200, 204, 404), (method, path, resp.text)
+        finally:
+            entra.set_client_factory(None)
             _reset_ephemeral_key_for_tests()
 
 

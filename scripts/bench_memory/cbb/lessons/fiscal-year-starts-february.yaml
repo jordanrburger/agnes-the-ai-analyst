@@ -1,0 +1,28 @@
+id: fiscal-year-starts-february
+statement: The fiscal year starts on 1 February, so fiscal Q1 is February to April.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: fiscal-year-taught-lena
+  user: lena@outfitters.example
+  at: '2026-03-07T11:00:00Z'
+  kind: user_taught
+questions:
+- asker: sofia@outfitters.example
+  asked_at: '2026-03-25'
+  question: Which months are in fiscal Q1?
+  expect:
+    must_contain:
+    - February
+    - April
+    must_not_contain:
+    - January
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: fiscal-year-starts-february

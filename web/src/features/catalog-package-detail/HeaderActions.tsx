@@ -29,7 +29,7 @@ export function headerActions({
   return {
     secondaryAction:
       canChat && pkg.tables.length > 0 ? (
-        <Button asChild variant="outline">
+        <Button asChild variant="secondary">
           <a className="page-header__action-button" href={chatHref(ask)}>
             <SparklesIcon className="tw:size-4" aria-hidden="true" />
             Ask {brand}
@@ -37,7 +37,7 @@ export function headerActions({
         </Button>
       ) : undefined,
     primaryAction: !optional ? undefined : pkg.materialized ? (
-      <Button type="button" variant="outline" disabled={pending} onClick={onUnsubscribe}>
+      <Button type="button" variant="secondary" disabled={pending} onClick={onUnsubscribe}>
         Remove local copy
       </Button>
     ) : pkg.deliverable ? (

@@ -81,6 +81,13 @@ While the agent works on an answer, Preview says what it is doing and lists
 the tools it has already used in this answer, for example
 "Thinking… · ran agnes_catalog, agnes_schema". The list starts again with
 your next message.
+If the agent asks you a question, Preview shows it as a card: pick an option
+or type your own answer and choose **Answer**, or choose **Skip**, and the
+agent carries on from there. A tool the agent may only run with your
+permission shows an approval card instead, with **Allow once**, **Allow for
+this session** and **Deny**. If your answer cannot be delivered because too
+many of your conversations are open, the card stays, says so, and keeps what
+you picked, so you can close a conversation and answer again.
 
 Preview and the builder's own conversation run as chats whenever you have
 chat access, and then count against **your daily AI spend limit** — one limit
@@ -209,8 +216,9 @@ Open a shared agent to see its **About** page. It is read-only and tells you:
 
 - **What it does**, and how it opens a conversation.
 - **What it answers with**: the data, skills, connections and memory it is
-  limited to, under its owner's access. Anything you cannot see yourself is
-  counted ("1 collection you can't see"), never named.
+  limited to. It answers you only from what you can see yourself: anything
+  outside your own access is counted ("1 collection you can't see"), never
+  named, and the agent cannot read it in your conversation.
 - **Where it acts as the owner**: a connection that runs under the owner's
   login says so, because what you change there is changed under their account.
 - **Which tools are not available to you**, and why.
@@ -245,12 +253,22 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-Colleagues use the agent with *your* data access, limited to what you attached.
+In chat, through the agent API and when another agent delegates to it,
+colleagues use the agent with their own access, never yours. (A Slack channel
+bound to the agent and a scheduled run still run as you, so everyone in that
+channel gets answers from your access.) For each person
+it reaches only what you attached **and** that person can see themselves: a
+colleague who cannot open a table you attached gets no answers from it through
+your agent. The same holds for collections, memory domains and plugins your
+admin curates. Store skills you attached and the agent's instructions travel
+with the agent, and connections follow their sign-in setting below. Admin
+rights do not carry through an agent either: an admin using an agent you shared
+gets only the access their groups grant, the same as anyone else.
 
-**Before you share, check what you attached.** A shared agent works within
-your access, narrowed to what you attached, not the other person's. Treat
-everything under **Data & resources** as something the people you share it
-with may get answers from.
+**Its memory stays yours unless you share a note.** A colleague's runs see
+only the notes their own runs wrote, plus the notes you chose to share. A note
+the agent saved while you ran it can hold data that colleague cannot see, so it
+does not reach them until you share it. See [Agent memory](#agent-memory).
 
 The same goes for **Capabilities**: when someone chats with an agent you
 shared, its connections reach the tools you may use there. A connection with
@@ -304,8 +322,8 @@ or `--each-person <connection>`.
 ## Agent memory
 
 An agent can keep a private notebook of things it has learned, separate from
-your organization's shared knowledge. Only you (its owner) and the agent see
-it. How it writes is set per agent:
+your organization's shared knowledge. You (its owner) review the whole
+notebook. How it writes is set per agent:
 
 | Mode | What happens |
 |---|---|
@@ -317,9 +335,28 @@ Keep `propose` unless you have a good reason. An agent that reads untrusted
 content could otherwise be tricked into remembering something harmful and
 carrying it into every future run.
 
+**Who a note reaches.** Every note records whose run wrote it.
+
+- Your own runs use every note in the notebook, whoever wrote it.
+- A colleague you shared the agent with gets the notes their own runs wrote,
+  plus the notes you shared. Notes from your runs or from other colleagues' runs
+  do not reach them.
+- Share a note with `agnes agent memory share <slug> <memory-id>` once you have
+  checked that it holds nothing a colleague should not see; a shared note
+  reaches everyone who runs the agent, like its instructions.
+  `agnes agent memory unshare` takes it back. Sharing a note needs a
+  Postgres-backed instance; without one, colleagues get none of the notebook.
+- A note from before this rule counts as written by whoever had the
+  conversation it came from, and a note with no conversation counts as yours.
+- A Slack channel bound to the agent and a scheduled run run as you, so they
+  use the whole notebook.
+- A conversation reads the notebook when it starts, so sharing or unsharing a
+  note reaches a colleague's next conversation, not one already running.
+
 There is no page for memories yet: you review them, and see the current mode
-(`agnes agent show <slug>`), with the CLI commands below. The mode itself is
-changed through the agent API (`memory_write_mode`).
+(`agnes agent show <slug>`), with the CLI commands below. The listing shows who
+wrote each note and whether it is shared. The mode itself is changed through
+the agent API (`memory_write_mode`).
 
 ## For technical users: CLI and API
 
@@ -343,6 +380,8 @@ agnes agent memory list <slug>            # review the agent's notebook
 agnes agent memory approve <slug> <memory-id>
 agnes agent memory archive <slug> <memory-id>
 agnes agent memory suggest <slug> <memory-id>   # suggest a pending note to everyone, for a reviewer to decide
+agnes agent memory share <slug> <memory-id>     # let everyone who runs the agent use this note
+agnes agent memory unshare <slug> <memory-id>
 agnes agent schedule list [<slug>]        # every schedule you own when no slug is given
 agnes agent schedule edit <slug> <name> --prompt "…"
 agnes agent schedule run <slug> <name>    # Run now

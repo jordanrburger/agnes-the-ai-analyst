@@ -247,6 +247,10 @@ _Avoid_: Writing skill, template skill
 A Store Item's automated review that has not started because no LLM provider was ready when it was submitted or released; it waits for an admin to retry it or override it. A review that has started and not finished is **In flight**, and an admin cannot start a second one.
 _Avoid_: Stuck review, paused review
 
+**Marketplace Token**:
+The git credential an admin stores for a private curated-marketplace repository. The vault holds the value and the registry only the name of the variable that carries it; Agnes records who set it, when, and when it expires, warns from seven days before that date (**expiring**, then **expired**), and reports a sync the host refuses as a rejected credential. Agnes never rotates it.
+_Avoid_: PAT (one host's name for one kind of it), secret, API key
+
 ## Artifacts
 
 **Artifact**:
@@ -358,7 +362,7 @@ The mark on a Memory Signal or Improvement Proposal whose knowledge an external 
 _Avoid_: Pre-approved
 
 **Memory Item**:
-One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them.
+One approved statement of organizational knowledge — a definition, a source of truth, a business rule — with an audience, domains, and immutable revisions that each trace back to the proposal that produced them. A person can dismiss an item they receive; it then stops reaching them, and only them.
 _Avoid_: Knowledge item (the removed legacy store), memory (alone), fact
 
 **Improvement Proposal**:
@@ -373,8 +377,16 @@ _Avoid_: Moderator, knowledge admin
 The scheduled job that turns memory signals into improvement proposals: it compares each signal with the nearest memory items and open proposals and proposes the smallest change, or none. Its policy is the editable instructions of the seeded `memory-improvement` agent profile. It can never apply a proposal.
 _Avoid_: Curator (a person), memory bot, extractor
 
+**Memory Check**:
+A question with literal phrases its answer must and must not contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
+_Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
+
+**Candidate Overlay**:
+What a memory check's run sees instead of the delivered memory: the same bundle with the proposed change applied, as it would be after approval. Only check runs receive it.
+_Avoid_: Preview, sandbox memory; not the Effective Document (a semantic model with its annotations applied)
+
 **Memory Notebook**:
-An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly.
+An agent's private set of Memory Notes, kept between conversations and used only by that agent; its owner can inspect and curate it. The owner decides whether the agent may write to it: not at all, by proposing notes for approval, or directly. Each note records whose run wrote it. The owner's runs use every note; a person the agent is shared with gets only the notes their own runs wrote and the notes the owner shared.
 _Avoid_: Agent memory (alone), memory (alone; corporate memory is the organization's shared knowledge, a different thing), knowledge base
 
 **Memory Note**:
@@ -604,7 +616,7 @@ How a Group Source reads memberships: per user (ask the directory which groups e
 _Avoid_: Sync mode
 
 **Group Source**:
-A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace or Okta. It only reads; it never changes the directory.
+A configured connection to a directory that Agnes reads group memberships from, such as Google Workspace, Okta or Microsoft Entra ID. It only reads; it never changes the directory.
 _Avoid_: Group sync provider, directory connector, source
 
 **External SSO Sign-in**:

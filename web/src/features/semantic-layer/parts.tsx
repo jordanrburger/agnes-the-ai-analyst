@@ -330,7 +330,7 @@ export function NothingFound({
         <Button
           key={o.tab}
           type="button"
-          variant="outline"
+          variant="secondary"
           size="small"
           onClick={() => onJump(o.tab)}
         >

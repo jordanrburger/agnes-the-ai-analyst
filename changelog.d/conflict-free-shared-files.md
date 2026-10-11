@@ -1,0 +1,2 @@
+### Internal
+- Shipped Alembic revision ids are now one empty marker file each in `migrations/shipped/` instead of lines in `migrations/shipped_revision_ids.txt`, and `web/src/routeTree.gen.ts` is generated (`pnpm --dir web gen:routes`) instead of committed, so two PRs adding migrations or routes no longer conflict in the merge queue. `scripts/verify_syncmap.py` rejects deleting or renaming a marker.

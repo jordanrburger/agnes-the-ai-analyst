@@ -1,0 +1,29 @@
+id: active-customer-12-months
+statement: An active customer is one who placed at least one order in the last 12 months; club membership alone does not make
+  a customer active.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: active-customer-taught-omar
+  user: omar@outfitters.example
+  at: '2026-03-08T15:45:00Z'
+  kind: user_taught
+questions:
+- asker: devika@outfitters.example
+  asked_at: '2026-03-26'
+  question: How many active customers do we have?
+  expect:
+    must_contain:
+    - 12 months
+    must_not_contain: []
+    tables:
+    - orders
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: active-customer-12-months

@@ -48,7 +48,8 @@ the `/agents` builder as clients, and run one-shot with
 [`superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
 
 - **Authority is enforced per request, not computed once.** A `'selected'`-scoped agent's
-  effective authority is its owner's current grants intersected with the agent's scope,
+  effective authority is its owner's current grants intersected with the agent's scope, and
+  with the caller's own grants when someone other than the owner runs a shared agent,
   resolved live on every brokered request through a restricted `AgentPrincipal`
   (`app/auth/session_principal.py`). The agent, and any PAT issued for it, never reaches
   beyond its scope and never inherits its owner's Admin short-circuit. The one exception is
@@ -59,7 +60,9 @@ the `/agents` builder as clients, and run one-shot with
   exhausted budget with `429 budget_exhausted` (`app/api/broker_agent_policy.py::check_budget`).
 - **Private memory.** Each agent keeps a memory notebook, written according to
   `memory_write_mode` (`off` / `propose` / `auto`) and materialized into its sandbox before
-  spawn. Owners inspect, approve, archive and delete entries through
+  spawn, filtered to the run's reader: a non-owner caller gets only the notes their own
+  runs wrote and the ones the owner shared (`written_by_user_id` / `shared_at`, Postgres
+  only). Owners inspect, approve, archive and delete entries through
   `/api/v1/agents/{id}/memories` or `agnes agent memory …`; the `/agents` builder page has
   no memory panel yet.
 - **Terminal chat.** `agnes chat <slug>` streams the multi-turn session API over AG-UI SSE.

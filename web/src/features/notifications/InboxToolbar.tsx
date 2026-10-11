@@ -126,7 +126,7 @@ export function DisplayMenu({
             <div>
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 onClick={() => onChange(defaultInboxDisplay(tab))}
               >

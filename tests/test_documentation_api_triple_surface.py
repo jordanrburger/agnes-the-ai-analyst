@@ -1850,6 +1850,34 @@ _EXEMPT: dict[str, str] = {
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
+    "/api/admin/group-sources/entra": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/config": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra set`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/client-secret": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra set-secret` and `clear-secret`, "
+        "deliberately never MCP-exposed: it stores the credential it authenticates with; vault writes are never MCP-exposed (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/test": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra test`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/state": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra enable` and `disable`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/bindings": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra bindings`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/bindings/{user_id}": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra unlink`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "
         "via `agnes admin sso set-secret|clear-secret`, deliberately never "
@@ -3063,6 +3091,15 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
+    "/api/memory/checks": "agents never run or read memory checks (spec §7)",
+    "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
+    "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
+    "/api/memory/received": (
+        "a person's own memory delivery, CLI-reachable (agnes memory items list) but deliberately not MCP-exposed: "
+        "dismissing or reporting an item is a person's judgement, never an agent's"
+    ),
+    "/api/memory/received/{item_id}/dismissal": "a person dismisses or restores an item for themselves; CLI only, never MCP",
+    "/api/memory/received/{item_id}/reports": "a person reports a problem with an item to reviewers; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"

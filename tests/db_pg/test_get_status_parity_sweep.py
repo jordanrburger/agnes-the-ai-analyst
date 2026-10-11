@@ -219,6 +219,12 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/admin/group-sources/okta/bindings": (
         "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
     ),
+    "GET /api/admin/group-sources/entra": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
+    "GET /api/admin/group-sources/entra/bindings": (
+        "group_sync_state_repo() is PG-only (A3 ratchet); see src/repositories/group_sync_state_pg.py"
+    ),
     # External SSO login config (design 2026-08-28) — both parameter-free
     # GETs reach a PG-only repo before any other validation.
     "GET /api/admin/sso/config": (
@@ -254,6 +260,8 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "GET /api/memory/signals": "memory_signals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/proposals": "improvement_proposals is a Postgres-only table; DuckDB answers the typed 501",
     "GET /api/memory/items": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/checks": "memory_checks is a Postgres-only table; DuckDB answers the typed 501",
+    "GET /api/memory/received": "memory_items is a Postgres-only table; DuckDB answers the typed 501",
     # Issue reporting (step 1) — both parameter-free and reach
     # issue_reports_repo() before any other validation: DuckDB -> typed 501,
     # Postgres -> 200 (empty envelope, nothing filed).

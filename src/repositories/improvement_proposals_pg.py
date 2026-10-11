@@ -4,6 +4,7 @@ import hashlib
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -12,16 +13,22 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
+from src.models.memory_checks import MemoryCheckEvaluation
+from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE
 
 TARGET_KIND_MEMORY = "memory"
 PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 EVIDENCE_KIND_WITHDRAWAL = "withdrawal"
 EVIDENCE_KINDS = ("signal", "legacy_item", "reviewer", EVIDENCE_KIND_WITHDRAWAL)
+STATUS_DRAFTED = "drafted"
+STATUS_EVALUATING = "evaluating"
 STATUS_UNVERIFIED = "unverified"
 STATUS_VERIFIED = "verified"
 STATUS_REJECTED = "rejected"
 STATUS_APPLIED = "applied"
-OPEN_STATUSES = (STATUS_UNVERIFIED, STATUS_VERIFIED)
+OPEN_STATUSES = (STATUS_DRAFTED, STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED)
+EVALUATION_VERDICTS = frozenset({STATUS_VERIFIED, STATUS_UNVERIFIED})
+CHECKED_TARGET_KINDS = frozenset({TARGET_KIND_MEMORY})
 _CHUNK = 500
 _EVIDENCE_FIELDS = (
     "source",
@@ -35,6 +42,10 @@ _EVIDENCE_FIELDS = (
     "confirmed_by_user",
     "approved_upstream",
 )
+
+
+def initial_status(target_kind: str) -> str:
+    return STATUS_DRAFTED if target_kind in CHECKED_TARGET_KINDS else STATUS_UNVERIFIED
 
 
 def _proposal_id() -> str:
@@ -57,6 +68,8 @@ def _evidence_key(evidence: dict[str, Any]) -> str:
         str(evidence.get("legacy_item_id") or ""),
         normalise_statement(evidence.get("statement")),
     ]
+    if evidence.get("source") == ITEM_REPORT_SOURCE:
+        parts.append(str(evidence.get("user_id") or ""))
     confirmed = evidence.get("confirmed_by_user")
     if confirmed is False:
         parts.append("unconfirmed")
@@ -144,7 +157,7 @@ class ImprovementProposalsPgRepository:
                     target_kind=target_kind,
                     action=action,
                     target_id=target_id,
-                    status=STATUS_UNVERIFIED,
+                    status=initial_status(target_kind),
                     subject=subject,
                     payload=payload,
                     directive_findings=directive_findings or [],
@@ -406,6 +419,82 @@ class ImprovementProposalsPgRepository:
                 updated_at=sa.func.now(),
             )
         )
+
+    def claim_for_evaluation(self, *, limit: int, proposal_ids: Sequence[str] | None = None) -> list[dict]:
+        proposals = self._proposals
+        select = sa.select(proposals.c.id).where(
+            proposals.c.target_kind.in_(CHECKED_TARGET_KINDS), proposals.c.status == STATUS_DRAFTED
+        )
+        if proposal_ids is not None:
+            select = select.where(proposals.c.id.in_(list(proposal_ids)))
+        with self._engine.begin() as conn:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    select.order_by(proposals.c.created_at, proposals.c.id)
+                    .limit(limit)
+                    .with_for_update(skip_locked=True)
+                )
+            ]
+            if not ids:
+                return []
+            conn.execute(
+                sa.update(proposals)
+                .where(proposals.c.id.in_(ids))
+                .values(status=STATUS_EVALUATING, updated_at=sa.func.now())
+            )
+            return [self._get(conn, proposal_id) for proposal_id in ids]
+
+    def finish_evaluation(self, proposal_id: str, *, status: str, conn: Connection | None = None) -> bool:
+        if status not in EVALUATION_VERDICTS:
+            raise ValueError(f"not_an_evaluation_verdict:{status}")
+        with self._conn(conn) as c:
+            result = c.execute(
+                sa.update(self._proposals)
+                .where(self._proposals.c.id == proposal_id, self._proposals.c.status == STATUS_EVALUATING)
+                .values(status=status, updated_at=sa.func.now())
+            )
+            return result.rowcount == 1
+
+    def requeue_orphaned_evaluations(self, *, updated_before: datetime) -> list[str]:
+        proposals = self._proposals
+        evaluations = MemoryCheckEvaluation.__table__
+        running = (
+            sa.select(evaluations.c.id)
+            .where(evaluations.c.proposal_id == proposals.c.id, evaluations.c.status == "running")
+            .exists()
+        )
+        with self._engine.begin() as conn:
+            rows = conn.execute(
+                sa.update(proposals)
+                .where(
+                    proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    proposals.c.status == STATUS_EVALUATING,
+                    proposals.c.updated_at < updated_before,
+                    ~running,
+                )
+                .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
+                .returning(proposals.c.id)
+            )
+            return [row[0] for row in rows]
+
+    def requeue_for_evaluation(
+        self,
+        proposal_id: str,
+        *,
+        statuses: Sequence[str] = (STATUS_EVALUATING, STATUS_UNVERIFIED, STATUS_VERIFIED),
+    ) -> bool:
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.update(self._proposals)
+                .where(
+                    self._proposals.c.id == proposal_id,
+                    self._proposals.c.target_kind.in_(CHECKED_TARGET_KINDS),
+                    self._proposals.c.status.in_(list(statuses)),
+                )
+                .values(status=STATUS_DRAFTED, updated_at=sa.func.now())
+            )
+            return result.rowcount == 1
 
     def open_with_payload_value(self, *, target_kind: str, key: str, value: str) -> list[dict]:
         proposals = self._proposals

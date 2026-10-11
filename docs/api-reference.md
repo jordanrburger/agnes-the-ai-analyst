@@ -4005,6 +4005,23 @@ Reads each user's groups from the Okta API with a service app. Admin only; Postg
 - /api/admin/group-sources/okta/bindings
 - /api/admin/group-sources/okta/bindings/{user_id}
 
+### `/api/admin/group-sources/entra` — Microsoft Entra ID group source (runtime-configured)
+
+Reads each user's transitive Entra group memberships from Microsoft Graph with an app registration
+(client credentials), independently of how the user signs in, and writes the same `microsoft_sync`
+rows and `entra:<object id>` groups the Microsoft sign-in sync writes, so a removal in Entra lands
+within 15 minutes whichever door the person used. Admin only; Postgres app-state only
+(`501 requires_postgres_backend` otherwise). The client secret is a write-only vault row
+(`PUT`/`DELETE /client-secret`) and is never returned. Reference: `docs/auth-group-sources.md`.
+
+- /api/admin/group-sources/entra
+- /api/admin/group-sources/entra/config
+- /api/admin/group-sources/entra/client-secret
+- /api/admin/group-sources/entra/test
+- /api/admin/group-sources/entra/state
+- /api/admin/group-sources/entra/bindings
+- /api/admin/group-sources/entra/bindings/{user_id}
+
 ### `/api/admin/db` — Database state and migration
 
 - /api/admin/db/cancel/{job_id}
@@ -5821,7 +5838,12 @@ field ever being non-empty.
   dispatched into and only while the request, the turn and the sandbox still
   match; turns of that sandbox queued behind it end as not answered. With
   `chat_durable_turns` off the signal is sent and nothing is recorded
-  (`durable: false`). Owner or live participant only; anyone else, any
+  (`durable: false`). An empty `turn_ids` (or none) stops whatever turn is
+  running, as the socket Stop does, and is accepted only for a conversation
+  durable turns do not track (`422` otherwise); it answers `turns: []` and
+  `signal`: `delivered` or `forwarded` (`202`, the stop reached the running
+  turn), `no_runner`, `not_running` or `not_running_here` (`200`, nothing was running; an idle session is never marked cancelled), or
+  `pending_retry` (`200`, the signal could not be sent). Owner or live participant only; anyone else, any
   restricted principal, or a conversation hidden under view-as gets `404`.
 - /api/chat/skills
 - /api/chat/suggestions
@@ -7152,6 +7174,15 @@ credential, never the agent's.
 - /api/marketplaces/{marketplace_id}/plugins
 - /api/marketplaces/{marketplace_id}/sync
 
+`POST /api/marketplaces` and `PATCH /api/marketplaces/{marketplace_id}` accept
+`token_expires_at` (a date or ISO 8601 timestamp, in the future) beside
+`token`; the listing returns `token_expires_at`, `token_expires_in_days` and
+`token_expiry_status` (`ok`, `expiring` within seven days, `expired`) next to
+`token_set_by` / `token_set_at`, never the token. Storing an expiry needs the
+Postgres app-state backend (typed `501 requires_postgres_backend` otherwise).
+`agnes admin marketplace set-token <slug> --expires-at` is the CLI form; the
+token is read from a hidden prompt.
+
 ### `/api/mcp` — MCP passthrough and per-table query
 
 Outbound MCP OAuth connect flow (2026-07-30 spec §3, PR 2): `GET
@@ -7362,6 +7393,8 @@ the page is `/me/profile`.
   `agnes pull` writes (`403 no_grant` without a `memory_domain` grant). While
   `corporate_memory_v2.enabled` is off, or on the DuckDB backend, both are
   empty: there is no legacy fallback.
+- /api/memory/checks
+- /api/memory/checks/{check_id}
 - /api/memory/domains
 - /api/memory/domains/{slug}
   The domain's metadata and the active memory items in it that reach the
@@ -7377,7 +7410,29 @@ the page is `/me/profile`.
   the caller.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
+- /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/received
+- /api/memory/received/{item_id}/dismissal
+- /api/memory/received/{item_id}/reports
 - /api/memory/signals
+
+`GET /api/memory/received` lists the memory items that reach the signed-in
+person (any person's session or own PAT; an agent or co-session token gets
+`403`): `{items: [{id, revision, title, statement, domain_ids, domain_names,
+audience, evidence_count, dismissed, updated_at}]}`, where `evidence_count` is
+the number of conversations whose evidence taught the item. It is the same
+selection their chat rules, `agnes pull` bundles and `knowledge_search` use.
+`include_dismissed=true` also lists the items they dismissed, with `dismissed:
+true`. `PUT /api/memory/received/{item_id}/dismissal` dismisses an item for the
+caller alone and returns it; `DELETE` restores it (`204`). In a co-session or an
+agent session an item is left out only when every person behind the session
+dismissed it. `POST /api/memory/received/{item_id}/reports` with `{"note"}`
+(1-2000 characters) records the note as a `user_corrected` memory signal for
+the improvement agent and answers `202 {"status": "queued_for_review"}`; the
+item itself is unchanged until a reviewer approves a proposal. At most five
+reports per person per day (`429 report_limit`). An item that does not reach
+the caller is `404 item_not_found`. Empty while `corporate_memory_v2.enabled`
+is off; the typed `501` on the DuckDB app-state backend. No MCP tool.
 
 The legacy `knowledge_items` routes (list, create, vote, my-votes,
 my-contributions, personal, dismiss, provenance, stats, tree, every
@@ -7415,7 +7470,33 @@ decided proposal answers `409 proposal_not_open`. An unknown body field is a
 curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
 curation grant gives them curator scope while paused).
 
-All six routes need a person's own credential: a browser session or the
+`GET /api/memory/proposals/{proposal_id}` (and the `proposal` in a PATCH
+response) carries `verification`: the proposal's latest memory-check
+evaluation as `{evaluation_id, status, reason, baseline_rate, candidate_rate,
+runs_per_arm, margin, cost_usd, started_at, finished_at}`, or `null` when it
+was never evaluated. `POST /api/memory/proposals/{proposal_id}/evaluations`
+(no body) puts an `unverified` or `verified` proposal back in the queue and
+answers `202 {proposal_id, status: "drafted"}`; the next check tick (within
+ten minutes) evaluates it again, past the limit the automatic retries keep.
+Any other status answers `409 proposal_not_reevaluable`, an unknown proposal
+`404 proposal_not_found`, and a curator outside the proposal's domains
+`403 not_a_curator`. The request is audited as
+`memory_check.evaluation_requested`.
+
+`GET /api/memory/checks` (`proposal_id`, `item_id`, `status` — `active`
+(default), `superseded` or `retired` — and `limit`, 1-200, default 50) lists
+memory checks oldest first as `{checks: [{id, title, question, expectations,
+origin, proposal_id, item_id, status, runs_per_check, created_at}]}`; a
+curator sees a check only when its proposal and its item (whichever it has)
+are each in a domain they curate.
+`GET /api/memory/checks/{check_id}` adds `runs`, the check's latest 20 runs
+newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
+`cost_usd`, `created_at`, `evaluation_id`); an unknown check answers
+`404 check_not_found` and one outside a curator's domains `403 not_a_curator`.
+No MCP tool exposes these three routes: an agent never runs or reads the
+checks that decide what goes into its own memory.
+
+All nine routes need a person's own credential: a browser session or the
 person's own personal access token. A credential acting for someone — a web-chat
 runner or brokered chat token, an MCP-OAuth connector token, an agent or
 co-session token, an agent PAT, a delegated PAT, a service account, the
@@ -7431,7 +7512,7 @@ reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
-`404 item_not_found`. All six routes are
+`404 item_not_found`. All nine routes are
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
@@ -8246,13 +8327,15 @@ Owner-facing inspect/approve/archive/delete over an agent's private memory noteb
 
 **C4 — "active" ≠ "in effect".** `materialize_memories` packs an agent's active memories (newest-first) into a spawned session's workdir up to a ~6000-token budget (`app.chat.agent_profile._MEMORY_BUDGET_CHARS`); with enough active memories, older ones — including a just-approved one sitting behind newer content — never actually materialize. `GET` marks every `active` row with `in_budget: bool`, computed via the same `select_in_budget` split `materialize_memories` uses at spawn time, so this list can never drift from what a live spawn would actually see. The key is omitted entirely for `pending`/`archived` rows (neither ever materializes, budget or not).
 
-`GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
+`GET /api/v1/agents/{agent_id}/memories?status=` — `200 {data: [{id, agent_id, content, status, source_session_id, created_at, activated_at, archived_at, written_by_user_id, shared_at, flags, in_budget?}], has_more, next_cursor}`. `status` (optional) filters to one value (`pending`/`active`/`archived`); omitted returns all statuses, newest-first.
 
 `PATCH /api/v1/agents/{agent_id}/memories/{memory_id}` — `{action: "approve" | "archive" | "revert" | "suggest", content?: string}` → `200` (the updated memory, same shape as a `GET` row). `approve` flips a `pending` row to `active` (no-op if it isn't currently `pending` — mirrors `agent_memories_repo().approve`'s semantics); `archive` moves any row to `archived`. An unrecognized `action` is `400 {"code": "invalid_action"}`. `content` is accepted only with `approve` and `suggest`. With `approve` the note is stored with that text (as sent, not trimmed) in the same write that activates it and retires a note it replaces. With `suggest` the text is stored on the note, the note moves to `suggested` and the signal is written from that text, whitespace-normalised and with contact details masked; it neither activates the note nor replaces another. `content` with any other action is `400 content_not_allowed`; `approve` with `content` on a note that is not `pending` is `409 memory_not_pending`; blank text is `400 empty_content`; text over the instance's note size limit is `413 memory_too_large`. The audit row of an edited approval carries `edited` and `content_length`, never the text. `revert` takes an `active` note back to `pending` (clearing `activated_at`) and, in the same write, makes the note it replaced `active` again only when that note is still archived, belongs to the same agent, and was retired by this note's approval; `revert` of a note that is not `active` is `409 memory_not_active`. `suggest` (optionally with `content`, stored as the suggested text) turns a `pending` note into a confirmed corporate-memory signal (`user_taught`, queued for the improvement agent) and moves the note to `suggested`, so it leaves the owner's notebook; `409 memory_not_pending`, `400 invalid_organization_note` for an `observed` note or one that replaces another, `501 organization_scope_unavailable` with corporate memory or session analysis off or on DuckDB, `429 memory_rate_limited` past the hourly per-user cap; an interactive session only. Every action on a `suggested` note is `409 memory_suggested`, since it is no longer in the owner's notebook; `DELETE` still removes it.
 
 `POST /api/v1/agents/{agent_id}/memories` — `{content: string}` → `201` (the new memory, same shape as a `GET` row). The owner adds a note that is `active` at once, with `origin: "stated"`. The same size limit and `flags` apply as for any note: blank text is `400 empty_content`, text over the limit is `413 memory_too_large`. Audited as `agent.memory.create` (with `content_length`, never the text).
 
 `PATCH` also accepts `edit` and `restore`. `edit` requires `content` and replaces the text of an `active` note (`400 content_required` without it, `409 memory_not_active` for any other status). `restore` brings an `archived` note back to `active` (`409 memory_not_archived` for any other status); when a newer note has replaced it, the answer is `409 memory_superseded`.
+
+`PATCH` also accepts `share` and `unshare` (no `content`). A note reaches a run only when every person the run is for is the agent's owner, wrote the note (`written_by_user_id`), or the note is shared (`shared_at` set). `share` stamps `shared_at` so the note reaches everyone who runs the agent; `unshare` clears it. Both are `501 requires_postgres_backend` on DuckDB, where the provenance columns do not exist and a non-owner caller gets no notes at all. `in_budget` is the owner's view. Notes written before migration `0270` take the user of their source session as writer, and a note with no session takes the owner.
 
 `DELETE /api/v1/agents/{agent_id}/memories/{memory_id}` — `204`.
 
@@ -8595,6 +8678,8 @@ The chat sandbox is a separate per-session environment (a container under the do
 ### `POST /api/v1/sessions/{id}/memories` — the "remember" tool (V1c Task 4)
 
 In-sandbox write side of the per-agent memory notebook (`app/api/agent_memory.py`); the read side is the pre-spawn materialization into `.claude/agent-memory.md` (`app.chat.agent_profile.materialize_memories`, V1c Task 3). `{content: str (required), scope?: "personal" | "organization"}` → `201 {id, status}`; `scope` omitted or `personal` saves the note for the owner, `organization` records the fact as an unconfirmed signal for a reviewer (`status` is `queued_for_review`) and answers `501 {"code": "organization_scope_unavailable"}` before anything is written while corporate memory or session analysis is off or the backend is DuckDB, `400 {"code": "invalid_organization_note"}` for an `observed` or replacing note, and `429 {"code": "memory_rate_limited"}` past the hourly per-user cap; any other scope value is `400 {"code": "invalid_scope"}`.
+
+The note records the authenticated caller as `written_by_user_id`. `replaces` names an active note of the same agent that the caller may replace — any note for the agent's owner, only a note they wrote for anyone else — or the write is `404 {"code": "replaced_memory_not_found"}`.
 
 Behavior is governed by the CALLING agent's `memory_write_mode`:
 

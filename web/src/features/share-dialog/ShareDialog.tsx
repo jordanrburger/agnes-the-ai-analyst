@@ -269,7 +269,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
                 <Button
                   type="button"
                   size="small"
-                  variant="outline"
+                  variant="secondary"
                   onClick={() => {
                     void groups.refetch()
                     void state.refetch()
@@ -416,7 +416,7 @@ export function ShareDialog({ api, request, onClose, onSaved, onDeclinesSeen }: 
             >
               {summary?.text ?? ''}
             </span>
-            <Button type="button" variant="outline" onClick={requestClose} disabled={busy}>
+            <Button type="button" variant="invisible" onClick={requestClose} disabled={busy}>
               Cancel
             </Button>
             <Button
@@ -540,7 +540,7 @@ function ShareRow({
             key={a.act}
             type="button"
             size="small"
-            variant={a.quiet ? 'invisible' : 'outline'}
+            variant={a.quiet ? 'invisible' : 'secondary'}
             aria-label={`${a.label} ${r.name}`}
             onClick={() => onAct(a.act)}
           >

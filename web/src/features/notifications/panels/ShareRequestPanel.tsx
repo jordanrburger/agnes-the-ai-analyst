@@ -89,7 +89,7 @@ export function ShareRequestPanel({ api, item, requestId, onLeave }: ShareReques
         state="failed"
         message="The request couldn't be loaded."
         action={
-          <Button size="small" variant="outline" onClick={() => void inventory.refetch()}>
+          <Button size="small" variant="secondary" onClick={() => void inventory.refetch()}>
             Try again
           </Button>
         }

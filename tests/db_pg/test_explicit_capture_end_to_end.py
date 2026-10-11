@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import time
+
 import pytest
 import sqlalchemy as sa
 
 from app.chat.config import ChatConfig
+from tests.db_pg._memory_check_util import CONFIG, DraftingExtractor, RecordedTurnExecutor, grant_everyone
 
 pytestmark = pytest.mark.pg
 
@@ -38,10 +41,11 @@ def instance(pg_engine_with_schema, monkeypatch, tmp_path):
     db_pg.get_engine()
     import app.api.agent_memory as am
     import app.worker.kinds_corporate_memory as job
-    from src.corporate_memory import explicit_capture, review
+    from app.auth.system_users import ensure_memory_check_runner_user
+    from src.corporate_memory import check_runner, checks, delivery, explicit_capture, review
 
-    config = {"enabled": True, "approval_policy": "review", "min_distinct_users": 2}
-    for module in (explicit_capture, review, job):
+    config = {**CONFIG, "check_parallel_attempts": 4}
+    for module in (checks, check_runner, delivery, explicit_capture, review, job):
         monkeypatch.setattr(module, "get_memory_config", lambda: config)
     monkeypatch.setattr(explicit_capture, "get_session_analysis_config", lambda: {"model": "m"})
     queued = []
@@ -51,6 +55,12 @@ def instance(pg_engine_with_schema, monkeypatch, tmp_path):
     from src.repositories import memory_domains_repo
 
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import user_groups_repo
+
+    user_groups_repo().ensure_system(SYSTEM_EVERYONE_GROUP, "System: every user")
+    grant_everyone("md_finance")
+    ensure_memory_check_runner_user()
     return pg_engine_with_schema, queued
 
 
@@ -83,9 +93,32 @@ def _run_fast_path(monkeypatch, *replies):
     return job.run_corporate_memory_improve({"only": "direct"})
 
 
-def test_suggest_for_everyone_reaches_the_review_queue(instance, monkeypatch):
+def _run_requested_checks(job_id):
+    from src.corporate_memory.check_runner import Catalog, run_checks
+    from src.repositories import jobs_repo
+
+    fiscal = {
+        "title": "Fiscal year",
+        "question": "When does our fiscal year start?",
+        "must_contain": ["July"],
+        "must_not_contain": ["January"],
+        "tables": [],
+        "metrics": [],
+    }
+    return run_checks(
+        executor=RecordedTurnExecutor(
+            marker="fiscal year starts in July", right="It starts in July.", wrong="It starts in January."
+        ),
+        extractor=DraftingExtractor([fiscal]),
+        deadline=time.monotonic() + 3600,
+        catalog=Catalog(tables=frozenset(), metrics=frozenset()),
+        proposal_ids=jobs_repo().get(job_id)["payload_json"]["proposal_ids"],
+    )
+
+
+def test_suggest_for_everyone_reaches_the_review_queue_with_a_run_check(instance, monkeypatch):
     from src.corporate_memory.explicit_capture import suggest_memory_note
-    from src.repositories import agent_memories_repo, improvement_proposals_repo
+    from src.repositories import agent_memories_repo, improvement_proposals_repo, memory_checks_repo
 
     engine, queued = instance
     note = _remember("Our fiscal year starts in July.")
@@ -93,9 +126,13 @@ def test_suggest_for_everyone_reaches_the_review_queue(instance, monkeypatch):
     suggest_memory_note(note=agent_memories_repo().get(note["id"]), user_id="u1", content=None, cfg=ChatConfig())
     assert queued == [1]
     result = _run_fast_path(monkeypatch, _create("Our fiscal year starts in July."))
-    assert result["checks"]["status"] == "not_available"
-    proposal = improvement_proposals_repo().get(result["proposal_ids"][0])
-    assert proposal["status"] == "unverified"
+    [proposal_id] = result["proposal_ids"]
+    assert result["checks"]["status"] == "queued" and result["checks"]["proposal_ids"] == [proposal_id]
+    assert _run_requested_checks(result["checks"]["job_id"])["claimed"] == 1
+    proposal = improvement_proposals_repo().get(proposal_id)
+    evaluation = memory_checks_repo().latest_evaluation(proposal_id)
+    assert proposal["status"] == "verified"
+    assert (evaluation["status"], evaluation["finished_at"] is not None) == ("verified", True)
     assert [(e["source"], e["thread_id"], e["user_id"]) for e in proposal["evidence"]] == [("chat", "s1", "u1")]
     assert proposal["support_distinct_users"] == 1
 

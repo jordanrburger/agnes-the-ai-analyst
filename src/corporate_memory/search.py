@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from src.corporate_memory.delivery import DeliveryAudience, select_items
+from src.corporate_memory.overlay import CandidateOverlay
 from src.corporate_memory.retrieval import MIN_LEXICAL_SCORE, tokens
 
 SNIPPET_CHARS = 280
@@ -35,5 +36,7 @@ def rank_items(items: Sequence[Mapping], query: str, *, k: int) -> list[dict]:
     return [_hit(item, score) for score, item in scored[:k]]
 
 
-def search_items(audience: DeliveryAudience, query: str, *, k: int) -> list[dict]:
-    return rank_items(select_items(audience), query, k=k)
+def search_items(
+    audience: DeliveryAudience, query: str, *, k: int, overlay: CandidateOverlay | None = None
+) -> list[dict]:
+    return rank_items(select_items(audience, overlay=overlay), query, k=k)

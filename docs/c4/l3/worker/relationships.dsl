@@ -6,6 +6,7 @@ wkRuntime -> wkCrawler "corpus-extraction, folder reindex, ACL sync" "in-process
 wkRuntime -> wkFacts "sharepoint-facts-extraction" "in-process"
 wkRuntime -> wkMarketplaceSync "marketplaces-sync" "in-process"
 wkRuntime -> wkMemoryCapture "corporate-memory-improve" "in-process"
+wkRuntime -> wkMemoryChecks "corporate-memory-check, claimed only by a process that runs chat" "in-process"
 wkRuntime -> wkSessionCollector "session-collector" "in-process"
 wkRuntime -> wkKnowledgePackaging "knowledge-packaging" "in-process"
 wkRuntime -> wkArtifactsJobs "artifacts blob delete, reconcile, summarize, code-review and usage jobs" "in-process"
@@ -21,7 +22,7 @@ wkRuntime -> apiInstanceAdmin "analytics-rebuild materializes the BigQuery extra
 wkRuntime -> apiCollectionsApi "collections-purge runs the derived-table purge" "in-process"
 wkRuntime -> apiCollectionsIngest "collections-purge re-ingests the file" "in-process"
 wkRuntime -> apiJiraConnector "jira-refresh updates _meta; jira-org-refresh rebuilds organizations" "in-process"
-wkRuntime -> apiNotify "admin-queue-notifications" "in-process"
+wkRuntime -> apiNotify "admin-queue-notifications and sharepoint-crawl-watch" "in-process"
 
 wkProductJobs -> gwChatManager "Runs the agent turn on the live ChatManager" "in-process"
 wkProductJobs -> apiNotify "Retries undelivered support reports and comments" "in-process"
@@ -141,6 +142,11 @@ wkMemoryCapture -> wkSessionAnalysis "Conversation records and knowledge-signal 
 wkMemoryCapture -> wkAnonymize "Redacts contact details before storing" "in-process"
 wkMemoryCapture -> appState "memory_signals with their claim leases, improvement proposals, memory_items and detection runs" "SQL"
 wkMemoryCapture -> apiSemanticEngine "Applies an approved semantic finding as a semantic annotation" "in-process"
+
+wkMemoryChecks -> gwChatManager "Runs each check attempt as a headless one-shot turn on the live ChatManager" "in-process"
+wkMemoryChecks -> apiBroker "Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger" "in-process"
+wkMemoryChecks -> wkMemoryCapture "Reads proposals and items; an applied proposal's checks become its item's checks" "in-process"
+wkMemoryChecks -> appState "memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget" "SQL"
 
 wkSessionAnalysis -> wkLlmClient "Facet extraction" "in-process"
 wkSessionAnalysis -> webhookReceivers "Conversation export as NDJSON batches to an allowlisted endpoint" "HTTPS"

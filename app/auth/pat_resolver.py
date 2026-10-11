@@ -508,7 +508,7 @@ def resolve_token_to_user(
             # but names a session/agent/owner that no longer resolves must
             # never fall through to the owner-identity path below.
             from app.auth.session_principal import AgentPrincipal
-            from src.agent_scope_intersection import resolve_agent_authority
+            from src.agent_scope_intersection import resolve_caller_authority
             from src.repositories import agents_repo, users_repo
 
             session = chat_session_repo().get_session(co_session_id)
@@ -523,12 +523,6 @@ def resolve_token_to_user(
             owner = users_repo().get_by_id(agent.get("owner_user_id") or "")
             if not owner:
                 return None, "invalid_token"
-            # The principal below runs on the OWNER's authority — a shared
-            # agent answers a colleague with its owner's access. A deactivated
-            # owner has none to lend: their own tokens die at the `active`
-            # check further down, and an agent session driven by someone else
-            # must die the same way, or a leaver's agent keeps their reach
-            # alive for whoever it was shared with (TCRD-282).
             if not bool(owner.get("active", True)):
                 return None, "agent_owner_deactivated"
             # C2.3 caller binding: WHO is actually driving this turn — the
@@ -548,12 +542,14 @@ def resolve_token_to_user(
             caller = users_repo().get_by_email(session.user_email)
             if not caller:
                 return None, "invalid_token"
+            if not bool(caller.get("active", True)):
+                return None, "deactivated"
             agent_principal = AgentPrincipal(
                 session_id=co_session_id,
                 agent_id=agent_id,
                 owner_user_id=owner["id"],
                 owner_email=owner["email"],
-                intersection=resolve_agent_authority(agent_id),
+                intersection=resolve_caller_authority(agent_id, caller["id"]),
                 caller_user_id=caller["id"],
                 caller_email=caller["email"],
             )

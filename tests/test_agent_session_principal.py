@@ -466,3 +466,55 @@ def test_broker_misconfigured_agent_mode_takes_enforced_path(e2e_env):
 
     payload = verify_token(_mint_identity_jwt(session_id))
     assert payload["typ"] == "agent_session"
+
+
+
+def _grant_tables(user_id, table_ids):
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name=f"grp_{uuid.uuid4().hex[:8]}", created_by="test")
+    user_group_members_repo().add_member(user_id, group["id"], source="admin", added_by="test")
+    for table_id in table_ids:
+        resource_grants_repo().create(group["id"], "table", table_id, assigned_by="test")
+
+
+def _make_admin(user_id):
+    from src.db import SYSTEM_ADMIN_GROUP
+    from src.repositories import user_group_members_repo, user_groups_repo
+
+    admin_group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+    user_group_members_repo().add_member(user_id, admin_group["id"], source="system_seed")
+
+
+def test_shared_agent_authority_is_narrowed_to_the_caller(e2e_env):
+    from app.auth.access import mint_agent_session_jwt
+    from app.auth.pat_resolver import resolve_token_to_user
+    from app.chat.session_identity import content_principal
+    from src.agent_scope_intersection import resolve_agent_authority
+    from src.repositories import users_repo
+
+    owner_id, owner_email = _make_user()
+    caller_id, caller_email = _make_user()
+    admin_caller_id, admin_caller_email = _make_user()
+    t1, t2 = f"t1_{uuid.uuid4().hex[:6]}", f"t2_{uuid.uuid4().hex[:6]}"
+    _grant_tables(owner_id, [t1, t2])
+    _grant_tables(caller_id, [t1])
+    _make_admin(admin_caller_id)
+
+    agent_id = _make_agent(owner_id)
+    for user_id, email, expected in (
+        (caller_id, caller_email, {t1}),
+        (admin_caller_id, admin_caller_email, set()),
+        (owner_id, owner_email, {t1, t2}),
+    ):
+        session_id = _make_session(email, agent_id=agent_id)
+        principal, reason = resolve_token_to_user(None, mint_agent_session_jwt(session_id))
+        assert reason is None
+        assert principal.intersection.get("table", frozenset()) == frozenset(expected)
+
+        session = chat_session_repo().get_session(session_id)
+        delivered = content_principal(session, users_repo().get_by_id(user_id))
+        if user_id != owner_id:
+            assert delivered.intersection == principal.intersection
+
+    assert resolve_agent_authority(agent_id).get("table") == frozenset({t1, t2})

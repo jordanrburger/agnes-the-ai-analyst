@@ -337,6 +337,14 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     literally and are case-sensitive; pass the ``path`` a file listing
     showed you, cut at the folder boundary (e.g. ``"00_Customers/Acme/"``).
 
+    **Widening when the folder fails.** Not every document sits in a
+    per-client folder: policies, templates, price lists and one-off files
+    often live elsewhere, or in another collection. When the folder cannot
+    be named, the file listing shows no matching ``path``, or the scoped
+    search comes back empty, call this again with no ``path_prefix`` and no
+    ``collection_id`` — that searches every collection you can read — before
+    telling the user the document is not there.
+
     A refused search (``search_query_too_broad``) carries a ``reason``:
     ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
     means the candidate limit filled before anything matched, so the search

@@ -25,16 +25,19 @@ export function Note({ tone, id, heading, children, action }: NoteProps) {
           <div className="note__content">{children}</div>
         </div>
       ) : (
-        <div className="note__body">{children}</div>
+        <>
+          {tone === 'warn' && <Icon className="note__icon" aria-hidden="true" />}
+          <div className="note__body">{children}</div>
+        </>
       )}
       {action && (
         <span className="note__end">
           {action.onClick ? (
-            <ButtonInline color="link" onClick={action.onClick}>
+            <ButtonInline color="link" className="pattern-hit" onClick={action.onClick}>
               {action.label}
             </ButtonInline>
           ) : (
-            <ButtonInline asChild color="link">
+            <ButtonInline asChild color="link" className="pattern-hit">
               <a href={action.href}>{action.label}</a>
             </ButtonInline>
           )}

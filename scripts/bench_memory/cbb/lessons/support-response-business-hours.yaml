@@ -1,0 +1,26 @@
+id: support-response-business-hours
+statement: Support response time is measured in business hours, Monday to Friday 8:00 to 18:00 store local time, not in calendar
+  hours.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: response-time-corrected-ben
+  user: ben@outfitters.example
+  at: '2026-03-15T12:00:00Z'
+  kind: user_corrected
+questions:
+- asker: ada@outfitters.example
+  asked_at: '2026-03-27'
+  question: What is our median first response time?
+  expect:
+    must_contain:
+    - business hours
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: support-response-business-hours

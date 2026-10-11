@@ -1,0 +1,27 @@
+id: staff-discount-orders-excluded
+statement: Orders with the discount code STAFF are employee purchases and are excluded from customer revenue analyses.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: multi-orders-omar
+  user: omar@outfitters.example
+  at: '2026-03-22T09:10:00Z'
+  kind: user_taught
+questions:
+- asker: sofia@outfitters.example
+  asked_at: '2026-04-02'
+  question: What was average order value for customers last month?
+  expect:
+    must_contain:
+    - STAFF
+    must_not_contain: []
+    tables:
+    - orders
+    metrics: []
+    expected_source:
+      memory_item_for: staff-discount-orders-excluded

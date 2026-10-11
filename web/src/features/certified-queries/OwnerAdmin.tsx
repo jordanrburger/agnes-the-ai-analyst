@@ -61,7 +61,7 @@ export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
           <Button
             type="button"
             size="small"
-            variant="outline"
+            variant="secondary"
             disabled={busy}
             onClick={() => void run(() => client.removeOwner(row.id), 'Owner removed.')}
           >

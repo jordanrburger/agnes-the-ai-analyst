@@ -260,7 +260,7 @@ function PendingChip({
         {onRetry && entry.state === 'error' && entry.commentId && (
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             aria-label={'Retry ' + entry.file.name}
             onClick={() => onRetry(entry.key)}
           >

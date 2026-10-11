@@ -169,7 +169,7 @@ def test_a_missing_or_retired_target_leaves_the_proposal_open(store, action, tar
     with pytest.raises(ReviewError) as excinfo:
         decide(proposal["id"], decision="approve", actor_id="admin1")
     assert (excinfo.value.code, excinfo.value.status) == ("target_not_active", 409)
-    assert proposals.get(proposal["id"])["status"] == "unverified"
+    assert proposals.get(proposal["id"])["status"] == "drafted"
     assert len(items.list_revisions(target)) == (1 if target == "mem_1" else 0)
     assert items.count() == 1
 
@@ -192,7 +192,7 @@ def test_resolve_conflict_with_a_dead_target_writes_nothing(store):
     assert (excinfo.value.code, excinfo.value.status) == ("target_not_active", 409)
     assert items.get("mem_2")["status"] == "active"
     assert len(items.list_revisions("mem_1")) == 1
-    assert proposals.get(proposal["id"])["status"] == "unverified"
+    assert proposals.get(proposal["id"])["status"] == "drafted"
 
 
 def test_resolve_conflict_with_a_nonexistent_loser_is_refused(store):
@@ -211,7 +211,7 @@ def test_resolve_conflict_with_a_nonexistent_loser_is_refused(store):
     assert (excinfo.value.code, excinfo.value.status) == ("unknown_conflict_item", 422)
     assert len(items.list_revisions("mem_1")) == 1
     assert items.count() == 1
-    assert proposals.get(proposal["id"])["status"] == "unverified"
+    assert proposals.get(proposal["id"])["status"] == "drafted"
 
 
 def test_resolve_conflict_skips_an_already_retired_loser(store):
@@ -329,7 +329,7 @@ def test_invalid_edits_are_refused_and_write_nothing(store, edits, code):
     assert excinfo.value.code == code
     assert excinfo.value.status == 422
     assert items.count() == 0
-    assert proposals.get(proposal["id"])["status"] == "unverified"
+    assert proposals.get(proposal["id"])["status"] == "drafted"
 
 
 def test_a_statement_that_reads_as_a_directive_is_recorded(store):

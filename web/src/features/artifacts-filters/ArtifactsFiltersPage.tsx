@@ -914,7 +914,7 @@ export function ArtifactsFiltersPage({
             {search.q && (
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 onClick={() => onSearch({ ...search, q: undefined, sort: undefined })}
               >
@@ -924,7 +924,7 @@ export function ArtifactsFiltersPage({
             {!searchOnly && (
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 onClick={() => onSearch(clearFilters(search))}
               >
@@ -950,7 +950,7 @@ export function ArtifactsFiltersPage({
           ? `None of the first ${loaded.length} artifacts shared with you were sent to you or your groups. Looking through the rest…`
           : 'Nothing has been sent to you or your groups yet. Artifacts everyone can open are in All I can see.',
         action: (
-          <Button type="button" variant="outline" size="small" onClick={() => onSearch({})}>
+          <Button type="button" variant="secondary" size="small" onClick={() => onSearch({})}>
             See all I can see
           </Button>
         ),
@@ -1218,14 +1218,14 @@ export function ArtifactsFiltersPage({
             >
               Save as new view
             </Button>
-            <Button type="button" variant="outline" size="small" onClick={saveActiveView}>
+            <Button type="button" variant="secondary" size="small" onClick={saveActiveView}>
               Save view
             </Button>
           </>
         ) : (
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             size="small"
             onClick={() => setEditor({ mode: 'create' })}
           >
@@ -1264,7 +1264,7 @@ export function ArtifactsFiltersPage({
           action={
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="small"
               onClick={() => patch({ sel: undefined })}
             >
@@ -1294,7 +1294,7 @@ export function ArtifactsFiltersPage({
           action={
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="small"
               onClick={() => patch({ sel: undefined })}
             >
@@ -1343,7 +1343,7 @@ export function ArtifactsFiltersPage({
         action={
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             size="small"
             onClick={() => patch({ sel: undefined })}
           >
@@ -1370,7 +1370,7 @@ export function ArtifactsFiltersPage({
               {anyEditable && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="small"
                   disabled={bulk.isPending || !canBulk('final')}
                   onClick={() => runBulk('final')}
@@ -1381,7 +1381,7 @@ export function ArtifactsFiltersPage({
               {anyEditable && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="small"
                   disabled={bulk.isPending || !canBulk('draft')}
                   onClick={() => runBulk('draft')}
@@ -1395,14 +1395,14 @@ export function ArtifactsFiltersPage({
                 closeOnPick
                 onToggle={(tag) => runBulk('tag', tag)}
                 trigger={
-                  <Button type="button" variant="outline" size="small" disabled={bulk.isPending}>
+                  <Button type="button" variant="secondary" size="small" disabled={bulk.isPending}>
                     Add tag…
                   </Button>
                 }
               />
               <Button
                 type="button"
-                variant="outline"
+                variant="secondary"
                 size="small"
                 disabled={bulk.isPending || !canBulk('watch')}
                 onClick={() => runBulk('watch')}
@@ -1412,7 +1412,7 @@ export function ArtifactsFiltersPage({
               {anyEditable && (
                 <Button
                   type="button"
-                  variant="outline"
+                  variant="secondary"
                   size="small"
                   disabled={bulk.isPending || !canBulk('trash')}
                   onClick={() => runBulk('trash')}
@@ -1425,7 +1425,7 @@ export function ArtifactsFiltersPage({
           {place === 'trash' && anyEditable && (
             <Button
               type="button"
-              variant="outline"
+              variant="secondary"
               size="small"
               disabled={bulk.isPending || !canBulk('restore')}
               onClick={() => runBulk('restore')}
@@ -1449,7 +1449,7 @@ export function ArtifactsFiltersPage({
     offerStarters && (
       <Button
         type="button"
-        variant="outline"
+        variant="secondary"
         disabled={importExamples.isPending}
         title="Ready-made systems such as executive report, technical documentation and academic paper. Adding them leaves the design systems you created untouched."
         onClick={() => importExamples.mutate()}
@@ -1463,7 +1463,7 @@ export function ArtifactsFiltersPage({
     isAdmin && (
       <Button
         type="button"
-        variant="outline"
+        variant="secondary"
         disabled={importWorkedExamples.isPending}
         title="Publishes one example artifact per document type and a showcase of the writing styles. Examples someone changed are left alone."
         onClick={() => importWorkedExamples.mutate()}
@@ -1472,7 +1472,7 @@ export function ArtifactsFiltersPage({
       </Button>
     )
   ) : (
-    <Button asChild variant="outline">
+    <Button asChild variant="secondary">
       <a href={WATCHES_PATH} title="Opens your watches and notification channels">
         <Bell aria-hidden size={16} />
         {narrow ? 'Watches' : 'My watches'}

@@ -529,6 +529,32 @@ def resolve_agent_authority(
     return result
 
 
+def resolve_caller_authority(
+    agent_id: Optional[str],
+    caller_user_id: Optional[str],
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> AgentAuthority:
+    if not agent_id or not caller_user_id:
+        return {}
+    from src.repositories import agents_repo
+
+    agent_row = agents_repo().get_by_id(agent_id)
+    if not agent_row or agent_row.get("deleted_at") is not None:
+        return {}
+    authority = resolve_agent_authority(agent_id, conn)
+    if str(caller_user_id) == str(agent_row.get("owner_user_id")):
+        return authority
+    caller_pkgs = _owner_package_ids(str(caller_user_id), conn)
+    narrowed: AgentAuthority = {}
+    for rt_value, ids in authority.items():
+        if not ids:
+            continue
+        reach = ids & identity_ids_for_type(str(caller_user_id), rt_value, conn, owner_pkgs=caller_pkgs)
+        if reach:
+            narrowed[rt_value] = reach
+    return narrowed
+
+
 # ---------------------------------------------------------------------------
 # C2.1 — the D-C2 staged write-gate (docs/superpowers/plans/
 # 2026-08-26-one-agent-model.md, "Decision point D-C2"): a non-admin writer

@@ -209,7 +209,7 @@ class TestPicker:
         assert g["tabIndex"] == -1
         assert g["listRole"] == "group"
         assert g["labelledby"] == g["headId"]
-        assert all(r["tabIndex"] == 0 for r in got["rows"])
+        assert [r["tabIndex"] for r in got["rows"]] == [0, -1]
         assert len(got["rows"]) == 2  # default + the shared agent, heading excluded
 
     def test_picker_is_usable_with_only_shared_agents(self):

@@ -839,7 +839,7 @@ export function Review({
       onDismiss={onCancel}
       actions={
         <>
-          <Button variant="outline" onClick={onCancel} disabled={saving}>
+          <Button variant="invisible" onClick={onCancel} disabled={saving}>
             Keep editing
           </Button>
           <Button onClick={onSave} disabled={saving || (risky.length > 0 && !ack)}>
@@ -950,7 +950,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
           {names} {pending.length === 1 ? 'applies' : 'apply'} after Agnes restarts.
         </span>
         <span className="settings__banner-actions">
-          <Button variant="outline" size="small" onClick={() => setShowList(true)}>
+          <Button variant="secondary" size="small" onClick={() => setShowList(true)}>
             See changes
           </Button>
           {state.canRestart && state.onRestart ? (
@@ -958,7 +958,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
               Restart now
             </Button>
           ) : (
-            <Button variant="outline" size="small" onClick={() => setAsking(true)}>
+            <Button variant="secondary" size="small" onClick={() => setAsking(true)}>
               What to ask your operator
             </Button>
           )}
@@ -969,7 +969,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
         title="Waiting for a restart"
         onDismiss={() => setShowList(false)}
         actions={
-          <Button variant="outline" onClick={() => setShowList(false)}>
+          <Button variant="secondary" onClick={() => setShowList(false)}>
             Close
           </Button>
         }
@@ -1019,7 +1019,7 @@ export function RestartBanner({ state }: { state: RestartState }) {
           title="Ask your server operator to restart Agnes"
           onDismiss={() => setAsking(false)}
           actions={
-            <Button variant="outline" onClick={() => setAsking(false)}>
+            <Button variant="secondary" onClick={() => setAsking(false)}>
               Close
             </Button>
           }

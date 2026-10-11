@@ -89,6 +89,13 @@ class RememberBody(BaseModel):
         return v
 
 
+def may_replace(target: dict[str, Any], agent: dict[str, Any], user_id: str) -> bool:
+    if str(user_id) == str(agent.get("owner_user_id")):
+        return True
+    writer = target.get("written_by_user_id")
+    return writer is not None and str(writer) == str(user_id)
+
+
 def _err(status_code: int, code: str) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code})
 
@@ -300,7 +307,12 @@ def write_memory(
     repo = agent_memories_repo()
     if replaced is not None:
         target = repo.get(replaced)
-        if target is None or target["agent_id"] != agent["id"] or target["status"] != "active":
+        if (
+            target is None
+            or target["agent_id"] != agent["id"]
+            or target["status"] != "active"
+            or not may_replace(target, agent, user_id)
+        ):
             raise refuse(404, "replaced_memory_not_found")
 
     since = datetime.now(UTC) - timedelta(hours=1)
@@ -326,6 +338,7 @@ def write_memory(
         origin=origin,
         reason=note_reason,
         replaces_id=replaced,
+        written_by_user_id=user_id,
     )
     flags = note_flags(content)
     _audit(

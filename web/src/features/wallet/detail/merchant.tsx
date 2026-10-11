@@ -159,7 +159,7 @@ export function useMerchantControls(merchant: Merchant | undefined, canControl: 
   const secondaryAction = actions.includes('limits') ? (
     <Button
       type="button"
-      variant="outline"
+      variant="secondary"
       disabled={update.isPending}
       onClick={() => start('limits')}
     >

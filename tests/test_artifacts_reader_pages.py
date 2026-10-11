@@ -1222,6 +1222,32 @@ def test_menu_tail_offers_ask_agnes_under_the_discuss_guard_plus_the_chat_gates(
     assert ("data-discuss" in tag) is chat_grant
 
 
+@pytest.mark.parametrize(
+    ("number", "head", "suffix"),
+    [(2, 3, "?v=2"), (3, 3, ""), (None, 3, "")],
+)
+def test_menu_tail_ask_link_carries_a_non_head_version(monkeypatch, number, head, suffix):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    ctx = _granted_reader_ctx()
+    ctx.artifact["chat_enabled"] = True
+    ctx.artifact["head_version"] = head
+
+    tag = artifacts_reader._menu_tail(ctx, _chat_request(), number).decode()
+
+    assert f'data-ask="https://agnes.example.com/artifacts/{SHARE}/ask{suffix}"' in tag
+
+
+def test_ask_page_path_appends_the_version_only_when_given():
+    assert pages.ask_page_path("sharE1", 2) == "/artifacts/sharE1/ask?v=2"
+    assert pages.ask_page_path("sharE1", None) == "/artifacts/sharE1/ask"
+
+
 def test_menu_tail_offers_ask_agnes_to_no_anonymous_or_view_as_reader(monkeypatch):
     from app.api import artifacts_reader
     from app.artifacts import access

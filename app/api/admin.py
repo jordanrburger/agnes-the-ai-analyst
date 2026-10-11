@@ -40,6 +40,7 @@ from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -1665,9 +1666,7 @@ def _validate_voice_switchboard_number(sections: dict[str, dict[str, Any]]) -> N
     try:
         number = normalize_e164(str(patch["switchboard_number"]))
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422, detail="voice.switchboard_number must be an E.164 phone number"
-        ) from exc
+        raise HTTPException(status_code=422, detail="voice.switchboard_number must be an E.164 phone number") from exc
     try:
         owner = agent_voice_settings_repo().by_twilio_number(number)
     except RequiresPostgresBackend:
@@ -1871,6 +1870,50 @@ def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
 
 
 _GROUP_SOURCES_OKTA_KEYS = frozenset({"enabled", "domain", "client_id", "group_prefix", "groups", "membership_mode"})
+_GROUP_SOURCES_ENTRA_KEYS = frozenset({"enabled", "tenant_id", "client_id", "group_prefix"})
+_GROUP_SOURCES_KEYS = {"okta": _GROUP_SOURCES_OKTA_KEYS, "entra": _GROUP_SOURCES_ENTRA_KEYS}
+_GROUP_SOURCES_SECRET_HINT = {
+    "okta": "the signing key is managed with `agnes admin group-source okta new-key`",
+    "entra": "the client secret is managed with `agnes admin group-source entra set-secret`",
+}
+
+
+def _group_source_expected(source: str) -> dict[str, Any]:
+    if source == "okta":
+        from app.auth.group_sources import okta_config
+
+        stored = okta_config.load()
+        return {
+            "enabled": stored.enabled,
+            "domain": stored.domain,
+            "client_id": stored.client_id,
+            "group_prefix": stored.group_prefix,
+            "groups": stored.groups,
+            "membership_mode": stored.membership_mode,
+        }
+    from app.auth.group_sources import entra_config
+
+    stored = entra_config.load()
+    return {
+        "enabled": stored.enabled,
+        "tenant_id": stored.tenant_id,
+        "client_id": stored.client_id,
+        "group_prefix": stored.group_prefix,
+    }
+
+
+def _group_source_value_matches(source: str, key: str, value: Any, expected: Any) -> bool:
+    if key == "enabled":
+        return isinstance(value, bool) and value == expected
+    if key == "groups":
+        from app.auth.group_sources import okta_config
+
+        return isinstance(value, list | str) and okta_config.parse_groups(value) == expected
+    if value is None or isinstance(value, str):
+        text_value = (value or "").strip()
+        lowered = key in ("domain", "tenant_id") or (source == "entra" and key == "client_id")
+        return (text_value.lower() if lowered else text_value) == expected
+    return False
 
 
 def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None:
@@ -1879,51 +1922,31 @@ def _validate_group_sources_section(sections: dict[str, dict[str, Any]]) -> None
     section = sections["group_sources"]
     if not isinstance(section, dict):
         raise HTTPException(status_code=422, detail="group_sources must be a mapping")
-    unknown_sources = sorted(set(section) - {"okta"})
+    unknown_sources = sorted(set(section) - set(_GROUP_SOURCES_KEYS))
     if unknown_sources:
         raise HTTPException(status_code=422, detail=f"group_sources: unknown source {unknown_sources[0]!r}")
-    if "okta" not in section:
-        return
-    okta = section["okta"]
-    if not isinstance(okta, dict):
-        raise HTTPException(status_code=422, detail="group_sources.okta must be a mapping")
-    unknown = sorted(set(okta) - _GROUP_SOURCES_OKTA_KEYS)
-    if unknown:
-        raise HTTPException(
-            status_code=422,
-            detail=f"group_sources.okta: unknown key {unknown[0]!r}; the signing key is managed with "
-            "`agnes admin group-source okta new-key`",
-        )
-    from app.auth.group_sources import okta_config
-
-    stored = okta_config.load()
-    expected: dict[str, Any] = {
-        "enabled": stored.enabled,
-        "domain": stored.domain,
-        "client_id": stored.client_id,
-        "group_prefix": stored.group_prefix,
-        "groups": stored.groups,
-        "membership_mode": stored.membership_mode,
-    }
-    for key in sorted(okta):
-        value = okta[key]
-        if key == "enabled":
-            matches = isinstance(value, bool) and value == expected[key]
-        elif key == "groups":
-            matches = isinstance(value, list | str) and okta_config.parse_groups(value) == expected[key]
-        elif value is None or isinstance(value, str):
-            text_value = (value or "").strip()
-            matches = (text_value.lower() if key == "domain" else text_value) == expected[key]
-        else:
-            matches = False
-        if not matches:
+    for source, allowed in _GROUP_SOURCES_KEYS.items():
+        if source not in section:
+            continue
+        values = section[source]
+        if not isinstance(values, dict):
+            raise HTTPException(status_code=422, detail=f"group_sources.{source} must be a mapping")
+        unknown = sorted(set(values) - allowed)
+        if unknown:
             raise HTTPException(
                 status_code=422,
-                detail=f"group_sources.okta.{key}: change the Okta group source in the Group sources panel "
-                "or with `agnes admin group-source okta set`, `agnes admin group-source okta enable` or "
-                "`agnes admin group-source okta disable`, which test the connection before turning the source "
-                "on and remove its memberships when it is turned off",
+                detail=f"group_sources.{source}: unknown key {unknown[0]!r}; {_GROUP_SOURCES_SECRET_HINT[source]}",
             )
+        expected = _group_source_expected(source)
+        for key in sorted(values):
+            if not _group_source_value_matches(source, key, values[key], expected[key]):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"group_sources.{source}.{key}: change the group source in the Group sources panel "
+                    f"or with `agnes admin group-source {source} set`, `agnes admin group-source {source} enable` "
+                    f"or `agnes admin group-source {source} disable`, which test the connection before turning "
+                    "the source on and remove its memberships when it is turned off",
+                )
 
 
 def _apply_jira_in_force(sections: dict[str, Any]) -> None:
@@ -2283,6 +2306,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"extraction.stall_after_s must be between {_EXTRACTION_STALL_AFTER_MIN} and "
                     f"{_EXTRACTION_STALL_AFTER_MAX} (got {stall_after_s})"
+                ),
+            )
+
+    overdue_hours = patch.get("crawl_overdue_alert_hours")
+    if overdue_hours is not None:
+        if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
+            raise HTTPException(status_code=422, detail="extraction.crawl_overdue_alert_hours must be an integer")
+        if not (OVERDUE_HOURS_MIN <= overdue_hours <= OVERDUE_HOURS_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.crawl_overdue_alert_hours must be between {OVERDUE_HOURS_MIN} and "
+                    f"{OVERDUE_HOURS_MAX} (got {overdue_hours})"
                 ),
             )
 
@@ -2832,6 +2868,10 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "concurrency_per_user"): "live",
     ("chat", "companion_copy_stale_after_seconds"): "live",
+    ("chat", "sidecar_max_parts"): "live",
+    ("chat", "sidecar_continuation_streak_cap"): "live",
+    ("chat", "sidecar_progress_ttl_hours"): "live",
+    ("auth", "sso", "group_sync_enabled"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -3230,6 +3270,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "— restart the app process after saving."
             ),
         },
+        "sidecar_max_parts": {
+            "kind": "int",
+            "default": _chat_config_default("sidecar_max_parts"),
+            "hint": (
+                "Chunked delivery of an oversized document's extracted text to a "
+                "running kai-agent sandbox: parts per document before the "
+                "remainder is reported undeliverable. Trades completeness "
+                "against the LLM-billed turns a pathological upload can drive."
+            ),
+        },
+        "sidecar_continuation_streak_cap": {
+            "kind": "int",
+            "default": _chat_config_default("sidecar_continuation_streak_cap"),
+            "hint": (
+                "Consecutive automatic chunked-delivery continuation turns that "
+                "made no delivery progress (a stuck extraction, a coordination "
+                "outage) before the chain gives up and waits for the next real "
+                "message. A turn that DOES advance a cursor resets this counter, "
+                "so it never limits a document's own part count — see "
+                "sidecar_max_parts."
+            ),
+        },
+        "sidecar_progress_ttl_hours": {
+            "kind": "int",
+            "default": _chat_config_default("sidecar_progress_ttl_hours"),
+            "hint": (
+                "How long an in-flight chunked-delivery cursor survives with no "
+                "further progress before it is treated as abandoned."
+            ),
+        },
         "pdf_conversion": {
             "kind": "object",
             "hint": (
@@ -3415,6 +3485,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "string",
                     "default": "",
                     "hint": "Only Okta groups whose name starts with this are mirrored. Empty mirrors all.",
+                },
+            },
+        },
+        "entra": {
+            "kind": "object",
+            "hint": (
+                "Reads each user's groups from Microsoft Graph with an app registration. Set it up in the Group "
+                "sources panel or with `agnes admin group-source entra`; the client secret lives in the vault and "
+                "is never a field here."
+            ),
+            "fields": {
+                "enabled": {"kind": "bool", "default": False, "hint": "Turned on by the panel after a passing test."},
+                "tenant_id": {"kind": "string", "default": "", "hint": "Directory (tenant) ID of the Entra tenant."},
+                "client_id": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Application (client) ID of the app registration.",
+                },
+                "group_prefix": {
+                    "kind": "string",
+                    "default": "",
+                    "hint": "Only Entra groups whose mail (or display name, for a group without mail) starts with this are mirrored. Empty mirrors all.",
                 },
             },
         },
@@ -4018,16 +4110,36 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "review",
             "hint": (
                 "Who applies a memory proposal. review (default): a person decides every one. "
-                "auto: a create or update proposal is applied without a person when enough "
-                "distinct users support it, its memory check passed, it names one domain and "
-                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
-                "checks are not built yet, so auto currently applies nothing."
+                "Under auto, a create or update proposal is applied without a person only when "
+                "its memory check verified it, at least min_distinct_users people support it, it "
+                "names one domain and its audience is not narrower than everyone. Retirements and "
+                "conflicts always wait for a person."
             ),
         },
         "min_distinct_users": {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "check_daily_budget_usd": {
+            "kind": "float",
+            "default": 5.0,
+            "hint": "USD per UTC day for memory checks (drafting and check runs). 0 runs no checks, so every proposal waits for a person. Clamped 0-1000.",
+        },
+        "check_runs_per_arm": {
+            "kind": "int",
+            "default": 3,
+            "hint": "How many times each memory check runs without and with the proposal. Clamped 1-10.",
+        },
+        "check_margin": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
+        },
+        "check_parallel_attempts": {
+            "kind": "int",
+            "default": 4,
+            "hint": "How many memory-check attempts of one proposal run at the same time. The check runner may hold this many chat sessions at once, above chat.concurrency_per_user. Clamped 1-16.",
         },
         "trust_upstream_approval": {
             "kind": "bool",
@@ -4036,8 +4148,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Apply a note a Keboola Kai project already approved without a person. Only a create or "
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
-                "approval_policy are not consulted. Everything else still waits for a person. Memory "
-                "checks are not built yet, so this currently applies nothing."
+                "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
     },
@@ -4409,6 +4520,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "crawl_overdue_alert_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Hours a SharePoint connection may stay overdue for its scheduled crawl, with no "
+                "crawl completed since, before every admin gets an inbox item (and the alert "
+                "webhook, when notifications.alert_webhook_url is set, a message). The item is "
+                "resolved by the next completed crawl. Also raised once when SharePoint "
+                "connections exist but extraction.schedule is empty or invalid. Checked hourly; "
+                "must be between 1 and 720."
             ),
         },
         "webhook_min_interval_s": {
@@ -5559,6 +5682,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Graph permission GroupMember.Read.All, which needs admin "
                         "consent in the Entra app registration and a restart to take "
                         "effect. See docs/feature-flags.md."
+                    ),
+                },
+            },
+        },
+        "sso": {
+            "kind": "object",
+            "hint": (
+                "External SSO sign-in, Microsoft Entra ID preset: mirror the signed-in "
+                "user's Entra ID group memberships into the same entra:<object id> "
+                "groups on every SSO sign-in. See docs/auth-sso-entra.md."
+            ),
+            "fields": {
+                "group_sync_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("auth", "sso", "group_sync_enabled"), False),
+                    "hint": (
+                        "Off by default. Applies from the next sign-in, no restart: the "
+                        "sign-in then asks for the delegated Graph permission "
+                        "GroupMember.Read.All, so the customer's Entra admin must add it "
+                        "to the app registration and grant admin consent first, or Entra "
+                        "refuses the sign-in."
                     ),
                 },
             },

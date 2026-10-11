@@ -8,7 +8,7 @@ export interface LoadMoreProps {
 export function LoadMore({ loading, onClick }: LoadMoreProps) {
   return (
     <div className="tw:flex tw:justify-center tw:p-3">
-      <Button type="button" variant="outline" isLoading={loading} onClick={onClick}>
+      <Button type="button" variant="secondary" isLoading={loading} onClick={onClick}>
         Load more
       </Button>
     </div>
