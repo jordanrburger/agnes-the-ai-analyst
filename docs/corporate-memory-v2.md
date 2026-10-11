@@ -582,9 +582,10 @@ over-count, never under-count. The runner is also bound by the chat per-sender
 cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
 check budget above that cap has no effect until the chat cap is raised too.
 
-Both caps are checked before each attempt starts, so attempts already running
-when a cap is reached finish and are counted: a day's check spend can exceed
-`check_daily_budget_usd` by up to `check_parallel_attempts - 1` attempts.
+The check budget is checked before each attempt starts and the chat cap before
+each proposal is claimed, so attempts already running when a cap is reached
+finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
+by up to `check_parallel_attempts - 1` attempts.
 
 When either cap is reached the job claims no new proposals; they stay
 `drafted` for the next day. The evaluation running when a cap is reached ends
@@ -605,8 +606,9 @@ identity only, the per-user chat cap (`chat.concurrency_per_user`) is raised to
 `check_parallel_attempts` when that is higher; every other user keeps
 `chat.concurrency_per_user`.
 
-An evaluation's attempts run in parallel on the chat loop, one thread per
-attempt position. Each position runs at most one live attempt (a unique index
+An evaluation's attempts run in parallel on the chat loop, on up to
+`check_parallel_attempts` threads, each driving one attempt position at a
+time. Each position runs at most one live attempt (a unique index
 on the run and ordinal), and the lease is renewed before every attempt. When
 one position has to stop the evaluation (its lease was taken, the proposal was
 decided, the budget ran out, two errors at one position, or the tick's time ran

@@ -10869,7 +10869,7 @@ async def enforce_concurrency_cap_on_resume(
         # Same fail-open-to-serving posture as resolve_or_create_slack_session.
         logger.warning("producer-side cap-on-resume check for %s failed — allowing the resume", sender, exc_info=True)
         return
-    cap = concurrency_cap(config)
+    cap = concurrency_cap_for(config, sender)
     if active >= cap:
         raise ConcurrencyCapHit(f"user {sender} has {active} active sessions; cap = {cap}", active=active, cap=cap)
 
@@ -10910,7 +10910,7 @@ def resolve_or_create_slack_session(
         # Same fail-open-to-serving posture as _active_count_for_user.
         logger.warning("producer-side session count for %s failed — allowing create", user_email, exc_info=True)
         active = 0
-    cap = concurrency_cap(config)
+    cap = concurrency_cap_for(config, user_email)
     if active >= cap:
         raise ConcurrencyCapHit(
             f"user {user_email} has {active} active sessions; cap = {cap}",
