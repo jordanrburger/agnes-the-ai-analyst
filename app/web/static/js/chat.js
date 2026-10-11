@@ -8005,10 +8005,11 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     _journeyRetag("chat_first_token", prevSock, sock);
   }
   const heartbeat = _armWsHeartbeat(sock, () => {
+    const reportClose = sock.onclose;
     sock.onmessage = null;
     sock.onclose = null;
     try { sock.close(); } catch (_) {}
-    onSockClose({ code: 1006, reason: "" });
+    if (reportClose) reportClose({ code: 1006, reason: "" });
   });
   sock.onmessage = (ev) => {
     const frame = JSON.parse(ev.data);
@@ -8016,7 +8017,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (frame && frame.type === "pong") return;
     handleFrame(frame);
   };
-  const onSockClose = (ev) => {
+  sock.onclose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
     // fires its event a task later, so every deliberate drop — openSession
     // switching conversations, _renderRestoreFailure, deleteChat,
@@ -8057,7 +8058,6 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
     if (closeAction === "final") return;
     _scheduleWsReconnect(chatId);
   };
-  sock.onclose = onSockClose;
   _noteDurable(chatId, turnStatus);
   _turnWatcher.observe(chatId, openGen, turnStatus);
 }
