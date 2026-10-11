@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import stat
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -201,7 +202,15 @@ def _create_junction(target: str, link: str) -> None:
 
 def _is_junction(path: Path) -> bool:
     probe = getattr(os.path, "isjunction", None)
-    return bool(probe and probe(path))
+    if probe is not None:
+        return bool(probe(path))
+    if sys.platform != "win32" or os.path.islink(path):
+        return False
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
 
 
 def _junction_target(path: Path) -> str:
@@ -209,16 +218,22 @@ def _junction_target(path: Path) -> str:
 
 
 def _is_skill_copy(path: Path) -> bool:
-    return path.is_dir() and not path.is_symlink() and (path / SKILL_COPY_MARKER).is_file()
+    if path.is_symlink() or _is_junction(path):
+        return False
+    return path.is_dir() and (path / SKILL_COPY_MARKER).is_file()
+
+
+def _junction_points_at_skill(workspace: Path, entry: Path) -> bool:
+    target = _junction_target(entry).removeprefix("\\\\?\\")
+    expected = workspace / ".claude" / "skills" / entry.name
+    return os.path.normcase(os.path.normpath(target)) == os.path.normcase(os.path.normpath(expected))
 
 
 def _is_owned_skill_entry(workspace: Path, entry: Path) -> bool:
     if entry.is_symlink():
         return os.readlink(entry).startswith(_SKILL_LINK_PREFIX)
     if _is_junction(entry):
-        target = _junction_target(entry).removeprefix("\\\\?\\")
-        expected = workspace / ".claude" / "skills" / entry.name
-        return os.path.normcase(os.path.normpath(target)) == os.path.normcase(os.path.normpath(expected))
+        return _junction_points_at_skill(workspace, entry)
     return _is_skill_copy(entry)
 
 
@@ -249,7 +264,11 @@ def link_skills(workspace: Path) -> list[str]:
     target_dir.mkdir(parents=True, exist_ok=True)
     source = workspace / ".claude" / "skills"
     for entry in target_dir.iterdir():
-        dangling = (entry.is_symlink() or _is_junction(entry)) and not entry.exists()
+        dangling_link = entry.is_symlink() and not entry.exists()
+        dangling_junction = (
+            _is_junction(entry) and not entry.exists() and _junction_points_at_skill(workspace, entry)
+        )
+        dangling = dangling_link or dangling_junction
         retired = _is_skill_copy(entry) and not (source / entry.name).is_dir()
         if dangling or retired:
             _remove_skill_entry(entry)
@@ -257,7 +276,11 @@ def link_skills(workspace: Path) -> list[str]:
     if source.is_dir():
         for skill in sorted(p for p in source.iterdir() if p.is_dir()):
             link = target_dir / skill.name
-            ours = link.is_symlink() or _is_junction(link) or _is_skill_copy(link)
+            ours = (
+                link.is_symlink()
+                or (_is_junction(link) and _junction_points_at_skill(workspace, link))
+                or _is_skill_copy(link)
+            )
             if ours or not link.exists():
                 if ours:
                     _remove_skill_entry(link)

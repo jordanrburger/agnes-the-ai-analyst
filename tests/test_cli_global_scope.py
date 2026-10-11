@@ -1441,22 +1441,21 @@ def test_probe_gives_up_after_the_second_timeout(monkeypatch, env):
     assert len(calls) == 2
 
 
-def test_add_is_retried_once_after_a_timeout(monkeypatch, env):
+def test_add_gets_a_single_attempt_and_a_timeout_fails_the_stage(monkeypatch, env):
     rec = env["rec"]
     adds = []
     real = rec.run
 
-    def flaky(cmd, *a, **k):
+    def hung(cmd, *a, **k):
         if list(cmd[1:3]) == ["mcp", "add"]:
             adds.append(list(cmd))
-            if len(adds) == 1:
-                raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
+            raise subprocess.TimeoutExpired(cmd=cmd, timeout=1)
         return real(cmd, *a, **k)
 
-    monkeypatch.setattr(gs_module.subprocess, "run", flaky)
+    monkeypatch.setattr(gs_module.subprocess, "run", hung)
     result = CliRunner().invoke(gs_module.global_app, ["enable"])
-    assert result.exit_code == 0, result.output
-    assert len(adds) == 2
+    assert result.exit_code == 1, result.output
+    assert len(adds) == 1
 
 
 def test_unverifiable_entry_is_a_failed_stage_and_a_nonzero_exit(monkeypatch, env):

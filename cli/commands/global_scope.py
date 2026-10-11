@@ -44,12 +44,6 @@ global_app = typer.Typer(help="Manage the user-scope (all-repositories) Agnes la
 
 MCP_HTTP_PATH = "/api/mcp/http"
 
-# Ceiling for the `claude mcp get` probe. Generous, because the subcommand
-# connects to the server rather than only reading config and the agnes stdio
-# server pays a cold start on heavy Python imports — the point is a bound, not
-# a tight one. What it protects is the convergence lock: the probe runs from
-# the user-level SessionStart hook in every repository, inside `agnes update`,
-# and an unbounded wait would hold that lock for the life of the process.
 _MCP_PROBE_TIMEOUT_S = 120.0
 _MCP_CMD_TIMEOUT_S = 120
 _MCP_TIMEOUT_RETURNCODE = 124
@@ -119,7 +113,7 @@ def _mcp_get(name: str) -> tuple[str, dict[str, str]]:
     base = _claude_cmd()
     if base is None:
         return "unknown", {}
-    result = _run_claude_mcp([*base, "mcp", "get", name], timeout=_MCP_PROBE_TIMEOUT_S)
+    result = _run_claude_mcp([*base, "mcp", "get", name], timeout=_MCP_PROBE_TIMEOUT_S, attempts=2)
     if result.returncode == _MCP_TIMEOUT_RETURNCODE:
         return "unknown", {}
     if result.returncode != 0:
@@ -255,8 +249,10 @@ def _http_mcp_info() -> tuple[str, str | None]:
     return ("ours" if _recorded_http_mcp_is_ours() else "foreign"), url
 
 
-def _run_claude_mcp(argv: list[str], *, timeout: float = _MCP_CMD_TIMEOUT_S) -> subprocess.CompletedProcess:
-    for attempt in range(2):
+def _run_claude_mcp(
+    argv: list[str], *, timeout: float = _MCP_CMD_TIMEOUT_S, attempts: int = 1
+) -> subprocess.CompletedProcess:
+    for _ in range(attempts):
         try:
             return subprocess.run(
                 argv,

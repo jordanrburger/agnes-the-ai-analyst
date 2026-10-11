@@ -906,3 +906,76 @@ def test_unlink_skills_on_windows_removes_a_junction_without_touching_its_target
     assert W.unlink_skills(tmp_path) == ["one"]
     assert link in removed_dirs
     assert (target / "SKILL.md").read_text() == "body"
+
+
+def _os_without_isjunction(lstat=None):
+    import types
+
+    path = types.SimpleNamespace(**{k: v for k, v in vars(os.path).items() if k != "isjunction"})
+    return types.SimpleNamespace(path=path, lstat=lstat or os.lstat)
+
+
+def test_is_junction_falls_back_to_reparse_attribute_without_isjunction(tmp_path, monkeypatch):
+    import stat
+    import types
+
+    reparse = tmp_path / "reparse"
+    plain = tmp_path / "plain"
+
+    def lstat(path):
+        return types.SimpleNamespace(st_file_attributes=0x400 if str(path) == str(reparse) else 0)
+
+    monkeypatch.setattr(W, "os", _os_without_isjunction(lstat))
+    monkeypatch.setattr(W.sys, "platform", "win32")
+    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, raising=False)
+    assert W._is_junction(reparse) is True
+    assert W._is_junction(plain) is False
+
+
+def test_is_junction_fallback_is_false_off_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(W, "os", _os_without_isjunction())
+    monkeypatch.setattr(W.sys, "platform", "linux")
+    assert W._is_junction(tmp_path) is False
+
+
+def test_skill_copy_check_never_accepts_a_junction_or_symlink(tmp_path, monkeypatch):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / W.SKILL_COPY_MARKER).write_text("x")
+    assert W._is_skill_copy(real) is True
+    monkeypatch.setattr(W, "_is_junction", lambda p: True)
+    assert W._is_skill_copy(real) is False
+
+
+def test_a_foreign_junction_is_left_alone_by_link_and_unlink(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = tmp_path / ".agents/skills/one"
+    link.mkdir(parents=True)
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(elsewhere))
+    created = []
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: created.append(l))
+    removed = []
+    monkeypatch.setattr(W.os, "rmdir", lambda p, *a, **k: removed.append(p))
+    assert W.link_skills(tmp_path) == []
+    assert W.unlink_skills(tmp_path) == []
+    assert created == [] and link not in [Path(r) for r in removed]
+    assert link.exists()
+
+
+def test_a_dangling_foreign_junction_is_not_pruned(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills").mkdir(parents=True)
+    link = tmp_path / ".agents/skills/gone"
+    link.mkdir(parents=True)
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(tmp_path / "elsewhere"))
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == link else os.path.exists(self))
+    removed = []
+    monkeypatch.setattr(W, "_remove_skill_entry", lambda e: removed.append(e))
+    W.link_skills(tmp_path)
+    assert removed == []
