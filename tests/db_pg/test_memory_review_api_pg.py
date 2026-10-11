@@ -857,9 +857,22 @@ def test_a_curator_never_sees_a_retargeted_proposal_in_their_domain(api):
     assert new["id"] not in [p["id"] for p in listed]
     decided = c.patch(f"/api/memory/proposals/{new['id']}", json={"decision": "approve"}, headers=api["curator"])
     assert decided.status_code == 403
+    from src.repositories import memory_checks_repo
+
+    memory_checks_repo().create_check(
+        question="What does N/A mean?",
+        expectations={"must_contain": ["unknown"]},
+        runs_per_check=1,
+        created_by="admin1",
+        proposal_id=new["id"],
+    )
     item = c.patch(f"/api/memory/proposals/{new['id']}", json={"decision": "approve"}, headers=api["admin"]).json()
     detail = c.get(f"/api/memory/items/{item['item']['id']}", headers=api["curator"]).json()
     assert detail["evidence"] == []
+    assert detail["proposal_id"] is None
+    assert [r["proposal_id"] for r in detail["revisions"]] == [None]
+    checks = c.get("/api/memory/checks", params={"item_id": item["item"]["id"]}, headers=api["curator"]).json()
+    assert checks["checks"] == []
 
 
 def test_a_decided_proposal_cannot_be_retargeted(api):

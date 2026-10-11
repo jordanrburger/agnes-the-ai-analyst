@@ -139,6 +139,7 @@ class MemoryChecksPgRepository:
             proposals.c.id == checks.c.proposal_id,
             sa.func.jsonb_typeof(proposal_domains) == "array",
             proposal_domains.has_any(sa.cast(domain_ids, ARRAY(sa.String))),
+            proposals.c.payload["admin_only"].astext.is_distinct_from("true"),
         )
         on_item = sa.exists().where(
             item_domains.c.item_id == checks.c.item_id, item_domains.c.domain_id.in_(domain_ids)

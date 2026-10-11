@@ -14,24 +14,47 @@ QUESTION_DISMISSED = "dismissed"
 QUESTION_DECISIONS = (QUESTION_ANSWERED, QUESTION_DISMISSED)
 
 
+_SIGNALS = (
+    "SELECT source, thread_id, user_id, subject, conversation_end, created_at, "
+    "lower(regexp_replace(btrim(subject), '\\s+', ' ', 'g')) AS k FROM memory_signals "
+    "WHERE signal_kind = 'knowledge_missing' AND prompt_version = :pv AND withdrawn_at IS NULL"
+)
+_GROUPS = sa.text(
+    f"WITH s AS ({_SIGNALS}), "
+    "g AS (SELECT k, left(encode(sha256(convert_to(k, 'UTF8')), 'hex'), 16) AS question_id, "
+    "(array_agg(subject ORDER BY created_at DESC))[1] AS subject, count(*) AS signals, "
+    "count(DISTINCT user_id) AS distinct_users, count(DISTINCT (source, thread_id)) AS conversations, "
+    "min(created_at) AS first_seen_at, max(created_at) AS last_seen_at FROM s GROUP BY k), "
+    "d AS (SELECT g.*, q.status AS decided_status, q.decided_by, q.decided_at, q.answer_signal_id, q.note, "
+    "q.question_key IS NOT NULL AND EXISTS (SELECT 1 FROM s WHERE s.k = g.k AND NOT "
+    "(q.considered_threads @> jsonb_build_array(s.source || '/' || s.thread_id))) AS reopened "
+    "FROM g LEFT JOIN memory_open_questions q ON q.question_key = g.k) "
+    "SELECT d.*, (SELECT coalesce(jsonb_agg(x), '[]'::jsonb) FROM (SELECT s.source, s.thread_id, "
+    "s.conversation_end FROM s WHERE s.k = d.k ORDER BY s.created_at DESC LIMIT 3) x) AS samples "
+    "FROM d WHERE (:include_decided OR d.decided_status IS NULL OR d.reopened) "
+    "AND (CAST(:question_id AS text) IS NULL OR d.question_id = :question_id) "
+    "ORDER BY d.distinct_users DESC, d.last_seen_at DESC, d.question_id LIMIT :limit"
+)
+_THREADS = sa.text(
+    f"WITH s AS ({_SIGNALS}) SELECT DISTINCT source || '/' || thread_id AS thread FROM s WHERE k = :k ORDER BY 1"
+)
+
+
 class MemoryOpenQuestionsPgRepository:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
         self._table = MemoryOpenQuestion.__table__
 
-    def by_keys(self, keys: Sequence[str]) -> dict[str, dict[str, Any]]:
-        wanted = list(dict.fromkeys(keys))
-        if not wanted:
-            return {}
-        stmt = sa.select(self._table).where(self._table.c.question_key.in_(wanted))
+    def groups(
+        self, *, prompt_version: int, include_decided: bool, limit: int, question_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        params = {"pv": prompt_version, "include_decided": include_decided, "limit": limit, "question_id": question_id}
         with self._engine.connect() as conn:
-            return {row.question_key: dict(row._mapping) for row in conn.execute(stmt)}
+            return [dict(r._mapping) for r in conn.execute(_GROUPS, params)]
 
-    def get_by_id(self, question_id: str) -> dict[str, Any] | None:
-        stmt = sa.select(self._table).where(self._table.c.question_id == question_id)
+    def threads(self, question_key: str, *, prompt_version: int) -> list[str]:
         with self._engine.connect() as conn:
-            row = conn.execute(stmt).first()
-        return dict(row._mapping) if row is not None else None
+            return [r[0] for r in conn.execute(_THREADS, {"pv": prompt_version, "k": question_key})]
 
     def decide(
         self,

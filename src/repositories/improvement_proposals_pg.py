@@ -355,6 +355,17 @@ class ImprovementProposalsPgRepository:
         out["evidence"] = self._evidence_rows(conn, proposal_id)
         return out
 
+    def admin_only_ids(self, proposal_ids: Sequence[str]) -> set[str]:
+        wanted = [pid for pid in dict.fromkeys(proposal_ids) if pid]
+        if not wanted:
+            return set()
+        proposals = self._proposals
+        stmt = sa.select(proposals.c.id).where(
+            proposals.c.id.in_(wanted), proposals.c.payload["admin_only"].astext == "true"
+        )
+        with self._engine.connect() as conn:
+            return {row[0] for row in conn.execute(stmt)}
+
     def evidence_for_proposals(self, proposal_ids: Sequence[str], *, limit: int) -> list[dict]:
         wanted = list(dict.fromkeys(proposal_ids))
         if not wanted:

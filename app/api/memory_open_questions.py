@@ -114,7 +114,7 @@ def list_memory_open_questions(
     """Open knowledge questions: what people needed the organisation to have decided, and it had not.
 
     Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
-    ignored, most-asked first. `distinct_users` is a lower bound when two wordings merge. An answered or dismissed
+    ignored, most-asked first. An answered or dismissed
     question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
     `include_decided=true` to list answered and dismissed questions too. Admin only.
     """
@@ -136,7 +136,8 @@ def answer_memory_open_question(
 
     The answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so
     it reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact
-    details in the answer are masked before it is stored.
+    details in the answer are masked before it is stored. A question that is already answered or dismissed answers
+    `409 question_decided` until it is reopened.
     """
     try:
         question = answer_open_question(question_id, answer=body.answer, actor_id=user["id"])

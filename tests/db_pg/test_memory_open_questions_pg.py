@@ -77,7 +77,7 @@ def test_signals_with_one_wording_group_with_distinct_users(open_world):
 
 def test_answering_writes_a_signal_that_becomes_a_proposal(open_world):
     from src.corporate_memory.improvement_agent import run_improvement
-    from src.corporate_memory.open_questions import answer_open_question, list_open_questions
+    from src.corporate_memory.open_questions import OpenQuestionError, answer_open_question, list_open_questions
     from src.repositories import improvement_proposals_repo, memory_domains_repo
 
     memory_domains_repo().ensure_seed(domain_id="md_people", slug="people", name="People")
@@ -88,6 +88,9 @@ def test_answering_writes_a_signal_that_becomes_a_proposal(open_world):
     )
     assert answered.status == "answered"
     assert list_open_questions(include_decided=False, limit=50) == []
+    with pytest.raises(OpenQuestionError) as repeated:
+        answer_open_question(question.question_id, answer="No.", actor_id="admin1")
+    assert repeated.value.code == "question_decided"
 
     class Scripted:
         def extract_json(self, prompt, max_tokens, json_schema, schema_name, system=None, *, timeout_s=None):
@@ -137,3 +140,16 @@ def test_an_empty_answer_is_refused(open_world):
     with pytest.raises(OpenQuestionError) as exc:
         answer_open_question(question.question_id, answer="   ", actor_id="admin1")
     assert exc.value.code == "empty_answer"
+
+
+def test_decided_questions_do_not_crowd_out_open_ones(open_world):
+    from src.corporate_memory.open_questions import dismiss_open_question, list_open_questions
+
+    _signal(open_world, "Do trainee hours count toward utilization?", "u1", "c1", 30)
+    _signal(open_world, "Do trainee hours count toward utilization?", "u2", "c2", 20)
+    _signal(open_world, "Is the fiscal year July to June?", "u3", "c3", 10)
+    most_asked = list_open_questions(include_decided=False, limit=1)[0]
+    dismiss_open_question(most_asked.question_id, actor_id="admin1", note=None)
+    assert [q.subject for q in list_open_questions(include_decided=False, limit=1)] == [
+        "Is the fiscal year July to June?"
+    ]

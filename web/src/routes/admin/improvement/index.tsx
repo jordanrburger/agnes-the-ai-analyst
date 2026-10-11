@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { IndexPage, SectionTabs, ViewTabs, type FacetSelection } from '../../../patterns'
+import { useCallback, useMemo } from 'react'
+import { IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
   IMPROVEMENT_PATH,
@@ -16,12 +16,17 @@ import {
   PROPOSAL_VIEWS,
   type ProposalView,
 } from '../../../features/improvement/proposal-columns'
+import { listSearch, useListState, type ListSearch } from '../../../features/improvement/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
 
 const SUBTITLE =
   'What Agnes learned from conversations and wants to change in memory. Read the evidence and the check result, then approve, edit or reject each proposal.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: ProposalView } {
+function validateSearch(raw: Record<string, unknown>): { view?: ProposalView } & ListSearch {
+  return { ...listSearch(raw), ...viewSearch(raw) }
+}
+
+function viewSearch(raw: Record<string, unknown>): { view?: ProposalView } {
   const view = PROPOSAL_VIEWS.find((v) => v.id === raw.view)?.id
   return view && view !== 'waiting' ? { view } : {}
 }
@@ -35,10 +40,15 @@ function ReviewRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const view = Route.useSearch().view ?? 'waiting'
+  const search = Route.useSearch()
+  const view = search.view ?? 'waiting'
+  const update = useCallback(
+    (patch: ListSearch) =>
+      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+    [navigate],
+  )
+  const { term, setTerm, selection, setSelection } = useListState(search, update)
   const isAdmin = bootstrap.user.is_admin
-  const [term, setTerm] = useState('')
-  const [selection, setSelection] = useState<FacetSelection>({})
 
   const proposals = useQuery({
     queryKey: ['improvement', 'proposals', isAdmin],
@@ -71,7 +81,12 @@ function ReviewRoute() {
           }))}
           activeId={view}
           onSelect={(id) =>
-            void navigate({ search: id === 'waiting' ? {} : { view: id as ProposalView } })
+            void navigate({
+              search: (prev) => ({
+                ...prev,
+                view: id === 'waiting' ? undefined : (id as ProposalView),
+              }),
+            })
           }
         />
       }

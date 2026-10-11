@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useAppToast } from '../../../components/Toaster'
 import { ConfirmAction, IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
@@ -14,12 +14,17 @@ import {
   questionActions,
   type QuestionView,
 } from '../../../features/improvement/question-columns'
+import { listSearch, useListState, type ListSearch } from '../../../features/improvement/listState'
 import type { OpenQuestion } from '../../../features/improvement/types'
 
 const SUBTITLE =
   'What people needed the organisation to have decided or written down, and it had not, gathered from every conversation that ran into it. An answer goes to review as a proposal.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: QuestionView } {
+function validateSearch(raw: Record<string, unknown>): { view?: QuestionView } & ListSearch {
+  return { ...listSearch(raw), ...viewSearch(raw) }
+}
+
+function viewSearch(raw: Record<string, unknown>): { view?: QuestionView } {
   const view = QUESTION_VIEWS.find((v) => v.id === raw.view)?.id
   return view && view !== 'open' ? { view } : {}
 }
@@ -35,8 +40,14 @@ function QuestionsRoute() {
   const navigate = Route.useNavigate()
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const view = Route.useSearch().view ?? 'open'
-  const [term, setTerm] = useState('')
+  const search = Route.useSearch()
+  const view = search.view ?? 'open'
+  const update = useCallback(
+    (patch: ListSearch) =>
+      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+    [navigate],
+  )
+  const { term, setTerm } = useListState(search, update)
   const [answering, setAnswering] = useState<OpenQuestion | null>(null)
   const [dismissing, setDismissing] = useState<OpenQuestion | null>(null)
   const [note, setNote] = useState('')
@@ -91,7 +102,12 @@ function QuestionsRoute() {
           }))}
           activeId={view}
           onSelect={(id) =>
-            void navigate({ search: id === 'open' ? {} : { view: id as QuestionView } })
+            void navigate({
+              search: (prev) => ({
+                ...prev,
+                view: id === 'open' ? undefined : (id as QuestionView),
+              }),
+            })
           }
         />
       }

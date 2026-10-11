@@ -1,12 +1,17 @@
-import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { json, proposal, renderAt, stubFetch } from '../../../features/improvement/testing/harness'
+import {
+  followLink,
+  json,
+  proposal,
+  renderAt,
+  stubFetch,
+} from '../../../features/improvement/testing/harness'
 
 stubFetch()
 
 describe('/admin/improvement/source-gaps', () => {
   it('lists an open source gap, linking to its proposal', async () => {
-    renderAt('/admin/improvement/source-gaps', {
+    const router = renderAt('/admin/improvement/source-gaps', {
       'GET /api/memory/proposals': () =>
         json({
           proposals: [
@@ -28,9 +33,6 @@ describe('/admin/improvement/source-gaps', () => {
         }),
       'GET /api/admin/semantic-annotations': () => json({ annotations: [] }),
     })
-    expect(await screen.findByRole('link', { name: 'orders.status' })).toHaveAttribute(
-      'href',
-      '/admin/improvement/proposals/prop_1',
-    )
+    expect(await followLink(router, 'orders.status')).toBe('/admin/improvement/proposals/prop_1')
   })
 })

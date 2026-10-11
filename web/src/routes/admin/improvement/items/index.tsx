@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { IndexPage, SectionTabs, ViewTabs, type FacetSelection } from '../../../../patterns'
+import { useCallback, useMemo } from 'react'
+import { IndexPage, SectionTabs, ViewTabs } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import {
   itemColumns,
@@ -11,12 +11,21 @@ import {
   type ItemView,
 } from '../../../../features/improvement/item-columns'
 import { improvementTabs, itemPath, ITEMS_PATH } from '../../../../features/improvement/paths'
+import {
+  listSearch,
+  useListState,
+  type ListSearch,
+} from '../../../../features/improvement/listState'
 import type { Item } from '../../../../features/improvement/types'
 
 const SUBTITLE =
   'What memory holds today, each item with its revisions, the evidence behind it, its checks and the conversations that used it.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: ItemView } {
+function validateSearch(raw: Record<string, unknown>): { view?: ItemView } & ListSearch {
+  return { ...listSearch(raw), ...viewSearch(raw) }
+}
+
+function viewSearch(raw: Record<string, unknown>): { view?: ItemView } {
   return raw.view === 'retired' ? { view: 'retired' } : {}
 }
 
@@ -29,9 +38,14 @@ function ItemsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const view = Route.useSearch().view ?? 'active'
-  const [term, setTerm] = useState('')
-  const [selection, setSelection] = useState<FacetSelection>({})
+  const search = Route.useSearch()
+  const view = search.view ?? 'active'
+  const update = useCallback(
+    (patch: ListSearch) =>
+      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+    [navigate],
+  )
+  const { term, setTerm, selection, setSelection } = useListState(search, update)
 
   const items = useQuery({
     queryKey: ['improvement', 'items', view],
@@ -52,7 +66,14 @@ function ItemsRoute() {
             href: v.id === 'active' ? ITEMS_PATH : `${ITEMS_PATH}?view=${v.id}`,
           }))}
           activeId={view}
-          onSelect={(id) => void navigate({ search: id === 'retired' ? { view: 'retired' } : {} })}
+          onSelect={(id) =>
+            void navigate({
+              search: (prev) => ({
+                ...prev,
+                view: id === 'retired' ? ('retired' as const) : undefined,
+              }),
+            })
+          }
         />
       }
       search={{

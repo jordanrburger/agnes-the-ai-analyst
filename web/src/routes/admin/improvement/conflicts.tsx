@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
 import { IndexPage, SectionTabs, ViewTabs } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
@@ -11,12 +11,17 @@ import {
 } from '../../../features/improvement/conflict-columns'
 import { CONFLICTS_PATH, improvementTabs, proposalPath } from '../../../features/improvement/paths'
 import { matchesProposal } from '../../../features/improvement/proposal-columns'
+import { listSearch, useListState, type ListSearch } from '../../../features/improvement/listState'
 import type { ProposalSummary } from '../../../features/improvement/types'
 
 const SUBTITLE =
   'Where memory items disagree with each other or with what people said. Open one to choose the statement that wins; the others are retired.'
 
-function validateSearch(raw: Record<string, unknown>): { view?: ConflictView } {
+function validateSearch(raw: Record<string, unknown>): { view?: ConflictView } & ListSearch {
+  return { ...listSearch(raw), ...viewSearch(raw) }
+}
+
+function viewSearch(raw: Record<string, unknown>): { view?: ConflictView } {
   return raw.view === 'settled' ? { view: 'settled' } : {}
 }
 
@@ -29,8 +34,14 @@ function ConflictsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const view = Route.useSearch().view ?? 'open'
-  const [term, setTerm] = useState('')
+  const search = Route.useSearch()
+  const view = search.view ?? 'open'
+  const update = useCallback(
+    (patch: ListSearch) =>
+      void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true }),
+    [navigate],
+  )
+  const { term, setTerm } = useListState(search, update)
 
   const conflicts = useQuery({
     queryKey: ['improvement', 'proposals', 'conflicts'],
@@ -69,7 +80,14 @@ function ConflictsRoute() {
             href: v.id === 'open' ? CONFLICTS_PATH : `${CONFLICTS_PATH}?view=${v.id}`,
           }))}
           activeId={view}
-          onSelect={(id) => void navigate({ search: id === 'settled' ? { view: 'settled' } : {} })}
+          onSelect={(id) =>
+            void navigate({
+              search: (prev) => ({
+                ...prev,
+                view: id === 'settled' ? ('settled' as const) : undefined,
+              }),
+            })
+          }
         />
       }
       search={{

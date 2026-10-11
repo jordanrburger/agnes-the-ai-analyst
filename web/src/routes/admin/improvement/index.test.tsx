@@ -1,12 +1,18 @@
 import { screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { json, proposal, renderAt, stubFetch } from '../../../features/improvement/testing/harness'
+import {
+  followLink,
+  json,
+  proposal,
+  renderAt,
+  stubFetch,
+} from '../../../features/improvement/testing/harness'
 
 stubFetch()
 
 describe('/admin/improvement', () => {
   it('lists waiting proposals, each linking to its page', async () => {
-    renderAt(
+    const router = renderAt(
       '/admin/improvement',
       {
         'GET /api/memory/proposals': () =>
@@ -19,8 +25,8 @@ describe('/admin/improvement', () => {
       },
       { isAdmin: false },
     )
-    const link = await screen.findByRole('link', { name: 'Bench' })
-    expect(link).toHaveAttribute('href', '/admin/improvement/proposals/prop_1')
+    await screen.findByRole('link', { name: 'Bench' })
     expect(screen.queryByRole('link', { name: 'Fiscal year' })).not.toBeInTheDocument()
+    expect(await followLink(router, 'Bench')).toBe('/admin/improvement/proposals/prop_1')
   })
 })
