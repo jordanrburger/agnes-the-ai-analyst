@@ -1183,3 +1183,50 @@ class TestMigrateToBackend:
             assert calls == ["ducklake", "legacy"]
         finally:
             ab.reset_analytics_backend_cache()
+
+
+@pytest.mark.parametrize("backend", ["legacy", "ducklake"])
+def test_sr_l12_remote_view_failure_is_reported_and_recovers(setup_env, backend):
+    from src.orchestrator import SyncOrchestrator
+    from src.repositories import sync_state_repo, table_registry_repo
+
+    source = "remote_fixture"
+    name = "remote_sales"
+    table_registry_repo().register(id="remote_id", name=name, source_type=source, query_mode="remote")
+    _create_mock_extract(setup_env["extracts_dir"], source, [{"name": name, "query_mode": "remote"}])
+    orch = SyncOrchestrator(analytics_db_path=setup_env["analytics_db"])
+    conn = duckdb.connect(":memory:")
+    try:
+        if backend == "ducklake":
+            conn.execute("ATTACH ':memory:' AS lake")
+            target = "lake.main.remote_sales"
+            orch._update_sync_state([(name, 0, 0, "remote")], source)
+        else:
+            target = "remote_sales"
+        conn.execute(f"CREATE TABLE {target} (id VARCHAR)")
+        if backend == "ducklake":
+            orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
+        else:
+            orch._attach_and_create_views(
+                conn, source, str(setup_env["extracts_dir"] / source / "extract.duckdb"), passthrough_views=set()
+            )
+        state = sync_state_repo().get_last_sync("remote_id")
+        assert state["status"] == "error"
+        assert state["error"]
+        assert f"{source}.{name}" in orch.last_rebuild_errors
+
+        conn.execute(f"DROP TABLE {target}")
+        orch.last_rebuild_errors = {}
+        if backend == "ducklake":
+            orch._update_sync_state([(name, 0, 0, "remote")], source)
+            orch._sync_ducklake_remote_views(conn, setup_env["extracts_dir"], only_source=source, claimed_pairs=None)
+        else:
+            conn.execute(f"DETACH {source}")
+            orch._attach_and_create_views(
+                conn, source, str(setup_env["extracts_dir"] / source / "extract.duckdb"), passthrough_views=set()
+            )
+        assert orch.last_rebuild_errors == {}
+        assert sync_state_repo().get_last_sync("remote_id")["status"] == "success"
+        assert conn.execute(f"SELECT COUNT(*) FROM {target}").fetchone()[0] == 0
+    finally:
+        conn.close()

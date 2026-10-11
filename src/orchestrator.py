@@ -962,6 +962,7 @@ class SyncOrchestrator:
                     local_result=result,
                 )
             except Exception as e:
+                self.last_rebuild_errors["remote views"] = str(e)
                 logger.warning("DuckLake remote-view sync failed: %s", e)
         finally:
             # get_ducklake_write() hands back a cursor-per-caller (see
@@ -1324,6 +1325,7 @@ class SyncOrchestrator:
                     )
                     expected_remote_names.add(name)
                 except Exception as e:
+                    self._record_remote_view_error(source_name, name, str(e))
                     logger.warning(
                         "DuckLake remote view create failed for %s.%s: %s",
                         source_name,
@@ -1373,6 +1375,15 @@ class SyncOrchestrator:
             except Exception as e:
                 logger.warning("DuckLake reconcile: could not drop stale lake.main view %s: %s", view_name, e)
 
+    def _record_remote_view_error(self, source_name: str, table_name: str, reason: str) -> None:
+        from src.repositories import sync_state_repo, table_registry_repo
+        from src.sync_state_key import resolve_sync_state_key_and_kind
+
+        message = f"Remote view sync failed for {source_name}.{table_name}: {reason}"
+        self.last_rebuild_errors[f"{source_name}.{table_name}"] = message
+        sync_key, sync_kind = resolve_sync_state_key_and_kind(table_name, table_registry_repo().get_by_name(table_name))
+        sync_state_repo().set_error(sync_key, message, key_kind=sync_kind)
+
     def _attach_and_create_views(
         self,
         conn: duckdb.DuckDBPyConnection,
@@ -1413,6 +1424,7 @@ class SyncOrchestrator:
             # BigQuery one, so the dropped table's row would otherwise sit in
             # the extract and keep being republished.
             refused_remote_names: set[str] = set()
+            failed_remote_views: dict[str, str] = {}
 
             # Read _meta to know what's available
             meta_rows = conn.execute(
@@ -1446,6 +1458,8 @@ class SyncOrchestrator:
                     refused_remote_names.add(table_name)
                     continue
                 if table_name not in inner_objects:
+                    if query_mode == "remote":
+                        failed_remote_views[table_name] = "No inner object in the source extract"
                     # `_meta` row without an inner object. Post-#160 the
                     # BigQuery extractor no longer emits these for unsupported
                     # entity types (it skips both the view AND the _meta row),
@@ -1503,6 +1517,8 @@ class SyncOrchestrator:
                     )
                     tables.append(table_name)
                 except Exception as e:
+                    if query_mode == "remote":
+                        failed_remote_views[table_name] = str(e)
                     # Per-row catch so one bad row doesn't drop the rest of
                     # the source's master views from the rebuild.
                     logger.error(
@@ -1649,16 +1665,16 @@ class SyncOrchestrator:
             # `app/api/sync.py::_build_manifest_for_user` then defaults a
             # registry-less sync_state row to `query_mode='local'` and
             # advertises a parquet to `agnes pull` that does not exist.
-            # Everything else `meta_rows` carries is passed through
-            # unchanged — the other skips in the loop above (no inner object,
-            # a lost ownership claim, a failed CREATE VIEW) always did reach
-            # sync_state and still do.
             sync_meta_rows = (
                 meta_rows
-                if not refused_remote_names
-                else [row for row in meta_rows if row[0] not in refused_remote_names]
+                if not refused_remote_names and not failed_remote_views
+                else [
+                    row for row in meta_rows if row[0] not in refused_remote_names and row[0] not in failed_remote_views
+                ]
             )
             self._update_sync_state(sync_meta_rows, source_name)
+            for failed_name, reason in failed_remote_views.items():
+                self._record_remote_view_error(source_name, failed_name, reason)
 
         except Exception as e:
             logger.error("Failed to attach %s: %s", source_name, e)
