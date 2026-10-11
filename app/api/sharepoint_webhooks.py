@@ -41,10 +41,10 @@ session/PAT to require, and admission control is the per-notification
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import logging
-import threading
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
@@ -90,7 +90,7 @@ _AUDIT_FIELD_MAX_CHARS = 200
 _AUDIT_LIST_MAX_ITEMS = 10
 _LAST_WEBHOOK_RUN_AFTER_KEY = "webhook_last_run_after"
 _LAST_WEBHOOK_JOB_KEY = "webhook_last_job_id"
-_CURSOR_PERSIST_LOCK = threading.Lock()
+_CURSOR_PERSIST_LOCK = asyncio.Lock()
 
 
 async def _read_bounded_body(request: Request) -> bytes:
@@ -297,13 +297,12 @@ def _persist_cursors(
     }
     if not updates:
         return
-    with _CURSOR_PERSIST_LOCK:
-        row = _sharepoint_connection(connection_id)
-        if row is None:
-            return
-        cursors = change_scope.stored_cursors(row)
-        cursors.update(updates)
-        source_connections_repo().merge_extraction(connection_id, {change_scope.CURSORS_KEY: cursors})
+    row = _sharepoint_connection(connection_id)
+    if row is None:
+        return
+    cursors = change_scope.stored_cursors(row)
+    cursors.update(updates)
+    source_connections_repo().merge_extraction(connection_id, {change_scope.CURSORS_KEY: cursors})
 
 
 async def _process_verified_notifications(connection_id: str, verified: List[Dict[str, Any]]) -> None:
@@ -347,7 +346,8 @@ async def _handle_verified_notifications(connection_id: str, verified: List[Dict
         resource=f"source_connection:{connection_id}",
         params=params,
     )
-    await run_in_threadpool(_persist_cursors, connection_id, assessments, hold_unsettled=cursor_held)
+    async with _CURSOR_PERSIST_LOCK:
+        await run_in_threadpool(_persist_cursors, connection_id, assessments, hold_unsettled=cursor_held)
     logger.info(
         "sharepoint webhook: connection %s decision=%s job=%s",
         connection_id,
