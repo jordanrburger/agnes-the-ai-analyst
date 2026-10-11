@@ -18143,6 +18143,17 @@
             ],
             "title": "Token"
           },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -32521,6 +32532,44 @@
             ],
             "title": "Token Env"
           },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
+          },
+          "token_expires_in_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires In Days"
+          },
+          "token_expiry_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "expiring",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expiry Status"
+          },
           "token_set_at": {
             "anyOf": [
               {
@@ -32604,6 +32653,17 @@
           "plugin_count": {
             "title": "Plugin Count",
             "type": "integer"
+          },
+          "token_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Warning"
           }
         },
         "required": [
@@ -55130,6 +55190,17 @@
               }
             ],
             "title": "Token"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
           },
           "url": {
             "anyOf": [

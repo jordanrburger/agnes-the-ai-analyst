@@ -16,6 +16,7 @@ const FIELDS = new Set([
   'curator_name',
   'curator_email',
   'token',
+  'token_expires_at',
 ])
 
 function deriveSlug(name: string): string {
@@ -39,6 +40,7 @@ export function CreateSheetBody({ onSubmit }: CreateSheetProps) {
       curator_name: '',
       curator_email: '',
       token: '',
+      token_expires_at: '',
     },
     canSubmitWhenInvalid: true,
     onSubmit: async ({ value, formApi }) => {
@@ -53,6 +55,7 @@ export function CreateSheetBody({ onSubmit }: CreateSheetProps) {
           curator_name: value.curator_name.trim(),
           curator_email: value.curator_email.trim(),
           token: value.token || null,
+          token_expires_at: value.token && value.token_expires_at ? value.token_expires_at : null,
         })
       } catch (error) {
         reportSubmitError(formApi, FIELDS, error)
@@ -188,10 +191,22 @@ export function CreateSheetBody({ onSubmit }: CreateSheetProps) {
               allowPasswordToggle
               help={
                 <>
-                  Stored in <code>$DATA_DIR/state/.env_overlay</code> (chmod 600) on the data
-                  volume. Never written to the database or committed to git.
+                  Stored in the instance vault (or <code>$DATA_DIR/state/.env_overlay</code> on a
+                  keyless instance). Never written to the database or committed to git. Use a
+                  credential owned by a shared or bot account, not a person.
                 </>
               }
+            />
+          )}
+        </form.AppField>
+
+        <form.AppField name="token_expires_at">
+          {(field) => (
+            <field.TextField
+              label="Token expires on"
+              type="date"
+              autoComplete="off"
+              help="Record the credential's expiry so this page, the CLI and the nightly sync warn 7 days before it stops working. Leave empty if the token never expires."
             />
           )}
         </form.AppField>

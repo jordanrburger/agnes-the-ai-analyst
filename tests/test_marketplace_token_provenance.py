@@ -15,6 +15,9 @@ than the audit retention window degrade to the env name alone, honestly.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
+from tests.db_pg.conftest import seeded_app_both, state_backend  # noqa: F401
 
 
 def _headers(seeded_app):
@@ -96,3 +99,80 @@ class TestTokenProvenanceInThePayload:
         assert e["token_set_by"] is None
         assert e["token_set_at"] is None
 
+
+def _day(delta_days: int) -> str:
+    return (datetime.now(UTC) + timedelta(days=delta_days)).date().isoformat()
+
+
+class TestTokenExpiry:
+    def test_expiry_rides_with_the_token_and_never_the_token_itself(self, seeded_app_both, state_backend):  # noqa: F811
+        client, headers = seeded_app_both["client"], _headers(seeded_app_both)
+        r = client.post(
+            "/api/marketplaces",
+            headers=headers,
+            json={
+                "name": "Expiry Test",
+                "slug": "exptest",
+                "url": "https://example.com/exptest.git",
+                "token": "ghp_expiry_secret_777",
+                "token_expires_at": _day(90),
+                "curator_name": "Curator",
+                "curator_email": "c@example.com",
+            },
+        )
+        if state_backend == "duckdb":
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        assert r.status_code == 201, r.text
+        e = _entry(client, headers, "exptest")
+        assert e["token_expires_at"].startswith(_day(90))
+        assert e["token_expiry_status"] == "ok"
+        assert e["token_expires_in_days"] >= 89
+        assert e["token_set_by"] == "admin@test.com"
+        assert "ghp_expiry_secret" not in str(e)
+
+        r = client.patch("/api/marketplaces/exptest", headers=headers, json={"token_expires_at": _day(3)})
+        assert r.status_code == 200, r.text
+        e = _entry(client, headers, "exptest")
+        assert e["token_expiry_status"] == "expiring"
+        assert e["token_expires_in_days"] in (2, 3)
+
+        r = client.patch("/api/marketplaces/exptest", headers=headers, json={"token": ""})
+        assert r.status_code == 200, r.text
+        e = _entry(client, headers, "exptest")
+        assert e["has_token"] is False
+        assert e["token_expires_at"] is None
+        assert e["token_expiry_status"] is None
+
+    def test_a_past_expiry_is_refused(self, seeded_app_both, state_backend):  # noqa: F811
+        client, headers = seeded_app_both["client"], _headers(seeded_app_both)
+        r = client.post(
+            "/api/marketplaces",
+            headers=headers,
+            json={
+                "name": "Past",
+                "slug": "pasttest",
+                "url": "https://example.com/past.git",
+                "token": "ghp_past_secret_1",
+                "token_expires_at": _day(-1),
+                "curator_name": "Curator",
+                "curator_email": "c@example.com",
+            },
+        )
+        assert r.status_code == 400, r.text
+        assert "future" in r.json()["detail"]
+        r = client.post(
+            "/api/marketplaces",
+            headers=headers,
+            json={
+                "name": "No token",
+                "slug": "notokentest",
+                "url": "https://example.com/notoken.git",
+                "token_expires_at": _day(30),
+                "curator_name": "Curator",
+                "curator_email": "c@example.com",
+            },
+        )
+        assert r.status_code == 400, r.text
+        assert "requires token" in r.json()["detail"]

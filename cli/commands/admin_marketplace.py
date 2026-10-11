@@ -4,6 +4,7 @@ CLI counterpart to the ``/api/marketplaces`` admin surface. Each subcommand
 maps 1:1 to one HTTP endpoint:
 
   - ``list``           → ``GET  /api/marketplaces``
+  - ``set-token``      → ``PATCH /api/marketplaces/{slug}`` (token + its expiry)
   - ``sync``           → ``POST /api/marketplaces/{slug}/sync``
   - ``disable-plugin`` → ``POST /api/marketplaces/{slug}/plugins/{name}/disable``
   - ``enable-plugin``  → ``POST /api/marketplaces/{slug}/plugins/{name}/enable``
@@ -12,9 +13,9 @@ Plugins are addressed as one positional ``<marketplace>/<plugin>`` ref — the
 same shape ``resource_grants.resource_id`` uses, so the ref an admin sees in
 grant listings pastes straight into these commands.
 
-Registration/deletion of marketplaces (which carry a git token) stay
-web-UI-only on purpose; this group covers the day-2 operations an admin
-needs scriptable: refresh content and retire/restore a plugin.
+Registration/deletion of marketplaces stay web-UI-only on purpose; this
+group covers the day-2 operations an admin needs scriptable: rotate the git
+token and record when it expires, refresh content, retire/restore a plugin.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from urllib.parse import quote
 
 import typer
 
-from cli.client import api_get, api_post
+from cli.client import api_get, api_patch, api_post
 
 admin_marketplace_app = typer.Typer(help="Admin: curated marketplace operations")
 
@@ -81,16 +82,102 @@ def list_marketplaces(
         return
     slug_w = max(len("SLUG"), max(len(r.get("id", "")) for r in rows))
     name_w = max(len("NAME"), max(len(r.get("name", "") or "") for r in rows))
-    typer.echo(f"{'SLUG':<{slug_w}}  {'NAME':<{name_w}}  {'PLUGINS':>7}  {'LAST SYNC':<20}  COMMIT")
+    typer.echo(f"{'SLUG':<{slug_w}}  {'NAME':<{name_w}}  {'PLUGINS':>7}  {'LAST SYNC':<20}  {'COMMIT':<8} TOKEN")
     for r in rows:
         synced = (r.get("last_synced_at") or "never")[:19]
         sha = (r.get("last_commit_sha") or "")[:7] or "—"
         typer.echo(
             f"{r.get('id', ''):<{slug_w}}  {(r.get('name') or ''):<{name_w}}  "
-            f"{r.get('plugin_count', 0):>7}  {synced:<20}  {sha}"
+            f"{r.get('plugin_count', 0):>7}  {synced:<20}  {sha:<8} {_token_summary(r)}"
         )
         if r.get("last_error"):
             typer.echo(f"{'':<{slug_w}}  last error: {r['last_error']}")
+        warning = _token_warning_line(r)
+        if warning:
+            typer.echo(f"{'':<{slug_w}}  token: {warning}")
+
+
+def _token_summary(r: dict) -> str:
+    if not r.get("has_token"):
+        return "—"
+    status = r.get("token_expiry_status")
+    if status == "expired":
+        return "EXPIRED"
+    if status == "expiring":
+        return f"expires in {r.get('token_expires_in_days')}d"
+    if status == "ok":
+        return f"expires {(r.get('token_expires_at') or '')[:10]}"
+    return "set"
+
+
+def _token_warning_line(r: dict) -> str | None:
+    if not r.get("has_token"):
+        return None
+    who = f" (set by {r['token_set_by']} on {(r.get('token_set_at') or '')[:10]})" if r.get("token_set_by") else ""
+    status = r.get("token_expiry_status")
+    if status == "expired":
+        return f"expired on {(r.get('token_expires_at') or '')[:10]}{who} — rotate it before the next sync"
+    if status == "expiring":
+        return f"expires in {r.get('token_expires_in_days')} day(s){who} — rotate it before then"
+    if status is None:
+        return f"expiry not recorded{who} — `agnes admin marketplace set-token {r.get('id')} --expires-at YYYY-MM-DD --keep-token`"
+    return None
+
+
+@admin_marketplace_app.command("set-token")
+def set_token(
+    slug: str = typer.Argument(..., help="Marketplace slug (see `agnes admin marketplace list`)"),
+    expires_at: str | None = typer.Option(
+        None,
+        "--expires-at",
+        help="When the credential expires (YYYY-MM-DD or ISO 8601); Agnes warns 7 days before.",
+    ),
+    keep_token: bool = typer.Option(
+        False,
+        "--keep-token",
+        help="Only record --expires-at for the token already stored; do not prompt for a new one.",
+    ),
+    clear: bool = typer.Option(False, "--clear", help="Remove the stored token (the marketplace becomes public)."),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Rotate a marketplace's git token and record when it expires.
+
+    The token is read from a hidden prompt, never from an argument, and is
+    stored in the instance vault; the expiry is what the admin page, this
+    list and the nightly sync warn from.
+    """
+    if clear and (expires_at or keep_token):
+        typer.echo("Error: --clear cannot be combined with --expires-at or --keep-token.", err=True)
+        raise typer.Exit(1)
+    payload: dict = {}
+    if clear:
+        payload["token"] = ""
+    elif keep_token:
+        if not expires_at:
+            typer.echo("Error: --keep-token needs --expires-at.", err=True)
+            raise typer.Exit(1)
+        payload["token_expires_at"] = expires_at
+    else:
+        token = typer.prompt("Access token", hide_input=True).strip()
+        if not token:
+            typer.echo("Error: an empty token was entered; use --clear to remove the stored one.", err=True)
+            raise typer.Exit(1)
+        payload["token"] = token
+        payload["token_expires_at"] = expires_at or None
+    resp = api_patch(f"/api/marketplaces/{quote(slug, safe='')}", json=payload)
+    if resp.status_code != 200:
+        _fail(resp)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    if clear:
+        typer.echo(f"Cleared the token for {slug}")
+        return
+    typer.echo(f"Token for {slug}: {_token_summary(result)}")
+    warning = _token_warning_line(result)
+    if warning:
+        typer.echo(f"token: {warning}")
 
 
 @admin_marketplace_app.command("sync")

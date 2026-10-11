@@ -2176,6 +2176,63 @@ class TestMcpToolGrantParity:
             assert snap == [("tg.parity2", gid, False)], f"path={path}"
 
 
+class TestMarketplaceSetTokenParity:
+    """``PATCH /api/marketplaces/{id}`` with ``token`` ↔ ``agnes admin
+    marketplace set-token <slug>``, the token read from the hidden prompt.
+    Same env binding, same audit row, the token on neither argv nor stdout."""
+
+    MKT = "parity-token-mkt"
+
+    def _seed(self, monkeypatch):
+        from datetime import UTC, datetime
+
+        conn = get_system_db()
+        _reset_audit_log(conn)
+        conn.execute("DELETE FROM marketplace_registry WHERE id = ?", [self.MKT])
+        conn.execute(
+            "INSERT INTO marketplace_registry (id, name, url, registered_at, curator_name, curator_email) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [self.MKT, "Parity token", "https://example.test/t.git", datetime.now(UTC), "C", "c@example.com"],
+        )
+        conn.close()
+        monkeypatch.delenv("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN", raising=False)
+
+    def _snapshot(self, conn):
+        row = _snapshot_table(conn, "SELECT token_env FROM marketplace_registry WHERE id = ?", [self.MKT])
+        audit = _snapshot_table(
+            conn,
+            "SELECT action, resource, params FROM audit_log WHERE action = 'marketplace.update' ORDER BY id",
+        )
+        return (row, audit)
+
+    def test_set_token_parity(self, parity_env, monkeypatch):
+        secret = "ghp_parity_secret_123456"
+
+        self._seed(monkeypatch)
+        r = parity_env["client"].patch(
+            f"/api/marketplaces/{self.MKT}",
+            json={"token": secret},
+            headers=_auth(parity_env["admin_token"]),
+        )
+        assert r.status_code == 200, r.text
+        conn = get_system_db()
+        delta_api = self._snapshot(conn)
+        conn.close()
+
+        self._seed(monkeypatch)
+        result = parity_env["run_cli"](["admin", "marketplace", "set-token", self.MKT], input=secret + "\n")
+        assert secret not in result.output
+        conn = get_system_db()
+        delta_cli = self._snapshot(conn)
+        conn.close()
+
+        assert delta_api == delta_cli
+        row, audit = delta_api
+        assert row == [("AGNES_MARKETPLACE_PARITY_TOKEN_MKT_TOKEN",)]
+        assert len(audit) == 1
+        assert json.loads(audit[0][2])["token"] == "rotated"
+
+
 # ---------------------------------------------------------------------------
 # Marketplace plugin disable / enable (agnes admin marketplace)
 # ---------------------------------------------------------------------------
