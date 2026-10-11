@@ -279,6 +279,7 @@
       html += '<input type="text" class="ag-q-other" maxlength="2000" placeholder="Other…" ' +
         'data-ag-qother="' + esc(qi) + '" value="' + esc(sel.other[qi] || '') + '"></div></div>';
     });
+    if (frame.refusal) html += '<div class="ag-conv-err" role="alert">' + esc(frame.refusal) + '</div>';
     html += '<div class="ag-q-acts">' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-qsubmit>Answer</button>' +
       '<button type="button" class="cc-btn" data-ag-qdismiss>Skip</button></div></div>';

@@ -3182,9 +3182,8 @@
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
   var pvQSel = { rid: null, selected: {}, other: {} };
-  function clearCardSel(onPv) {
-    if (onPv) pvQSel = { rid: null, selected: {}, other: {} };
-    else qSel = { selected: {}, other: {} };
+  function selFor(sel, q) {
+    return q && sel.rid !== q.request_id ? { rid: q.request_id, selected: {}, other: {} } : sel;
   }
   var turnAnswered = false;     // did THIS turn report anything at all (see onUpdate)
   var turnProposed = false;     // ...and did it reach the panel before it did
@@ -3489,6 +3488,7 @@
     /* A parked card replaces the busy row: the turn is waiting on the
        reader, not on the model. The streaming text shows in the busy row
        with a half-open fence withheld (the trailer is for the panel). */
+    qSel = selFor(qSel, be.question);
     var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
                 (be.approval ? BuilderShell.approval(be.approval) : '');
     /* Replies render as markdown through the one sanitizer, as they do on
@@ -3584,9 +3584,7 @@
      with the reason as its placeholder rather than accepting a message that
      would go nowhere. */
   function previewPaneParts(a) {
-    if (pv.question && pvQSel.rid !== pv.question.request_id) {
-      pvQSel = { rid: pv.question.request_id, selected: {}, other: {} };
-    }
+    pvQSel = selFor(pvQSel, pv.question);
     var parts = BuilderShell.previewPane({
       pv: pv,
       qSel: pvQSel,
@@ -5244,11 +5242,11 @@
     if (t.hasAttribute('data-ag-qsubmit') && cardQ) {
       var answers = BuilderShell.questionAnswers(cardQ, cardSel);
       if (!Object.keys(answers).length) return;
-      if (cardEngine.answerQuestion(cardQ.request_id, { answers: answers })) clearCardSel(onPv);
+      cardEngine.answerQuestion(cardQ.request_id, { answers: answers });
       return;
     }
     if (t.hasAttribute('data-ag-qdismiss') && cardQ) {
-      if (cardEngine.answerQuestion(cardQ.request_id, { dismissed: true })) clearCardSel(onPv);
+      cardEngine.answerQuestion(cardQ.request_id, { dismissed: true });
       return;
     }
     if (t.hasAttribute('data-ag-approve') && cardAppr) {
