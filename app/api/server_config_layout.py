@@ -260,6 +260,15 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "chat.max_message_chars": {
+        "label": "Characters per message",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "characters",
+        "control": "number",
+        "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
