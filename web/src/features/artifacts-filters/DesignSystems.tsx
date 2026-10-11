@@ -144,7 +144,7 @@ export function DesignSystemsList({
         state="nothing_found"
         message="No design system matches this search."
         action={
-          <Button type="button" variant="outline" size="small" onClick={onClearSearch}>
+          <Button type="button" variant="secondary" size="small" onClick={onClearSearch}>
             Clear search
           </Button>
         }
@@ -250,7 +250,7 @@ export function DesignSystemDetails({
         <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Use it">
           <AgentPrompt prompt={designSystemChatPrompt(row)} />
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-            <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
+            <Button type="button" variant="secondary" size="small" onClick={() => onUse(row)}>
               Use in new artifact
             </Button>
             <span className="tw:text-xs" style={{ color: T.textMuted }}>
@@ -337,7 +337,7 @@ export function NewDesignSystemPanel({
       subtitle={`A design system is best built with an AI agent: Claude Code, Codex or the ${instanceName} chat. Give it your brand guidelines or your codebase and it drafts the tokens and components.`}
       footer={
         <span className="tw:flex tw:justify-end tw:gap-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="invisible" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button

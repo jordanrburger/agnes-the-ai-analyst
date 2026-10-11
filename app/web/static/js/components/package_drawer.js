@@ -279,7 +279,7 @@
       '  <div id="pdw-picker"></div>' +
       '  <div class="ds-drawer__foot">' +
       '    <span class="ds-drawer__foot-gap"></span>' +
-      '    <button type="button" class="btn btn-secondary" data-pdw-close>Cancel</button>' +
+      '    <button type="button" class="btn btn-ghost" data-pdw-close>Cancel</button>' +
       '    <button type="button" class="cc-btn cc-btn--primary" id="pdw-submit">Create package</button>' +
       '  </div>' +
       '</div>';

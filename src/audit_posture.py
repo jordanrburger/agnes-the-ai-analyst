@@ -679,6 +679,7 @@ POSTURE: dict[str, str] = {
     "POST /api/me/setup-code": "setup_code_minted",
     # -- app.api.memory --------------------------------------------------------
     "PATCH /api/memory/proposals/{proposal_id}": "memory.proposal_decide",
+    "POST /api/memory/proposals/{proposal_id}/evaluations": "memory_check.evaluation_requested",
     "POST /api/memory/items/{item_id}/retire": "memory.item_retire",
     # -- app.api.memory_domain_suggestions -------------------------------------
     "POST /api/admin/memory-domain-suggestions/{sid}/approve": "memory_domain_suggestion.approve",
@@ -1770,6 +1771,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/proposals/{proposal_id}": "memory.proposals_browse",
     "GET /api/memory/items": "memory.items_browse",
     "GET /api/memory/items/{item_id}": "memory.items_browse",
+    "GET /api/memory/checks": "memory_check.browse",
+    "GET /api/memory/checks/{check_id}": "memory_check.browse",
     # -- app.api.memory_domain_suggestions --
     "GET /api/admin/memory-domain-suggestions": "exempt:ui_support",
     "GET /api/admin/memory-domain-suggestions/count-pending": "exempt:ui_support",
@@ -2524,6 +2527,7 @@ JOB_POSTURE: dict[str, str] = {
     "marketplaces-sync": "job.run",
     "session-collector": "job.run",
     "corporate-memory-improve": "job.run",
+    "corporate-memory-check": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",
@@ -2615,6 +2619,7 @@ JOB_POSTURE: dict[str, str] = {
     "artifacts-usage-daily": "job.run",
     "wallet-reconcile": "job.run",
     "admin-queue-notifications": "job.run",
+    "sharepoint-crawl-watch": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

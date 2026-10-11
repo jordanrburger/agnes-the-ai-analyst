@@ -132,6 +132,7 @@ from connectors.sharepoint.shard_plan import (
     SIGNAL_NONE,
     PlanningAborted,
     PlanningBudgetExhausted,
+    bundle_whole_scope_shards,
     compute_shard_plan,
 )
 from src.repositories.extraction_runs_pg import PARTIAL_SHARD_RERUN_KEY
@@ -194,6 +195,7 @@ _DEFAULT_SHARD_TARGET_DOCS = 5000
 #: ``connectors.sharepoint.shard_plan.plan_shards``'s own ``max_shards``
 #: default; passed through explicitly so the two never drift apart.
 _MAX_SHARDS = 32
+_MAX_SCOPES_PER_BUNDLE = 25
 #: The child job kind a sharded site's planner enqueues — registered in
 #: ``app/worker/kinds.py``, same EXTRACTION lane as ``corpus-extraction``.
 _SHARD_JOB_KIND = "corpus-extraction-shard"
@@ -3591,6 +3593,13 @@ class _Ingestor:
         return file_id, not existed
 
     @_within_item_db_bound
+    def has_file(self, collection_id: str, stable_id: str) -> bool:
+        """Whether ``stable_id`` already resolves to a row in
+        ``collection_id`` — the check a legacy-seed cTag hit needs before it
+        is trusted as "already ingested HERE" (#2954 review)."""
+        return bool(self._sources_repo.resolve(collection_id, stable_id))
+
+    @_within_item_db_bound
     def rename(self, *, collection_id: str, stable_id: str, path: str, filename: str) -> bool:
         """A rename/move whose CONTENT is unchanged — the caller
         (:func:`_process_item`) already proved that via the cTag/eTag
@@ -5501,8 +5510,11 @@ async def _process_item(
         # own row has no entry yet — see `_ScopeContext.legacy_ctags`'s
         # docstring. Never written back to; a success below still only ever
         # updates the ACTIVE `ctags` (this target's own state).
-        seen_ctag = ctags.get(stable_id) or ctx.legacy_ctags.get(stable_id)
+        own_ctag = ctags.get(stable_id)
+        seen_ctag = own_ctag or ctx.legacy_ctags.get(stable_id)
         already = bool(ctag) and seen_ctag == ctag and not force_reprocess
+    if already and not own_ctag:
+        already = bool(await _run_blocking(pool, ingestor.has_file, collection_id, stable_id))
     if not already and not force_reprocess and ctx.stored_ctag_matches is not None:
         already = ctx.stored_ctag_matches(collection_id, stable_id, ctag)
     if already:
@@ -5548,6 +5560,9 @@ async def _process_item(
             stats.add(renamed=1)
         else:
             stats.add(unchanged=1)
+        if ctag and stable_id not in ctags:
+            with _state_lock:
+                ctags[stable_id] = ctag
         return
 
     # 2026-09-04 finding #66 item 2 — a document that has already failed
@@ -8285,6 +8300,148 @@ def _plan_is_current(plan: Any) -> bool:
     return _plan_version(plan) >= PLAN_FORMAT_VERSION and not (plan or {}).get(PLAN_INVALIDATED_KEY)
 
 
+def _known_target_totals(
+    connection_id: str,
+    scopes: Sequence[Dict[str, Any]],
+    targets_of_scope: Dict[str, List["DriveTarget"]],
+) -> Dict[str, int]:
+    """``target.state_key -> files the crawler already holds a cTag for``,
+    for every non-drive scope that resolves to exactly one delta target —
+    the planner's per-target size signal (#2954, :func:`connectors.
+    sharepoint.shard_plan.compute_shard_plan`'s ``known_target_totals``).
+
+    Counted from the crawler's OWN per-target state rather than from a
+    collection: scopes routinely share one collection (bulk-add's shared
+    collection option — a live 388-scope connection has exactly one), and a
+    stored path's relation to a scope's display breadcrumb is not reliable,
+    so neither a collection count nor a path-prefix count can attribute a
+    file to a scope. The connection's last persisted shard plan records
+    which targets belonged to each scope (a split scope's packed folders
+    and its remainder), and each target's ``crawl:<state_key>`` row holds
+    one cTag per file ingested under it — the number of DISTINCT files
+    across them is what the scope holds, whatever collection the files
+    landed in (distinct, because :func:`_adopt_retired_target_state` copies
+    a retired target's entries into the root row on re-plan).
+
+    A scope with no persisted plan entry and no cTag in its own root row
+    (never sharded, or never crawled) yields no entry, never a false ``0``,
+    and falls back to the existing Graph sizing. A whole-drive scope is
+    left to :func:`_known_folder_counts`; a site scope fanning out to
+    several drives has no single target to attach a total to.
+    """
+    from src.repositories import sharepoint_crawl_items_repo
+
+    persisted = (load_state(connection_id).get("shard_plan") or {}).get("shards") or []
+    planned_keys_of_scope = _planned_keys_by_scope(persisted)
+
+    keys_of_target: Dict[str, set] = {}
+    for scope in scopes:
+        source_scope_id = str(scope.get("source_scope_id") or "")
+        if scope_kind(source_scope_id) == "drive":
+            continue
+        targets = targets_of_scope.get(source_scope_id) or []
+        if len(targets) != 1:
+            continue
+        keys_of_target[targets[0].state_key] = {targets[0].state_key} | planned_keys_of_scope.get(
+            source_scope_id, set()
+        )
+
+    out: Dict[str, int] = {}
+    if not keys_of_target:
+        return out
+    try:
+        repo = sharepoint_crawl_items_repo()
+        for state_key, keys in keys_of_target.items():
+            total = repo.distinct_ctag_count(connection_id, [_crawl_state_kind(k) for k in keys])
+            if total > 0:
+                out[state_key] = total
+    except Exception:  # noqa: BLE001 — a cheap-signal lookup failing must never block planning
+        logger.debug("sharepoint shard planner: cTag count lookup failed — skipping target totals", exc_info=True)
+        return {}
+    return out
+
+
+def _planned_keys_by_scope(shards: Sequence[Dict[str, Any]]) -> Dict[str, set]:
+    """``scope_id -> {state_key}`` over a shard plan, honouring a bundled
+    target's own ``scope_id`` over its shard's."""
+    out: Dict[str, set] = {}
+    for shard in shards:
+        shard_scope = str(shard.get("scope_id") or "")
+        for t in shard.get("targets") or ():
+            key = t.get("state_key")
+            if key:
+                out.setdefault(str(t.get("scope_id") or shard_scope), set()).add(str(key))
+    return out
+
+
+def _adopt_retired_target_state(
+    connection_id: str, previous_shards: Sequence[Dict[str, Any]], shard_defs: Sequence[Dict[str, Any]]
+) -> None:
+    """Hand a split scope's per-file state to the one target that replaces
+    it on re-plan (#2954).
+
+    A scope that was split crawled as packed folder targets plus a
+    remainder, each with its own ``crawl:<state_key>`` row. When a fresh
+    plan collapses it into ONE whole-subtree target (keyed on the scope's
+    root, the key the remainder already had), that target resumes the
+    remainder's delta cursor but holds none of the packed targets' cTags —
+    and the folder-shard delete guard in :func:`_process_item` ignores a
+    delete for an item the target's own row does not carry, so a later
+    deletion of a formerly packed file would leave it indexed. Merging the
+    retired rows' ``ctags``/``failed_items``/``empty_items`` into the new
+    target's row (never overwriting an entry it already has) closes that,
+    and leaves its delta cursor untouched. A copied retry entry is re-keyed
+    to the new target, since replay only picks up entries naming it. The retired rows are left in
+    place: no plan names them any more, and nothing reads them.
+
+    Only a scope whose new plan is exactly one target is handled — which
+    new target inherits a retired one's files is otherwise ambiguous, and
+    those scopes keep the guard's existing behaviour. Never raises: a scope
+    whose merge fails is logged and planning continues.
+    """
+    previous = _planned_keys_by_scope(previous_shards)
+    current = _planned_keys_by_scope(shard_defs)
+    for scope_id, keys in current.items():
+        if len(keys) != 1:
+            continue
+        (new_key,) = keys
+        retired = sorted(previous.get(scope_id, set()) - {new_key})
+        if not retired:
+            continue
+        try:
+            new_state = load_state(connection_id, shard_key=new_key)
+            adopted = 0
+            for old_key in retired:
+                old_state = load_state(connection_id, shard_key=old_key)
+                for field_name in _ITEM_TABLE_FIELDS:
+                    into = new_state.setdefault(field_name, {})
+                    for stable_id, value in (old_state.get(field_name) or {}).items():
+                        if stable_id in into:
+                            continue
+                        if isinstance(value, dict) and value.get("state_key"):
+                            value = {**value, "state_key": new_key}
+                        into[stable_id] = value
+                        adopted += 1
+            if adopted:
+                save_state(connection_id, new_state, shard_key=new_key)
+                logger.info(
+                    "sharepoint shard planner: connection %s scope %s — adopted %d per-file entries from %d "
+                    "retired target(s) into %s",
+                    connection_id,
+                    scope_id,
+                    adopted,
+                    len(retired),
+                    new_key,
+                )
+        except Exception:  # noqa: BLE001 — planning must not fail on one scope's state handoff
+            logger.warning(
+                "sharepoint shard planner: connection %s scope %s — could not adopt retired target state",
+                connection_id,
+                scope_id,
+                exc_info=True,
+            )
+
+
 def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
     """The connection's LAST persisted shard plan, if it is still valid to
     reuse for THIS trigger (2026-09-04 finding #65 item 2) — present, built
@@ -8438,6 +8595,7 @@ async def _plan_or_run_inline(
 
     all_targets: List[DriveTarget] = []
     scope_of_state_key: Dict[str, Dict[str, Any]] = {}
+    targets_of_scope: Dict[str, List[DriveTarget]] = {}
     for scope in scopes:
         try:
             targets = await _drive_targets(transport, scope)
@@ -8448,6 +8606,7 @@ async def _plan_or_run_inline(
             # scope's coverage would be worse than falling all the way back.
             recorder.finish_planning_as_inline_fallback(reason=f"scope resolution failed: {exc}")
             return await _inline()
+        targets_of_scope[str(scope.get("source_scope_id"))] = list(targets)
         for target in targets:
             all_targets.append(target)
             scope_of_state_key[target.state_key] = scope
@@ -8459,6 +8618,7 @@ async def _plan_or_run_inline(
         return await _inline()
 
     known_totals, known_folder_counts = _known_folder_counts(scopes)
+    known_target_totals = _known_target_totals(connection_id, scopes, targets_of_scope)
 
     # The planner's ONLY checkpoint: `compute_shard_plan` is one long await
     # on Graph, and a run superseded (or stopped) while it enumerates would
@@ -8490,6 +8650,7 @@ async def _plan_or_run_inline(
             max_shards=_MAX_SHARDS,
             known_totals=known_totals,
             known_folder_counts=known_folder_counts,
+            known_target_totals=known_target_totals,
             on_progress=_planning_progress,
         )
     except PlanningAborted:
@@ -8557,6 +8718,13 @@ async def _plan_or_run_inline(
                     "expected": shard.get("expected") or 0,
                 }
             )
+
+    shard_defs = bundle_whole_scope_shards(shard_defs, target_docs=target_docs, max_scopes=_MAX_SCOPES_PER_BUNDLE)
+
+    if shard_defs:
+        _adopt_retired_target_state(
+            connection_id, (load_state(connection_id).get("shard_plan") or {}).get("shards") or [], shard_defs
+        )
 
     if not shard_defs:
         reason = "plan produced no non-empty shard"
@@ -8893,6 +9061,14 @@ async def crawl_subtree(
     connection: Dict[str, Any],
     scope: Dict[str, Any],
     targets: List[DriveTarget],
+    **kwargs: Any,
+) -> None:
+    await crawl_scopes(connection, [(scope, targets)], **kwargs)
+
+
+async def crawl_scopes(
+    connection: Dict[str, Any],
+    scope_targets: Sequence[Tuple[Dict[str, Any], List[DriveTarget]]],
     *,
     transport: GraphTransport,
     stats: CrawlStats,
@@ -8910,8 +9086,7 @@ async def crawl_subtree(
     stored_ctag_matches: Optional[Callable[[str, str, str], bool]] = None,
 ) -> None:
     connection_id = str(connection["id"])
-    min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
-    anonymization_key, detector = resolve_anonymizer([scope])
+    anonymization_key, detector = resolve_anonymizer([scope for scope, _targets in scope_targets])
     governor = _ConcurrencyGovernor(cap, stats=stats)
     convert_pool = _ConvertProcessPool(
         cap,
@@ -8925,21 +9100,26 @@ async def crawl_subtree(
     )
     convert_pool.start()
     try:
-        base_exclusions = await _excluded_path_prefixes(transport, scope)
-        ctx = _ScopeContext(
-            connection_id=connection_id,
-            source_scope_id=str(scope.get("source_scope_id") or ""),
-            collection_id=str(scope["collection_id"]),
-            anonymize=bool(scope.get("anonymize")),
-            exclusions=_exclusion_index_with_extra_prefixes(base_exclusions, extra_exclude_prefixes),
-            zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
-            min_modified=min_modified,
-            legacy_ctags=dict(load_state(connection_id).get("ctags") or {}),
-            stored_ctag_matches=stored_ctag_matches,
-        )
+        legacy_ctags = dict(load_state(connection_id).get("ctags") or {})
+        targets_by_scope: List[Tuple[_ScopeContext, List[DriveTarget]]] = []
+        for scope, targets in scope_targets:
+            min_modified, _min_modified_source = resolve_min_modified(connection, scope=scope)
+            base_exclusions = await _excluded_path_prefixes(transport, scope)
+            ctx = _ScopeContext(
+                connection_id=connection_id,
+                source_scope_id=str(scope.get("source_scope_id") or ""),
+                collection_id=str(scope["collection_id"]),
+                anonymize=bool(scope.get("anonymize")),
+                exclusions=_exclusion_index_with_extra_prefixes(base_exclusions, extra_exclude_prefixes),
+                zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
+                min_modified=min_modified,
+                legacy_ctags=legacy_ctags,
+                stored_ctag_matches=stored_ctag_matches,
+            )
+            targets_by_scope.append((ctx, targets))
         await _crawl_targets(
             connection_id,
-            targets_by_scope=[(ctx, targets)],
+            targets_by_scope=targets_by_scope,
             transport=transport,
             ingestor=_Ingestor(),
             stats=stats,
@@ -8959,7 +9139,8 @@ async def crawl_subtree(
         )
     finally:
         convert_pool.shutdown()
-    _maybe_stream_facts_extraction(connection_id, stats, final=True)
+    if stats.new + stats.changed > 0:
+        _maybe_stream_facts_extraction(connection_id, stats, final=True)
 
 
 async def _run_shard_crawl_async(
@@ -8983,12 +9164,33 @@ async def _run_shard_crawl_async(
     top-level trigger, before this shard (or any sibling) is even planned.
     """
     connection_id = str(connection["id"])
-    scope_id = str(shard.get("scope_id") or "")
-    scope = next((s for s in _confirmed_scopes(connection) if str(s.get("source_scope_id")) == scope_id), None)
-    if scope is None:
+    shard_scope_id = str(shard.get("scope_id") or "")
+    scope_order: List[str] = []
+    targets_by_scope_id: Dict[str, List[Dict[str, Any]]] = {}
+    scope_root_paths: Dict[str, str] = {}
+    for t in shard["targets"]:
+        sid = str(t.get("scope_id") or shard_scope_id)
+        if sid not in targets_by_scope_id:
+            scope_order.append(sid)
+            targets_by_scope_id[sid] = []
+        targets_by_scope_id[sid].append(t)
+        if t.get("scope_root_path") is not None:
+            scope_root_paths[sid] = str(t["scope_root_path"])
+    confirmed = {str(s.get("source_scope_id")): s for s in _confirmed_scopes(connection)}
+    missing = [sid for sid in scope_order if sid not in confirmed]
+    if len(missing) == len(scope_order):
         raise CrawlError(
-            f"sharepoint crawl: shard's scope {scope_id!r} is no longer a confirmed scope on connection "
+            f"sharepoint crawl: shard's scope {missing[0]!r} is no longer a confirmed scope on connection "
             f"{connection_id!r} — it may have been removed since this shard was planned"
+        )
+    scope_errors: List[Dict[str, Any]] = [
+        {"scope_id": sid, "error": "no longer a confirmed scope on this connection — skipped"} for sid in missing
+    ]
+    for sid in missing:
+        logger.warning(
+            "sharepoint crawl: connection %s — bundled shard's scope %r is no longer confirmed; skipping it",
+            connection_id,
+            sid,
         )
 
     stop_watcher = _StopWatcher(connection_id, generation=_payload_run_generation(payload))
@@ -9006,15 +9208,23 @@ async def _run_shard_crawl_async(
     )
     transport = graph_transport(settings, stats)
 
-    targets = [
-        DriveTarget(
-            drive_id=str(t["drive_id"]),
-            drive_name=t.get("path") or None,
-            root_item_id=t.get("root_item_id"),
-            root_path=str(t.get("path") or ""),
+    scope_targets: List[Tuple[Dict[str, Any], List[DriveTarget]]] = [
+        (
+            confirmed[sid],
+            [
+                DriveTarget(
+                    drive_id=str(t["drive_id"]),
+                    drive_name=t.get("path") or None,
+                    root_item_id=t.get("root_item_id"),
+                    root_path=str(t.get("path") or ""),
+                )
+                for t in targets_by_scope_id[sid]
+            ],
         )
-        for t in shard["targets"]
+        for sid in scope_order
+        if sid in confirmed
     ]
+    targets = [t for _scope, scope_drive_targets in scope_targets for t in scope_drive_targets]
     shard_key = ",".join(t.state_key for t in targets)
 
     recorder = _RunRecorder(
@@ -9027,19 +9237,21 @@ async def _run_shard_crawl_async(
     )
     recorder.start()
 
-    scope_errors: List[Dict[str, Any]] = []
     try:
-        if scope_kind(scope_id) == "folder":
+        for scope, _targets in scope_targets:
+            scope_id = str(scope.get("source_scope_id"))
+            if scope_kind(scope_id) != "folder":
+                continue
+            expected_root = scope_root_paths.get(scope_id, shard.get("scope_root_path"))
             resolved_root = await _scope_rel_root(transport, scope)
-            if resolved_root != shard.get("scope_root_path"):
+            if resolved_root != expected_root:
                 raise _ScopeRootMoved(
                     f"scope {scope_id!r} root is now {resolved_root!r}, the plan was built for "
-                    f"{shard.get('scope_root_path')!r}; the next run re-plans"
+                    f"{expected_root!r}; the next run re-plans"
                 )
-        await crawl_subtree(
+        await crawl_scopes(
             connection,
-            scope,
-            targets,
+            scope_targets,
             transport=transport,
             stats=stats,
             cap=cap,
@@ -9371,13 +9583,6 @@ def _finalize_site_run(connection: Dict[str, Any], parent_run_id: str) -> None:
 
     state = load_state(connection_id)
     state["last_run"] = aggregated
-    # The legacy connection-level `ctags` seed (`_ScopeContext.legacy_
-    # ctags`) has now served its purpose for every shard that could ever
-    # consult it — cleared ONCE, on the first fully-done sharded run, so a
-    # future resync (or re-plan) never re-seeds from a cursor every shard's
-    # own row has long since superseded.
-    if state.get("ctags"):
-        state["ctags"] = {}
     save_state(connection_id, state)
 
     error: Optional[str] = None
@@ -9490,11 +9695,17 @@ async def preview_shard_plan(
 
     all_targets: List[DriveTarget] = []
     scope_errors: List[Dict[str, str]] = []
+    scope_ids: List[str] = []
+    targets_of_scope: Dict[str, List[DriveTarget]] = {}
     for scope in scopes:
         try:
-            all_targets.extend(await _drive_targets(transport, scope))
+            scope_targets = await _drive_targets(transport, scope)
         except (CrawlError, SharePointGraphError, GraphGone) as exc:
             scope_errors.append({"scope": str(scope.get("source_scope_id")), "error": str(exc)})
+            continue
+        targets_of_scope[str(scope.get("source_scope_id"))] = list(scope_targets)
+        all_targets.extend(scope_targets)
+        scope_ids.extend(str(scope.get("source_scope_id")) for _ in scope_targets)
 
     if not all_targets:
         return {
@@ -9517,6 +9728,7 @@ async def preview_shard_plan(
         max_shards=_MAX_SHARDS,
         known_totals=known_totals,
         known_folder_counts=known_folder_counts,
+        known_target_totals=_known_target_totals(str(connection["id"]), scopes, targets_of_scope),
     )
 
     if not plan["drives"]:
@@ -9529,23 +9741,35 @@ async def preview_shard_plan(
             "scope_errors": scope_errors,
         }
 
-    shards_out: List[Dict[str, Any]] = []
+    shard_defs: List[Dict[str, Any]] = []
     loose_root_files: List[str] = []
-    for drive_plan in plan["drives"]:
+    for scope_id, drive_plan in zip(scope_ids, plan["drives"]):
         loose_root_files.extend(drive_plan.get("loose_root_files") or [])
         for shard in drive_plan["shards"]:
             if not shard["targets"]:
                 continue
-            shards_out.append(
+            shard_defs.append(
                 {
+                    **shard,
+                    "scope_id": scope_id,
                     "drive_id": drive_plan["drive_id"],
-                    "index": shard["index"],
-                    "label": shard["label"],
-                    "signal": shard.get("signal") or SIGNAL_NONE,
-                    "expected": shard.get("expected") or 0,
-                    "targets_count": len(shard["targets"]),
+                    "exclude_prefixes": shard.get("exclude_prefixes") or [],
                 }
             )
+    shard_defs = bundle_whole_scope_shards(shard_defs, target_docs=target_docs, max_scopes=_MAX_SCOPES_PER_BUNDLE)
+
+    shards_out: List[Dict[str, Any]] = []
+    for position, shard in enumerate(shard_defs, start=1):
+        shards_out.append(
+            {
+                "drive_id": shard.get("drive_id") or str(shard["targets"][0].get("drive_id") or ""),
+                "index": position,
+                "label": shard["label"],
+                "signal": shard.get("signal") or SIGNAL_NONE,
+                "expected": shard.get("expected") or 0,
+                "targets_count": len(shard["targets"]),
+            }
+        )
 
     return {
         "mode": "sharded",

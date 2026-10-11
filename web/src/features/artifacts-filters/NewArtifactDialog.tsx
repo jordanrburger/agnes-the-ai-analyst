@@ -316,7 +316,7 @@ function NewArtifactForm({
         </div>
       </Modal.Body>
       <Modal.Footer>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="invisible" onClick={onCancel}>
           Cancel
         </Button>
         <Button

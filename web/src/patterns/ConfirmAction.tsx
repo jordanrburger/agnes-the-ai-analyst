@@ -46,7 +46,7 @@ export function ConfirmAction({
       initialFocusId={initialFocusId}
       actions={
         <>
-          <Button type="button" variant="outline" onClick={onCancel}>
+          <Button type="button" variant="invisible" onClick={onCancel}>
             Cancel
           </Button>
           <Button

@@ -275,7 +275,7 @@ function SettingsAreaBody<T>({
               <>
                 {actions?.(data)}
                 {historyHref && (
-                  <Button variant="outline" size="small" asChild>
+                  <Button variant="secondary" size="small" asChild>
                     <AppLink href={historyHref}>Change history</AppLink>
                   </Button>
                 )}
@@ -351,7 +351,7 @@ function SettingsAreaBody<T>({
                                 <p className="settings__fold-line">
                                   <span>{foldLine(held)}</span>
                                   <Button
-                                    variant="outline"
+                                    variant="secondary"
                                     size="small"
                                     aria-expanded={shown}
                                     onClick={() => setUnfolded((u) => ({ ...u, [id]: !shown }))}
@@ -374,7 +374,7 @@ function SettingsAreaBody<T>({
             <div className="settings__savebar">
               <p className="settings__savebar-inner" role="status">
                 {saved}
-                <Button variant="outline" size="small" onClick={() => setSaved(null)}>
+                <Button variant="secondary" size="small" onClick={() => setSaved(null)}>
                   Dismiss
                 </Button>
               </p>
@@ -389,7 +389,7 @@ function SettingsAreaBody<T>({
                   {restartCount > 0 &&
                     ` · ${restartCount} need${restartCount === 1 ? 's' : ''} a restart`}
                 </span>
-                <Button variant="outline" size="small" onClick={() => setDraft({})}>
+                <Button variant="secondary" size="small" onClick={() => setDraft({})}>
                   Discard
                 </Button>
                 <Button

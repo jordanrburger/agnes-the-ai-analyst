@@ -2170,7 +2170,7 @@
                         </div>
                     </div>
                     <div class="modal-footer">
-                        <button class="btn btn-secondary" onclick="closeEditBqModal()">Cancel</button>
+                        <button class="btn btn-ghost" onclick="closeEditBqModal()">Cancel</button>
                         <button class="btn btn-primary" id="editBqSubmitBtn" onclick="saveBqTabEdit()">
                             Save Changes
                         </button>
@@ -2473,7 +2473,7 @@
                             <button type="button" class="btn btn-secondary" onclick="onTestKeboola(this, 'editKb')">Test connection</button>
                             <span class="kbc-test-result" hidden style="font-size:13px;"></span>
                         </div>
-                        <button class="btn btn-secondary" onclick="closeEditKeboolaModal()">Cancel</button>
+                        <button class="btn btn-ghost" onclick="closeEditKeboolaModal()">Cancel</button>
                         <button class="btn btn-primary" id="editKeboolaSubmitBtn"
                                 onclick="saveKeboolaTabEdit()">Save Changes</button>
                     </div>
@@ -2572,7 +2572,7 @@
                 </div>
             </div>
             <div class="modal-footer">
-                <button class="btn btn-secondary" onclick="closeEditModal()">Cancel</button>
+                <button class="btn btn-ghost" onclick="closeEditModal()">Cancel</button>
                 <button class="btn btn-primary" id="editSubmitBtn" onclick="saveTableEdit()">
                     Save Changes
                 </button>
@@ -3913,7 +3913,7 @@
           <button class="btn btn-danger" type="button"
                   onclick="deleteEditDataPackage()">Delete package</button>
           <div style="display:flex; gap:8px;">
-            <button class="btn btn-secondary" onclick="closeEditDataPackageModal()">Cancel</button>
+            <button class="btn btn-ghost" onclick="closeEditDataPackageModal()">Cancel</button>
             <button class="btn btn-primary" id="edp-save-btn" onclick="submitEditDataPackage()">Save changes</button>
           </div>
         </div>
@@ -3945,7 +3945,7 @@
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeGroupByBucketModal()">Cancel</button>
+          <button class="btn btn-ghost" onclick="closeGroupByBucketModal()">Cancel</button>
           <button class="btn btn-primary" id="gbb-submit-btn"
                   onclick="submitGroupByBucket()">Create checked</button>
         </div>
@@ -3976,7 +3976,7 @@
           <p id="bulk-assign-error" class="atp-error" role="alert" hidden></p>
         </div>
         <div class="modal-footer">
-          <button class="btn btn-secondary" onclick="closeBulkAssignModal()">Cancel</button>
+          <button class="btn btn-ghost" onclick="closeBulkAssignModal()">Cancel</button>
           <button class="btn btn-primary" id="bulk-assign-submit-btn"
                   onclick="submitBulkAssign()" disabled>Add</button>
         </div>
@@ -4195,7 +4195,7 @@
             <div class="modal-footer" style="justify-content:space-between;">
                 <button class="btn btn-danger btn-sm" id="apClearBtn" onclick="apClearPolicy()" style="display:none;">Clear policy</button>
                 <div style="display:flex; gap:10px;">
-                    <button class="btn btn-secondary" onclick="closeAccessPolicyModal()">Cancel</button>
+                    <button class="btn btn-ghost" onclick="closeAccessPolicyModal()">Cancel</button>
                     <button class="btn btn-primary" id="apSaveBtn" onclick="apSavePolicy()"{% if not access_policies_enabled %} disabled{% endif %}>Save policy</button>
                 </div>
             </div>

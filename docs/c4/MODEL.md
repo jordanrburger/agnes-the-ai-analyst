@@ -385,7 +385,7 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
 
 *Component · Python*
 
-Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf, only in the built-in Microsoft sign-in callback and only when auth.microsoft.group_sync_enabled is set. A source error never clears memberships, and a source never touches groups it did not create.
+Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf with the sign-in's delegated token, in the built-in Microsoft sign-in callback when auth.microsoft.group_sync_enabled is set and in the runtime SSO callback for the Entra preset when auth.sso.group_sync_enabled is set. A source error never clears memberships, and a source never touches groups it did not create.
 
 - Uses:
   - → `googleWorkspace` Google Workspace — Directory groups.list [HTTPS]
@@ -928,6 +928,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - ← `gwProvider` Sandbox providers — Mints the engine session token; consumes the broker's run-budget refusal [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
 
 ##### Agent authority and runs — `apiAgentAuthority`
 
@@ -1497,7 +1498,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiWalletPayments` Agent wallet payments — Owner notices [in-process]
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
-  - ← `wkRuntime` Job runtime — admin-queue-notifications [in-process]
+  - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
@@ -1726,6 +1727,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `gwSlackBot` Slack bot — Runs a direct message or mention as a chat turn [in-process]
   - ← `wkRuntime` Job runtime — agent_response runs a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
 
 ##### Routing lease — `gwRouting`
 
@@ -1958,6 +1960,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkFacts` Fact extraction — sharepoint-facts-extraction [in-process]
   - → `wkMarketplaceSync` Marketplace sync — marketplaces-sync [in-process]
   - → `wkMemoryCapture` Corporate memory capture — corporate-memory-improve [in-process]
+  - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
@@ -1973,7 +1976,7 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
-  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications [in-process]
+  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
@@ -2324,7 +2327,22 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
   - ← `wkRuntime` Job runtime — corporate-memory-improve [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
+
+##### Corporate memory checks — `wkMemoryChecks`
+
+*Component · Python, LLM*
+
+The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks.
+
+- Uses:
+  - → `gwChatManager` ChatManager — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
+  - → `apiBroker` Secret broker — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks [in-process]
+  - → `appState` App state — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — corporate-memory-check, claimed only by a process that runs chat [in-process]
 
 ##### Session facet analysis — `wkSessionAnalysis`
 
@@ -2712,6 +2730,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
   - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
+  - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]

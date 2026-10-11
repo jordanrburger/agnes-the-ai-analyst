@@ -160,7 +160,7 @@ export function MentionPanel({
         state="failed"
         message="The comment couldn't be loaded."
         action={
-          <Button size="small" variant="outline" onClick={() => void thread.refetch()}>
+          <Button size="small" variant="secondary" onClick={() => void thread.refetch()}>
             Try again
           </Button>
         }
@@ -194,7 +194,7 @@ export function MentionPanel({
       />
       {openUrl && (
         <div>
-          <Button asChild variant="outline" size="small">
+          <Button asChild variant="secondary" size="small">
             <a href={openUrl} target="_blank" rel="noreferrer" onClick={() => onMarkRead(item)}>
               Open in document
             </a>

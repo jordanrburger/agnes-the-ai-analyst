@@ -328,7 +328,7 @@ export function RequestReview({
                     <li key={o.request.request_id}>
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="secondary"
                         className="rv-wait"
                         onClick={() => onSwitch(o)}
                       >
@@ -392,7 +392,7 @@ export function RequestReview({
             <div className="rv-footer__buttons">
               <Button
                 type="button"
-                variant={gone ? 'primary' : 'outline'}
+                variant={gone ? 'primary' : 'secondary'}
                 disabled={actions.busy}
                 onClick={() => actions.onDecline(item.row, item.request)}
               >

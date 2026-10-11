@@ -40,6 +40,7 @@ from app.config_env_refs import SECRET_KEY_PATTERNS, refused_env_refs
 from app.coordination import CoordinationUnavailable
 from app.marketplace_server.git_backend import GIT_CACHE_DEFAULT_MAX_MB
 from app.services.admin_queue_notify import refreshes_admin_queue
+from app.services.sharepoint_crawl_watch import OVERDUE_HOURS_MAX, OVERDUE_HOURS_MIN
 from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
@@ -2284,6 +2285,19 @@ def _validate_extraction_section(sections: dict[str, dict[str, Any]]) -> None:
                 ),
             )
 
+    overdue_hours = patch.get("crawl_overdue_alert_hours")
+    if overdue_hours is not None:
+        if not isinstance(overdue_hours, int) or isinstance(overdue_hours, bool):
+            raise HTTPException(status_code=422, detail="extraction.crawl_overdue_alert_hours must be an integer")
+        if not (OVERDUE_HOURS_MIN <= overdue_hours <= OVERDUE_HOURS_MAX):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    f"extraction.crawl_overdue_alert_hours must be between {OVERDUE_HOURS_MIN} and "
+                    f"{OVERDUE_HOURS_MAX} (got {overdue_hours})"
+                ),
+            )
+
     webhook_min_interval_s = patch.get("webhook_min_interval_s")
     if webhook_min_interval_s is not None:
         if not isinstance(webhook_min_interval_s, int) or isinstance(webhook_min_interval_s, bool):
@@ -2833,6 +2847,7 @@ _KEY_EFFECT: dict[tuple[str, ...], str] = {
     ("chat", "sidecar_max_parts"): "live",
     ("chat", "sidecar_continuation_streak_cap"): "live",
     ("chat", "sidecar_progress_ttl_hours"): "live",
+    ("auth", "sso", "group_sync_enabled"): "live",
 }
 
 #: Rank used to pick the "strongest" effect among a section's baseline and
@@ -4049,16 +4064,31 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": "review",
             "hint": (
                 "Who applies a memory proposal. review (default): a person decides every one. "
-                "auto: a create or update proposal is applied without a person when enough "
-                "distinct users support it, its memory check passed, it names one domain and "
-                "nothing conflicts. Retirements and conflicts always wait for a person. Memory "
-                "checks are not built yet, so auto currently applies nothing."
+                "Under auto, a create or update proposal is applied without a person only when "
+                "its memory check verified it, at least min_distinct_users people support it, it "
+                "names one domain and its audience is not narrower than everyone. Retirements and "
+                "conflicts always wait for a person."
             ),
         },
         "min_distinct_users": {
             "kind": "int",
             "default": 2,
             "hint": "Under auto: how many different users' conversations must support a proposal. Clamped 1-50.",
+        },
+        "check_daily_budget_usd": {
+            "kind": "float",
+            "default": 5.0,
+            "hint": "USD per UTC day for memory checks (drafting and check runs). 0 runs no checks, so every proposal waits for a person. Clamped 0-1000.",
+        },
+        "check_runs_per_arm": {
+            "kind": "int",
+            "default": 3,
+            "hint": "How many times each memory check runs without and with the proposal. Clamped 1-10.",
+        },
+        "check_margin": {
+            "kind": "float",
+            "default": 0.5,
+            "hint": "How much higher the pass rate with the proposal must be than without it for the proposal to count as verified. Clamped 0.1-1.0.",
         },
         "trust_upstream_approval": {
             "kind": "bool",
@@ -4067,8 +4097,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "Apply a note a Keboola Kai project already approved without a person. Only a create or "
                 "update of a verified memory that names exactly one domain (the memory domain tagged to "
                 "the connection) and conflicts with nothing is applied; distinct-user support and "
-                "approval_policy are not consulted. Everything else still waits for a person. Memory "
-                "checks are not built yet, so this currently applies nothing."
+                "approval_policy are not consulted. Everything else still waits for a person."
             ),
         },
     },
@@ -4440,6 +4469,18 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "in every other number this dashboard shows. Must be between 60 and 86400 "
                 "(24h). A `stalled` run can be force-cancelled from either surface — see "
                 "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel."
+            ),
+        },
+        "crawl_overdue_alert_hours": {
+            "kind": "int",
+            "default": 24,
+            "hint": (
+                "Hours a SharePoint connection may stay overdue for its scheduled crawl, with no "
+                "crawl completed since, before every admin gets an inbox item (and the alert "
+                "webhook, when notifications.alert_webhook_url is set, a message). The item is "
+                "resolved by the next completed crawl. Also raised once when SharePoint "
+                "connections exist but extraction.schedule is empty or invalid. Checked hourly; "
+                "must be between 1 and 720."
             ),
         },
         "webhook_min_interval_s": {
@@ -5590,6 +5631,27 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                         "Graph permission GroupMember.Read.All, which needs admin "
                         "consent in the Entra app registration and a restart to take "
                         "effect. See docs/feature-flags.md."
+                    ),
+                },
+            },
+        },
+        "sso": {
+            "kind": "object",
+            "hint": (
+                "External SSO sign-in, Microsoft Entra ID preset: mirror the signed-in "
+                "user's Entra ID group memberships into the same entra:<object id> "
+                "groups on every SSO sign-in. See docs/auth-sso-entra.md."
+            ),
+            "fields": {
+                "group_sync_enabled": {
+                    "kind": "bool",
+                    "default": _flag_default_path(("auth", "sso", "group_sync_enabled"), False),
+                    "hint": (
+                        "Off by default. Applies from the next sign-in, no restart: the "
+                        "sign-in then asks for the delegated Graph permission "
+                        "GroupMember.Read.All, so the customer's Entra admin must add it "
+                        "to the app registration and grant admin consent first, or Entra "
+                        "refuses the sign-in."
                     ),
                 },
             },

@@ -241,7 +241,7 @@ function TryButton({
   return (
     <Button
       type="button"
-      variant="outline"
+      variant="secondary"
       size="small"
       aria-label={`Try it: ${example.title}`}
       onClick={() => onTry(example)}
@@ -376,7 +376,7 @@ function Hero({ narrow, host }: { narrow: boolean; host?: string | null }) {
         </p>
         <div className="tw:mb-3 tw:flex tw:flex-wrap tw:gap-2">
           <NewArtifactButton />
-          <Button asChild variant="outline" size="small">
+          <Button asChild variant="secondary" size="small">
             <a href={LIBRARY_PATH}>Get the Artifacts skills</a>
           </Button>
         </div>
@@ -482,7 +482,7 @@ function TryDialog({
             </span>
           </Modal.Body>
           <Modal.Footer>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="invisible" onClick={onClose}>
               Close
             </Button>
             <Button type="button" variant="primary" onClick={copy}>

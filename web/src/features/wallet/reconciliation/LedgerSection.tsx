@@ -97,7 +97,7 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
       title="Ledger"
       meta={first && <AsOf at={first.as_of} timezone={first.timezone} />}
       actions={
-        <Button asChild variant="outline" size="small">
+        <Button asChild variant="secondary" size="small">
           <a href={ledgerCsvUrl(period, kind)} download>
             Download ledger CSV
           </a>
@@ -134,7 +134,7 @@ export function LedgerSection({ period, kind, onKind }: LedgerSectionProps) {
               <div className="tw:flex tw:items-center tw:gap-3 tw:pt-3">
                 {ledger.hasNextPage ? (
                   <Button
-                    variant="outline"
+                    variant="secondary"
                     size="small"
                     disabled={ledger.isFetchingNextPage}
                     onClick={() => void ledger.fetchNextPage()}

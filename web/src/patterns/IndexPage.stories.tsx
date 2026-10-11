@@ -137,7 +137,7 @@ function PackagesIndex({
         title={viewing?.name ?? ''}
         subtitle={viewing?.description}
         footer={
-          <Button type="button" variant="outline" onClick={() => setViewing(null)}>
+          <Button type="button" variant="secondary" onClick={() => setViewing(null)}>
             Close
           </Button>
         }

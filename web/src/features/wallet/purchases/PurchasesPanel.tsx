@@ -113,7 +113,7 @@ export function PurchasesPanel({
         actions={
           <div className="tw:flex tw:items-center tw:gap-2">
             {assist}
-            <Button asChild variant="outline" size="small">
+            <Button asChild variant="secondary" size="small">
               <a href={purchasesCsvUrl(search)} download>
                 Download CSV
               </a>
@@ -143,7 +143,7 @@ export function PurchasesPanel({
                 {purchases.hasNextPage ? (
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="secondary"
                     size="small"
                     disabled={purchases.isFetchingNextPage}
                     onClick={() => void purchases.fetchNextPage()}

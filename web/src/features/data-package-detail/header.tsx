@@ -60,7 +60,7 @@ export function packageHeader(overview: PackageOverview): DetailHeader {
       </Button>
     ),
     secondaryAction: pkg.slug ? (
-      <Button asChild variant="outline">
+      <Button asChild variant="secondary">
         <a href={`/catalog/p/${pkg.slug}?from=admin`}>Open analyst page</a>
       </Button>
     ) : undefined,

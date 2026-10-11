@@ -64,7 +64,7 @@ export function OwnerAdmin({ client, metricId, approval, onChanged, toast }: Own
           <Button
             type="button"
             size="small"
-            variant="outline"
+            variant="secondary"
             disabled={busy}
             onClick={() => void run(() => client.removeOwner(metricId), 'Owner removed.')}
           >

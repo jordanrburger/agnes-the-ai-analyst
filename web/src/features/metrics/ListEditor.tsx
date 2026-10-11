@@ -71,7 +71,7 @@ export function ListEditor({
       <div>
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           size="small"
           disabled={disabled || dirty}
           onClick={() => onChange([...rows, { key: newRowKey(), text: '' }])}

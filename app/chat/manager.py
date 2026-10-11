@@ -76,7 +76,7 @@ from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
 from app.chat.sources import verdict as sources_verdict
-from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
+from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
@@ -1881,7 +1881,7 @@ class ChatManager:
             agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
         try:
             surface = str(getattr(live.surface, "value", live.surface) or "")
-            workload = workload_for_surface(surface)
+            workload, purpose = turn_labels(surface, live.user_email)
             live.turn_span = _otel.start_turn_span(
                 session_id=live.chat_id,
                 turn_id=live.turn_id,
@@ -1903,6 +1903,7 @@ class ChatManager:
                     surface=surface,
                     workload=workload,
                     message_id=message_id,
+                    purpose=purpose,
                 ),
             )
         except Exception:
@@ -3719,7 +3720,9 @@ class ChatManager:
         # that guess — a turn that finished in between (or a ticket minted by a
         # replica with no manager, which always reports False) is reconciled
         # here instead of leaving a spinner nothing will ever clear.
-        await ws.send_json(stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await ws.send_json(
+            stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     def _load_agent_row(self, agent_id: str | None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
@@ -4078,8 +4081,11 @@ class ChatManager:
             # memories on the line above.
             self._narrow_session_memory_rules(session, agent_row, session_dir)
 
-        from app.chat.memory_rules import record_session_memory_delivery
+        from app.chat.memory_rules import record_session_memory_delivery, render_check_session_rules
 
+        check_files = await asyncio.to_thread(render_check_session_rules, session)
+        if check_files is not None:
+            self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
@@ -5246,7 +5252,9 @@ class ChatManager:
         # hosts the runner — is what corrects it (review on #2466;
         # without it a joiner reconnecting mid-answer saw no spinner/Stop
         # control).
-        await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await sink.send_json(
+            stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so

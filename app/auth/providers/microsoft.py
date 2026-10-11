@@ -226,10 +226,10 @@ def _oauth_scope() -> str:
     """
     scope = "openid email profile"
     try:
-        from app.auth.microsoft_group_sync import group_sync_enabled
+        from app.auth.microsoft_group_sync import GRAPH_GROUP_SCOPE, group_sync_enabled
 
         if group_sync_enabled():
-            scope += " GroupMember.Read.All"
+            scope += f" {GRAPH_GROUP_SCOPE}"
     except Exception:
         logger.warning("Microsoft OAuth scope: could not resolve group_sync_enabled at setup", exc_info=True)
     return scope

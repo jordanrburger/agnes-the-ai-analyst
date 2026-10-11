@@ -270,6 +270,20 @@ session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
 
+**Silent sockets.** A socket can stay `OPEN` in the browser after the path to
+the server has gone (a half-open TCP connection after a network change or a
+laptop sleep), so no `close` event ever starts that reconnect. The page sends
+`{type: "ping"}` when the socket opens and every 20 s; both conversation
+routes answer that socket with an unsequenced
+`{type: "pong", turn_in_flight}` from `ChatManager.is_turn_in_flight`. A ping
+left unanswered for 45 s (90 s while a turn is in flight and the socket has
+not delivered a frame yet) means the socket is dead. Two pongs in a row saying
+no turn is in flight, while the page still shows one running and has no send
+waiting for its `user_message_ack`, mean the socket is alive but the page
+missed the turn's end. Either way the page drops the socket and runs the
+ordinary reconnect, whose ticket, `ready` frame and history check bring the
+transcript and the working state back in line.
+
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
 pausing does not burn the session's allotted active time.

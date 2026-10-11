@@ -2070,6 +2070,12 @@ def _run_corporate_memory_improve(payload: dict) -> dict:
     return run_corporate_memory_improve(payload)
 
 
+def _run_corporate_memory_checks(payload: dict) -> dict:
+    from app.worker.kinds_memory_checks import run_corporate_memory_checks
+
+    return run_corporate_memory_checks(payload)
+
+
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a
@@ -2220,6 +2226,12 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     from app.services.admin_queue_notify import run_admin_queue_notifications
 
     return run_admin_queue_notifications(payload)
+
+
+def _run_sharepoint_crawl_watch(payload: dict) -> dict:
+    from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
+
+    return run_sharepoint_crawl_watch(payload)
 
 
 def _run_agent_job_deliveries(payload: dict) -> dict:
@@ -2621,6 +2633,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="sharepoint-crawl-watch",
+            handler=_run_sharepoint_crawl_watch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="agent-job-deliveries",
             handler=_run_agent_job_deliveries,
             lane=LIGHT_LANE,
@@ -2953,6 +2974,15 @@ def register_all_kinds() -> None:
                 lease_seconds=_AGENT_RUN_START_LEASE_S,
                 retry_in_seconds=None,
                 takes_claim=True,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-check",
+                handler=_run_corporate_memory_checks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
             )
         )
     else:

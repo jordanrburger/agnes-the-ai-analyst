@@ -1122,6 +1122,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.crawl_overdue_alert_hours": {
+        "label": "Alert when a crawl is overdue by",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Admins get an inbox item when a SharePoint connection has gone this many hours past its "
+        "scheduled crawl without one completing, 1 to 720.",
+    },
     "extraction.crawler.concurrency": {
         "label": "Files in flight per crawl",
         "area": "server",
@@ -1930,6 +1939,15 @@ FIELDS: dict[str, _Field] = {
         "asks for extra permission that needs admin consent in Entra, "
         "and a restart.",
     },
+    "auth.sso.group_sync_enabled": {
+        "label": "Sync Entra groups at SSO sign-in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Syncs Microsoft Entra groups when people sign in through "
+        "external SSO with Microsoft Entra ID. Off by default. Grant the "
+        "GroupMember.Read.All permission in Entra first, or sign-in fails.",
+    },
     "ai.base_url": {
         "label": "OpenAI-compatible endpoint",
         "area": "ai",
@@ -2685,8 +2703,32 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
-        "when its check passes. Applies nothing yet, because memory checks aren't built.",
+        "once its memory check passes.",
         "control": "toggle",
+    },
+    "corporate_memory_v2.check_daily_budget_usd": {
+        "label": "Memory check budget per day",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "How much memory checks may spend per UTC day, drafting and runs together. "
+        "0 runs no checks, so every proposal waits for a person. Between 0 and 1000.",
+    },
+    "corporate_memory_v2.check_runs_per_arm": {
+        "label": "Runs per memory check",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many times each memory check runs without the proposal and again with it. Between 1 and 10.",
+    },
+    "corporate_memory_v2.check_margin": {
+        "label": "Required improvement",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How much higher the pass rate with the proposal must be than without it "
+        "for the proposal to count as verified. Between 0.1 and 1.0.",
     },
     "voice.switchboard_number": {
         "label": "Switchboard number",

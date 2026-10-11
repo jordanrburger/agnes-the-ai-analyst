@@ -61,6 +61,55 @@ const noLowContrastBadge = {
   },
 }
 
+const DISMISS_LABELS = new Set(['Cancel', 'Keep editing'])
+
+function literalText(node) {
+  if (node.type === 'Literal') return typeof node.value === 'string' ? node.value : null
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0)
+    return node.quasis[0]?.value.cooked ?? null
+  return null
+}
+
+function buttonLabel(element) {
+  const parts = element.children.map((child) => {
+    if (child.type === 'JSXText') return child.value
+    if (child.type === 'JSXExpressionContainer') return literalText(child.expression)
+    return null
+  })
+  if (parts.some((part) => part === null)) return null
+  return parts.join('').trim()
+}
+
+const buttonVariant = {
+  meta: {
+    type: 'problem',
+    messages: {
+      outline:
+        'Button variant="outline" is retired; use "secondary" for a visible non-main action (.claude/rules/frontend-decisions.md D23).',
+      dismiss:
+        'A Cancel button backs out without doing anything, so it is variant="invisible" (.claude/rules/frontend-decisions.md D23).',
+    },
+  },
+  create(context) {
+    return {
+      "JSXOpeningElement[name.name='Button']"(opening) {
+        const attribute = opening.attributes.find(
+          (a) => a.type === 'JSXAttribute' && a.name.name === 'variant',
+        )
+        const values = attribute ? colourResults(attribute.value) : []
+        for (const node of values) {
+          if (literalText(node) === 'outline') context.report({ node, messageId: 'outline' })
+        }
+        const label = buttonLabel(opening.parent)
+        if (!label || !DISMISS_LABELS.has(label)) return
+        const invisible =
+          values.length > 0 && values.every((node) => literalText(node) === 'invisible')
+        if (!invisible) context.report({ node: opening, messageId: 'dismiss' })
+      },
+    }
+  },
+}
+
 const LOADING_TEXT = /^\s*Loading\b/
 
 function enclosingElement(node) {
@@ -117,7 +166,11 @@ const noLoadingText = {
 }
 
 const agnes = {
-  rules: { 'no-low-contrast-badge': noLowContrastBadge, 'no-loading-text': noLoadingText },
+  rules: {
+    'no-low-contrast-badge': noLowContrastBadge,
+    'no-loading-text': noLoadingText,
+    'button-variant': buttonVariant,
+  },
 }
 
 const designSystemInstead = {
@@ -188,6 +241,7 @@ export default defineConfig([
     rules: {
       'no-restricted-syntax': ['error', innerHtml],
       'agnes/no-low-contrast-badge': 'error',
+      'agnes/button-variant': 'error',
     },
   },
   {

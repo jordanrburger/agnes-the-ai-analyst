@@ -89,7 +89,7 @@ export function TestConnectionButton({
 
 export function EditInBuilderButton({ sourceId }: { sourceId: string }) {
   return (
-    <Button asChild variant="outline">
+    <Button asChild variant="secondary">
       <a href={`/admin/mcp-sources/${encodeURIComponent(sourceId)}/edit`}>Edit in builder</a>
     </Button>
   )
