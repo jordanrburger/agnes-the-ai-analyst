@@ -46,7 +46,7 @@ def scope_state(monkeypatch):
     monkeypatch.setattr("src.repositories.agents_repo", lambda: _StubAgentsRepo(state))
     monkeypatch.setattr(mod, "_is_user_admin", lambda uid, conn=None: uid in state["admins"])
 
-    def _owner_ids(uid, rt, conn=None, owner_pkgs=None):
+    def _owner_ids(uid, rt, conn=None, owner_pkgs=None, owner_collections=None):
         if rt == "marketplace_plugin":
             return frozenset(state["grants"].get(uid, set()))
         return frozenset()

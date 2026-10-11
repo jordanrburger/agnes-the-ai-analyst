@@ -69,8 +69,7 @@ def compute_viewer_intersection(
     refused. This uses ``identity_ids_for_type`` from
     ``src/agent_scope_intersection`` instead — the same god-mode-free,
     package-aware reach ``resolve_agent_authority`` measures for an agent's
-    owner (TABLE = per-table grants ∪ member tables of held packages;
-    COLLECTION includes owned).
+    owner.
 
     Both sides are bounded on purpose. The viewer never exceeds their own
     grants (the point of viewer mode). The viewer never exceeds the OWNER's
@@ -85,7 +84,7 @@ def compute_viewer_intersection(
     """
     if not owner_user_id or not viewer_user_id:
         return {}
-    from src.agent_scope_intersection import _owner_package_ids, identity_ids_for_type
+    from src.agent_scope_intersection import reach_resolver
     from src.repositories import users_repo
 
     ids = [owner_user_id] if owner_user_id == viewer_user_id else [owner_user_id, viewer_user_id]
@@ -93,15 +92,13 @@ def compute_viewer_intersection(
         if not users_repo().get_by_id(uid):
             return {}  # unknown identity -> fail closed
 
-    # One package resolution per identity, shared across every axis below
-    # (`identity_ids_for_type` re-derives it per call otherwise).
-    pkgs = {uid: _owner_package_ids(uid, conn) for uid in ids}
+    reach_of = reach_resolver(conn)
 
     result: dict[str, frozenset[str]] = {}
     for rt in ResourceType:
         acc: Optional[frozenset[str]] = None
         for uid in ids:
-            reach = identity_ids_for_type(uid, rt.value, conn, owner_pkgs=pkgs[uid])
+            reach = reach_of(uid, rt.value)
             acc = reach if acc is None else (acc & reach)
             if not acc:
                 break
