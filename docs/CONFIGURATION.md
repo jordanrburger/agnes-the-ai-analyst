@@ -358,6 +358,9 @@ limit; direct BigQuery and Databricks calls receive the remaining budget
 and retain any shorter engine limit. BigQuery extension interruption is
 best effort; its configured job timeout remains the backstop.
 
+The execution timer starts after preparation. Catalog routing, BigQuery
+dry runs and copying internal-table rows are not cancellable by this timer.
+
 This does not cap the number of queries executing at once. Aggregate query
 admission is a separate follow-up. Artifact live-data queries retain their
 own deadline.

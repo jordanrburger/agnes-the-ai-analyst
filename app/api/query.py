@@ -1842,13 +1842,12 @@ def _arm_query_deadline(analytics, timeout_s: float | None):
 
 
 def _remaining_deadline(timeout_s: float | None, started: float) -> float | None:
-    """What is left of ``timeout_s`` for a transport the DuckDB watchdog
-    cannot interrupt (a BigQuery job, a Databricks statement), or ``None``
-    when the caller set no deadline -- which leaves those transports on
-    their own defaults, exactly as ``POST /api/query`` always ran them."""
     if not timeout_s or timeout_s <= 0:
         return None
-    return max(1.0, float(timeout_s) - (time.monotonic() - started))
+    remaining = float(timeout_s) - (time.monotonic() - started)
+    if remaining <= 0:
+        raise HTTPException(status_code=400, detail="Query error: query timed out")
+    return remaining
 
 
 def _audit_query_http_error(user, sql: str | None, exc: HTTPException, t0: float, *, action: str, delegated: bool):
