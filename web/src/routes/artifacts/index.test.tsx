@@ -347,6 +347,10 @@ describe('ArtifactsFiltersPage', () => {
                 font_body: 'Inter, sans-serif',
                 chart_palette: ['#14284b', '#b8862b'],
               },
+              font_links: [
+                '/static/artifacts/fonts/fonts.css',
+                'https://fonts.googleapis.com/css2?family=Playfair+Display',
+              ],
             },
           ],
           reader_host_configured: true,
@@ -365,6 +369,10 @@ describe('ArtifactsFiltersPage', () => {
     const details = await screen.findByRole('complementary', { name: 'Design system' })
     expect(within(details).getByText(/Agnes design system exec-report/)).toBeInTheDocument()
     expect(within(details).getByText('Source Serif 4')).toBeInTheDocument()
+    const stylesheets = Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'), (l) =>
+      l.getAttribute('href'),
+    )
+    expect(stylesheets.filter((href) => href?.includes('Playfair'))).toHaveLength(1)
     for (const link of within(details).getAllByRole('link', { name: /Open style guide/ }))
       expect(link).toHaveAttribute('href', 'https://artifacts.example.com/ds/exec-report')
     await user.click(within(details).getByRole('button', { name: 'Close details' }))

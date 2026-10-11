@@ -107,8 +107,11 @@ def _limits() -> DesignLimits:
 log = logging.getLogger(__name__)
 
 
+APP_FONTS_HREF = "/static/artifacts/fonts/fonts.css"
+
+
 @functools.lru_cache(maxsize=512)
-def _bundle_swatches(store: Any, bundle_key: str) -> dict[str, Any]:
+def _bundle_preview(store: Any, bundle_key: str) -> tuple[dict[str, Any], tuple[str, ...]]:
     from src.artifacts.designkit import role_values
     from src.artifacts.tokens import validate_document
 
@@ -120,10 +123,31 @@ def _bundle_swatches(store: Any, bundle_key: str) -> dict[str, Any]:
     base, _dark, _warnings = validate_document(
         bundle.get("tokens") or {}, modes.get("dark"), limits=_limits().token_limits()
     )
-    return role_values(bundle, base)
+    hrefs = tuple(item["href"] for item in bundle.get("fonts") or [] if isinstance(item.get("href"), str))
+    return role_values(bundle, base), hrefs
 
 
-def head_swatches(meta: dict, repo: Any = None) -> dict[str, Any] | None:
+def _app_font_links(hrefs: tuple[str, ...]) -> list[str]:
+    from urllib.parse import urlsplit
+
+    from src.artifacts.designs import BUNDLED_FONTS_HREF
+
+    hosts = _limits().font_hosts
+    links: list[str] = []
+    for href in hrefs:
+        if href == BUNDLED_FONTS_HREF:
+            link = APP_FONTS_HREF
+        else:
+            parts = urlsplit(href)
+            if parts.scheme != "https" or parts.hostname not in hosts:
+                continue
+            link = href
+        if link not in links:
+            links.append(link)
+    return links
+
+
+def head_preview(meta: dict, repo: Any = None) -> dict[str, Any] | None:
     head = meta.get("head_version")
     if head is None:
         return None
@@ -133,7 +157,8 @@ def head_swatches(meta: dict, repo: Any = None) -> dict[str, Any] | None:
             return None
         from src.artifacts.store import artifacts_object_store
 
-        return dict(_bundle_swatches(artifacts_object_store(), version["bundle_key"]))
+        swatches, hrefs = _bundle_preview(artifacts_object_store(), version["bundle_key"])
+        return {"swatches": dict(swatches), "font_links": _app_font_links(hrefs)}
     except Exception:
         log.debug("design-system swatches unavailable for %s", meta.get("id"), exc_info=True)
         return None
@@ -215,9 +240,10 @@ def _enrich_rows(rows: list[dict], repo: Any = None) -> list[dict]:
         row["guide_url"] = (
             f"https://{cfg['host']}/ds/{row['slug']}" if cfg.get("host") and row.get("head_version") else None
         )
-        swatches = head_swatches(row, repo)
-        if swatches:
-            row["swatches"] = swatches
+        preview = head_preview(row, repo)
+        if preview and preview["swatches"]:
+            row["swatches"] = preview["swatches"]
+            row["font_links"] = preview["font_links"]
     return rows
 
 

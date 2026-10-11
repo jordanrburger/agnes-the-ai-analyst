@@ -22055,6 +22055,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -22276,6 +22291,21 @@
               }
             ],
             "title": "Description"
+          },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
           },
           "forked_from": {
             "anyOf": [

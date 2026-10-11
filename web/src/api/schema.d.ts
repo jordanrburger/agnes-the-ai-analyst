@@ -36456,6 +36456,11 @@ export interface components {
             created_at?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             */
+            font_links?: string[] | null;
             /** Forked From */
             forked_from?: {
                 [key: string]: unknown;
@@ -36511,6 +36516,11 @@ export interface components {
             created_at?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Font Links
+             * @description Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.
+             */
+            font_links?: string[] | null;
             /** Forked From */
             forked_from?: {
                 [key: string]: unknown;

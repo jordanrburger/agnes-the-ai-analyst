@@ -17,6 +17,7 @@ export interface DesignSystemRow {
   forked_from?: Record<string, unknown> | null
   updated_at?: string | null
   swatches?: Record<string, string | string[]> | null
+  font_links?: string[] | null
 }
 
 type Swatches = Record<string, string | string[]>
@@ -34,14 +35,23 @@ function palette(swatches: Swatches): string[] {
 
 const FONTS_STYLESHEET = '/static/artifacts/fonts/fonts.css'
 
-function useDesignSystemFonts() {
+function useDesignSystemFonts(links: readonly string[] = []) {
+  const hrefs = [FONTS_STYLESHEET, ...links].join('\n')
   useEffect(() => {
-    if (document.querySelector(`link[href="${FONTS_STYLESHEET}"]`)) return
-    const link = document.createElement('link')
-    link.rel = 'stylesheet'
-    link.href = FONTS_STYLESHEET
-    document.head.appendChild(link)
-  }, [])
+    const loaded = new Set(
+      Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'), (l) =>
+        l.getAttribute('href'),
+      ),
+    )
+    for (const href of hrefs.split('\n')) {
+      if (loaded.has(href) || !/^(https:\/\/|\/static\/)/.test(href)) continue
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = href
+      document.head.appendChild(link)
+      loaded.add(href)
+    }
+  }, [hrefs])
 }
 
 export function fontName(stack: string | undefined): string | undefined {
@@ -257,7 +267,7 @@ export function DesignSystemsList({
   onNew: () => void
   onClearSearch: () => void
 }) {
-  useDesignSystemFonts()
+  useDesignSystemFonts(rows.flatMap((row) => row.font_links ?? []))
   if (state === 'ready' && rows.length === 0)
     return searching ? (
       <StateView
@@ -319,6 +329,7 @@ export function DesignSystemDetails({
   onClose: () => void
   onUse: (row: DesignSystemRow) => void
 }) {
+  useDesignSystemFonts(row.font_links ?? [])
   const { label, title } = dateText(row.updated_at)
   const published = Boolean(row.head_version)
   return (

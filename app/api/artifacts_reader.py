@@ -3603,7 +3603,7 @@ def design_systems(format: str = "html") -> Response:
     presentation, and the gallery is what makes "publish in the corporate
     design" a thing an agent can discover rather than be told.
     """
-    from app.api.design_systems import head_swatches
+    from app.api.design_systems import head_preview
     from src.repositories import design_systems_repo
 
     rows = []
@@ -3617,9 +3617,9 @@ def design_systems(format: str = "html") -> Response:
             "updated_at": str(meta.get("updated_at") or ""),
             "forked_from": meta.get("forked_from"),
         }
-        swatches = head_swatches(meta)
-        if swatches:
-            row["swatches"] = swatches
+        preview = head_preview(meta)
+        if preview and preview["swatches"]:
+            row["swatches"] = preview["swatches"]
         rows.append(row)
 
     if format == "json":
