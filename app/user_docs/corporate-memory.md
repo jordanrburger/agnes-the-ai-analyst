@@ -49,6 +49,8 @@ To get a fact into corporate memory, state it in a chat conversation. That is ho
 
 If you want a fact shared, you can suggest it yourself while you chat: when the line under an answer reads **Remember for everyone**, press **Suggest for everyone**. The fact goes to your organization's reviewers as a proposal, usually within minutes, and nobody receives it until a reviewer approves it. See [What the chat remembers about you](/documentation/chat-memory).
 
+Memory items are checked again over time. Each item's checks are re-run every couple of weeks, and sooner after a reviewer reworded it or a note supporting it was withdrawn. When an item's check stops passing, or nobody has used an item for a long time, reviewers receive a proposal to update or retire it. Nothing changes until a reviewer decides.
+
 If your organization also uses Kai with the same Keboola project, the notes a Kai admin approved arrive in {{ brand }} as proposals for review. Nobody receives one until a reviewer approves it, unless an administrator has chosen to trust notes Kai already approved, which takes effect only once {{ brand }} can check them. If a note is deleted or edited in Kai, {{ brand }} proposes retiring the knowledge it supported, or reverting it to its earlier wording, and only when nothing else supports it. A reviewer decides.
 
 ## Keeping a session out of it

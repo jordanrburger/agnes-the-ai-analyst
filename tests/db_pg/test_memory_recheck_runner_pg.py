@@ -97,8 +97,7 @@ def _due():
 def test_a_failing_check_opens_one_update_proposal_with_the_run_as_evidence(world):
     from src.repositories import improvement_proposals_repo
 
-    item_id = _item(world, "Bench is anyone without hours.")
-    _request(item_id)
+    item_id = _item(world, "Bench is anyone without hours.", updated_days_ago=15)
     stats = _run(_executor())
     assert (stats["failing"], stats["update_proposals"]) == (1, 1)
     [proposal] = _open(item_id)

@@ -48,6 +48,7 @@ def _embeddings() -> dict:
 
 def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     since = now - timedelta(days=days)
+    signals = memory_signals_repo()
     counts = jobs_repo().counts_by_kind(list(STAGE_KINDS))
     cost = llm_calls_repo().cost_summary(since=since, by="purpose", workload=CHECK_WORKLOAD)
     return {
@@ -59,8 +60,8 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
         ],
         "check_budget_usd": float(config.get("check_daily_budget_usd") or 0.0),
         "check_spent_today_usd": spent_today(now),
-        "signals": memory_signals_repo().volume_since(since),
+        "signals": signals.volume_since(since),
         "judgement": improvement_proposals_repo().judgement_since(since),
         "embeddings": _embeddings(),
-        "kai": memory_signals_repo().external_counts(source=KAI_MEMORY_SOURCE),
+        "kai": signals.external_counts(source=KAI_MEMORY_SOURCE),
     }
