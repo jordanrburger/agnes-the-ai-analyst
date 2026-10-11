@@ -74,6 +74,15 @@ if [ -z "$SINCE" ] || [ -z "$UNTIL" ]; then
     usage >&2
     exit 2
 fi
+case "$MAX_LINES" in
+    ""|*[!0-9]*|0) echo "--max-lines must be a positive integer, got '$MAX_LINES'" >&2; exit 2 ;;
+esac
+case "$PRE_MINUTES" in
+    ""|*[!0-9]*) echo "--pre-minutes must be a non-negative integer, got '$PRE_MINUTES'" >&2; exit 2 ;;
+esac
+case "$SLOW_SECONDS" in
+    ""|*[!0-9.]*) echo "--slow-seconds must be a number, got '$SLOW_SECONDS'" >&2; exit 2 ;;
+esac
 
 to_epoch() {
     date -u -d "$1" +%s 2>/dev/null || date -u -j -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null
