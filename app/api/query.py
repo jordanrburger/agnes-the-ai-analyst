@@ -527,7 +527,8 @@ def _table_reference_names(sql_lower: str) -> frozenset[str] | None:
             visible_from < offset <= block_end for visible_from, block_end in scopes.get(name, ())
         ):
             continue
-        if _name_reference_re(name).search(masked) is None:
+        occurrence = _name_reference_re(name).search(sql_lower, offset)
+        if occurrence is None or masked[occurrence.start() : occurrence.end()] != name:
             continue
         names.add(name)
     return frozenset(names)

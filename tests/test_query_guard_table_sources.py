@@ -235,6 +235,7 @@ def test_real_references_spelled_like_keywords_still_match():
         "select * from (with orders as (select 1 as n) select n from orders) c where x in unnest(@arr)",
         "with orders as (select `x(y` from juno where x in unnest(@arr)) select * from orders",
         "select * from `my-prj.sales.orders` where x in unnest(@arr)",
+        "select orders from `my-prj.sales.orders` where x in unnest(@arr)",
     ],
 )
 def test_a_column_alias_or_cte_named_like_a_table_is_not_a_reference(sql):
