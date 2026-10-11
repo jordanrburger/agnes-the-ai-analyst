@@ -28,7 +28,7 @@ export function NewArtifactButton() {
 
 export function NewReportButton() {
   return (
-    <Button asChild variant="outline" size="small">
+    <Button asChild variant="secondary" size="small">
       <a href={NEW_REPORT_PATH}>New report</a>
     </Button>
   )

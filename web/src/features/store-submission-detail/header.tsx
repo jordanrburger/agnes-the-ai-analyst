@@ -193,7 +193,7 @@ export function submissionHeader(
     ) : undefined,
     secondaryAction: retry ? (
       <Button
-        variant="outline"
+        variant="secondary"
         title="Retry the automated LLM review"
         onClick={() => confirm('retry')}
       >
@@ -201,7 +201,7 @@ export function submissionHeader(
       </Button>
     ) : rescan ? (
       <Button
-        variant="outline"
+        variant="secondary"
         title="Re-run review checks against current rules"
         onClick={() => confirm('rescan')}
       >

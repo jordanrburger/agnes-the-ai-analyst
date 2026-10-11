@@ -114,7 +114,13 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): Vi
   return 'ready'
 }
 
-function ActionButton({ action, variant }: { action: PageAction; variant: 'primary' | 'outline' }) {
+function ActionButton({
+  action,
+  variant,
+}: {
+  action: PageAction
+  variant: 'primary' | 'secondary'
+}) {
   if ('href' in action) {
     return (
       <Button asChild variant={variant}>
@@ -225,7 +231,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
           secondaryAction={
             header.secondaryAction ??
             (secondaryAction ? (
-              <ActionButton action={secondaryAction} variant="outline" />
+              <ActionButton action={secondaryAction} variant="secondary" />
             ) : undefined)
           }
         />

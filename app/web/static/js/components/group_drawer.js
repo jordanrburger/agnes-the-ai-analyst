@@ -118,7 +118,7 @@
       '  </div>' +
       '  <div class="ds-drawer__foot">' +
       '    <span class="ds-drawer__foot-gap"></span>' +
-      '    <button type="button" class="btn btn-secondary" data-gdw="finish">Cancel</button>' +
+      '    <button type="button" class="btn btn-ghost" data-gdw="finish">Cancel</button>' +
       '    <button type="button" class="btn btn-primary" data-gdw="next">Create group</button>' +
       '  </div>' +
       '</div>';

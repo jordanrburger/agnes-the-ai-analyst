@@ -56,7 +56,7 @@ export const WithFooter: Story = {
   args: {
     footer: (
       <>
-        <Button variant="outline">Edit</Button>
+        <Button variant="secondary">Edit</Button>
         <Button variant="danger">Delete</Button>
       </>
     ),

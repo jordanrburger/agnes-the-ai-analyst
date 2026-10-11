@@ -608,7 +608,7 @@ function TestAction({ test, form }: { test: SectionTest; form: SectionForm }) {
           )
         }
       </form.Subscribe>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => void run()}>
+      <Button type="button" variant="secondary" disabled={busy} onClick={() => void run()}>
         {test.label}
       </Button>
     </>

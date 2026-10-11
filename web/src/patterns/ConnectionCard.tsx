@@ -97,7 +97,7 @@ function FieldRow({
         />
         <Button
           size="small"
-          variant="outline"
+          variant="secondary"
           disabled={!changed || !value.trim() || disabled || busy}
           onClick={() => {
             setBusy(true)
@@ -255,7 +255,7 @@ export function ConnectionCard({
           )}
         </div>
         <Button
-          variant="outline"
+          variant="secondary"
           size="small"
           aria-expanded={open}
           aria-controls={bodyId}
@@ -383,7 +383,7 @@ export function ConnectionCard({
         {test && (
           <div className="connection__test">
             <Button
-              variant="outline"
+              variant="secondary"
               size="small"
               disabled={!!test.blockedReason || busy !== null}
               onClick={runTest}

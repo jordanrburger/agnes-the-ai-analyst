@@ -225,7 +225,7 @@ function OverviewBody<T>({
                     )}{' '}
                     {a.text}
                   </span>
-                  <Button variant="outline" size="small" asChild>
+                  <Button variant="secondary" size="small" asChild>
                     <AppLink href={a.href}>{a.action}</AppLink>
                   </Button>
                 </li>

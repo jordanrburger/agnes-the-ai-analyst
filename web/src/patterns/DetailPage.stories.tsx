@@ -48,7 +48,7 @@ function tablesSection(pkg: PackageDetail, onAddTable: () => void): DetailSectio
     ),
     meta: 'Every table a member of a granted group can pull.',
     actions: (
-      <Button type="button" size="small" variant="outline" onClick={onAddTable}>
+      <Button type="button" size="small" variant="secondary" onClick={onAddTable}>
         Add table
       </Button>
     ),
@@ -127,7 +127,7 @@ function PackageDetailPage({
           { label: 'Owner', value: pkg.owner },
         ],
         secondaryAction: (
-          <Button asChild variant="outline">
+          <Button asChild variant="secondary">
             <a href="#">Open analyst page</a>
           </Button>
         ),
@@ -179,7 +179,7 @@ function PackageDetailPage({
           state="failed"
           message="Could not load this data package."
           action={
-            <Button type="button" variant="outline">
+            <Button type="button" variant="secondary">
               Retry
             </Button>
           }
@@ -190,7 +190,7 @@ function PackageDetailPage({
           state="not_found"
           message="This data package does not exist or was deleted."
           action={
-            <Button asChild variant="outline">
+            <Button asChild variant="secondary">
               <a href="#">Back to data packages</a>
             </Button>
           }
@@ -311,7 +311,7 @@ function DetailPageRules() {
         kind="data"
         status={{ label: 'Not downloaded', hint: 'Download it to query it on your laptop.' }}
         subtitle="Accounts, contacts, pipeline and signed orders from the company CRM, refreshed nightly."
-        secondaryAction={<Button variant="outline">Ask Agnes</Button>}
+        secondaryAction={<Button variant="secondary">Ask Agnes</Button>}
         primaryAction={<Button>Download locally</Button>}
         menu={[
           { label: 'Manage in Admin', href: '#manage' },

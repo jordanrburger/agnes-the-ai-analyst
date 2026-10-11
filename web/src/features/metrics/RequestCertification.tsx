@@ -101,7 +101,7 @@ export function RequestCertification({ client, metric, toast }: RequestCertifica
         >
           {existing ? 'Add my vote' : 'Send request'}
         </Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>
+        <Button type="button" variant="invisible" disabled={busy} onClick={() => setOpen(false)}>
           Cancel
         </Button>
       </div>

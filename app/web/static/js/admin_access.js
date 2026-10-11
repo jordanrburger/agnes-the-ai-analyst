@@ -4552,7 +4552,7 @@
       '      <div class="ax-picker__chosen" data-pk="chosenpop" role="dialog"' +
       '           aria-label="What is selected" hidden></div>' +
       '    </span>' +
-      '    <button type="button" class="btn btn-secondary" data-pk-close>Cancel</button>' +
+      '    <button type="button" class="btn btn-ghost" data-pk-close>Cancel</button>' +
       '    <button type="button" class="btn btn-primary" data-pk-apply disabled>Apply</button>' +
       '  </div>' +
       '</div>';

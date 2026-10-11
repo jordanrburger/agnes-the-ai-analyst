@@ -95,7 +95,7 @@ function MerchantReview({ notice, actions }: { notice: NoticeItem; actions: Noti
         <Button
           type="button"
           size="small"
-          variant="outline"
+          variant="secondary"
           disabled={actions.busy}
           onClick={() => actions.onReview(notice)}
         >
@@ -148,7 +148,7 @@ function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeAct
           <Button
             type="button"
             size="small"
-            variant="outline"
+            variant="secondary"
             disabled={actions.busy}
             onClick={() => actions.onAcknowledge(notice)}
           >
@@ -159,7 +159,7 @@ function NoticeRow({ notice, actions }: { notice: NoticeItem; actions: NoticeAct
           <Button
             type="button"
             size="small"
-            variant="outline"
+            variant="secondary"
             disabled={actions.busy}
             onClick={() => actions.onResolve(notice)}
           >

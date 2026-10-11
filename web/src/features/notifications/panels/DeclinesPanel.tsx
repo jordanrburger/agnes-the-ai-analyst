@@ -114,7 +114,7 @@ export function DeclinesPanel({
               <div>
                 <Button
                   size="small"
-                  variant="outline"
+                  variant="secondary"
                   disabled={dismiss.isPending}
                   onClick={() => dismiss.mutate(d.group_id)}
                 >

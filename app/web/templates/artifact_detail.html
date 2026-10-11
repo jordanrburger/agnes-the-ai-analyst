@@ -736,7 +736,7 @@
     <div class="pd-form-row">
       {{ ds.button('Save summary', variant='primary', size='sm', id='pd-summary-save') }}
       <span title="{{ _ai_title }}">{{ ds.button('Generate with AI', variant='secondary', size='sm', id='pd-summary-generate', klass='pd-summary-generate', disabled=not summary_ai_available) }}</span>
-      {{ ds.button('Cancel', variant='secondary', size='sm', id='pd-summary-cancel') }}
+      {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-summary-cancel') }}
     </div>
   </div>
   {% endif %}
@@ -935,7 +935,7 @@
       </fieldset>
       <div class="pd-form-row">
         {{ ds.button('Save decision', variant='primary', size='sm', id='pd-decision-save', type='submit') }}
-        {{ ds.button('Cancel', variant='secondary', size='sm', id='pd-decision-cancel') }}
+        {{ ds.button('Cancel', variant='ghost', size='sm', id='pd-decision-cancel') }}
       </div>
     </form>
     {% endif %}
