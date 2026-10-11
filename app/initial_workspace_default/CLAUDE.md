@@ -407,9 +407,11 @@ needs no caveat on either side of it.
 
 ## Slides
 
-`libreoffice-impress` and `poppler-utils` are preinstalled here, so you can
-look at a deck you authored with `python-pptx` before handing it over — the
-same self-review habit as the charts and documents above.
+`libreoffice-impress`, `libreoffice-writer`, `libreoffice-calc` and
+`poppler-utils` are preinstalled here, so you can look at a deck you authored
+with `python-pptx` (or a `.docx`/`.xlsx`, see the end of this section) before
+handing it over — the same self-review habit as the charts and documents
+above.
 
     rm -rf /tmp/slide-preview && mkdir -p /tmp/slide-preview
     soffice --headless --convert-to pdf --outdir /tmp/slide-preview deck.pptx
@@ -433,9 +435,17 @@ If the conversion fails or times out, don't retry in a loop — skip the visual
 check and still deliver the `.pptx`; a rendering problem is not a reason to
 withhold the file the user asked for.
 
-The same render-and-look check applies to a `.docx` or `.xlsx` you authored:
-convert it with `soffice --headless --convert-to pdf` into `/tmp`, rasterize
-the pages with `pdftoppm`, and fix what looks wrong before you deliver it.
+The same render-and-look check applies to a `.docx` or `.xlsx` you authored.
+Give it its own scratch directory and clear it first, for the same
+stale-page reason as slides:
+
+    rm -rf /tmp/doc-preview && mkdir -p /tmp/doc-preview
+    soffice --headless --convert-to pdf --outdir /tmp/doc-preview report.docx
+    pdftoppm -png -r 100 /tmp/doc-preview/report.pdf /tmp/doc-preview/page
+
+Then look at the PNGs and fix what looks wrong in the source before you
+deliver it. The renders stay out of `outputs/` here too — only the final
+`.docx` or `.xlsx` belongs there.
 
 ## Icons — never emoji
 
