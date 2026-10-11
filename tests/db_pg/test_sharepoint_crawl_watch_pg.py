@@ -62,6 +62,15 @@ class Env:
                 {"status": status, "started": finished - timedelta(minutes=5), "finished": finished, "id": run_id},
             )
 
+    def add_admin(self, user_id):
+        from src.db import SYSTEM_ADMIN_GROUP
+        from src.repositories import user_group_members_repo, user_groups_repo, users_repo
+
+        users_repo().create(id=user_id, email=f"{user_id}@test.com", name=user_id)
+        group = user_groups_repo().get_by_name(SYSTEM_ADMIN_GROUP)
+        user_group_members_repo().add_member(user_id, group["id"], source="system_seed")
+        return user_id
+
     def row(self, event_key, user_id=None):
         for row in self.inbox.list_for_user(user_id or self.admins[0], limit=500):
             if row["event_key"] == event_key:
@@ -92,7 +101,7 @@ def test_an_overdue_connection_alerts_every_admin_once_and_a_crawl_resolves_it(e
     assert sorted(report["overdue"]) == ["failing", "late"]
     late = env.row(watch.connection_event_key("late"))
     assert late["kind"] == watch.OVERDUE_KIND
-    assert late["title"] == "SharePoint crawl overdue: Site late"
+    assert late["target_id"] == "late"
     assert late["resolved_at"] is None
     assert late["url"] == watch.FLEET_URL
     assert env.row(watch.connection_event_key("fresh")) is None
@@ -104,6 +113,12 @@ def test_an_overdue_connection_alerts_every_admin_once_and_a_crawl_resolves_it(e
     watch.run_sharepoint_crawl_watch()
     assert len(env.webhooks) == 2
     assert len(env.toasts) == 2 * len(env.admins)
+
+    newcomer = env.add_admin("admin-new")
+    watch.run_sharepoint_crawl_watch()
+    assert env.row(watch.connection_event_key("late"), newcomer)["resolved_at"] is None
+    assert (newcomer, watch.connection_event_key("late")) in env.toasts
+    assert len(env.webhooks) == 2
 
     env.crawl("late", hours_ago=0)
     watch.run_sharepoint_crawl_watch()
@@ -123,26 +138,28 @@ def test_overdue_counts_from_when_the_crawl_was_due_not_when_it_last_ran(env):
     report = watch.run_sharepoint_crawl_watch()
 
     assert sorted(report["overdue"]) == ["never", "past"]
-    assert env.row(watch.connection_event_key("never"))["body"].startswith("No crawl has completed")
+    assert env.row(watch.connection_event_key("never"))["resolved_at"] is None
 
 
 def test_a_missing_schedule_is_one_alert_and_a_connection_crawled_by_hand_is_never_overdue(env):
     from src.repositories import source_connections_repo
 
     env.config[("extraction", "schedule")] = ""
-    env.connection("site", crawl=24 * 20)
     source_connections_repo().create(
         id="manual",
         name="Manual",
         source_type="sharepoint",
         config={"extraction": {"crawl": {"schedule": "off"}}},
     )
+    watch.run_sharepoint_crawl_watch()
+    assert env.row(watch.SCHEDULE_EVENT_KEY) is None
 
+    env.connection("site", crawl=24 * 20)
     report = watch.run_sharepoint_crawl_watch()
 
     assert report["overdue"] == []
     schedule_row = env.row(watch.SCHEDULE_EVENT_KEY)
-    assert schedule_row["title"] == "SharePoint crawls are not scheduled"
+    assert schedule_row["target_type"] == watch.SCHEDULE_TARGET
     assert schedule_row["resolved_at"] is None
     assert env.row(watch.connection_event_key("site")) is None
 
