@@ -228,6 +228,25 @@ class TestStrictJsonSchema:
         _strict_json_schema(schema)
         assert "additionalProperties" not in schema
 
+    def test_drops_the_constraints_anthropic_rejects_and_keeps_property_names(self):
+        from connectors.llm.anthropic_provider import _strict_json_schema
+        from src.corporate_memory.check_drafting import DRAFT_SCHEMA
+
+        out = _strict_json_schema(DRAFT_SCHEMA)
+        assert "maxItems" not in out["properties"]["checks"]
+        assert (
+            out["properties"]["checks"]["items"]["required"]
+            == DRAFT_SCHEMA["properties"]["checks"]["items"]["required"]
+        )
+        named = _strict_json_schema(
+            {
+                "type": "object",
+                "properties": {"maximum": {"type": "integer", "minimum": 1}, "tags": {"type": "array", "minItems": 1}},
+            }
+        )
+        assert named["properties"]["maximum"] == {"type": "integer"}
+        assert named["properties"]["tags"]["minItems"] == 1
+
     def test_non_object_schemas_untouched(self):
         from connectors.llm.anthropic_provider import _strict_json_schema
 
