@@ -151,3 +151,18 @@ def test_show_does_not_swallow_an_unrecognized_validation_shape(monkeypatch):
 
     assert "Constraints:" in out
     assert "expected_range" in out
+
+
+def test_show_prints_the_approver_email_and_falls_back_to_the_id(monkeypatch):
+    base = {"id": "revenue/mrr", "name": "mrr", "sql": "SELECT 1"}
+    approval = {"state": "approved", "approved_at": "2026-10-01", "max_age_s": 3600}
+
+    with_email = _show(
+        monkeypatch,
+        {**base, "approval": {**approval, "approved_by": "u-1", "approved_by_email": "ann@example.com"}},
+    )
+    without_email = _show(monkeypatch, {**base, "approval": {**approval, "approved_by": "u-1"}})
+
+    assert "by ann@example.com at" in with_email
+    assert "u-1" not in with_email
+    assert "by u-1 at" in without_email
