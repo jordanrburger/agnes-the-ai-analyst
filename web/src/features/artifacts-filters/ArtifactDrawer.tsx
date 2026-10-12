@@ -5,7 +5,6 @@ import {
   Modal,
   Select,
   Separator,
-  StatusDot,
   TextInput,
   Toggle,
   Tooltip,
@@ -41,6 +40,7 @@ import {
 import type { TagCount } from './TagsField'
 import { TagsField } from './TagsField'
 import { StateView } from '../../patterns/StateView'
+import { STATUS_INK } from '../../theme/status-ink'
 
 export interface DrawerVersion {
   number: number
@@ -250,22 +250,22 @@ function StatusValue({
   const trashed = row.status === 'trashed'
   const current = pending ?? (row.status === 'final' ? 'final' : 'draft')
   const label = trashed ? 'In trash' : current === 'final' ? 'Final' : 'Draft'
-  const dot = (
-    <StatusDot status={trashed ? 'warning' : current === 'final' ? 'success' : 'neutral'} />
+  const text = (
+    <span style={STATUS_INK[trashed ? 'warning' : current === 'final' ? 'success' : 'neutral']}>
+      {label}
+    </span>
   )
   if (!canEdit || trashed)
     return (
       <span className="tw:inline-flex tw:items-center tw:gap-1.5" style={VALUE_INSET}>
-        {dot}
-        {label}
+        {text}
       </span>
     )
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Button type="button" variant="invisible" size="small" aria-label={`Status: ${label}`}>
-          {dot}
-          {label}
+          {text}
           <ChevronDown aria-hidden size={14} style={{ color: T.textMuted }} />
         </Button>
       </DropdownMenu.Trigger>

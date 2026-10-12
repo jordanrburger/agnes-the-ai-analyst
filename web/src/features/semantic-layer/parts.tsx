@@ -20,7 +20,7 @@ export function LayerSortControl({
   return (
     <div className="tw:w-36">
       <Select
-        aria-label="Sort definitions"
+        aria-label={`Sort definitions ${SORT_ITEMS.find((item) => item.value === value)?.label ?? ''}`}
         sizing="medium"
         items={SORT_ITEMS}
         value={value}

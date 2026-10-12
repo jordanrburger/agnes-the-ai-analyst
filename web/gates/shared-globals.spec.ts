@@ -26,7 +26,7 @@ test.describe('shared globals: the page renders its data, not a race', () => {
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
 
-    await gotoSettled(page, '/admin/users', entry('/admin/users'))
+    await gotoSettled(page, '/_legacy/admin/users', entry('/_legacy/admin/users'))
 
     expect(errors, 'an uncaught error during the page bootstrap').toEqual([])
     await expect(page.locator('#users-loading')).toBeHidden()

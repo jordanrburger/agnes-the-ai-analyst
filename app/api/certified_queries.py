@@ -119,6 +119,11 @@ class CertifiedQueryCheckHealth(BaseModel):
     reason: str | None = None
     status: Literal["ok", "mismatch", "error"] | None = None
     last_check_at: datetime | None = None
+    next_sweep_at: datetime | None = Field(
+        default=None,
+        description="Estimate of the next scheduled check sweep; null when no artifact uses the query, "
+        "because an unused query is not checked automatically.",
+    )
 
 
 class CertifiedQueryDetail(CertifiedQuerySummary):
@@ -308,6 +313,7 @@ def _detail(query: dict[str, Any], user: Any, reach: _Reach) -> dict[str, Any]:
         body["check"] = checks.evaluate_health(
             query, cert, repo.get_check(cert["id"]), datetime.now(UTC)
         ).as_dict()
+        body["check"]["next_sweep_at"] = checks.next_scheduled_sweep(query["id"], datetime.now(UTC))
     if cert is not None and can_see_reference(user, cert):
         body["reference"] = {
             "certification_id": cert["id"],

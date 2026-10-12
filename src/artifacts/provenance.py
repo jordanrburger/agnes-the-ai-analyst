@@ -8,6 +8,14 @@ from typing import Any
 
 REMOTE_TABLE = "remote_table"
 PROVENANCE_UNKNOWN = "provenance_unknown"
+SCOPE_UNKNOWN = "scope_unknown"
+
+
+def scope_status(evidence: dict[str, Any]) -> str | None:
+    scope = evidence.get("execution_scope")
+    if not isinstance(scope, dict) or "scoped" not in scope:
+        return None
+    return "verified_narrowed" if scope["scoped"] else "verified"
 
 
 def _aware(value: Any) -> datetime | None:
@@ -35,6 +43,10 @@ def table_files(row: dict[str, Any]) -> list[list[Any]] | None:
 
 def _unresolved(table_id: str, reason: str) -> dict[str, Any]:
     return {"table_id": table_id, "unverified": reason}
+
+
+def unknown_versions(table_ids: list[str]) -> dict[str, dict[str, Any]]:
+    return {table_id: _unresolved(table_id, PROVENANCE_UNKNOWN) for table_id in table_ids}
 
 
 def read_versions(

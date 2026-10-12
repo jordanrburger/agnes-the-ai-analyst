@@ -35,6 +35,19 @@ import {
   stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
+import { LIVE_NOTE_SELECTOR, createVoiceRefresh, refreshKeepingNotes } from "./chat_voice_refresh.js";
+
+const _voiceRefresh = createVoiceRefresh({
+  currentChatId: () => currentChatId,
+  turnInFlight: () => _turnInFlight,
+  refresh: (chatId) =>
+    refreshKeepingNotes({
+      container: document.getElementById("chat-messages"),
+      selector: LIVE_NOTE_SELECTOR,
+      reconcile: reconcileHistory,
+      chatId,
+    }),
+});
 import {
   chatErrorCopy,
   chatErrorDetail,
@@ -1614,6 +1627,7 @@ function renderSystemNote(text, tone, { action, detail } = {}) {
         return n;
       })();
   note.setAttribute("role", "status");
+  note.dataset.liveNote = "1";
   if (action) {
     _retireNoteAction();
     const btn = document.createElement("button");
@@ -5673,6 +5687,10 @@ function _callableAgent() {
   return voice && voice.available() ? agent : null;
 }
 
+window.addEventListener("agnes:voice-call", (ev) => {
+  _voiceRefresh.onVoiceFrame((ev && ev.detail) || {});
+});
+
 function _syncCallButton() {
   const btn = $("chat-call-btn");
   if (!btn) return;
@@ -5680,7 +5698,10 @@ function _syncCallButton() {
     btn.dataset.bound = "1";
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-ag-call");
-      if (key && window.AgnesVoiceCall) window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"));
+      if (key && window.AgnesVoiceCall) {
+        const chatSessionId = _sessionHasTurns && currentChatId ? currentChatId : null;
+        window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"), { chatSessionId });
+      }
     });
   }
   const agent = _callableAgent();
@@ -10359,6 +10380,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
   if (!_turnInFlight) clearActivityHint();
+  if (!_turnInFlight && typeof _voiceRefresh !== "undefined") _voiceRefresh.onTurnEnd();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to

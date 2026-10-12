@@ -3,6 +3,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
@@ -11,11 +12,52 @@ from sqlalchemy.engine import Connection, Engine
 
 from src.models.improvement_proposals import ImprovementProposalEvidence
 from src.models.knowledge import MemoryDomain
-from src.models.memory_items import MemoryItem, MemoryItemDismissal, MemoryItemDomain, MemoryItemRevision
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
 from src.repositories.memory_signals_pg import ITEM_REPORT_SOURCE, KAI_MEMORY_SOURCE, NOTE_THREAD_PREFIX
 
 ITEM_ACTIVE = "active"
 ITEM_RETIRED = "retired"
+VERIFICATION_VERIFIED = "verified"
+VERIFICATION_UNVERIFIED = "unverified"
+VERIFICATION_FAILING = "failing"
+_OPEN_PROPOSAL_STATUSES = "('drafted', 'evaluating', 'unverified', 'verified')"
+_DUE_FOR_RECHECK = sa.text(
+    "SELECT i.id, i.current_revision AS revision, r.audience, i.recheck_requested_at IS NOT NULL AS requested "
+    "FROM memory_items i JOIN memory_item_revisions r ON r.item_id = i.id AND r.revision = i.current_revision "
+    "WHERE i.status = 'active' "
+    "AND EXISTS (SELECT 1 FROM memory_checks c WHERE c.item_id = i.id AND c.status = 'active') "
+    "AND (i.recheck_requested_at IS NOT NULL OR (:interval > 0 AND "
+    "COALESCE(i.last_checked_at, i.updated_at) < CAST(:now AS timestamptz) - make_interval(days => :interval))) "
+    "ORDER BY (i.recheck_requested_at IS NULL), COALESCE(i.last_checked_at, i.updated_at), i.id LIMIT :limit"
+)
+_CHAT_CONVERSATIONS = sa.text(
+    "SELECT f.source, f.thread_id, f.task_succeeded, a.topic_id, "
+    "EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.source = f.source AND u.thread_id = f.thread_id) "
+    "AS attributed "
+    "FROM session_facets f "
+    "LEFT JOIN session_topic_assignments a ON a.run_id = :run_id AND a.source = f.source "
+    "AND a.thread_id = f.thread_id "
+    "WHERE f.source = 'chat' AND f.conversation_end >= :since AND f.conversation_end < :until"
+)
+_STALE_WHERE = (
+    "i.status = 'active' AND i.updated_at < :cutoff "
+    "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
+    "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
+    "AND e.status = 'verified' AND e.finished_at >= :cutoff) "
+    "AND NOT EXISTS (SELECT 1 FROM improvement_proposals p WHERE p.target_kind = 'memory' AND p.target_id = i.id "
+    f"AND p.action = 'retire' AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff))"
+)
+_STALE_CANDIDATES = sa.text(
+    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {_STALE_WHERE} "
+    "ORDER BY i.updated_at, i.id LIMIT :limit"
+)
+_STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
 
 
 def new_item_id() -> str:
@@ -193,6 +235,8 @@ class MemoryItemsPgRepository:
             items.c.created_at,
             items.c.updated_at,
             items.c.retired_at,
+            items.c.recheck_requested_at,
+            items.c.last_checked_at,
             revisions.c.title,
             revisions.c.statement,
             revisions.c.entities,
@@ -301,6 +345,72 @@ class MemoryItemsPgRepository:
         )
         with self._engine.connect() as conn:
             return {item_id: int(count) for item_id, count in conn.execute(stmt)}
+
+    def request_recheck(self, item_ids: Sequence[str]) -> int:
+        wanted = list(dict.fromkeys(item_ids))
+        if not wanted:
+            return 0
+        items = self._items
+        with self._engine.begin() as conn:
+            return conn.execute(
+                sa.update(items)
+                .where(items.c.id.in_(wanted), items.c.status == ITEM_ACTIVE)
+                .values(recheck_requested_at=sa.func.now())
+            ).rowcount
+
+    def due_for_recheck(self, *, interval_days: int, limit: int, now: datetime) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_DUE_FOR_RECHECK, {"interval": int(interval_days), "now": now, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
+    def mark_checked(
+        self,
+        item_id: str,
+        *,
+        verification: str | None,
+        now: datetime,
+        requested_before: datetime | None = None,
+        revision: int | None = None,
+    ) -> bool:
+        requested = self._items.c.recheck_requested_at
+        cutoff = requested_before or now
+        values: dict[str, Any] = {
+            "last_checked_at": now,
+            "recheck_requested_at": sa.case((requested <= cutoff, sa.null()), else_=requested),
+        }
+        if verification is not None:
+            values["verification"] = verification
+        stmt = sa.update(self._items).where(self._items.c.id == item_id).values(**values)
+        if revision is not None:
+            stmt = stmt.where(self._items.c.current_revision == revision)
+        with self._engine.begin() as conn:
+            return bool(conn.execute(stmt).rowcount)
+
+    def set_verification(self, item_id: str, verification: str, *, conn: Connection) -> None:
+        conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(verification=verification))
+
+    def still_stale(self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection) -> bool:
+        cutoff = now - timedelta(days=stale_after_days)
+        return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
+
+    def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime) -> list[dict]:
+        cutoff = now - timedelta(days=stale_after_days)
+        with self._engine.connect() as conn:
+            rows = conn.execute(_STALE_CANDIDATES, {"cutoff": cutoff, "limit": limit})
+            return [dict(r._mapping) for r in rows]
+
+    def delivered_count(self, *, since: datetime, until: datetime) -> int:
+        usage = MemoryItemUsage.__table__
+        stmt = sa.select(sa.func.count(sa.distinct(usage.c.item_id))).where(
+            usage.c.kind == "delivered", usage.c.first_seen_at >= since, usage.c.first_seen_at < until
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(stmt).scalar() or 0)
+
+    def chat_conversations(self, *, since: datetime, until: datetime, run_id: str | None) -> list[dict]:
+        with self._engine.connect() as conn:
+            rows = conn.execute(_CHAT_CONVERSATIONS, {"since": since, "until": until, "run_id": run_id})
+            return [dict(r._mapping) for r in rows]
 
     def conversation_counts(self, item_ids: Sequence[str]) -> dict[str, int]:
         wanted = list(dict.fromkeys(item_ids))
