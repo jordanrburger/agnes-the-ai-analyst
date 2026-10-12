@@ -225,7 +225,12 @@ def _e2e_item(settings: Settings, admin: agnes.Admin, user: agnes.BenchUser, ite
             ok = False
         spent = agnes.cost_delta(before_costs, admin.user_costs(), user.user_id)
         settings.budget.settle("relay", estimate, spent["cost_usd"])
-        append_jsonl(path, _answer_row(item, question, response, error, 0) | {"cost": spent, "notebook_id": ingest_id})
+        session_id = result.get("session_id") if error is None else None
+        append_jsonl(
+            path,
+            _answer_row(item, question, response, error, 0)
+            | {"cost": spent, "notebook_id": ingest_id, "chat_session_id": session_id},
+        )
     return ok
 
 

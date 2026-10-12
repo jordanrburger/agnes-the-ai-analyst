@@ -1333,7 +1333,14 @@ def test_unanswered_approval_retired_at_turn_end():
     asyncio.run(_run())
 
 
-def test_engine_side_denial_resolves_the_card():
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"type": "tool-output-error", "toolCallId": "call-3", "errorText": "denied"},
+        {"type": "tool-output-available", "toolCallId": "call-3", "output": "timed out after 5 minutes"},
+    ],
+)
+def test_an_approval_the_engine_resolves_unanswered_is_never_an_allow(outcome):
     async def _run():
         engine = FakeEngine()
         engine.turns = [
@@ -1341,8 +1348,7 @@ def test_engine_side_denial_resolves_the_card():
                 "pre": [
                     {"type": "tool-input-available", "toolCallId": "call-3", "toolName": "t", "input": {}},
                     {"type": "tool-approval-request", "toolCallId": "call-3"},
-                    # The engine's own approval window expired → denied output.
-                    {"type": "tool-output-error", "toolCallId": "call-3", "errorText": "denied"},
+                    outcome,
                     {"type": "finish"},
                 ]
             }
@@ -1353,10 +1359,9 @@ def test_engine_side_denial_resolves_the_card():
         frames = await _drain_until_done(handle)
         await handle.kill()
         resolved = [f for f in frames if f["type"] == "approval_resolved"]
-        assert [f["decision"] for f in resolved] == ["cancelled"]
-        assert resolved[0]["reason"] == ENGINE_RESOLVED_APPROVAL_REASON
+        assert [(f["decision"], f["reason"]) for f in resolved] == [("cancelled", ENGINE_RESOLVED_APPROVAL_REASON)]
         result = [f for f in frames if f["type"] == "tool_result"]
-        assert result and result[0]["result"] == "denied"
+        assert result and result[0]["result"] == (outcome.get("output") or outcome.get("errorText"))
 
     asyncio.run(_run())
 

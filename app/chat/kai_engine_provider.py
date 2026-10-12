@@ -2138,11 +2138,14 @@ class KaiEngineHandle:
                 )
             if tool_call_id in state.pending_approvals:
                 state.pending_approvals.discard(tool_call_id)
-                if etype == "tool-output-available":
-                    resolution = {"decision": "allow"}
-                else:
-                    resolution = {"decision": "cancelled", "reason": ENGINE_RESOLVED_APPROVAL_REASON}
-                self.stdout.feed_frame({"type": "approval_resolved", "request_id": tool_call_id, **resolution})
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": tool_call_id,
+                        "decision": "cancelled",
+                        "reason": ENGINE_RESOLVED_APPROVAL_REASON,
+                    }
+                )
             if etype == "tool-output-available":
                 output = event.get("output")
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)

@@ -9,6 +9,7 @@ import {
   diffLines,
   parseExpectedResult,
   parseTolerance,
+  relativeToPercent,
   type MismatchDiff,
 } from './state'
 import type { CertifiedQueryDetail } from './types'
@@ -84,7 +85,8 @@ function initialParams(row: CertifiedQueryDetail): Record<string, string> {
 
 function initialTolerance(row: CertifiedQueryDetail, key: 'abs' | 'rel'): string {
   const value = row.reference?.tolerance?.[key]
-  return value === undefined || value === null || Number(value) === 0 ? '' : String(value)
+  if (value === undefined || value === null || Number(value) === 0) return ''
+  return key === 'rel' ? relativeToPercent(Number(value)) : String(value)
 }
 
 export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: CertifyFormProps) {
@@ -208,11 +210,13 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
             )}
           />
           <FormGroup.Help>
-            {spec.type === 'bool'
-              ? 'true or false'
-              : spec.type === 'date'
-                ? 'A date, for example 2026-01-31'
-                : `A ${spec.type} value`}
+            {`${
+              spec.type === 'bool'
+                ? 'true or false'
+                : spec.type === 'date'
+                  ? 'A date, for example 2026-01-31'
+                  : `A ${spec.type} value`
+            }. The query is run with this value to produce the result below.`}
           </FormGroup.Help>
         </FormGroup>
       ))}
@@ -228,13 +232,15 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
           onValueChange={edit(setExpected)}
         />
         <FormGroup.Help>
-          An object with the column names and the rows the query must return for these reference
-          values.
+          Advanced input. The result you have checked against a trusted source, such as a finance
+          report or the source system. Write it as columns plus rows, with one value per column in
+          every row. Run the query yourself first if you need to see what it returns today, and do
+          not copy its output without checking it.
         </FormGroup.Help>
       </FormGroup>
       <div className="tw:grid tw:grid-cols-1 tw:gap-3 tw:md:grid-cols-2">
         <FormGroup>
-          <Label htmlFor="cq-tol-abs">Absolute tolerance</Label>
+          <Label htmlFor="cq-tol-abs">Allowed difference (same unit as the value)</Label>
           <TextInput
             id="cq-tol-abs"
             value={abs}
@@ -242,9 +248,13 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
             placeholder="0"
             onValueChange={edit(setAbs)}
           />
+          <FormGroup.Help>
+            For example 0.5 accepts a result within 0.5 of the expected value. Leave empty for an
+            exact match.
+          </FormGroup.Help>
         </FormGroup>
         <FormGroup>
-          <Label htmlFor="cq-tol-rel">Relative tolerance</Label>
+          <Label htmlFor="cq-tol-rel">Allowed difference (%)</Label>
           <TextInput
             id="cq-tol-rel"
             value={rel}
@@ -252,6 +262,10 @@ export function CertifyForm({ client, row, onChanged, onDirtyChange, toast }: Ce
             placeholder="0"
             onValueChange={edit(setRel)}
           />
+          <FormGroup.Help>
+            For example 1 accepts a result within 1% of the expected value. When both are filled,
+            the larger allowance applies. Leave empty for an exact match.
+          </FormGroup.Help>
         </FormGroup>
       </div>
       <Note tone="neutral">

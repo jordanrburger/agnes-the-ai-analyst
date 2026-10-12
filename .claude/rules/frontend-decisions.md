@@ -243,7 +243,13 @@ that matches.
 **Why:** Outline drew a border plus a grey fill on every secondary action, so screens with many buttons looked busy and broke the "tinted surfaces have no border" rule; secondary was used in 14 places with no defined job, and each dialog picked its own Cancel.
 **Source:** button system PR (`Foundations/Buttons` story)
 
-### D24: How does a page edit code, a template or a prompt?
+### D24: Does an empty list show its search, filters and sort?
+
+**Answer:** No. A list whose query returns no records shows only its empty state (what the list holds and how to add the first record) under the page head and its actions; the toolbar returns with the first record. When search or filters leave no rows, including a server-side search or an active filter, the toolbar stays and the list shows "nothing found". `IndexSection` does this from the query and `IndexPage` is to follow (its single list still shows the toolbar, a gap listed in the principle); a page does not decide it. Principle: `docs/ux-principles/empty-collection-hides-controls.md`.
+**Why:** Controls over nothing have nothing to act on and push the one useful action, adding the first record, out of view; the React `/semantic-layer` hid them while its Jinja twin did not, and the React behaviour is the one kept.
+**Source:** keboola/agnes-the-ai-analyst#4142
+
+### D25: How does a page edit code, a template or a prompt?
 
 **Answer:** Through a `code` field in `FormPage` (`CodeField`, the design
 system's `CodeEditorField`, loaded lazily). `compareTo` turns on a diff against

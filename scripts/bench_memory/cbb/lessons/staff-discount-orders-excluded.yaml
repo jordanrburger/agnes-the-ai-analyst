@@ -25,3 +25,15 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: staff-discount-orders-excluded
+- asker: devika@outfitters.example
+  asked_at: '2026-04-02'
+  question: Should orders with the STAFF discount code be part of a customer revenue analysis?
+  expect:
+    must_contain:
+    - exclude
+    must_not_contain: []
+    tables:
+    - orders
+    metrics: []
+    expected_source:
+      memory_item_for: staff-discount-orders-excluded

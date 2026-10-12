@@ -1,0 +1,3872 @@
+{
+  "schema_version": 1,
+  "sample": true,
+  "coverage_start": "2026-08-01",
+  "reviewed_through_date": "2026-10-09",
+  "reviewed_through_commit": "sample",
+  "generated_at": "2026-10-09T12:00:00Z",
+  "entries": [
+    {
+      "id": "sample-chat-attach-files",
+      "feature_key": "p01.attach-files",
+      "date": "2026-08-04",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "new",
+      "status": "Available",
+      "title_en": "Attach files to a chat question",
+      "summary_en": "Drop a spreadsheet or PDF into the chat and ask Agnes about it next to your company data.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-data-packages-browse",
+      "feature_key": "p02.package-browse",
+      "date": "2026-08-06",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Browse data packages before you subscribe",
+      "summary_en": "The Library now shows each package's tables, owner and freshness, so you can pick the right one first.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-metrics-warnings",
+      "feature_key": "p03.advisory-warnings",
+      "date": "2026-08-11",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "new",
+      "status": "Available",
+      "title_en": "See a warning when an answer strays from a definition",
+      "summary_en": "If a query computes a metric differently from its business definition, the answer carries an advisory warning.",
+      "link": "p03-trusted-numbers#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-memory-review",
+      "feature_key": "p04.memory-review",
+      "date": "2026-08-13",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "new",
+      "status": "Admin turns on",
+      "title_en": "Review what Agnes learned before it is shared",
+      "summary_en": "Proposed knowledge items wait in a review queue; an editor approves or rejects each one.",
+      "link": "p04-company-knowledge#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Postgres app-state",
+      "importance": "major"
+    },
+    {
+      "id": "sample-agent-schedules",
+      "feature_key": "p05.schedules",
+      "date": "2026-08-18",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "new",
+      "status": "Available",
+      "title_en": "Run an agent on a schedule",
+      "summary_en": "Set an agent to run every day or on weekdays and receive the result in Slack or by email.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-artifacts-people-sharing",
+      "feature_key": "p06.people-sharing",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "new",
+      "status": "Admin turns on",
+      "title_en": "Share an artifact with named people",
+      "summary_en": "Besides groups, you can now give a Reader, Commenter or Editor role to individual colleagues.",
+      "link": "p06-artifacts#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "major"
+    },
+    {
+      "id": "sample-data-app-viewer-mode",
+      "feature_key": "p07.viewer-mode",
+      "date": "2026-08-25",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Data apps can show each viewer only their own rows",
+      "summary_en": "In Viewer mode, each person sees at most what both they and the app owner may see.",
+      "link": "p07-data-apps#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-store-review",
+      "feature_key": "p08.store-review",
+      "date": "2026-08-27",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Shared skills are reviewed before colleagues can install them",
+      "summary_en": "When you publish or share an item in the Store, an automated review runs first and explains any finding.",
+      "link": "p08-skills-and-plugins#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-old-cli-login",
+      "feature_key": "p09.cli-login",
+      "date": "2026-09-01",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "deprecated",
+      "status": "Available",
+      "title_en": "The old CLI password login is going away",
+      "summary_en": "Sign in to the CLI through the browser instead. Password login stops working in a later release.",
+      "link": "p09-your-tools#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "action_required": true,
+      "action_en": "Run agnes login once to switch to browser sign-in.",
+      "importance": "major"
+    },
+    {
+      "id": "sample-cost-dashboard",
+      "feature_key": "p10.cost-dashboard",
+      "date": "2026-09-02",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "new",
+      "status": "Available",
+      "title_en": "See AI spend per team in the Activity center",
+      "summary_en": "Admins see model spend by team, agent and month, with the top conversations behind each number.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-wallet-budgets",
+      "feature_key": "p11.budgets",
+      "date": "2026-09-04",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "new",
+      "status": "Experimental",
+      "title_en": "Give an agent a monthly spending limit",
+      "summary_en": "An agent that pays for data or services stops at the limit you set and asks before going further.",
+      "link": "p11-agent-wallet#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "major"
+    },
+    {
+      "id": "sample-chat-sources-fix",
+      "feature_key": "p01.sources",
+      "date": "2026-09-08",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Sources under an answer list every declared table again",
+      "summary_en": "Answers that joined several tables sometimes showed only one source. All declared sources are listed again.",
+      "link": "p01-ask-agnes#looks",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-databricks-remote",
+      "feature_key": "p02.databricks-remote",
+      "date": "2026-09-10",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "new",
+      "status": "Admin turns on",
+      "title_en": "Ask about Databricks tables without copying them",
+      "summary_en": "Registered Databricks tables can be queried in place; a size cap stops oversized results.",
+      "link": "p02-trusted-data#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "a Databricks connection set up by an admin",
+      "importance": "major"
+    },
+    {
+      "id": "sample-artifacts-presentation",
+      "feature_key": "p06.presentation-mode",
+      "date": "2026-09-14",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "new",
+      "status": "Admin turns on",
+      "title_en": "Present an artifact full screen, slide by slide",
+      "summary_en": "Turn any artifact into a presentation: each section becomes a slide you step through with the keyboard.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "major"
+    },
+    {
+      "id": "sample-agent-memory",
+      "feature_key": "p05.agent-memory",
+      "date": "2026-09-16",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Approve what an agent remembers",
+      "summary_en": "Agents can propose notes for their own memory; you approve, archive or delete them from the agent page.",
+      "link": "p05-agents#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-sharepoint-reindex",
+      "feature_key": "p04.sharepoint-reindex",
+      "date": "2026-09-18",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Reindexing a SharePoint folder no longer drops documents",
+      "summary_en": "Documents moved between folders during a reindex were missing from answers until the next full sync.",
+      "link": "p04-company-knowledge#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-metrics-import-prune",
+      "feature_key": "p03.import-prune",
+      "date": "2026-09-22",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Keep metric definitions in sync with an export",
+      "summary_en": "An import can now remove definitions that disappeared from the source, leaving hand-written ones untouched.",
+      "link": "p03-trusted-numbers#build",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-mcp-connector",
+      "feature_key": "p09.mcp-connector",
+      "date": "2026-09-24",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "new",
+      "status": "Available",
+      "title_en": "Use Agnes from Claude, ChatGPT or Cursor",
+      "summary_en": "Add the Agnes MCP connector to your assistant and ask about company data with your own access.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-telegram-removed",
+      "feature_key": "p10.telegram-questions",
+      "date": "2026-09-28",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "removed",
+      "status": "Available",
+      "title_en": "Telegram no longer answers questions",
+      "summary_en": "Telegram now delivers notifications only. Ask Agnes in the web chat or in Slack instead.",
+      "link": "p10-governance#controls",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "action_required": true,
+      "action_en": "Move saved Telegram questions to a scheduled agent.",
+      "importance": "major"
+    },
+    {
+      "id": "sample-data-apps-url",
+      "feature_key": "p07.app-url",
+      "date": "2026-09-30",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Each data app has its own address",
+      "summary_en": "Apps now open on their own isolated address. Old links redirect for now.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "action_required": true,
+      "action_en": "Update bookmarks and links in documents to the new app address.",
+      "importance": "major"
+    },
+    {
+      "id": "sample-skills-store-rename",
+      "feature_key": "p08.store-name",
+      "date": "2026-10-01",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "The Flea Market is now called Store",
+      "summary_en": "Same items, same access, new name everywhere in the product.",
+      "link": "p08-skills-and-plugins#looks",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-artifacts-comments-mentions",
+      "feature_key": "p06.mentions",
+      "date": "2026-10-02",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Mention a colleague in an artifact comment",
+      "summary_en": "Type @ and a name; the colleague gets a notification with a link to the passage.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "major"
+    },
+    {
+      "id": "sample-wallet-shared",
+      "feature_key": "p11.shared-wallet",
+      "date": "2026-10-06",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Share a wallet with your team",
+      "summary_en": "Several people's agents can draw from one wallet, each within its own limit.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "major"
+    },
+    {
+      "id": "sample-search-everywhere",
+      "feature_key": "platform.search",
+      "date": "2026-10-07",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "new",
+      "status": "Available",
+      "title_en": "One search box finds tables, metrics, skills and artifacts",
+      "summary_en": "Results are labelled by where they come from, and open in the right place.",
+      "link": "t-technical-deep-dive#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "major"
+    },
+    {
+      "id": "sample-chat-shared-fix",
+      "feature_key": "p01.long-answers",
+      "date": "2026-10-09",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Long answers no longer stop halfway",
+      "summary_en": "Answers with large tables were sometimes cut off. They now finish and show the whole table.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-plugin-reinstall",
+      "feature_key": "p08.plugin-reinstall",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Plugins installed before September need a reinstall",
+      "summary_en": "Older plugin installs miss the new review label and stop updating automatically.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "action_required": true,
+      "action_en": "Run agnes update once, or reinstall the plugin from the Store.",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-0",
+      "feature_key": "p05.dates-2",
+      "date": "2026-08-26",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in agent settings follow your language",
+      "summary_en": "Dates in agent settings now use the format of the language you picked.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-1",
+      "feature_key": "p08.mobile-0",
+      "date": "2026-09-13",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the Store",
+      "summary_en": "Content in the Store now fits narrow screens without sideways scrolling.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-2",
+      "feature_key": "p06.blank-2",
+      "date": "2026-08-27",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "fixed",
+      "status": "Admin turns on",
+      "title_en": "Fixed an empty page in sharing settings",
+      "summary_en": "In rare cases the page in sharing settings stayed empty after sign-in. It now loads normally.",
+      "link": "p06-artifacts#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-3",
+      "feature_key": "p03.blank-1",
+      "date": "2026-10-01",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in the metric catalog",
+      "summary_en": "In rare cases the page in the metric catalog stayed empty after sign-in. It now loads normally.",
+      "link": "p03-trusted-numbers#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-4",
+      "feature_key": "p06.errors-2",
+      "date": "2026-08-01",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Clearer error messages in sharing settings",
+      "summary_en": "When something fails in sharing settings, the message now says what happened and what to try next.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-5",
+      "feature_key": "p04.dates-2",
+      "date": "2026-10-01",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in document search follow your language",
+      "summary_en": "Dates in document search now use the format of the language you picked.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-6",
+      "feature_key": "p01.errors-0",
+      "date": "2026-09-14",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in the chat",
+      "summary_en": "When something fails in the chat, the message now says what happened and what to try next.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-7",
+      "feature_key": "p06.faster-1",
+      "date": "2026-08-11",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Faster loading in artifact comments",
+      "summary_en": "Long lists in artifact comments now open noticeably faster.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-8",
+      "feature_key": "platform.blank-0",
+      "date": "2026-08-16",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page on the home page",
+      "summary_en": "In rare cases the page on the home page stayed empty after sign-in. It now loads normally.",
+      "link": "t-technical-deep-dive#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-9",
+      "feature_key": "p07.blank-1",
+      "date": "2026-09-19",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in the app list",
+      "summary_en": "In rare cases the page in the app list stayed empty after sign-in. It now loads normally.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-10",
+      "feature_key": "platform.search-2",
+      "date": "2026-08-26",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in your profile finds partial words",
+      "summary_en": "Typing part of a word in your profile now finds matching items instead of nothing.",
+      "link": "t-technical-deep-dive#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-11",
+      "feature_key": "p10.search-2",
+      "date": "2026-10-01",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Server configuration finds partial words",
+      "summary_en": "Typing part of a word in Server configuration now finds matching items instead of nothing.",
+      "link": "p10-governance#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-12",
+      "feature_key": "p09.diacritics-1",
+      "date": "2026-08-23",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the MCP connector",
+      "summary_en": "Names with accents were sometimes garbled in the MCP connector; they now display as typed.",
+      "link": "p09-your-tools#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-13",
+      "feature_key": "p01.diacritics-0",
+      "date": "2026-09-25",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the chat",
+      "summary_en": "Names with accents were sometimes garbled in the chat; they now display as typed.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-14",
+      "feature_key": "p02.diacritics-1",
+      "date": "2026-09-12",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in data packages",
+      "summary_en": "Names with accents were sometimes garbled in data packages; they now display as typed.",
+      "link": "p02-trusted-data#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-15",
+      "feature_key": "p05.faster-0",
+      "date": "2026-08-12",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading on the Agents page",
+      "summary_en": "Long lists on the Agents page now open noticeably faster.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-16",
+      "feature_key": "p08.blank-2",
+      "date": "2026-09-20",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in plugin details",
+      "summary_en": "In rare cases the page in plugin details stayed empty after sign-in. It now loads normally.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-17",
+      "feature_key": "p08.faster-0",
+      "date": "2026-09-29",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the Store",
+      "summary_en": "Long lists in the Store now open noticeably faster.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-18",
+      "feature_key": "p01.keyboard-1",
+      "date": "2026-09-21",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in chat history",
+      "summary_en": "Every control in chat history can now be reached and used with the keyboard alone.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-19",
+      "feature_key": "p09.errors-2",
+      "date": "2026-08-11",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in the Claude Code setup",
+      "summary_en": "When something fails in the Claude Code setup, the message now says what happened and what to try next.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-20",
+      "feature_key": "p06.errors-0",
+      "date": "2026-08-21",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Clearer error messages in the artifact reader",
+      "summary_en": "When something fails in the artifact reader, the message now says what happened and what to try next.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-21",
+      "feature_key": "p08.faster-1",
+      "date": "2026-08-22",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the Marketplace",
+      "summary_en": "Long lists in the Marketplace now open noticeably faster.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-22",
+      "feature_key": "p02.keyboard-0",
+      "date": "2026-08-17",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the Library",
+      "summary_en": "Every control in the Library can now be reached and used with the keyboard alone.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-23",
+      "feature_key": "p05.keyboard-2",
+      "date": "2026-08-04",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in agent settings",
+      "summary_en": "Every control in agent settings can now be reached and used with the keyboard alone.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-24",
+      "feature_key": "p10.faster-2",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in Server configuration",
+      "summary_en": "Long lists in Server configuration now open noticeably faster.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-25",
+      "feature_key": "p02.diacritics-0",
+      "date": "2026-09-29",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the Library",
+      "summary_en": "Names with accents were sometimes garbled in the Library; they now display as typed.",
+      "link": "p02-trusted-data#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-26",
+      "feature_key": "p08.mobile-1",
+      "date": "2026-08-19",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the Marketplace",
+      "summary_en": "Content in the Marketplace now fits narrow screens without sideways scrolling.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-27",
+      "feature_key": "p09.diacritics-0",
+      "date": "2026-09-30",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the CLI",
+      "summary_en": "Names with accents were sometimes garbled in the CLI; they now display as typed.",
+      "link": "p09-your-tools#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-28",
+      "feature_key": "p07.diacritics-2",
+      "date": "2026-09-14",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in app settings",
+      "summary_en": "Names with accents were sometimes garbled in app settings; they now display as typed.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-29",
+      "feature_key": "p11.mobile-2",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Better layout on phones in spending limits",
+      "summary_en": "Content in spending limits now fits narrow screens without sideways scrolling.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-30",
+      "feature_key": "p11.search-1",
+      "date": "2026-08-17",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "fixed",
+      "status": "Experimental",
+      "title_en": "Search in payment history finds partial words",
+      "summary_en": "Typing part of a word in payment history now finds matching items instead of nothing.",
+      "link": "p11-agent-wallet#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-31",
+      "feature_key": "platform.faster-2",
+      "date": "2026-08-03",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in your profile",
+      "summary_en": "Long lists in your profile now open noticeably faster.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-32",
+      "feature_key": "p08.dates-2",
+      "date": "2026-08-02",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in plugin details follow your language",
+      "summary_en": "Dates in plugin details now use the format of the language you picked.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-33",
+      "feature_key": "p04.keyboard-0",
+      "date": "2026-08-14",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in Memory",
+      "summary_en": "Every control in Memory can now be reached and used with the keyboard alone.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-34",
+      "feature_key": "p07.faster-2",
+      "date": "2026-10-07",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in app settings",
+      "summary_en": "Long lists in app settings now open noticeably faster.",
+      "link": "p07-data-apps#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-35",
+      "feature_key": "p03.search-2",
+      "date": "2026-08-18",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in metric details finds partial words",
+      "summary_en": "Typing part of a word in metric details now finds matching items instead of nothing.",
+      "link": "p03-trusted-numbers#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-36",
+      "feature_key": "p01.search-2",
+      "date": "2026-09-25",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Slack finds partial words",
+      "summary_en": "Typing part of a word in Slack now finds matching items instead of nothing.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-37",
+      "feature_key": "p03.search-0",
+      "date": "2026-08-25",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Definitions finds partial words",
+      "summary_en": "Typing part of a word in Definitions now finds matching items instead of nothing.",
+      "link": "p03-trusted-numbers#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-38",
+      "feature_key": "p03.blank-0",
+      "date": "2026-08-28",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in Definitions",
+      "summary_en": "In rare cases the page in Definitions stayed empty after sign-in. It now loads normally.",
+      "link": "p03-trusted-numbers#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-39",
+      "feature_key": "p04.diacritics-1",
+      "date": "2026-08-04",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in Collections",
+      "summary_en": "Names with accents were sometimes garbled in Collections; they now display as typed.",
+      "link": "p04-company-knowledge#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-40",
+      "feature_key": "p05.mobile-1",
+      "date": "2026-09-02",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in agent runs",
+      "summary_en": "Content in agent runs now fits narrow screens without sideways scrolling.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-41",
+      "feature_key": "p08.blank-0",
+      "date": "2026-08-28",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in the Store",
+      "summary_en": "In rare cases the page in the Store stayed empty after sign-in. It now loads normally.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-42",
+      "feature_key": "p02.blank-2",
+      "date": "2026-09-07",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in table details",
+      "summary_en": "In rare cases the page in table details stayed empty after sign-in. It now loads normally.",
+      "link": "p02-trusted-data#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-43",
+      "feature_key": "p07.mobile-2",
+      "date": "2026-10-04",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in app settings",
+      "summary_en": "Content in app settings now fits narrow screens without sideways scrolling.",
+      "link": "p07-data-apps#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-44",
+      "feature_key": "p05.mobile-0",
+      "date": "2026-08-31",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones on the Agents page",
+      "summary_en": "Content on the Agents page now fits narrow screens without sideways scrolling.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-45",
+      "feature_key": "p10.dates-2",
+      "date": "2026-09-11",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in Server configuration follow your language",
+      "summary_en": "Dates in Server configuration now use the format of the language you picked.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-46",
+      "feature_key": "p02.errors-1",
+      "date": "2026-09-03",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in data packages",
+      "summary_en": "When something fails in data packages, the message now says what happened and what to try next.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-47",
+      "feature_key": "p07.blank-2",
+      "date": "2026-10-09",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in app settings",
+      "summary_en": "In rare cases the page in app settings stayed empty after sign-in. It now loads normally.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-48",
+      "feature_key": "p09.dates-2",
+      "date": "2026-09-23",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the Claude Code setup follow your language",
+      "summary_en": "Dates in the Claude Code setup now use the format of the language you picked.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-49",
+      "feature_key": "p08.faster-2",
+      "date": "2026-08-17",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in plugin details",
+      "summary_en": "Long lists in plugin details now open noticeably faster.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-50",
+      "feature_key": "p11.search-2",
+      "date": "2026-08-08",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "fixed",
+      "status": "Experimental",
+      "title_en": "Search in spending limits finds partial words",
+      "summary_en": "Typing part of a word in spending limits now finds matching items instead of nothing.",
+      "link": "p11-agent-wallet#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-51",
+      "feature_key": "p10.search-1",
+      "date": "2026-09-15",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Notifications finds partial words",
+      "summary_en": "Typing part of a word in Notifications now finds matching items instead of nothing.",
+      "link": "p10-governance#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-52",
+      "feature_key": "p06.blank-1",
+      "date": "2026-09-28",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "fixed",
+      "status": "Admin turns on",
+      "title_en": "Fixed an empty page in artifact comments",
+      "summary_en": "In rare cases the page in artifact comments stayed empty after sign-in. It now loads normally.",
+      "link": "p06-artifacts#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-53",
+      "feature_key": "p07.mobile-1",
+      "date": "2026-10-06",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the app list",
+      "summary_en": "Content in the app list now fits narrow screens without sideways scrolling.",
+      "link": "p07-data-apps#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-54",
+      "feature_key": "p03.faster-2",
+      "date": "2026-09-23",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in metric details",
+      "summary_en": "Long lists in metric details now open noticeably faster.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-55",
+      "feature_key": "p04.errors-0",
+      "date": "2026-10-04",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in Memory",
+      "summary_en": "When something fails in Memory, the message now says what happened and what to try next.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-56",
+      "feature_key": "p03.dates-0",
+      "date": "2026-08-17",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in Definitions follow your language",
+      "summary_en": "Dates in Definitions now use the format of the language you picked.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-57",
+      "feature_key": "p11.dates-1",
+      "date": "2026-10-08",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "changed",
+      "status": "Experimental",
+      "title_en": "Dates in payment history follow your language",
+      "summary_en": "Dates in payment history now use the format of the language you picked.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-58",
+      "feature_key": "p06.faster-0",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Faster loading in the artifact reader",
+      "summary_en": "Long lists in the artifact reader now open noticeably faster.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-59",
+      "feature_key": "p03.errors-2",
+      "date": "2026-10-07",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in metric details",
+      "summary_en": "When something fails in metric details, the message now says what happened and what to try next.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-60",
+      "feature_key": "p06.keyboard-2",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Full keyboard control in sharing settings",
+      "summary_en": "Every control in sharing settings can now be reached and used with the keyboard alone.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-61",
+      "feature_key": "p09.blank-1",
+      "date": "2026-08-03",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in the MCP connector",
+      "summary_en": "In rare cases the page in the MCP connector stayed empty after sign-in. It now loads normally.",
+      "link": "p09-your-tools#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-62",
+      "feature_key": "p08.search-2",
+      "date": "2026-09-26",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in plugin details finds partial words",
+      "summary_en": "Typing part of a word in plugin details now finds matching items instead of nothing.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-63",
+      "feature_key": "p09.blank-2",
+      "date": "2026-08-24",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in the Claude Code setup",
+      "summary_en": "In rare cases the page in the Claude Code setup stayed empty after sign-in. It now loads normally.",
+      "link": "p09-your-tools#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-64",
+      "feature_key": "p10.dates-0",
+      "date": "2026-08-01",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the Activity center follow your language",
+      "summary_en": "Dates in the Activity center now use the format of the language you picked.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-65",
+      "feature_key": "p02.mobile-1",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in data packages",
+      "summary_en": "Content in data packages now fits narrow screens without sideways scrolling.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-66",
+      "feature_key": "p09.mobile-1",
+      "date": "2026-08-23",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the MCP connector",
+      "summary_en": "Content in the MCP connector now fits narrow screens without sideways scrolling.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-67",
+      "feature_key": "p11.mobile-1",
+      "date": "2026-08-19",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Better layout on phones in payment history",
+      "summary_en": "Content in payment history now fits narrow screens without sideways scrolling.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-68",
+      "feature_key": "p06.mobile-1",
+      "date": "2026-09-30",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Better layout on phones in artifact comments",
+      "summary_en": "Content in artifact comments now fits narrow screens without sideways scrolling.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-69",
+      "feature_key": "p10.diacritics-0",
+      "date": "2026-08-16",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the Activity center",
+      "summary_en": "Names with accents were sometimes garbled in the Activity center; they now display as typed.",
+      "link": "p10-governance#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-70",
+      "feature_key": "p10.keyboard-1",
+      "date": "2026-08-08",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in Notifications",
+      "summary_en": "Every control in Notifications can now be reached and used with the keyboard alone.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-71",
+      "feature_key": "p07.errors-2",
+      "date": "2026-09-11",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in app settings",
+      "summary_en": "When something fails in app settings, the message now says what happened and what to try next.",
+      "link": "p07-data-apps#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-72",
+      "feature_key": "p11.faster-2",
+      "date": "2026-10-06",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Faster loading in spending limits",
+      "summary_en": "Long lists in spending limits now open noticeably faster.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-73",
+      "feature_key": "p04.errors-1",
+      "date": "2026-10-07",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in Collections",
+      "summary_en": "When something fails in Collections, the message now says what happened and what to try next.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-74",
+      "feature_key": "platform.keyboard-1",
+      "date": "2026-10-01",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the navigation",
+      "summary_en": "Every control in the navigation can now be reached and used with the keyboard alone.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-75",
+      "feature_key": "p02.faster-1",
+      "date": "2026-08-14",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in data packages",
+      "summary_en": "Long lists in data packages now open noticeably faster.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-76",
+      "feature_key": "p04.dates-1",
+      "date": "2026-08-08",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in Collections follow your language",
+      "summary_en": "Dates in Collections now use the format of the language you picked.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-77",
+      "feature_key": "p11.search-0",
+      "date": "2026-09-01",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "fixed",
+      "status": "Experimental",
+      "title_en": "Search in the Wallet finds partial words",
+      "summary_en": "Typing part of a word in the Wallet now finds matching items instead of nothing.",
+      "link": "p11-agent-wallet#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-78",
+      "feature_key": "p11.dates-0",
+      "date": "2026-08-25",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "changed",
+      "status": "Experimental",
+      "title_en": "Dates in the Wallet follow your language",
+      "summary_en": "Dates in the Wallet now use the format of the language you picked.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-79",
+      "feature_key": "p01.blank-1",
+      "date": "2026-09-05",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in chat history",
+      "summary_en": "In rare cases the page in chat history stayed empty after sign-in. It now loads normally.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-80",
+      "feature_key": "p10.faster-0",
+      "date": "2026-08-06",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the Activity center",
+      "summary_en": "Long lists in the Activity center now open noticeably faster.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-81",
+      "feature_key": "p06.dates-1",
+      "date": "2026-08-13",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "changed",
+      "status": "Admin turns on",
+      "title_en": "Dates in artifact comments follow your language",
+      "summary_en": "Dates in artifact comments now use the format of the language you picked.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-82",
+      "feature_key": "p06.diacritics-1",
+      "date": "2026-10-04",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "fixed",
+      "status": "Admin turns on",
+      "title_en": "Names with diacritics display correctly in artifact comments",
+      "summary_en": "Names with accents were sometimes garbled in artifact comments; they now display as typed.",
+      "link": "p06-artifacts#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-83",
+      "feature_key": "p01.diacritics-1",
+      "date": "2026-09-27",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in chat history",
+      "summary_en": "Names with accents were sometimes garbled in chat history; they now display as typed.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-84",
+      "feature_key": "p11.mobile-0",
+      "date": "2026-08-04",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Better layout on phones in the Wallet",
+      "summary_en": "Content in the Wallet now fits narrow screens without sideways scrolling.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-85",
+      "feature_key": "p09.dates-0",
+      "date": "2026-08-09",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the CLI follow your language",
+      "summary_en": "Dates in the CLI now use the format of the language you picked.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-86",
+      "feature_key": "platform.mobile-0",
+      "date": "2026-09-26",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones on the home page",
+      "summary_en": "Content on the home page now fits narrow screens without sideways scrolling.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-87",
+      "feature_key": "p01.faster-0",
+      "date": "2026-09-11",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the chat",
+      "summary_en": "Long lists in the chat now open noticeably faster.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-88",
+      "feature_key": "p05.diacritics-1",
+      "date": "2026-10-04",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in agent runs",
+      "summary_en": "Names with accents were sometimes garbled in agent runs; they now display as typed.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-89",
+      "feature_key": "p05.faster-2",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in agent settings",
+      "summary_en": "Long lists in agent settings now open noticeably faster.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-90",
+      "feature_key": "platform.dates-0",
+      "date": "2026-08-26",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates on the home page follow your language",
+      "summary_en": "Dates on the home page now use the format of the language you picked.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-91",
+      "feature_key": "p07.search-2",
+      "date": "2026-09-05",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in app settings finds partial words",
+      "summary_en": "Typing part of a word in app settings now finds matching items instead of nothing.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-92",
+      "feature_key": "p01.search-1",
+      "date": "2026-09-27",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in chat history finds partial words",
+      "summary_en": "Typing part of a word in chat history now finds matching items instead of nothing.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-93",
+      "feature_key": "p07.errors-1",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in the app list",
+      "summary_en": "When something fails in the app list, the message now says what happened and what to try next.",
+      "link": "p07-data-apps#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-94",
+      "feature_key": "p03.faster-1",
+      "date": "2026-10-08",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the metric catalog",
+      "summary_en": "Long lists in the metric catalog now open noticeably faster.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-95",
+      "feature_key": "p11.errors-1",
+      "date": "2026-10-01",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Clearer error messages in payment history",
+      "summary_en": "When something fails in payment history, the message now says what happened and what to try next.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-96",
+      "feature_key": "p01.faster-1",
+      "date": "2026-10-04",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in chat history",
+      "summary_en": "Long lists in chat history now open noticeably faster.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-97",
+      "feature_key": "p11.diacritics-0",
+      "date": "2026-09-01",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "fixed",
+      "status": "Experimental",
+      "title_en": "Names with diacritics display correctly in the Wallet",
+      "summary_en": "Names with accents were sometimes garbled in the Wallet; they now display as typed.",
+      "link": "p11-agent-wallet#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-98",
+      "feature_key": "p01.mobile-0",
+      "date": "2026-10-06",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the chat",
+      "summary_en": "Content in the chat now fits narrow screens without sideways scrolling.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-99",
+      "feature_key": "p05.faster-1",
+      "date": "2026-09-03",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in agent runs",
+      "summary_en": "Long lists in agent runs now open noticeably faster.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-100",
+      "feature_key": "p04.blank-1",
+      "date": "2026-08-26",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in Collections",
+      "summary_en": "In rare cases the page in Collections stayed empty after sign-in. It now loads normally.",
+      "link": "p04-company-knowledge#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-101",
+      "feature_key": "p03.dates-1",
+      "date": "2026-09-27",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the metric catalog follow your language",
+      "summary_en": "Dates in the metric catalog now use the format of the language you picked.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-102",
+      "feature_key": "p01.dates-1",
+      "date": "2026-08-18",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in chat history follow your language",
+      "summary_en": "Dates in chat history now use the format of the language you picked.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-103",
+      "feature_key": "p05.blank-1",
+      "date": "2026-09-23",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in agent runs",
+      "summary_en": "In rare cases the page in agent runs stayed empty after sign-in. It now loads normally.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-104",
+      "feature_key": "p03.keyboard-0",
+      "date": "2026-08-16",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in Definitions",
+      "summary_en": "Every control in Definitions can now be reached and used with the keyboard alone.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-105",
+      "feature_key": "p11.faster-0",
+      "date": "2026-09-20",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Faster loading in the Wallet",
+      "summary_en": "Long lists in the Wallet now open noticeably faster.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-106",
+      "feature_key": "p03.errors-0",
+      "date": "2026-09-26",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in Definitions",
+      "summary_en": "When something fails in Definitions, the message now says what happened and what to try next.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-107",
+      "feature_key": "p07.blank-0",
+      "date": "2026-09-10",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in Apps",
+      "summary_en": "In rare cases the page in Apps stayed empty after sign-in. It now loads normally.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-108",
+      "feature_key": "p07.mobile-0",
+      "date": "2026-08-10",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in Apps",
+      "summary_en": "Content in Apps now fits narrow screens without sideways scrolling.",
+      "link": "p07-data-apps#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-109",
+      "feature_key": "p09.faster-0",
+      "date": "2026-08-31",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the CLI",
+      "summary_en": "Long lists in the CLI now open noticeably faster.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-110",
+      "feature_key": "p05.keyboard-0",
+      "date": "2026-09-24",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control on the Agents page",
+      "summary_en": "Every control on the Agents page can now be reached and used with the keyboard alone.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-111",
+      "feature_key": "p03.errors-1",
+      "date": "2026-08-10",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in the metric catalog",
+      "summary_en": "When something fails in the metric catalog, the message now says what happened and what to try next.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-112",
+      "feature_key": "p01.search-0",
+      "date": "2026-08-28",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in the chat finds partial words",
+      "summary_en": "Typing part of a word in the chat now finds matching items instead of nothing.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-113",
+      "feature_key": "p04.search-2",
+      "date": "2026-09-08",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in document search finds partial words",
+      "summary_en": "Typing part of a word in document search now finds matching items instead of nothing.",
+      "link": "p04-company-knowledge#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-114",
+      "feature_key": "p04.search-1",
+      "date": "2026-08-16",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Collections finds partial words",
+      "summary_en": "Typing part of a word in Collections now finds matching items instead of nothing.",
+      "link": "p04-company-knowledge#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-115",
+      "feature_key": "p04.keyboard-1",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in Collections",
+      "summary_en": "Every control in Collections can now be reached and used with the keyboard alone.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-116",
+      "feature_key": "p08.mobile-2",
+      "date": "2026-09-16",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in plugin details",
+      "summary_en": "Content in plugin details now fits narrow screens without sideways scrolling.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-117",
+      "feature_key": "p03.blank-2",
+      "date": "2026-08-19",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in metric details",
+      "summary_en": "In rare cases the page in metric details stayed empty after sign-in. It now loads normally.",
+      "link": "p03-trusted-numbers#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-118",
+      "feature_key": "p10.blank-2",
+      "date": "2026-09-02",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in Server configuration",
+      "summary_en": "In rare cases the page in Server configuration stayed empty after sign-in. It now loads normally.",
+      "link": "p10-governance#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-119",
+      "feature_key": "p08.diacritics-1",
+      "date": "2026-08-18",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the Marketplace",
+      "summary_en": "Names with accents were sometimes garbled in the Marketplace; they now display as typed.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-120",
+      "feature_key": "p08.keyboard-1",
+      "date": "2026-09-29",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the Marketplace",
+      "summary_en": "Every control in the Marketplace can now be reached and used with the keyboard alone.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-121",
+      "feature_key": "p11.errors-0",
+      "date": "2026-08-29",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Clearer error messages in the Wallet",
+      "summary_en": "When something fails in the Wallet, the message now says what happened and what to try next.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-122",
+      "feature_key": "p02.faster-2",
+      "date": "2026-08-13",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in table details",
+      "summary_en": "Long lists in table details now open noticeably faster.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-123",
+      "feature_key": "p06.errors-1",
+      "date": "2026-09-20",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "improved",
+      "status": "Admin turns on",
+      "title_en": "Clearer error messages in artifact comments",
+      "summary_en": "When something fails in artifact comments, the message now says what happened and what to try next.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-124",
+      "feature_key": "p04.search-0",
+      "date": "2026-10-02",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Memory finds partial words",
+      "summary_en": "Typing part of a word in Memory now finds matching items instead of nothing.",
+      "link": "p04-company-knowledge#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-125",
+      "feature_key": "p02.mobile-2",
+      "date": "2026-08-21",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in table details",
+      "summary_en": "Content in table details now fits narrow screens without sideways scrolling.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-126",
+      "feature_key": "p11.diacritics-2",
+      "date": "2026-08-29",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "fixed",
+      "status": "Experimental",
+      "title_en": "Names with diacritics display correctly in spending limits",
+      "summary_en": "Names with accents were sometimes garbled in spending limits; they now display as typed.",
+      "link": "p11-agent-wallet#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-127",
+      "feature_key": "p09.faster-1",
+      "date": "2026-08-21",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the MCP connector",
+      "summary_en": "Long lists in the MCP connector now open noticeably faster.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-128",
+      "feature_key": "platform.keyboard-2",
+      "date": "2026-09-25",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in your profile",
+      "summary_en": "Every control in your profile can now be reached and used with the keyboard alone.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-129",
+      "feature_key": "p01.blank-0",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in the chat",
+      "summary_en": "In rare cases the page in the chat stayed empty after sign-in. It now loads normally.",
+      "link": "p01-ask-agnes#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-130",
+      "feature_key": "p08.diacritics-0",
+      "date": "2026-09-21",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the Store",
+      "summary_en": "Names with accents were sometimes garbled in the Store; they now display as typed.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-131",
+      "feature_key": "p03.keyboard-2",
+      "date": "2026-09-13",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in metric details",
+      "summary_en": "Every control in metric details can now be reached and used with the keyboard alone.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-132",
+      "feature_key": "p10.mobile-0",
+      "date": "2026-09-23",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the Activity center",
+      "summary_en": "Content in the Activity center now fits narrow screens without sideways scrolling.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-133",
+      "feature_key": "p06.diacritics-0",
+      "date": "2026-08-26",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "fixed",
+      "status": "Admin turns on",
+      "title_en": "Names with diacritics display correctly in the artifact reader",
+      "summary_en": "Names with accents were sometimes garbled in the artifact reader; they now display as typed.",
+      "link": "p06-artifacts#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-134",
+      "feature_key": "p01.keyboard-0",
+      "date": "2026-09-15",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the chat",
+      "summary_en": "Every control in the chat can now be reached and used with the keyboard alone.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-135",
+      "feature_key": "p10.errors-2",
+      "date": "2026-09-10",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in Server configuration",
+      "summary_en": "When something fails in Server configuration, the message now says what happened and what to try next.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-136",
+      "feature_key": "p06.dates-2",
+      "date": "2026-08-12",
+      "date_basis": "release_date",
+      "pillar": "p06",
+      "kind": "changed",
+      "status": "Admin turns on",
+      "title_en": "Dates in sharing settings follow your language",
+      "summary_en": "Dates in sharing settings now use the format of the language you picked.",
+      "link": "p06-artifacts#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "Artifacts turned on for your organization",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-137",
+      "feature_key": "p09.errors-0",
+      "date": "2026-09-16",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in the CLI",
+      "summary_en": "When something fails in the CLI, the message now says what happened and what to try next.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-138",
+      "feature_key": "p02.dates-2",
+      "date": "2026-08-03",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in table details follow your language",
+      "summary_en": "Dates in table details now use the format of the language you picked.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-139",
+      "feature_key": "p01.dates-2",
+      "date": "2026-09-13",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in Slack follow your language",
+      "summary_en": "Dates in Slack now use the format of the language you picked.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-140",
+      "feature_key": "platform.dates-2",
+      "date": "2026-09-28",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in your profile follow your language",
+      "summary_en": "Dates in your profile now use the format of the language you picked.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-141",
+      "feature_key": "p03.keyboard-1",
+      "date": "2026-09-26",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the metric catalog",
+      "summary_en": "Every control in the metric catalog can now be reached and used with the keyboard alone.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-142",
+      "feature_key": "p05.blank-0",
+      "date": "2026-08-03",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page on the Agents page",
+      "summary_en": "In rare cases the page on the Agents page stayed empty after sign-in. It now loads normally.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-143",
+      "feature_key": "p04.keyboard-2",
+      "date": "2026-09-19",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in document search",
+      "summary_en": "Every control in document search can now be reached and used with the keyboard alone.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-144",
+      "feature_key": "p05.errors-1",
+      "date": "2026-09-12",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in agent runs",
+      "summary_en": "When something fails in agent runs, the message now says what happened and what to try next.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-145",
+      "feature_key": "p10.dates-1",
+      "date": "2026-10-06",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in Notifications follow your language",
+      "summary_en": "Dates in Notifications now use the format of the language you picked.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-146",
+      "feature_key": "p07.search-0",
+      "date": "2026-09-07",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in Apps finds partial words",
+      "summary_en": "Typing part of a word in Apps now finds matching items instead of nothing.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-147",
+      "feature_key": "p05.search-1",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in agent runs finds partial words",
+      "summary_en": "Typing part of a word in agent runs now finds matching items instead of nothing.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-148",
+      "feature_key": "platform.faster-1",
+      "date": "2026-08-09",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in the navigation",
+      "summary_en": "Long lists in the navigation now open noticeably faster.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-149",
+      "feature_key": "p03.mobile-2",
+      "date": "2026-08-15",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in metric details",
+      "summary_en": "Content in metric details now fits narrow screens without sideways scrolling.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-150",
+      "feature_key": "p11.keyboard-0",
+      "date": "2026-08-30",
+      "date_basis": "release_date",
+      "pillar": "p11",
+      "kind": "improved",
+      "status": "Experimental",
+      "title_en": "Full keyboard control in the Wallet",
+      "summary_en": "Every control in the Wallet can now be reached and used with the keyboard alone.",
+      "link": "p11-agent-wallet#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "requires_en": "set up by your operator",
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-151",
+      "feature_key": "p05.search-0",
+      "date": "2026-08-14",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search on the Agents page finds partial words",
+      "summary_en": "Typing part of a word on the Agents page now finds matching items instead of nothing.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-152",
+      "feature_key": "p08.dates-0",
+      "date": "2026-08-11",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the Store follow your language",
+      "summary_en": "Dates in the Store now use the format of the language you picked.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-153",
+      "feature_key": "p09.dates-1",
+      "date": "2026-09-03",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the MCP connector follow your language",
+      "summary_en": "Dates in the MCP connector now use the format of the language you picked.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-154",
+      "feature_key": "p10.keyboard-0",
+      "date": "2026-09-04",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the Activity center",
+      "summary_en": "Every control in the Activity center can now be reached and used with the keyboard alone.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-155",
+      "feature_key": "p08.diacritics-2",
+      "date": "2026-08-06",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in plugin details",
+      "summary_en": "Names with accents were sometimes garbled in plugin details; they now display as typed.",
+      "link": "p08-skills-and-plugins#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-156",
+      "feature_key": "p05.diacritics-0",
+      "date": "2026-08-24",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly on the Agents page",
+      "summary_en": "Names with accents were sometimes garbled on the Agents page; they now display as typed.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-157",
+      "feature_key": "p05.dates-0",
+      "date": "2026-09-04",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates on the Agents page follow your language",
+      "summary_en": "Dates on the Agents page now use the format of the language you picked.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-158",
+      "feature_key": "p10.blank-1",
+      "date": "2026-08-17",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in Notifications",
+      "summary_en": "In rare cases the page in Notifications stayed empty after sign-in. It now loads normally.",
+      "link": "p10-governance#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-159",
+      "feature_key": "p02.blank-1",
+      "date": "2026-09-24",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Fixed an empty page in data packages",
+      "summary_en": "In rare cases the page in data packages stayed empty after sign-in. It now loads normally.",
+      "link": "p02-trusted-data#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-160",
+      "feature_key": "p09.keyboard-2",
+      "date": "2026-09-03",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in the Claude Code setup",
+      "summary_en": "Every control in the Claude Code setup can now be reached and used with the keyboard alone.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-161",
+      "feature_key": "p03.mobile-0",
+      "date": "2026-09-21",
+      "date_basis": "release_date",
+      "pillar": "p03",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in Definitions",
+      "summary_en": "Content in Definitions now fits narrow screens without sideways scrolling.",
+      "link": "p03-trusted-numbers#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-162",
+      "feature_key": "p08.dates-1",
+      "date": "2026-08-20",
+      "date_basis": "release_date",
+      "pillar": "p08",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the Marketplace follow your language",
+      "summary_en": "Dates in the Marketplace now use the format of the language you picked.",
+      "link": "p08-skills-and-plugins#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-163",
+      "feature_key": "p09.mobile-2",
+      "date": "2026-10-08",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the Claude Code setup",
+      "summary_en": "Content in the Claude Code setup now fits narrow screens without sideways scrolling.",
+      "link": "p09-your-tools#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-164",
+      "feature_key": "platform.mobile-1",
+      "date": "2026-10-05",
+      "date_basis": "release_date",
+      "pillar": "platform",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Better layout on phones in the navigation",
+      "summary_en": "Content in the navigation now fits narrow screens without sideways scrolling.",
+      "link": "t-technical-deep-dive#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-165",
+      "feature_key": "p07.diacritics-1",
+      "date": "2026-10-03",
+      "date_basis": "release_date",
+      "pillar": "p07",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the app list",
+      "summary_en": "Names with accents were sometimes garbled in the app list; they now display as typed.",
+      "link": "p07-data-apps#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-166",
+      "feature_key": "p02.keyboard-2",
+      "date": "2026-09-11",
+      "date_basis": "release_date",
+      "pillar": "p02",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in table details",
+      "summary_en": "Every control in table details can now be reached and used with the keyboard alone.",
+      "link": "p02-trusted-data#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-167",
+      "feature_key": "p04.errors-2",
+      "date": "2026-08-12",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages in document search",
+      "summary_en": "When something fails in document search, the message now says what happened and what to try next.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-168",
+      "feature_key": "p05.search-2",
+      "date": "2026-09-05",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Search in agent settings finds partial words",
+      "summary_en": "Typing part of a word in agent settings now finds matching items instead of nothing.",
+      "link": "p05-agents#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-169",
+      "feature_key": "p01.dates-0",
+      "date": "2026-08-08",
+      "date_basis": "release_date",
+      "pillar": "p01",
+      "kind": "changed",
+      "status": "Available",
+      "title_en": "Dates in the chat follow your language",
+      "summary_en": "Dates in the chat now use the format of the language you picked.",
+      "link": "p01-ask-agnes#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-170",
+      "feature_key": "p04.faster-2",
+      "date": "2026-08-24",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in document search",
+      "summary_en": "Long lists in document search now open noticeably faster.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-171",
+      "feature_key": "p05.errors-0",
+      "date": "2026-09-24",
+      "date_basis": "release_date",
+      "pillar": "p05",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Clearer error messages on the Agents page",
+      "summary_en": "When something fails on the Agents page, the message now says what happened and what to try next.",
+      "link": "p05-agents#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-172",
+      "feature_key": "p04.faster-0",
+      "date": "2026-08-10",
+      "date_basis": "release_date",
+      "pillar": "p04",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Faster loading in Memory",
+      "summary_en": "Long lists in Memory now open noticeably faster.",
+      "link": "p04-company-knowledge#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-173",
+      "feature_key": "p09.diacritics-2",
+      "date": "2026-09-04",
+      "date_basis": "release_date",
+      "pillar": "p09",
+      "kind": "fixed",
+      "status": "Available",
+      "title_en": "Names with diacritics display correctly in the Claude Code setup",
+      "summary_en": "Names with accents were sometimes garbled in the Claude Code setup; they now display as typed.",
+      "link": "p09-your-tools#how",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    },
+    {
+      "id": "sample-gen-174",
+      "feature_key": "p10.keyboard-2",
+      "date": "2026-08-03",
+      "date_basis": "release_date",
+      "pillar": "p10",
+      "kind": "improved",
+      "status": "Available",
+      "title_en": "Full keyboard control in Server configuration",
+      "summary_en": "Every control in Server configuration can now be reached and used with the keyboard alone.",
+      "link": "p10-governance#can-do",
+      "source_refs": [
+        {
+          "file": "SAMPLE",
+          "ref": "sample-only"
+        }
+      ],
+      "importance": "normal"
+    }
+  ]
+}

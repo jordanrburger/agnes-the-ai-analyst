@@ -266,8 +266,10 @@ uvicorn app.main:app --reload
 #
 # What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
 # pull request or merge-queue entry as markdown-only when every changed path is
-# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
-# `changelog.d/`. Such a diff skips the test matrices and `docker-build` and
+# a root-level `*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`, or any file under `docs/product/product-pages/` (the product
+# pages and their generator, published as artifacts, never shipped or tested
+# by the suite). Such a diff skips the test matrices and `docker-build` and
 # runs only the `docs-tests` job: the test files whose string literals name the
 # changed tree (or a `*.md` glob), plus the fixed doc guards. A non-markdown
 # file under `docs/` or `.claude/`, or a markdown file that non-test Python
@@ -713,7 +715,10 @@ an area's tests down, explicit invocation only); planning —
 triage — `agnes-feedback-triage` (turning a channel of user reports into
 tracked work; verify against `main` before filing anything) and
 `stale-pr-sweep` (why each idle PR is stuck, and who has to act);
-language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current).
+language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
+test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated
+Microsoft 365 trial tenant, its Graph apps and a filled document corpus for the
+SharePoint connector).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`

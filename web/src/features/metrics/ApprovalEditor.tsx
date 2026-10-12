@@ -22,6 +22,7 @@ import {
   contractAggregate,
   contractTable,
   DEFAULT_MAX_AGE_S,
+  declaredTimeGrains,
   differingFields,
   findingsFor,
   fmtTime,
@@ -66,13 +67,22 @@ function detailOf(error: unknown): {
   return {}
 }
 
-function initialDraft(approval: ApprovalBlock, preview: ApprovalPreview): Draft {
+function initialDraft(
+  approval: ApprovalBlock,
+  preview: ApprovalPreview,
+  declaredGrain: string | null | undefined,
+): Draft {
   const saved = asContractFields(approval.contract)
-  const fields = saved ?? asContractFields(preview.contract)
-  return draftFrom(
-    fields ?? { time_column: '', required_predicates: [], dimensions: [], grains: [] },
-    approval.max_age_s ?? DEFAULT_MAX_AGE_S,
-  )
+  const fields = saved ??
+    asContractFields(preview.contract) ?? {
+      time_column: '',
+      required_predicates: [],
+      dimensions: [],
+      grains: [],
+    }
+  const grains =
+    saved === null && fields.grains.length === 0 ? declaredTimeGrains(declaredGrain) : fields.grains
+  return draftFrom({ ...fields, grains }, approval.max_age_s ?? DEFAULT_MAX_AGE_S)
 }
 
 function FieldProblems({ messages }: { messages: string[] }) {
@@ -91,7 +101,7 @@ export function ApprovalEditor({
   onDirtyChange,
   toast,
 }: ApprovalEditorProps) {
-  const [start] = useState(() => initialDraft(approval, preview))
+  const [start] = useState(() => initialDraft(approval, preview, metric.grain))
   const [draft, setDraft] = useState<Draft>(start)
   const [ack, setAck] = useState(false)
   const [predicatesDirty, setPredicatesDirty] = useState(false)
@@ -288,6 +298,10 @@ export function ApprovalEditor({
             />
             <FormGroup state={findingsFor(findings, 'time_column').length ? 'error' : undefined}>
               <Label htmlFor="ma-time-column">{`Time column${flag('time_column')}`}</Label>
+              <FormGroup.Help>
+                The date or timestamp column of the table that says when each row happened, for
+                example order_date. Time ranges and breakdowns by day, week or month use it, in UTC.
+              </FormGroup.Help>
               <TextInput
                 id="ma-time-column"
                 value={draft.time_column}
@@ -313,15 +327,18 @@ export function ApprovalEditor({
                 ))}
               </ToggleGroup>
               <FormGroup.Help>
-                With no grain selected, no time breakdown is approved.
+                {draft.grains.length > 0
+                  ? `Selected: ${draft.grains.join(', ')}. Readers can break this number down by these time periods.`
+                  : 'None selected: no time breakdown is approved.'}
               </FormGroup.Help>
               <FieldProblems messages={findingsFor(findings, 'grains')} />
             </FormGroup>
             <FormGroup>
               <Label>{`Required predicates${flag('required_predicates')}`}</Label>
               <FormGroup.Help>
-                Predicates are combined with AND and apply to every number. They were prefilled from
-                the metric’s filters: compare them with the canonical SQL.
+                Mandatory filters that apply to every number computed from this metric, for example
+                status = 'active'. Several predicates are combined with AND. They were prefilled
+                from the metric’s filters: compare them with the canonical SQL.
               </FormGroup.Help>
               <ListEditor
                 label="Required predicates"
@@ -337,7 +354,10 @@ export function ApprovalEditor({
             </FormGroup>
             <FormGroup>
               <Label>{`Dimensions${flag('dimensions')}`}</Label>
-              <FormGroup.Help>With no dimensions, no breakdowns are approved.</FormGroup.Help>
+              <FormGroup.Help>
+                Columns readers may break this number down by, for example country. With no
+                dimensions, no breakdowns are approved.
+              </FormGroup.Help>
               <ListEditor
                 label="Dimensions"
                 noun="dimension"
@@ -352,6 +372,10 @@ export function ApprovalEditor({
             </FormGroup>
             <FormGroup>
               <Label>Maximum age of a number</Label>
+              <FormGroup.Help>
+                How old a computed number may be before it stops counting as verified. A shorter age
+                is stricter. The default is 24 hours.
+              </FormGroup.Help>
               <Select
                 aria-label="Maximum age of a number"
                 sizing="medium"
@@ -373,6 +397,10 @@ export function ApprovalEditor({
           The approval certifies this contract’s calculation, not arbitrary SQL and not the quality
           of the data.
         </Note>
+        <FormGroup.Help>
+          Before you confirm: check that every required predicate matches a condition in the
+          canonical SQL on the right, and that nothing the SQL filters on is missing from the list.
+        </FormGroup.Help>
         <div className="tw:flex tw:items-center tw:gap-2">
           <Checkbox
             id="ma-ack"

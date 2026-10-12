@@ -36,13 +36,25 @@ export interface ProseNav {
 
 export type ProseLayout = 'article' | 'cards'
 
-export interface ProseViewProps<T> {
+export type ServerSanitizedHtml = string & { readonly __serverSanitized: true }
+
+type ProseBody<T> =
+  | {
+      source?: (entity: T) => string
+      html?: never
+      toc?: boolean
+      layout?: ProseLayout
+    }
+  | {
+      html: (entity: T) => ServerSanitizedHtml
+      source?: never
+      toc?: never
+      layout?: never
+    }
+
+export type ProseViewProps<T> = ProseBody<T> & {
   query: QueryLike<T>
   header: (entity: T) => PageHeaderProps
-  source?: (entity: T) => string
-  html?: (entity: T) => string
-  toc?: boolean
-  layout?: ProseLayout
   nav?: (entity: T) => ProseNav
   notes?: (entity: T) => ReactNode
   footer?: (entity: T) => ReactNode
@@ -239,15 +251,18 @@ export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlo
 }
 
 export interface ProseHtmlProps {
-  html: string
+  html: ServerSanitizedHtml
 }
 
 export function ProseHtml({ html }: ProseHtmlProps) {
   return (
-    <div
-      className="prose-view__body prose-view__body--article news-content"
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        className="prose-view__body prose-view__body--article news-content"
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      <ScrollToHash source={html} />
+    </>
   )
 }
 
