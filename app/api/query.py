@@ -2467,6 +2467,7 @@ def run_catalog_query(
                             dry_run_set
                             or _REMOTE_ALIAS_RE.search(sql_lower)
                             or referenced_remote_rows(request.sql, sql_lower)
+                            or _names_attach_only_remote_row(sql_lower)
                         ):
                             attach_remote_catalogs(analytics)
                         if policy_params:
@@ -5351,6 +5352,34 @@ def _passthrough_bq_failure(exc: BaseException, bq, dry_run_set: list, max_bytes
     return None
 
 
+def _scan_cap_suggestion(view_targets: list[str]) -> str:
+    if view_targets:
+        return (
+            f"Target(s) {', '.join(view_targets)} are VIEW or "
+            "MATERIALIZED VIEW. BigQuery does not push `LIMIT` "
+            "into the view body — `SELECT * FROM <view> LIMIT 1` "
+            "still runs the full underlying scan. Use "
+            "`agnes snapshot create <id> --select <cols> --where "
+            "<predicate>` to bound the scan, then query the "
+            "snapshot locally."
+        )
+    return (
+        "Use `agnes snapshot create <id> --select <cols> "
+        "--where <predicate> --estimate` to materialize a "
+        "filtered subset, then query the snapshot locally."
+    )
+
+
+def _names_attach_only_remote_row(sql_lower: str) -> bool:
+    for row in table_registry_repo().list_all():
+        if row.get("query_mode") != "remote" or row.get("source_type") in ("bigquery", "databricks"):
+            continue
+        name = str(row.get("name") or "").lower()
+        if name and name_reference_re(name).search(sql_lower):
+            return True
+    return False
+
+
 def _run_service_pushdown(
     inner_sql: str,
     user,
@@ -5384,7 +5413,7 @@ def _run_service_pushdown(
                     "limit_bytes": cap_bytes,
                     "tables": [f"{b}.{t}" for b, t, _ in dry_run_set],
                     "view_targets": _view_targets_in(dry_run_set),
-                    "suggestion": _PASSTHROUGH_SCAN_SUGGESTION,
+                    "suggestion": _scan_cap_suggestion(_view_targets_in(dry_run_set)),
                 },
             ) from exc
         if exc.kind == "bq_bad_request" and _looks_like_bq_rewrite_parse_error(exc):
@@ -5665,22 +5694,7 @@ def _bq_quota_and_cap_guard(
             if cap_bytes > 0 and total_bytes > cap_bytes:
                 tables = [f"{b}.{t}" for b, t, _ in dry_run_set]
                 view_targets = _view_targets_in(dry_run_set)
-                if view_targets:
-                    suggestion = (
-                        f"Target(s) {', '.join(view_targets)} are VIEW or "
-                        "MATERIALIZED VIEW. BigQuery does not push `LIMIT` "
-                        "into the view body — `SELECT * FROM <view> LIMIT 1` "
-                        "still runs the full underlying scan. Use "
-                        "`agnes snapshot create <id> --select <cols> --where "
-                        "<predicate>` to bound the scan, then query the "
-                        "snapshot locally."
-                    )
-                else:
-                    suggestion = (
-                        "Use `agnes snapshot create <id> --select <cols> "
-                        "--where <predicate> --estimate` to materialize a "
-                        "filtered subset, then query the snapshot locally."
-                    )
+                suggestion = _scan_cap_suggestion(view_targets)
                 raise HTTPException(
                     status_code=400,
                     detail={

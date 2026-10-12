@@ -920,7 +920,6 @@ class BqAccess:
         return self._projects
 
     def client(self):
-        """Return this access object's BigQuery client, built on first use."""
         with self._client_lock:
             if self._client is None:
                 self._client = self._client_factory(self._projects)
