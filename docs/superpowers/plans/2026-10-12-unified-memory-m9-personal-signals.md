@@ -1331,7 +1331,7 @@ In `run.py`:
 - skip the end-to-end step;
 - freeze the notebook exactly as B1 does.
 
-The bench user's default agent is `auto` (`Admin.provision`), but automatic capture never lands active (U5), so before freezing the notebook, approve every pending note of the user with `agent_memories_repo().approve(id)` (a new `approve_pending(agent_id)` helper in `agnes.py`). B2 then measures what was captured, not who approved it, and B1's `auto` relay stays comparable. Add `b2` to the default arm list in `__main__.py:84` only when `--arms` is not given and the tier is `dev` or `regression`.
+The bench user's default agent is `auto` (`Admin.provision`), but automatic capture never lands active (U5), so after each session's analysis has drained, and before `notes_after` is recorded, approve every pending note of the user with `agent_memories_repo().approve(id)` (a new `approve_pending(agent_id)` helper in `agnes.py`). Approving per session, not once before freezing, keeps `ingest.jsonl`'s `notes_after` true, which `report.py::_ingest_summary` reads for the note count. B2 then measures what was captured, not who approved it, and B1's `auto` relay stays comparable. Add `b2` to the default arm list in `__main__.py:84` only when `--arms` is not given and the tier is `dev` or `regression`.
 
 - [ ] **Step 4: Check the harness without model calls**
 
