@@ -5,8 +5,8 @@ from pathlib import Path
 import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_PREV = "0272_memory_open_questions"
-_THIS = "0273_retire_engagement_domain"
+_PREV = "0273_memory_rechecks"
+_THIS = "0274_retire_engagement_domain"
 
 
 def _cfg(db_url: str):
