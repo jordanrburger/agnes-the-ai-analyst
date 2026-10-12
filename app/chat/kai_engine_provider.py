@@ -254,8 +254,6 @@ _REMEMBER_TOOL = "mcp__host__remember"
 #: passthrough tools via ``tool_registry.mutating`` (issue #2161).
 _APPROVAL_REASON = "This tool is not marked read-only, so the engine asks before running it."
 ENGINE_RESOLVED_APPROVAL_REASON = "the engine resolved this approval before it was answered"
-ENGINE_TIMED_OUT_APPROVAL_REASON = "the engine's approval window passed before this was answered"
-_ENGINE_WINDOW_SLACK_SECONDS = 5
 
 
 #: The plan-mode exit. Named here for the same reason `_QUESTION_TOOL` is:
@@ -423,7 +421,6 @@ class _TurnState:
         #: Approval cards raised and not yet resolved (by a web decision, an
         #: engine-side outcome, or turn-end retirement — whichever is first).
         self.pending_approvals: set[str] = set()
-        self.approval_raised_at: dict[str, float] = {}
         #: toolCallId → ``_session_key`` of the call a raised card is about,
         #: so an ``allow_session`` decision knows WHICH call to remember.
         self.approval_keys: dict[str, str] = {}
@@ -1187,13 +1184,6 @@ class KaiEngineHandle:
         self._side_tasks.add(task)
         task.add_done_callback(self._side_tasks.discard)
         return task
-
-    def _unanswered_approval_resolution(self, state: _TurnState, tool_call_id: str) -> dict[str, str]:
-        raised_at = state.approval_raised_at.pop(tool_call_id, None)
-        elapsed = time.monotonic() - raised_at if raised_at is not None else 0.0
-        if elapsed >= self._approval_timeout_seconds - _ENGINE_WINDOW_SLACK_SECONDS:
-            return {"decision": "timeout", "reason": ENGINE_TIMED_OUT_APPROVAL_REASON}
-        return {"decision": "cancelled", "reason": ENGINE_RESOLVED_APPROVAL_REASON}
 
     @staticmethod
     def _cancel_question_expiry(state: _TurnState, request_id: str) -> None:
@@ -2080,7 +2070,6 @@ class KaiEngineHandle:
                     self._spawn_side_task(self._refuse_plan(tool_call_id, runner.plan_too_long_message(len(raw_plan))))
                     return
             state.pending_approvals.add(tool_call_id)
-            state.approval_raised_at[tool_call_id] = time.monotonic()
             # A plan exit carries the plan itself. Clients branch on this
             # FIELD, not on the tool name, so lifting it out of `args` here
             # is the whole of what makes the engine provider draw the same
@@ -2149,8 +2138,14 @@ class KaiEngineHandle:
                 )
             if tool_call_id in state.pending_approvals:
                 state.pending_approvals.discard(tool_call_id)
-                resolution = self._unanswered_approval_resolution(state, tool_call_id)
-                self.stdout.feed_frame({"type": "approval_resolved", "request_id": tool_call_id, **resolution})
+                self.stdout.feed_frame(
+                    {
+                        "type": "approval_resolved",
+                        "request_id": tool_call_id,
+                        "decision": "cancelled",
+                        "reason": ENGINE_RESOLVED_APPROVAL_REASON,
+                    }
+                )
             if etype == "tool-output-available":
                 output = event.get("output")
                 result = output if isinstance(output, str) else json.dumps(output, ensure_ascii=False)

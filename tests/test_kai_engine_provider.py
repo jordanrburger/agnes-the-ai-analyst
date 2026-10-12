@@ -39,11 +39,7 @@ import pytest
 
 from app.chat import runner
 from app.chat.config import ChatConfig
-from app.chat.kai_engine_provider import (
-    ENGINE_RESOLVED_APPROVAL_REASON,
-    ENGINE_TIMED_OUT_APPROVAL_REASON,
-    KaiEngineProvider,
-)
+from app.chat.kai_engine_provider import ENGINE_RESOLVED_APPROVAL_REASON, KaiEngineProvider
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
@@ -1338,29 +1334,13 @@ def test_unanswered_approval_retired_at_turn_end():
 
 
 @pytest.mark.parametrize(
-    "outcome, window_seconds, decision, reason",
+    "outcome",
     [
-        (
-            {"type": "tool-output-error", "toolCallId": "call-3", "errorText": "denied"},
-            "300",
-            "cancelled",
-            ENGINE_RESOLVED_APPROVAL_REASON,
-        ),
-        (
-            {"type": "tool-output-available", "toolCallId": "call-3", "output": "ran anyway"},
-            "300",
-            "cancelled",
-            ENGINE_RESOLVED_APPROVAL_REASON,
-        ),
-        (
-            {"type": "tool-output-available", "toolCallId": "call-3", "output": "timed out after 5 minutes"},
-            "0",
-            "timeout",
-            ENGINE_TIMED_OUT_APPROVAL_REASON,
-        ),
+        {"type": "tool-output-error", "toolCallId": "call-3", "errorText": "denied"},
+        {"type": "tool-output-available", "toolCallId": "call-3", "output": "timed out after 5 minutes"},
     ],
 )
-def test_an_approval_the_engine_resolves_unanswered_is_never_an_allow(outcome, window_seconds, decision, reason):
+def test_an_approval_the_engine_resolves_unanswered_is_never_an_allow(outcome):
     async def _run():
         engine = FakeEngine()
         engine.turns = [
@@ -1374,20 +1354,12 @@ def test_an_approval_the_engine_resolves_unanswered_is_never_an_allow(outcome, w
             }
         ]
         provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
-        handle = await provider.spawn(
-            workdir=Path("/tmp"),
-            env={
-                "AGNES_SESSION_ID": str(uuid.uuid4()),
-                "AGNES_USER_EMAIL": "u@x",
-                "AGNES_APPROVAL_TIMEOUT_SECONDS": window_seconds,
-            },
-            argv=[],
-        )
+        handle = await _spawn(provider)
         await _send(handle, {"type": "user_msg", "text": "hi"})
         frames = await _drain_until_done(handle)
         await handle.kill()
         resolved = [f for f in frames if f["type"] == "approval_resolved"]
-        assert [(f["decision"], f["reason"]) for f in resolved] == [(decision, reason)]
+        assert [(f["decision"], f["reason"]) for f in resolved] == [("cancelled", ENGINE_RESOLVED_APPROVAL_REASON)]
         result = [f for f in frames if f["type"] == "tool_result"]
         assert result and result[0]["result"] == (outcome.get("output") or outcome.get("errorText"))
 
