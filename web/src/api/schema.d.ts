@@ -30570,6 +30570,20 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** AdminInitialWorkspaceSyncResponse */
+        AdminInitialWorkspaceSyncResponse: {
+            /** Action */
+            action: string;
+            /** Commit Sha */
+            commit_sha?: string | null;
+            /** File Count */
+            file_count: number;
+            /** Path */
+            path: string;
+            render_dry_run: components["schemas"]["RenderDryRun"];
+            /** Synced At */
+            synced_at: string;
+        };
         /**
          * AdminTokenItem
          * @description Admin list row: adds owner identity + last IP for incident response.
@@ -33274,6 +33288,15 @@ export interface components {
         BindGitRequest: {
             /** Git Path */
             git_path: string;
+        };
+        /** BindGitResponse */
+        BindGitResponse: {
+            /** Git Path */
+            git_path: string;
+            /** Source Mode */
+            source_mode: string;
+            /** Status */
+            status: string;
         };
         /** BindResult */
         BindResult: {
@@ -43707,27 +43730,6 @@ export interface components {
              */
             surface: "setup" | "llms_txt";
         };
-        /** PreviewResponse */
-        PreviewResponse: {
-            /**
-             * Components
-             * @default []
-             */
-            components: components["schemas"]["PreviewComponent"][];
-            /** Description */
-            description?: string | null;
-            /**
-             * Field Issues
-             * @default []
-             */
-            field_issues: components["schemas"]["PreviewFieldIssue"][];
-            /** Name */
-            name?: string | null;
-            /** Title */
-            title?: string | null;
-            /** Type */
-            type: string;
-        };
         /**
          * PreviewSkill
          * @description A draft skill to make invokable for one session. Both fields are
@@ -44586,6 +44588,21 @@ export interface components {
         RenameSessionBody: {
             /** Title */
             title: string;
+        };
+        /** RenderDryRun */
+        RenderDryRun: {
+            /** Connectors */
+            connectors: string[];
+            /** Connectors Found */
+            connectors_found: number;
+            /** Errors */
+            errors: string[];
+            /** Ok */
+            ok: boolean;
+            /** Scaffolding Source */
+            scaffolding_source: string;
+            /** Warnings */
+            warnings: string[];
         };
         /** ReplyCreate */
         ReplyCreate: {
@@ -46824,6 +46841,13 @@ export interface components {
             /** Mode */
             mode: string;
         };
+        /** SourceResponse */
+        SourceResponse: {
+            /** Source Mode */
+            source_mode: string;
+            /** Status */
+            status: string;
+        };
         /** SourceRowOut */
         SourceRowOut: {
             /** Code */
@@ -47179,6 +47203,11 @@ export interface components {
         StatsRebuildRequest: {
             /** Corpus Ids */
             corpus_ids?: string[] | null;
+        };
+        /** StatusResponse */
+        StatusResponse: {
+            /** Status */
+            status: string;
         };
         /** StoreCredentialsBody */
         StoreCredentialsBody: {
@@ -50190,6 +50219,32 @@ export interface components {
             attachment_count: number;
             /** Body */
             body: string;
+        };
+        /** PreviewResponse */
+        app__api__prompts__PreviewResponse: {
+            /** Content */
+            content: string;
+        };
+        /** PreviewResponse */
+        app__api__store__PreviewResponse: {
+            /**
+             * Components
+             * @default []
+             */
+            components: components["schemas"]["PreviewComponent"][];
+            /** Description */
+            description?: string | null;
+            /**
+             * Field Issues
+             * @default []
+             */
+            field_issues: components["schemas"]["PreviewFieldIssue"][];
+            /** Name */
+            name?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type: string;
         };
         /** RevocationBody */
         app__api__wallet_access_models__RevocationBody: {
@@ -57866,7 +57921,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminInitialWorkspaceSyncResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62603,7 +62658,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62699,7 +62754,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["BindGitResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62750,7 +62805,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["app__api__prompts__PreviewResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62801,7 +62856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -94160,7 +94215,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PreviewResponse"];
+                    "application/json": components["schemas"]["app__api__store__PreviewResponse"];
                 };
             };
             /** @description Not authenticated */

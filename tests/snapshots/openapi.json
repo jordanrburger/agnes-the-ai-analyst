@@ -1864,6 +1864,49 @@
         "title": "AdminInitialWorkspaceResponse",
         "type": "object"
       },
+      "AdminInitialWorkspaceSyncResponse": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "commit_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit Sha"
+          },
+          "file_count": {
+            "title": "File Count",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "render_dry_run": {
+            "$ref": "#/components/schemas/RenderDryRun"
+          },
+          "synced_at": {
+            "title": "Synced At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "file_count",
+          "path",
+          "synced_at",
+          "render_dry_run"
+        ],
+        "title": "AdminInitialWorkspaceSyncResponse",
+        "type": "object"
+      },
       "AdminTokenItem": {
         "description": "Admin list row: adds owner identity + last IP for incident response.",
         "properties": {
@@ -11859,6 +11902,29 @@
           "git_path"
         ],
         "title": "BindGitRequest",
+        "type": "object"
+      },
+      "BindGitResponse": {
+        "properties": {
+          "git_path": {
+            "title": "Git Path",
+            "type": "string"
+          },
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "source_mode",
+          "git_path"
+        ],
+        "title": "BindGitResponse",
         "type": "object"
       },
       "BindResult": {
@@ -41334,68 +41400,6 @@
         "title": "PreviewRequest",
         "type": "object"
       },
-      "PreviewResponse": {
-        "properties": {
-          "components": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/PreviewComponent"
-            },
-            "title": "Components",
-            "type": "array"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "field_issues": {
-            "default": [],
-            "items": {
-              "$ref": "#/components/schemas/PreviewFieldIssue"
-            },
-            "title": "Field Issues",
-            "type": "array"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "type": {
-            "title": "Type",
-            "type": "string"
-          }
-        },
-        "required": [
-          "type"
-        ],
-        "title": "PreviewResponse",
-        "type": "object"
-      },
       "PreviewSkill": {
         "description": "A draft skill to make invokable for one session. Both fields are\nuntrusted; see the note on CreateSessionBody.preview_skill.",
         "properties": {
@@ -43806,6 +43810,53 @@
           "title"
         ],
         "title": "RenameSessionBody",
+        "type": "object"
+      },
+      "RenderDryRun": {
+        "properties": {
+          "connectors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Connectors",
+            "type": "array"
+          },
+          "connectors_found": {
+            "title": "Connectors Found",
+            "type": "integer"
+          },
+          "errors": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "scaffolding_source": {
+            "title": "Scaffolding Source",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ok",
+          "scaffolding_source",
+          "connectors_found",
+          "connectors",
+          "warnings",
+          "errors"
+        ],
+        "title": "RenderDryRun",
         "type": "object"
       },
       "ReplyCreate": {
@@ -50349,6 +50400,24 @@
         "title": "SourceRequest",
         "type": "object"
       },
+      "SourceResponse": {
+        "properties": {
+          "source_mode": {
+            "title": "Source Mode",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "source_mode"
+        ],
+        "title": "SourceResponse",
+        "type": "object"
+      },
       "SourceRowOut": {
         "properties": {
           "code": {
@@ -51285,6 +51354,19 @@
           }
         },
         "title": "StatsRebuildRequest",
+        "type": "object"
+      },
+      "StatusResponse": {
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "StatusResponse",
         "type": "object"
       },
       "StoreCredentialsBody": {
@@ -60820,6 +60902,81 @@
           "body"
         ],
         "title": "CommentCreate",
+        "type": "object"
+      },
+      "app__api__prompts__PreviewResponse": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "PreviewResponse",
+        "type": "object"
+      },
+      "app__api__store__PreviewResponse": {
+        "properties": {
+          "components": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PreviewComponent"
+            },
+            "title": "Components",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "field_issues": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PreviewFieldIssue"
+            },
+            "title": "Field Issues",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "type": {
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "title": "PreviewResponse",
         "type": "object"
       },
       "app__api__wallet_access_models__RevocationBody": {
@@ -72248,7 +72405,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdminInitialWorkspaceSyncResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -78982,7 +79141,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/StatusResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -79054,7 +79215,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/BindGitResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -79126,7 +79289,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/app__api__prompts__PreviewResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -79198,7 +79363,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -125616,7 +125783,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PreviewResponse"
+                  "$ref": "#/components/schemas/app__api__store__PreviewResponse"
                 }
               }
             },
