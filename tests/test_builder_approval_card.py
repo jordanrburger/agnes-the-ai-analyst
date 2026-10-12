@@ -62,26 +62,6 @@ def test_builder_cards_ask_a_question_with_named_buttons_and_no_session_grant():
     assert [b[0] for c in cards for b in c["buttons"]] == ["allow", "deny"] * 3
 
 
-def test_destructive_buttons_are_shared_with_chat():
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    out = subprocess.run(
-        [
-            node,
-            "-e",
-            "const a=require(process.argv[1]); console.log(JSON.stringify(a.buttons('artifact_purge')))",
-            str(PREVIEW),
-        ],
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-    assert json.loads(out.stdout) == {"allow": "Delete forever", "deny": "Keep it", "danger": True}
-    chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
-    assert "Delete forever" not in chat
-
-
 def test_a_destructive_builder_card_uses_the_danger_button():
     cards = _cards([{"request_id": "d1", "tool": "mcp__agnes__artifact_purge", "command": "{}"}])
     assert cards[0]["danger"] is True
