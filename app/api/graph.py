@@ -73,6 +73,7 @@ from src.repositories.graph_pg import (
     IngestReservedStableId,
     IngestUnresolvedDocIds,
 )
+from src.sharepoint_access.admin_surface import filter_corrections, redact_ingest_runs, subject_visible
 from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
@@ -915,6 +916,7 @@ def upsert_correction(
     subject_id: str,
     body: GraphCorrectionRequest,
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ) -> Dict[str, Any]:
     """Record (or replace) an admin correction on one fact or edge (spec
     §4): ``wrong`` (withheld everywhere, exported to the producer so
@@ -928,6 +930,8 @@ def upsert_correction(
     """
     if subject_kind not in ("fact", "edge"):
         raise HTTPException(status_code=422, detail="invalid_subject_kind")
+    if not subject_visible(scope, subject_id):
+        raise HTTPException(status_code=404, detail="subject_not_found")
     repo = graph_repo()
     natural_keys = repo.natural_keys_for(subject_kind, subject_id)
     repo.upsert_correction(
@@ -973,7 +977,7 @@ def delete_correction(
 
 
 @router.get("/corrections")
-def list_corrections(user=Depends(require_admin)) -> Dict[str, Any]:
+def list_corrections(user=Depends(require_admin), scope: ReadScope = Depends(get_read_scope)) -> Dict[str, Any]:
     """The corrections export (spec §7.4): every ``wrong`` subject with its
     ``natural_keys`` snapshot, so a re-extraction pass can prune them
     before re-asserting claims. Server-side, corrections are ALSO enforced
@@ -994,13 +998,14 @@ def list_corrections(user=Depends(require_admin)) -> Dict[str, Any]:
     join, rather than shipping a filter that would silently return the
     wrong subset today.
     """
-    return {"corrections": graph_repo().list_wrong_corrections()}
+    return {"corrections": filter_corrections(scope, graph_repo().list_wrong_corrections())}
 
 
 @router.get("/ingest-runs")
 def list_ingest_runs(
     limit: int = Query(default=20, ge=1, le=200),
     user: dict = Depends(require_admin),
+    scope: ReadScope = Depends(get_read_scope),
 ) -> Dict[str, Any]:
     """Persisted run reports (spec §7.2/§13.2), newest first — what the
     ``/admin/data-sources`` source card reads its pipeline-strip counts and
@@ -1022,7 +1027,10 @@ def list_ingest_runs(
     connection id to split on, unlike ``_sharepoint_pipeline_cell``'s
     crawl/extract/facts counts)."""
     repo = graph_ingest_runs_repo()
-    return {"runs": repo.list_recent(limit=limit), "llm_usage_totals": repo.llm_usage_rollup()}
+    return {
+        "runs": redact_ingest_runs(scope, repo.list_recent(limit=limit)),
+        "llm_usage_totals": repo.llm_usage_rollup(),
+    }
 
 
 # ---------------------------------------------------------------------------

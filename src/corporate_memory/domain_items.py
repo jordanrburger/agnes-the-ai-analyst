@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any
 
 from src.corporate_memory.delivery import DeliveryAudience, admits, delivery_enabled, sharepoint_readable
 
@@ -17,18 +18,27 @@ def _in_domain(item: Mapping, domain_id: str) -> bool:
     return domain_id in {str(d) for d in item.get("domain_ids") or []}
 
 
-def items_in_domain(domain_id: str, audience: DeliveryAudience | None = None) -> list[dict]:
+def _scope_readable(scope: Any, items: list[dict]) -> list[dict]:
+    from src.sharepoint_access.manifest import readable_memory_items
+
+    return items if scope is None else readable_memory_items(scope, items)
+
+
+def items_in_domain(domain_id: str, audience: DeliveryAudience | None = None, scope: Any = None) -> list[dict]:
     items = [
         item
         for item in active_items()
         if _in_domain(item, domain_id) and (audience is None or admits(audience, item, domain_id=domain_id))
     ]
+    items = _scope_readable(scope, items)
     return items if audience is None else sharepoint_readable(audience, items)
 
 
-def counts_by_domain(audience: DeliveryAudience | None = None) -> dict[str, int]:
+def counts_by_domain(audience: DeliveryAudience | None = None, scope: Any = None) -> dict[str, int]:
     counts: dict[str, int] = {}
-    items = active_items() if audience is None else sharepoint_readable(audience, active_items())
+    items = _scope_readable(scope, active_items())
+    if audience is not None:
+        items = sharepoint_readable(audience, items)
     for item in items:
         for raw in item.get("domain_ids") or []:
             domain_id = str(raw)
