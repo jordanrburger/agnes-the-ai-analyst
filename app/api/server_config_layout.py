@@ -1502,9 +1502,10 @@ FIELDS: dict[str, _Field] = {
         "area": "integrations",
         "group": "MCP access",
         "tier": "advanced",
-        "help": "Where an AI tool may send people back after signing in to Agnes. Leave it "
-        "empty to use the built-in list of supported tools; a list you set replaces it. "
-        "Callbacks to an app on the person's own computer are always allowed.",
+        "help": "Where an AI tool may send people back after signing in to Agnes. When not "
+        "set, the built-in list of supported tools applies; a list you set replaces it, "
+        "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
+        "localhost, 127.0.0.1 or ::1 are always allowed.",
     },
     "mcp.allow_query_param_token": {
         "label": "Accept MCP token in URL",

@@ -668,7 +668,7 @@ _Avoid_: Metric certification, metric link
 External Model Context Protocol servers whose tools Agnes offers to its people.
 
 **MCP OAuth Redirect Allowlist**:
-The destinations an MCP client may send a person to after browser sign-in. An admin's list replaces the built-in destinations; callbacks to an app on the person's own computer are always allowed.
+The destinations an MCP client may send a person to after browser sign-in. An admin's list replaces the built-in destinations; HTTP(S) callbacks to the person's own computer (`localhost`, `127.0.0.1`, `::1`) are always allowed.
 _Avoid_: trusted clients, client-name allowlist
 
 **MCP Source**:
