@@ -953,13 +953,17 @@ e2e-p-none) got Read. e2e-p-disabled was disabled.
 | SharePoint REST `sitegroups(418)/users`, hidden group (spboth; also sprest with Sites.Read.All) | grant `read` | 403, 403 [OBSERVED E-N] |
 | Graph `/permissions` of c-notes.docx (lab) | — | ordinary `siteGroup` entry for e2e-hidden-members, roles `read` [OBSERVED E-N] |
 | p-none opens c-notes.docx (delegated) | member of hidden group | 200 [OBSERVED E-N] |
-| Graph `GET /sites/{path}`, `/sites/{id}/drives`, `/sites/{id}/lists` on sites with NO grant (spboth, app ~6 h old) | no grant | 200, 200, 200 [OBSERVED E-N] |
+| Graph `GET /sites/{path}` and `/sites/{id}` (with or without `$select`) on sites with NO grant (spboth, app ~6 h old, holding a grant on mirror-a) | no grant | 200 with site metadata [OBSERVED E-N] |
+| Graph `/sites/{id}/drives`, `/sites/{id}/lists` on a site with NO grant (spboth) | no grant | 200 with an EMPTY `value` [OBSERVED E-N] |
 | Graph `/drive/root/children`, SharePoint REST `/_api/web` on sites with NO grant (spboth) | no grant | 403, 403 [OBSERVED E-N] |
 
 Conclusion: the O2 app reads mirror-a through both APIs with one `read` grant. It cannot read the members of an
 "only members can view membership" group, so that group stays an unresolvable principal. Graph Sites.Selected without a
-grant still returns site, drive and list METADATA (status 200; bodies not inspected) but no content (403). So a 200 on
-`/sites/{path}` does not prove a grant exists. In E-J the same calls were 401 only because the app was new. Note that in E-J at 08:16 the same app (then 25 min old) got 403 on `/sites/{host}:{path}` with no grant, so whether site metadata is readable without a grant may change while a new app propagates; never use a site-metadata read as the grant check, use a content read (`/drive/root/children` or `_api/web`).
+grant returns the site's own metadata (200) and empty drive and list collections (200, `value: []`), but no content
+(403). So neither a 200 on the site lookup nor a 200 on `/drives` proves a grant: check for a non-empty drive list or a
+content read. In E-J (08:29 UTC, app ~40 min old, no grant anywhere) the exact same `/sites/{id}?$select=id,displayName`
+call returned 403; at 14:12 it returned 200. Two things changed in between, and E-N cannot tell which one caused it: the
+app's age, and the app now holding a grant on another site (mirror-a).
 
 ## Appendix: independent validation (main session)
 
