@@ -61,11 +61,13 @@ function thread(markdown: string): HTMLElement {
   return html
 }
 
-function linkTargets(markdown: string): string[] {
-  return Array.from(thread(markdown).querySelectorAll('a'), (a) =>
-    decodeURI(a.getAttribute('href') ?? ''),
-  )
+function linkTargets(html: HTMLElement): string[] {
+  return within(html)
+    .getAllByRole('link')
+    .map((a) => decodeURI(a.getAttribute('href') ?? ''))
 }
+
+const texts = (nodes: HTMLElement[]) => nodes.map((node) => node.textContent)
 
 type User = ReturnType<typeof userEvent.setup>
 
@@ -108,47 +110,49 @@ const TOOLBAR_ACTIONS: [string, (toolbar: HTMLElement, user: User) => Promise<vo
 
 const URL_WITH_MARKS = 'https://example.com/a_b/~c?q=*x*&r=`y`'
 
-const PASTES: [string, string, string, (html: HTMLElement) => void][] = [
+const PASTES: [string, string, string, (html: HTMLElement, box: HTMLElement) => void][] = [
   [
     'a fence',
     '```\nSELECT * FROM t_x\n```',
     '```\nSELECT * FROM t_x\n```',
-    (html) => expect(html.querySelector('pre > code')?.textContent).toBe('SELECT * FROM t_x\n'),
+    (html) => expect(within(html).getByRole('code').textContent).toBe('SELECT * FROM t_x\n'),
   ],
   [
     'a list',
     '- one\n- two',
     '- one\n- two',
     (html) => {
-      expect(html.querySelectorAll('ul')).toHaveLength(1)
-      expect(html.querySelectorAll('li')).toHaveLength(2)
+      expect(within(html).getAllByRole('list')).toHaveLength(1)
+      expect(texts(within(html).getAllByRole('listitem'))).toEqual(['one', 'two'])
     },
   ],
   [
     'a nested list',
     '- a\n    - b\n- c',
     '- a\n    - b\n- c',
-    (html) => expect(html.querySelector('ul > li > ul > li')?.textContent).toBe('b'),
+    (html) => {
+      const [outer, inner] = within(html).getAllByRole('list')
+      expect(outer?.contains(inner ?? null)).toBe(true)
+      expect(texts(within(inner as HTMLElement).getAllByRole('listitem'))).toEqual(['b'])
+    },
   ],
   [
     'a table',
     '| a | b |\n| --- | --- |\n| 1 | 2 |',
     '| a | b |\n| --- | --- |\n| 1 | 2 |',
-    (html) =>
-      expect(Array.from(html.querySelectorAll('th, td'), (c) => c.textContent)).toEqual([
-        'a',
-        'b',
-        '1',
-        '2',
-      ]),
+    (html) => {
+      const table = within(html).getByRole('table')
+      expect(texts(within(table).getAllByRole('columnheader'))).toEqual(['a', 'b'])
+      expect(texts(within(table).getAllByRole('cell'))).toEqual(['1', '2'])
+    },
   ],
   [
     'a stack trace with an indented line',
     'Traceback (most recent call last):\n  File "app.py", line 3, in <module>\n    raise ValueError("bad_id")\nValueError: bad_id',
     'Traceback (most recent call last):\n  File "app.py", line 3, in <module>\n    raise ValueError("bad\\_id")\nValueError: bad\\_id',
     (html) => {
-      expect(html.querySelector('pre')).toBeNull()
-      expect(html.querySelectorAll('p')).toHaveLength(1)
+      expect(within(html).queryByRole('code')).toBeNull()
+      expect(within(html).getAllByRole('paragraph')).toHaveLength(1)
       expect(html.textContent).toContain('raise ValueError("bad_id")')
     },
   ],
@@ -156,16 +160,16 @@ const PASTES: [string, string, string, (html: HTMLElement) => void][] = [
     'bold',
     '**bold** words',
     '**bold** words',
-    (html) => expect(html.querySelector('strong')?.textContent).toBe('bold'),
+    (html) => expect(within(html).getByRole('strong').textContent).toBe('bold'),
   ],
   [
     'a bare URL',
     `see ${URL_WITH_MARKS} ok`,
     `see ${URL_WITH_MARKS} ok`,
-    (html) =>
-      expect(
-        Array.from(html.querySelectorAll('a'), (a) => decodeURI(a.getAttribute('href') ?? '')),
-      ).toEqual([URL_WITH_MARKS]),
+    (html, box) => {
+      expect(linkTargets(html)).toEqual([URL_WITH_MARKS])
+      expect(within(box).getByRole('link').textContent).toBe(URL_WITH_MARKS)
+    },
   ],
 ]
 
@@ -227,17 +231,18 @@ describe('IssueCommentEditor', () => {
       const { box, exported, unmount } = await mountEditor()
       typeComment(box, 'word')
       selectAllText(box)
-      await apply(screen.getByRole('toolbar', { name: 'Formatting options' }), user)
+      const panel = screen.getByRole('dialog')
+      await apply(within(panel).getByRole('toolbar', { name: 'Formatting options' }), user)
       await waitFor(() => expect(exported(), name).toBe(expected))
       unmount()
     }
   })
 
-  it('exports a typed bare URL as typed, so the thread links the same address', async () => {
+  it('exports a bare URL as written, so the thread links the same address', async () => {
     const { box, exported } = await mountEditor()
     typeComment(box, `see ${URL_WITH_MARKS} ok`)
     await waitFor(() => expect(exported()).toBe(`see ${URL_WITH_MARKS} ok`))
-    expect(linkTargets(exported() ?? '')).toEqual([URL_WITH_MARKS])
+    expect(linkTargets(thread(exported() ?? ''))).toEqual([URL_WITH_MARKS])
   })
 
   it('reads a plain-text paste as markdown, so the thread shows what was pasted', async () => {
@@ -246,8 +251,9 @@ describe('IssueCommentEditor', () => {
       placeCaretAtEnd(box)
       expect(pasteInto(box, { text: pasted }), name).toBe(true)
       await waitFor(() => expect(exported(), name).toBe(expected))
-      expect(thread(expected).innerHTML, name).toBe(thread(pasted).innerHTML)
-      check(thread(expected))
+      const html = thread(expected)
+      if (expected !== pasted) expect(html.innerHTML, name).toBe(thread(pasted).innerHTML)
+      check(html, box)
       unmount()
     }
   })
