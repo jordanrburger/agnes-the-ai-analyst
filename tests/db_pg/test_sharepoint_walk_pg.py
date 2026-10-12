@@ -234,3 +234,38 @@ def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # n
         ("5", "ok"),
         ("9", "forbidden"),
     ]
+
+
+def test_failed_membership_refresh_keeps_the_last_complete_snapshot(graph, pg_env):  # noqa: F811
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("INSERT INTO users (id, email, name) VALUES ('u_full', 'u_full@x', 'u_full')"))
+        conn.execute(
+            sa.text(
+                "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
+                "VALUES ('u_full', :pt, 'full-oid', :t, 'u_full@x')"
+            ),
+            {"pt": memberships.entra_provider_type(), "t": TENANT},
+        )
+    asyncio.run(memberships.refresh_connection("conn1"))
+    repo = sharepoint_memberships_repo()
+    before = repo.user_snapshot("u_full")
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(
+                "UPDATE sp_membership_snapshots SET completed_at = completed_at - interval '1 day', last_attempt_at = last_attempt_at - interval '1 day'"
+            )
+        )
+    original = graph.handler
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("transitiveMemberOf/microsoft.graph.group"):
+            return httpx.Response(403)
+        return original(request)
+
+    graph.handler = failing
+    summary = asyncio.run(memberships.refresh_connection("conn1"))
+    after = repo.user_snapshot("u_full")
+    assert summary["users_failed"] == 1
+    assert after["generation"] == before["generation"] and after["members"] == before["members"]
+    assert after["last_attempt_status"] == "failed"
