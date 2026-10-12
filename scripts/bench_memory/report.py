@@ -134,8 +134,8 @@ def _session_models(admin: agnes.Admin | None, session_id: str | None) -> list[s
         calls = admin.session_calls(str(session_id))
     except httpx.HTTPError:
         return ["unrecorded"]
-    if agnes.refused_calls(calls):
-        return ["refused by the provider"]
+    if agnes.turn_failure(calls):
+        return ["did not complete"]
     return agnes.turn_models(calls) or ["unrecorded"]
 
 

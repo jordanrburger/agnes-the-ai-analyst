@@ -101,12 +101,15 @@ def turn_models(calls: list[dict]) -> list[str]:
     )
 
 
-def refused_calls(calls: list[dict]) -> list[str]:
-    return [
-        f"{call.get('error_type') or 'error'} (HTTP {call.get('http_status')})"
-        for call in calls
-        if call.get("workload") not in SIDE_WORKLOADS and call.get("status") == "error"
-    ]
+def turn_failure(calls: list[dict]) -> str | None:
+    turn = sorted(
+        (c for c in calls if c.get("workload") not in SIDE_WORKLOADS),
+        key=lambda c: (str(c.get("created_at") or ""), str(c.get("id") or "")),
+    )
+    if not turn or turn[-1].get("status") == "ok":
+        return None
+    last = turn[-1]
+    return f"{last.get('status')}: {last.get('error_type') or 'no error type'} (HTTP {last.get('http_status')})"
 
 
 def is_model(observed: str, pinned: str) -> bool:

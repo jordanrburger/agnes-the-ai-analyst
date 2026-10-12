@@ -240,7 +240,7 @@ def verify_models(
     for row in pending:
         calls = driver.admin.session_calls(row["session_id"])
         models = agnes.turn_models(calls)
-        refused = agnes.refused_calls(calls)
+        failure = agnes.turn_failure(calls)
         wrong = [m for m in models if not agnes.is_model(m, answer_model)]
         if wrong:
             raise WrongModel(
@@ -248,8 +248,8 @@ def verify_models(
                 "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
             )
         checked = row | {"models": models}
-        if refused:
-            checked["error"] = f"the provider refused {len(refused)} of the session's calls: {', '.join(refused[:3])}"
+        if failure:
+            checked["error"] = f"the session's last model call did not complete ({failure})"
         elif not models:
             checked["error"] = "no llm_calls rows for the session after the ledger's flush window; model unknown"
         append_jsonl(path, checked)

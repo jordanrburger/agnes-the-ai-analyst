@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.bench_memory.agnes import is_model, refused_calls, turn_models
+from scripts.bench_memory.agnes import is_model, turn_failure, turn_models
 from scripts.bench_memory.cbb_ask import (
     answered,
     knowledge_refs,
@@ -248,11 +248,17 @@ def test_a_turns_model_ignores_side_calls_and_the_run_refuses_an_unrecorded_engi
         {"workload": "auto_title", "model_requested": "claude-haiku-4-5"},
     ]
     assert turn_models(calls) == ["claude-opus-4-6"]
-    refused = {"workload": "agent_api", "status": "error", "error_type": "invalid_request_error", "http_status": 400}
-    assert refused_calls(calls) == []
-    assert refused_calls([*calls, refused, {**refused, "workload": "auto_title"}]) == [
-        "invalid_request_error (HTTP 400)"
+    refused = {"workload": "agent_api", "status": "error", "error_type": "overloaded", "http_status": 529}
+    retried = [
+        {**refused, "created_at": "2026-10-12T10:00:00"},
+        {"workload": "agent_api", "status": "ok", "created_at": "2026-10-12T10:00:05"},
     ]
+    assert turn_failure(retried) is None
+    assert turn_failure([*retried, {**refused, "created_at": "2026-10-12T10:00:09"}]) == "error: overloaded (HTTP 529)"
+    cut = {"workload": "agent_api", "status": "incomplete", "http_status": 200, "created_at": "2026-10-12T10:00:09"}
+    assert turn_failure([*retried, cut]) == "incomplete: no error type (HTTP 200)"
+    late_title = {"workload": "auto_title", "status": "error", "created_at": "2026-10-12T10:01:00"}
+    assert turn_failure([*retried, late_title]) is None
     assert is_model("claude-sonnet-5-5-20260301", "claude-sonnet-5-5")
     assert not is_model("claude-sonnet-5-5-preview", "claude-sonnet-5-5")
     assert not is_model("claude-opus-4-6", "claude-sonnet-5-5")
