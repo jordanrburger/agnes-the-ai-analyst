@@ -2057,7 +2057,9 @@ class ArtifactsService:
             report_actions.require_enabled()
         return normalized
 
-    def _sealed_actions(self, actions: list[dict] | None, manifest: Manifest | None, actor: Any) -> list[dict] | None:
+    def _sealed_actions(
+        self, actions: list[dict] | None, manifest: Manifest | None, actor: Any
+    ) -> list[dict] | None:
         if not actions:
             return None
         from src.artifacts import actions as report_actions
