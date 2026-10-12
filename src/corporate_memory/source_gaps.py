@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from src.semantic.addresses import glossary_entries
@@ -21,7 +22,13 @@ def normalise_name(value: Any) -> str:
 
 
 def _singular(name: str) -> str:
-    return name[:-1] if name.endswith("s") and not name.endswith("ss") else name
+    return name[:-1] if name.endswith("s") and not name.endswith(("ss", "us", "is")) else name
+
+
+@dataclass(frozen=True)
+class SemanticCoverage:
+    names: frozenset[str] = frozenset()
+    unmodelled_tables: frozenset[str] = frozenset()
 
 
 def _dataset_names(dataset: Mapping) -> set[str]:
@@ -57,14 +64,24 @@ def semantic_layer_names(rows: Iterable[Mapping]) -> frozenset[str]:
     return frozenset(names)
 
 
-def load_semantic_layer_names() -> frozenset[str]:
-    from src.repositories import semantic_model_repo
+def unmodelled_tables(rows: Iterable[Mapping], names: frozenset[str]) -> frozenset[str]:
+    tables: set[str] = set()
+    for row in rows:
+        forms = {_singular(normalise_name(row.get(key))) for key in ("id", "name")} - {""}
+        if forms and not forms & names:
+            tables |= forms
+    return frozenset(tables)
+
+
+def load_semantic_coverage() -> SemanticCoverage:
+    from src.repositories import semantic_model_repo, table_registry_repo
 
     try:
-        return semantic_layer_names(semantic_model_repo().list_all())
+        names = semantic_layer_names(semantic_model_repo().list_all())
+        return SemanticCoverage(names, unmodelled_tables(table_registry_repo().list_all(), names))
     except Exception:
         logger.exception("memory-improvement: semantic models unreadable; no source gap is held for them")
-        return frozenset()
+        return SemanticCoverage()
 
 
 def _variants(entity: Any) -> set[str]:
@@ -73,11 +90,15 @@ def _variants(entity: Any) -> set[str]:
     for suffix in _KIND_SUFFIXES:
         if name.endswith(suffix):
             variants.add(name[: -len(suffix)].strip())
+    variants.update(v.rsplit("/", 1)[-1] for v in list(variants) if "/" in v)
     variants.update(v.split(".", 1)[0] for v in list(variants) if "." in v)
     return {_singular(v) for v in variants} - {""}
 
 
-def belongs_to_semantic_layer(signal: Mapping, names: frozenset[str]) -> bool:
-    if signal.get("signal_kind") != SOURCE_GAP or not names:
+def belongs_to_semantic_layer(signal: Mapping, coverage: SemanticCoverage) -> bool:
+    if signal.get("signal_kind") != SOURCE_GAP or not coverage.names:
         return False
-    return any(_variants(entity) & names for entity in signal.get("entities") or [])
+    named = [_variants(entity) for entity in signal.get("entities") or []]
+    if any(variants & coverage.unmodelled_tables for variants in named):
+        return False
+    return any(variants & coverage.names for variants in named)

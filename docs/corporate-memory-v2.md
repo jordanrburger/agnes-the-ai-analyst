@@ -167,8 +167,9 @@ conversation at a time. `user_taught`, `user_corrected` and `source_gap`
 signals each become a decision. A `source_gap` signal describes a gap the
 assistant found in what is written down about the data. When one of its
 entities names a dataset, field, metric or glossary term of a valid semantic
-model, the fix belongs in that model, so the agent holds the signal and opens
-no memory proposal; routing it to a semantic-model edit arrives with the
+model, and none names a registered table no semantic model covers, the fix
+belongs in that model, so the agent holds the signal and opens no memory
+proposal; routing it to a semantic-model edit arrives with the
 semantic-annotations work, and the run counts these in `held_source_gaps`. A
 source gap about a table no semantic model covers still becomes a memory
 proposal, the stopgap. `knowledge_missing` signals produce no proposal. In both

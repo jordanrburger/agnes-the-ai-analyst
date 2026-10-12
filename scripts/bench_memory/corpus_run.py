@@ -417,6 +417,10 @@ def _verdict(report: Report) -> str:
     return "meets criterion 2" if report.passes() else "misses criterion 2"
 
 
+def _held_source_gaps(meta: dict) -> int:
+    return sum(int((run or {}).get("held_source_gaps") or 0) for run in meta.get("improvement_runs") or [])
+
+
 def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str:
     lines = [
         "# Labelled corpus run",
@@ -425,6 +429,7 @@ def _markdown(report: Report, costs: dict, diagnostics: dict, meta: dict) -> str
         f"- Conversations analysed: {meta['analysed']} of {meta['total']}; proposals: {report.proposals}",
         f"- **Result: {_verdict(report)}**",
         f"- Judge failures (scored as unmatched; fix with matches-override.json): {len(meta.get('judge_errors') or {})}",
+        f"- Source gaps held for the semantic layer (not proposals, so not scored): {_held_source_gaps(meta)}",
         "",
         "| Measure | Value | Target |",
         "|---|---|---|",
