@@ -1374,8 +1374,10 @@ function spAccessWalk(connId) {
   return _spSimplePost(connId, "/access/walk", "Permission walk queued.");
 }
 
+const _num = (v) => _esc(String(v ?? 0));
+
 function _spCountsText(obj) {
-  const parts = Object.entries(obj || {}).map(([k, v]) => `${_esc(k)} ${_esc(typeof v === "object" ? JSON.stringify(v) : v)}`);
+  const parts = Object.entries(obj || {}).map(([k, v]) => `${_esc(String(k))} ${_esc(typeof v === "object" ? JSON.stringify(v) : String(v ?? ""))}`);
   return parts.length ? parts.join(", ") : "none";
 }
 
@@ -1386,7 +1388,7 @@ function _spDocPermissionsHtml(body) {
       const b = d.bindings || {};
       const stats = d.walk_stats || {};
       const err = d.walk_error ? `<br><span style="color:var(--ds-accent-danger-ink)">${_esc(d.walk_error)}</span>` : "";
-      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.delta_status)}${d.delta_synced_at ? `, last ${_esc(d.delta_synced_at)}` : ""}${d.fresh ? " · ready" : " · <b>not ready</b> (no completed walk within the staleness limit)"} · ACL Sets ok ${_esc(sets.ok || 0)}, partial ${_esc(sets.partial || 0)}, last read failed ${_esc(sets.last_read_failed || 0)} · files bound ${_esc(b.verified || 0)}, unverified ${_esc(b.unverified || 0)}${stats.seconds ? ` · ${_esc(stats.seconds)} s` : ""}${err}</li>`;
+      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.delta_status)}${d.delta_synced_at ? `, last ${_esc(String(d.delta_synced_at))}` : ""}${d.fresh ? " · ready" : " · <b>not ready</b> (no completed walk within the staleness limit)"} · ACL Sets ok ${_num(sets.ok)}, partial ${_num(sets.partial)}, last read failed ${_num(sets.last_read_failed)} · files bound ${_num(b.verified)}, unverified ${_num(b.unverified)}${stats.seconds ? ` · ${_num(stats.seconds)} s` : ""}${err}</li>`;
     })
     .join("");
   const e = body.entries || {};
@@ -1399,13 +1401,13 @@ function _spDocPermissionsHtml(body) {
   return `<ul class="ds-sp-scopes">
     ${drives || (notWalked ? "" : "<li>No permission walk yet — use “Read permissions now”.</li>")}
     ${notWalked}
-    <li><b>Ignored permission entries</b>: ${_esc(e.ignored_total || 0)} (${_spCountsText(e.ignored_entries)}; hidden-membership groups ${_esc(e.hidden_membership_entries || 0)})</li>
-    <li><b>Redeemed organization links</b>: ${_esc(e.redeemed_link_files || 0)} file(s), ${_esc(e.redeemed_link_redeemers || 0)} redeemer(s) — they grant nothing in Agnes</li>
+    <li><b>Ignored permission entries</b>: ${_num(e.ignored_total)} (hidden-membership groups ${_num(e.hidden_membership_entries)}; other kinds: ${_spCountsText(e.ignored_entries)})</li>
+    <li><b>Redeemed organization links</b>: ${_num(e.redeemed_link_files)} file(s), ${_num(e.redeemed_link_redeemers)} redeemer(s) — they grant nothing in Agnes</li>
     <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
     <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") : "none"}</li>
     <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>
-    <li><b>SharePoint files with no binding</b>: ${_esc(files.unbound || 0)} (without a source anchor: ${_esc(files.unanchored || 0)})</li>
-    <li><b>Ready for the document read model</b>: classification pending ${_esc(r.origin_classification_pending || 0)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"} · files hidden until their drive is ready ${_esc(r.files_not_ready || 0)}</li>
+    <li><b>SharePoint files with no binding</b>: ${_num(files.unbound)} (without a source anchor: ${_num(files.unanchored)})</li>
+    <li><b>Ready for the document read model</b>: classification pending ${_num(r.origin_classification_pending)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"} · files hidden until their drive is ready ${_num(r.files_not_ready)}</li>
   </ul>`;
 }
 
