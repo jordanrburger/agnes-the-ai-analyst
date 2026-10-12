@@ -4,7 +4,7 @@
     "state": "staged"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Adoption",
     "chrome": "admin",
     "admin": true
