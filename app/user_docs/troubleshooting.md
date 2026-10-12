@@ -191,9 +191,9 @@ To follow up, open [My reports](/me/issues). It shows each report's status,
 any replies and the full comment thread, where you can add more details and attach up to five
 files to a comment: browse for them, drop them anywhere on the comment box
 (the text you are writing included), or paste a screenshot.
-A comment can be formatted: the toolbar above the box offers bold, italic,
-code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I work
-too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
+A comment can be formatted: the comment box's formatting toolbar offers bold,
+italic, code, links, headings, lists, quotes and code blocks; Cmd/Ctrl+B and I
+work too, as does Markdown you type (`**bold**`, `- ` for a list). Text you paste is
 read as Markdown, so a pasted list, table or code block keeps its shape; paste
 a log inside a code block to keep it exactly as copied. A web address is sent
 as you typed it. The box shows the formatting as you write, and Cmd/Ctrl+Enter
