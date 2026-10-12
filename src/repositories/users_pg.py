@@ -184,20 +184,25 @@ class UsersPgRepository:
             )
             params["group_id"] = group_id
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        order = "ORDER BY u.created_at DESC NULLS LAST, u.email"
         with self._engine.connect() as conn:
-            rows = (
-                conn.execute(
-                    sa.text(
-                        f"SELECT u.* FROM users u{where} ORDER BY u.created_at DESC NULLS LAST, u.email"
-                        + ("" if search else " LIMIT :limit")
+            if search:
+                narrow = conn.execute(sa.text(f"SELECT u.id, u.name, u.email FROM users u{where} {order}"), params)
+                ids = [row["id"] for row in filter_people([dict(r) for r in narrow.mappings()], search)[:limit]]
+                if not ids:
+                    return []
+                full = conn.execute(
+                    sa.text("SELECT u.* FROM users u WHERE u.id IN :ids").bindparams(
+                        sa.bindparam("ids", expanding=True)
                     ),
-                    params,
+                    {"ids": ids},
                 )
-                .mappings()
-                .all()
+                by_id = {r["id"]: dict(r) for r in full.mappings()}
+                return [by_id[i] for i in ids if i in by_id]
+            rows = (
+                conn.execute(sa.text(f"SELECT u.* FROM users u{where} {order} LIMIT :limit"), params).mappings().all()
             )
-        found = [dict(r) for r in rows]
-        return filter_people(found, search)[:limit] if search else found
+        return [dict(r) for r in rows]
 
     def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Type-ahead search for the artifact sharing "Add person" picker

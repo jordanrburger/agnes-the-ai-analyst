@@ -320,16 +320,25 @@ class UserRepository:
             clauses.append("EXISTS (SELECT 1 FROM user_group_members m WHERE m.user_id = u.id AND m.group_id = ?)")
             params.append(group_id)
         where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-        sql = f"SELECT u.* FROM users u{where} ORDER BY u.created_at DESC NULLS LAST, u.email"
-        if not search:
-            sql += " LIMIT ?"
-            params.append(limit)
-        results = self.conn.execute(sql, params).fetchall()
+        order = "ORDER BY u.created_at DESC NULLS LAST, u.email"
+        if search:
+            narrow = self.conn.execute(f"SELECT u.id, u.name, u.email FROM users u{where} {order}", params).fetchall()
+            ids = [
+                row["id"]
+                for row in filter_people([{"id": r[0], "name": r[1], "email": r[2]} for r in narrow], search)[:limit]
+            ]
+            if not ids:
+                return []
+            marks = ",".join("?" for _ in ids)
+            results = self.conn.execute(f"SELECT u.* FROM users u WHERE u.id IN ({marks})", ids).fetchall()
+            columns = [desc[0] for desc in self.conn.description]
+            by_id = {row["id"]: row for row in (dict(zip(columns, r)) for r in results)}
+            return [by_id[i] for i in ids if i in by_id]
+        results = self.conn.execute(f"SELECT u.* FROM users u{where} {order} LIMIT ?", [*params, limit]).fetchall()
         if not results:
             return []
         columns = [desc[0] for desc in self.conn.description]
-        rows = [dict(zip(columns, row)) for row in results]
-        return filter_people(rows, search)[:limit] if search else rows
+        return [dict(zip(columns, row)) for row in results]
 
     def count_all(self) -> int:
         return self.conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
