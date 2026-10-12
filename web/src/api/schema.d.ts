@@ -509,11 +509,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Corporate Memory Admin
-         * @description Memory domains admin — admin-only: create, edit, share and delete the
-         *     domains corporate memory items are grouped in.
-         */
+        /** Corporate Memory Admin */
         get: operations["corporate_memory_admin_admin_corporate_memory_get"];
         put?: never;
         post?: never;
@@ -14598,6 +14594,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certification-requests/prefill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Certification Request Prefill
+         * @description Resolve the hints a report's "Request certification" link carries.
+         *
+         *     The query string is only a set of hints. The artifact must be readable by the
+         *     caller; the version, the query and the result id come back only when they
+         *     exist and belong to this caller, and the target is the metric or certified
+         *     query the entry is bound to, when the caller may read it.
+         */
+        get: operations["certification_request_prefill_api_certification_requests_prefill_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/certification-requests/suggestions": {
         parameters: {
             query?: never;
@@ -19978,6 +19999,50 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/memory/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Notes
+         * @description Your own Memory Notes, newest first: the notebook your conversations use. `status` keeps one of `pending`, `active`, `archived` or `suggested`.
+         */
+        get: operations["list_notes_api_me_memory_notes_get"];
+        put?: never;
+        /**
+         * Create Note
+         * @description Save a Memory Note you confirmed outside a chat, for instance in a Claude Code or Codex session. `personal` is active at once; `organization` is suggested for everyone and waits for a reviewer. `client` and `client_session_id` record the session it came from.
+         */
+        post: operations["create_note_api_me_memory_notes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/memory/notes/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Note
+         * @description Take one of your notes out of use. It moves to Removed on your notes page, where Restore brings it back.
+         */
+        delete: operations["remove_note_api_me_memory_notes__memory_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -31716,6 +31781,8 @@ export interface components {
             eligible: boolean;
             /** Findings */
             findings: components["schemas"]["ApprovalFinding"][];
+            /** Invalid Time Count */
+            invalid_time_count?: number | null;
             /** Metric Definition Hash */
             metric_definition_hash: string;
             /** Metric Id */
@@ -34453,6 +34520,20 @@ export interface components {
             query_name?: string | null;
             /** Result Id */
             result_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** CertificationRequestPrefill */
+        CertificationRequestPrefill: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title: string;
+            /** Query Name */
+            query_name?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            target?: components["schemas"]["PrefillTarget"] | null;
             /** Version Number */
             version_number?: number | null;
         };
@@ -41968,6 +42049,7 @@ export interface components {
             revision: number;
             /** Revisions */
             revisions: components["schemas"]["MemoryRevisionOut"][];
+            shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Statement */
             statement: string;
             /** Status */
@@ -42002,6 +42084,7 @@ export interface components {
             provenance: string;
             /** Revision */
             revision: number;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Statement */
             statement: string;
             /** Status */
@@ -42152,6 +42235,11 @@ export interface components {
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
+            /**
+             * Evidence Count
+             * @default 0
+             */
+            evidence_count: number;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -42159,6 +42247,11 @@ export interface components {
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
+            /** Signal Kinds */
+            signal_kinds?: {
+                [key: string]: number;
+            };
             /** Statement */
             statement: string;
             /** Status */
@@ -42200,6 +42293,11 @@ export interface components {
             /** Domain Ids */
             domain_ids: string[];
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
+            /**
+             * Evidence Count
+             * @default 0
+             */
+            evidence_count: number;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -42207,6 +42305,11 @@ export interface components {
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
+            /** Signal Kinds */
+            signal_kinds?: {
+                [key: string]: number;
+            };
             /** Statement */
             statement: string;
             /** Status */
@@ -42264,6 +42367,10 @@ export interface components {
             agent_id: string;
             /** Archived At */
             archived_at?: string | null;
+            /** Client */
+            client?: string | null;
+            /** Client Session Id */
+            client_session_id?: string | null;
             /** Content */
             content: string;
             /** Created At */
@@ -42293,6 +42400,20 @@ export interface components {
             status: string;
             /** Written By User Id */
             written_by_user_id?: string | null;
+        };
+        /** MemorySharedWithOut */
+        MemorySharedWithOut: {
+            /** Groups */
+            groups: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "everyone" | "groups" | "admins_only";
+            /** Narrowed By */
+            narrowed_by: string[];
+            /** Unshared Domains */
+            unshared_domains: string[];
         };
         /** MemorySignalOut */
         MemorySignalOut: {
@@ -42854,6 +42975,57 @@ export interface components {
             text: string;
             /** Turn Id */
             turn_id: string;
+        };
+        /** NoteCreateRequest */
+        NoteCreateRequest: {
+            /** Client */
+            client?: ("claude_code" | "codex") | null;
+            /** Client Session Id */
+            client_session_id?: string | null;
+            /** Content */
+            content: string;
+            /**
+             * Origin
+             * @default stated
+             * @enum {string}
+             */
+            origin: "stated" | "observed";
+            /** Reason */
+            reason?: string | null;
+            /** Replaces */
+            replaces?: string | null;
+            /**
+             * Scope
+             * @default personal
+             * @enum {string}
+             */
+            scope: "personal" | "organization";
+        };
+        /** NoteWritten */
+        NoteWritten: {
+            /** Agent Id */
+            agent_id: string;
+            /** Client */
+            client?: string | null;
+            /** Client Session Id */
+            client_session_id?: string | null;
+            /**
+             * Flags
+             * @default []
+             */
+            flags: {
+                [key: string]: unknown;
+            }[];
+            /** Id */
+            id: string;
+            /** Replaces */
+            replaces?: string | null;
+            /** Scope */
+            scope: string;
+            /** Signal Id */
+            signal_id?: string | null;
+            /** Status */
+            status: string;
         };
         /** NoticeControlResult */
         NoticeControlResult: {
@@ -44143,6 +44315,18 @@ export interface components {
         PreferredLanguage: {
             /** Language */
             language?: ("cs" | "en") | null;
+        };
+        /** PrefillTarget */
+        PrefillTarget: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "metric" | "certified_query";
+            /** Label */
+            label: string;
         };
         /**
          * PreviewAgentRequest
@@ -51623,9 +51807,7 @@ export interface operations {
     corporate_memory_admin_admin_corporate_memory_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -51637,16 +51819,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": unknown;
                 };
             };
         };
@@ -79418,6 +79591,56 @@ export interface operations {
             };
         };
     };
+    certification_request_prefill_api_certification_requests_prefill_get: {
+        parameters: {
+            query: {
+                artifact: string;
+                version?: number | null;
+                query?: string | null;
+                result?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequestPrefill"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     certification_request_suggestions_api_certification_requests_suggestions_get: {
         parameters: {
             query: {
@@ -89165,6 +89388,147 @@ export interface operations {
             };
         };
     };
+    list_notes_api_me_memory_notes_get: {
+        parameters: {
+            query?: {
+                status?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_note_api_me_memory_notes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteWritten"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_note_api_me_memory_notes__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                memory_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_onboarded_api_me_onboarded_post: {
         parameters: {
             query?: never;
@@ -91612,7 +91976,9 @@ export interface operations {
     };
     preview_metric_approval_api_metric_approvals__metric_id__preview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                time_column_cast?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

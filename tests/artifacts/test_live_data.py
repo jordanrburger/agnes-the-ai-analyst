@@ -187,7 +187,7 @@ def repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def svc(repos, store, limits):
+def svc(repos, store, limits, live):
     from src.artifacts.service import ArtifactsService
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
@@ -207,6 +207,7 @@ def svc(repos, store, limits):
             "upload_grace_seconds": 900,
         },
         design_systems_repo=DesignSystemsPgRepository(engine),
+        live_data=live,
     )
 
 
@@ -413,6 +414,7 @@ def test_a_superseded_refresh_writes_nothing(svc, repos, live, monkeypatch):
     stale["head_version"] = (pub["head_version"] or 1) + 5  # the head moved on
     out = live.refresh_shared(stale, actor_user_id="u1")
     assert out["refreshed"] is False and out.get("superseded") is True
+    assert out["head_moved_to"] == pub["head_version"]
     assert repos["data"].latest_generation(pub["id"]) == 1
 
 
@@ -1014,6 +1016,36 @@ def _replace_head_queries(svc, repos, pub, queries) -> dict:
     return repos["pub"].get(pub["id"])
 
 
+def test_a_shared_artifact_refuses_a_version_whose_tables_its_account_cannot_read(svc, repos, access):
+    pub = _artifact(svc, repos, mode="shared")
+    access.denied.add(("svc", "orders"))
+    with pytest.raises(ArtifactError) as exc:
+        _replace_head_queries(svc, repos, pub, [QUERIES[1]])
+    assert exc.value.code == "identity_cannot_read" and exc.value.status == 409
+    assert exc.value.extra["tables"] == ["orders"]
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+
+    access.denied.clear()
+    pub = _replace_head_queries(svc, repos, pub, [])
+    access.denied.add(("svc", "orders"))
+    for older_head in (
+        lambda: svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=1),
+        lambda: svc.submit_version(
+            actor={"id": "u1"},
+            artifact_id=pub["id"],
+            content={"html": "<p>c</p>"},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        ),
+    ):
+        with pytest.raises(ArtifactError) as exc:
+            older_head()
+        assert exc.value.code == "identity_cannot_read"
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
+
+
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):
     """A stored snapshot outlives its query; the token must not reach it."""
     pub = _artifact(svc, repos, mode="shared")
@@ -1573,6 +1605,64 @@ def test_enqueue_refresh_carries_whether_a_principal_asked(live, repos):
     live.enqueue_refresh("p1", "u1", by_principal=True)
     live.enqueue_refresh("p2", "u1")
     assert [p["requested_by_principal"] for p in payloads] == [True, False]
+
+
+def test_initial_shared_run_is_enqueued_once_and_only_when_nothing_is_current(svc, repos, live, audience):
+    jobs: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **_kw):
+            jobs.append(payload)
+            return {"id": f"job{len(jobs)}"}
+
+    live._jobs = _Jobs()
+    pub = _artifact(svc, repos, mode="shared")
+    assert live.enqueue_initial_run(pub, "u1", by_principal=True) == "job1"
+    assert jobs[0]["requested_by_principal"] is True
+    audience.ok = False
+    assert live.enqueue_initial_run(pub, "u1") is None
+    audience.ok = True
+    live.refresh_shared(pub, actor_user_id="u1")
+    assert live.enqueue_initial_run(pub, "u1") is None
+    viewer_pub = _artifact(svc, repos, mode="viewer")
+    assert live.enqueue_initial_run(viewer_pub, "u1") is None
+    assert len(jobs) == 1
+
+
+@pytest.fixture
+def queued_jobs(live, monkeypatch):
+    jobs: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **kw):
+            jobs.append({**payload, "key": kw.get("idempotency_key")})
+            return {"id": f"job{len(jobs)}"}
+
+    live._jobs = _Jobs()
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    return jobs
+
+
+def test_pinning_another_version_queues_a_run_when_its_queries_have_no_snapshot(svc, repos, live, queued_jobs):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    pub = _replace_head_queries(svc, repos, pub, [{"name": "other", "sql": "SELECT 3 AS n FROM orders"}])
+    queued_jobs.clear()
+    svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=1)
+    assert queued_jobs == []
+    svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=2)
+    assert len(queued_jobs) == 1
+
+
+def test_a_partial_settings_change_that_invalidates_the_snapshot_queues_a_run(
+    svc, repos, live, queued_jobs, monkeypatch
+):
+    monkeypatch.setattr(svc, "_require_audience_covers", lambda *a, **k: None)
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    queued_jobs.clear()
+    svc.set_data_settings(actor={"id": "u1"}, artifact_id=pub["id"], remote_allowed=True)
+    assert len(queued_jobs) == 1
 
 
 def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, live, emitted):

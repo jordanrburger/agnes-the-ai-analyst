@@ -276,11 +276,14 @@ def test_create_accepts_note_attributes_on_both_backends(repo):
         origin="observed",
         reason="asked for litres three times",
         replaces_id="older",
+        client="claude_code",
+        client_session_id="sess-1",
     )
     row = repo.get("n1")
     assert row["content"] == "Report volumes in litres."
     assert row.get("origin") in ("observed", None)
     assert row.get("replaces_id") in ("older", None)
+    assert row.get("client_session_id") in ("sess-1", None)
 
 
 def test_approve_without_a_replacement_activates_only_that_note(repo):
@@ -303,9 +306,12 @@ def test_pg_stores_note_attributes(repo):
         origin="observed",
         reason="asked three times",
         replaces_id="older",
+        client="codex",
+        client_session_id="thread-7",
     )
     row = repo.get("n2")
     assert (row["origin"], row["reason"], row["replaces_id"]) == ("observed", "asked three times", "older")
+    assert (row["client"], row["client_session_id"]) == ("codex", "thread-7")
 
 
 def test_pg_approve_archives_the_replaced_note_of_the_same_agent_only(repo):

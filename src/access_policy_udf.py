@@ -135,11 +135,7 @@ def _hmac_hex(value: Any) -> str | None:
     return hmac.new(key, str(value).encode("utf-8"), hashlib.sha256).hexdigest()
 
 
-#: DuckDB's own wording for "this name is taken on this connection"
-#: (``NotImplementedException: A function by the name of 'x' is already
-#: created``). Matched only as a fast path -- the authoritative check is the
-#: catalog lookup below, which runs whenever the message does not match.
-_ALREADY_CREATED_MARKER = "already created"
+_ALREADY_CREATED_MARKERS = ("already created", "already exists")
 
 
 def register_policy_udfs(conn: Any) -> None:
@@ -172,7 +168,8 @@ def register_policy_udfs(conn: Any) -> None:
     try:
         conn.create_function(POLICY_HMAC_FUNCTION, _hmac_hex, ["VARCHAR"], "VARCHAR")
     except Exception as exc:
-        if _ALREADY_CREATED_MARKER in str(exc).lower() or _is_registered(conn):
+        message = str(exc).lower()
+        if any(marker in message for marker in _ALREADY_CREATED_MARKERS) or _is_registered(conn):
             return
         logger.warning("could not register the %s policy function on this connection: %s", POLICY_HMAC_FUNCTION, exc)
 

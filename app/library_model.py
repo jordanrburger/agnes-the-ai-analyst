@@ -2289,11 +2289,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         row_meta = e.category or ""
                     else:
                         n_items = dom_counts.get(e.id, 0)
-                        # A domain with KNOWN-zero content has nothing to opt
-                        # into — same rule as the standalone page
-                        # (_has_content): hidden unless the mandate itself is
-                        # required. Admins manage empty placeholders at
-                        # /admin/corporate-memory#domains.
                         if n_items == 0 and e.requirement != "required":
                             continue
                         row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"
@@ -2731,6 +2726,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _glossary_count = 0
         _has_readable_model = False
         _model_count = 0
+        _certified_query_count = 0
 
         try:
             from src.rbac import get_accessible_tables
@@ -2796,7 +2792,21 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         except Exception as e:  # noqa: BLE001 — one lost count, not the row
             logger.warning("/library: could not resolve a readable semantic model: %s", e)
 
-        if _visible_metrics or _glossary_count or _has_readable_model:
+        try:
+            from app.instance_config import get_metric_governance_enabled
+
+            if get_metric_governance_enabled():
+                from app.api.certified_queries import _Reach
+                from src.repositories import certified_queries_repo
+
+                _reach = _Reach(auth.user, conn)
+                _certified_query_count = sum(
+                    1 for q in certified_queries_repo().list_active() if _reach.readable(q["sql"])
+                )
+        except Exception as e:  # noqa: BLE001 — one lost count, not the row
+            logger.warning("/library: could not count certified queries: %s", e)
+
+        if _visible_metrics or _glossary_count or _has_readable_model or _certified_query_count:
             library_definitions = {
                 # First in the sentence, because it is the thing that CONTAINS
                 # the other two: a metric and a glossary term are declared by a
@@ -2808,33 +2818,15 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # The sentence says "N glossary terms"; N saturates at the
                 # read limit, so say so rather than stating a cap as a total.
                 "glossary_count_label": _glossary_count_label(_glossary_count),
-                # Where the strip's ONE link lands. The strip offers a single
-                # call to action by design — two competing links beside a
-                # sentence is the band this replaced — so the target has to
-                # carry what the two links used to say between them.
-                #
-                # Always the Metrics tab, for every caller. The fork this
-                # replaced sent a reader who could read a document to the bare
-                # `/semantic-layer` (its Models tab) and everyone else to the
-                # metrics — written before this card's own copy became "21
-                # metrics, 12 glossary terms". Against that sentence the Models
-                # tab shows NEITHER of the two things just counted: the reader
-                # clicks a promise about words and numbers and arrives at a list
-                # of documents. The tab strip carries them on to the models in
-                # one click, which is the right way round.
-                # ...with one exception the paragraph above did not consider:
-                # an instance that HAS a semantic layer but no metrics in it.
-                # Sending that reader to the metrics tab lands them on the one
-                # empty list on the page, having just been told the layer holds
-                # 40 glossary terms (Devin Review on #2069). Pick the first tab
-                # that actually holds something, in the order the card counts
-                # them; metrics stay the default whenever they exist.
+                "certified_query_count": _certified_query_count,
                 "browse_href": (
-                    "/semantic-layer?tab=all_metrics"
+                    "/semantic-layer"
+                    if _has_readable_model
+                    else "/semantic-layer?tab=all_metrics"
                     if _visible_metrics
                     else "/semantic-layer?tab=all_glossary"
                     if _glossary_count
-                    else "/semantic-layer"
+                    else "/certified-queries"
                 ),
             }
     except Exception as e:

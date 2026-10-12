@@ -1,10 +1,30 @@
 {
   "path": "/me/activity",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "Activity center",
+    "chrome": "app",
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,
     "masks": []
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/me_activity.html",
+        "app/web/static/css/catalog_card.css",
+        "app/web/static/css/section_card.css"
+      ],
+      "react": [
+        "web/src/routes/me/activity.tsx",
+        "web/src/features/me-activity/"
+      ]
+    },
+    "shared": []
   }
 }

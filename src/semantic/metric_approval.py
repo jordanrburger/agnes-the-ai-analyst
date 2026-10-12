@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
+import duckdb
 import sqlglot
 from sqlglot import exp
 
@@ -177,6 +178,9 @@ def table_findings(metric: dict[str, Any], normalized: dict[str, Any], today: An
     column_findings = column_existence_findings(normalized, table["id"], table["name"])
     if column_findings:
         return column_findings
+    type_findings = time_column_type_findings(normalized, table)
+    if type_findings:
+        return type_findings
     return probe_contract(normalized, table["name"], today)
 
 
@@ -197,10 +201,60 @@ def table_column_names(table_id: str, table_name: str) -> set[str]:
     return {str(c["name"]).lower() for c in profile.get("columns") or [] if c.get("name")}
 
 
+def table_column_types(table: dict[str, Any]) -> dict[str, str] | None:
+    from app.utils import LOCAL_PARQUET_READ_EXPR, resolve_local_parquet_glob
+    from src.db import _open_duckdb
+
+    if str(table.get("query_mode") or "").lower() == "remote":
+        return None
+    parquet = resolve_local_parquet_glob(table["id"], table.get("source_type"), registry_name=table.get("name"))
+    if parquet is None:
+        return None
+    connection = _open_duckdb(":memory:")
+    try:
+        described = connection.execute(f"DESCRIBE SELECT * FROM {LOCAL_PARQUET_READ_EXPR}", [parquet]).fetchall()
+    except duckdb.Error:
+        return None
+    finally:
+        connection.close()
+    return {str(row[0]).lower(): str(row[1]).upper() for row in described}
+
+
+def is_temporal_type(column_type: str) -> bool:
+    return column_type == "DATE" or column_type.startswith("TIMESTAMP")
+
+
+def time_column_type_findings(contract: dict[str, Any], table: dict[str, Any]) -> list[Finding]:
+    types = table_column_types(table)
+    column_type = (types or {}).get(contract["time_column"].lower())
+    if column_type is None or is_temporal_type(column_type):
+        return []
+    if contract.get("time_column_cast") and column_type == "VARCHAR":
+        return []
+    hint = (
+        "set time_column_cast to DATE or TIMESTAMP to convert text"
+        if column_type == "VARCHAR"
+        else "the time column must be a DATE or TIMESTAMP column"
+    )
+    return [
+        Finding(
+            "time_column",
+            "time_column_not_temporal",
+            f"time column '{contract['time_column']}' has type {column_type}; {hint}",
+        )
+    ]
+
+
 def column_existence_findings(contract: dict[str, Any], table_id: str, table_name: str) -> list[Finding]:
     known = table_column_names(table_id, table_name)
     if not known:
-        return [Finding("table", "columns_unknown", f"column metadata for table '{table_id}' is not available yet")]
+        return [
+            Finding(
+                "table",
+                "columns_unknown",
+                f"column metadata for table '{table_id}' is not available yet; refresh the table's profile and try again",
+            )
+        ]
     return [
         Finding(path, "unknown_column", f"column '{name}' does not exist on table '{table_id}'")
         for path, name in referenced_columns(contract)

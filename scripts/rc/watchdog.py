@@ -140,44 +140,48 @@ def describe(state: StepState, workflow_url: str) -> str:
     return f"{step.id}: the run ended {state.run.conclusion or 'without a conclusion'} ({state.run.url})"
 
 
-def _failed_at(run: runs.RunInfo) -> str:
+def _location(run: runs.RunInfo) -> str:
     if run.failed_step and run.failed_job:
-        return f" at '{run.failed_step}' in job '{run.failed_job}'"
+        return f" on '{run.failed_step}' in job '{run.failed_job}'"
     if run.failed_job:
         return f" in job '{run.failed_job}'"
     return ""
 
 
-def _where_failed(run: runs.RunInfo) -> str:
-    if run.failed_step:
-        return f" at '{run.failed_step}'"
-    if run.failed_job:
-        return f" in job '{run.failed_job}'"
-    return ""
+def _ended(run: runs.RunInfo) -> str:
+    return "failed" if run.conclusion == "failure" else f"ended {run.conclusion}"
+
+
+def _runs(count: int) -> str:
+    return "run" if count == 1 else "runs"
 
 
 def describe_failures(state: StepState) -> str:
     failures = state.failures
-    noun = "run" if len(failures) == 1 else "runs"
-    where = "in the window" if all(run.in_window for run in failures) else "tonight"
-    groups: dict[tuple[str, str], int] = {}
+    groups: dict[tuple[str, str, str], int] = {}
     for run in failures:
-        key = (_where_failed(run), run.error)
+        key = (_ended(run), _location(run), run.error)
         groups[key] = groups.get(key, 0) + 1
     if len(groups) == 1:
-        (at, error), _ = next(iter(groups.items()))
-        cause = f"{at}: {error}" if error else at
+        (ended, at, error), _ = next(iter(groups.items()))
+        cause = f"{ended}{at}: {error}" if error else f"{ended}{at}"
     else:
-        cause = ": " + "; ".join(
-            f"{count}{at}: {error}" if error else f"{count}{at}" for (at, error), count in groups.items()
+        cause = "failed: " + "; ".join(
+            f"{count} {_runs(count)} {ended}{at}: {error}" if error else f"{count} {_runs(count)} {ended}{at}"
+            for (ended, at, error), count in groups.items()
         )
     missed = f"{state.step.missed}: " if state.step.missed else ""
-    return f"{state.step.id}: {missed}{len(failures)} {noun} {where} failed{cause} (latest: {failures[0].url})"
+    if len(failures) == 1:
+        return f"{state.step.id}: {missed}{cause} ({failures[0].url})"
+    where = "in the window" if all(run.in_window for run in failures) else "tonight"
+    return f"{state.step.id}: {missed}{cause} ({len(failures)} runs {where}, latest: {failures[0].url})"
 
 
 def described(state: StepState, workflow_url: str) -> list[str]:
-    tried = [f"{state.step.id} run: ended {run.conclusion}{_failed_at(run)} ({run.url})" for run in state.failures]
-    return [describe(state, workflow_url), *tried]
+    line = describe(state, workflow_url)
+    if len(state.failures) < 2:
+        return [line]
+    return [line, *(f"{state.step.id} run: {_ended(run)}{_location(run)} ({run.url})" for run in state.failures)]
 
 
 def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
@@ -188,8 +192,9 @@ def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
         out.append("No successful rc-baseline run tonight.")
     if not out:
         out.append("Tonight's semaphore and baseline both arrived.")
-    out.extend(described(report.baseline, workflow_urls[report.baseline.step.id]))
-    for state in report.chain:
+    for state in (report.baseline, *report.chain):
+        if state.status == OK or (state.step.optional and state.status == MISSING and state is not report.stop):
+            continue
         out.extend(described(state, workflow_urls[state.step.id]))
     skipped = [
         state.step.id
@@ -208,9 +213,17 @@ def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
     return out
 
 
+def headline(report: Report) -> str:
+    if report.stop is not None:
+        return "the chain did not finish"
+    if report.baseline.status != OK:
+        return "no baseline"
+    return "all arrived"
+
+
 def render_summary(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> str:
     body = lines(report, workflow_urls)
-    title = f"## RC watchdog {report.night}: {'the chain did not finish' if report.alert else 'all arrived'}"
+    title = f"## RC watchdog {report.night}: {headline(report)}"
     return "\n".join([title, "", body[0], "", *[f"- {line}" for line in body[1:]], "", f"Run: {run_url}"]) + "\n"
 
 
@@ -251,8 +264,8 @@ def with_errors(github: runs.GitHub, repo: str, fetched: Fetched, error_chars: i
         if run.failed and run.failed_job_id:
             try:
                 error = gh_api.error_line(github.job_annotations(repo, run.failed_job_id), error_chars)
-            except runs.RunsError:
-                error = ""
+            except runs.RunsError as exc:
+                error = f"(the error text could not be read: {exc})"
             run = dataclasses.replace(run, error=error)
         out.append(run)
     return out
