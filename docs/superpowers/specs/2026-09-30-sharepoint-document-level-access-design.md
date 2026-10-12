@@ -339,7 +339,9 @@ with unique role assignments.
 
 New Postgres-only tables:
 
-- **`corpus_files.sp_origin`** — `non_sharepoint | sharepoint_pending | sharepoint_bound`.
+- **`corpus_files.sp_origin`** — `non_sharepoint | sharepoint_pending | sharepoint_bound`. (v7: the implementation
+  plan stores only `non_sharepoint | sharepoint`; "bound" is derived from the `sp_file_bindings` row, so a bind,
+  unbind or rebind never updates two tables. No read uses the pending/bound difference.)
   - This is the immutable source classification (principle §2.4). It is set at ingest from the source, never from
     the collection.
   - Both SharePoint states always go through the SharePoint gate, so a pending, unbound or binding-deleted file is
@@ -469,7 +471,13 @@ not advance past it.
 
 **Writers without the drive lease (v5).** Folder Reindex (§4) and any later on-demand path write content and an
 `unverified` binding only, then do `requested_gen += 1` on the drive so `sp-delta` verifies the binding under the
-lease. They never write `verified`, never move the cursor and never renew `delta_synced_at`.
+lease. They never write `verified`, never move the cursor and never renew `delta_synced_at`. (v7: such files already
+exist in SharePoint, so they do not appear in a delta page. Each `sp-delta` run therefore also binds the drive's
+`unverified` bindings to their nearest known ACL root and verifies them under the lease, fenced on the epoch.
+Ancestry for bindings, removal by absence, the in-scope filter and Folder Reindex comes from one resolver,
+`connectors/sharepoint/access/ancestry.py`, which follows Graph `parentReference` for items the walk has not seen and
+replaces `change_scope._AncestryWalker` and `_item_left_the_collection`. Each ACL set records `parent_acl_set_id`, so a
+root that loses its own permissions rebinds its subtree with one update.)
 
 **Removal by absence (v5).** When a full listing (first walk, `410` re-enumeration) does not return a bound item,
 the item is removed only after Graph confirms it left: reuse `_item_left_the_collection`
@@ -604,7 +612,7 @@ readable_sp_files(user) :=
   - any input snapshot is older than `:max_age`.
 - **`:max_age` is the staleness limit (D5): 24 h by default, set by an admin, clamped to 1–72 h.** (v4: ≤ 3 h; changed by H8b.)
 - `can_read_file(user, file)` is defined by `sp_origin`:
-  - **`sharepoint_bound` or `sharepoint_pending`:** the file is in `readable_sp_files` AND the collection-grant rule
+  - **SharePoint origin (`sharepoint_bound` or `sharepoint_pending`; v7: `sharepoint`):** the file is in `readable_sp_files` AND the collection-grant rule
     (only if an admin restricted the collection) AND the audience class.
   - **`non_sharepoint`:** today's rule, unchanged.
 - **The per-request cache TTL never exceeds the earliest expiry among its inputs.** Any change invalidates it through
@@ -868,8 +876,12 @@ database statements, including binding writes.
    `document` mode every surface not yet converted denies SharePoint content, to admins too. v7: the switch to
    `document` happens once, after every slice that converts a surface is deployed and the whole test plan passes, so
    in practice no surface is left unconverted. `collection` mode is exactly today's behaviour, also after a rollback;
-   libraries with sensitive documents are added only after the migration switch is removed. The original text
-   follows.) Old code cannot be told to refuse reads, so the cut-over is split into two releases:
+   libraries with sensitive documents are added only after the migration switch is removed. v7, after the plan
+   review: there is no switch guard and no process registry. Since `collection` mode is today's rule, no state makes
+   `document` wider than `collection` (an unclassified file follows today's rule, an old process serves today's
+   rule, an unwalked or stale drive hides its content), so a guard would protect availability only. Readiness is
+   shown on the connection page, and the one hard stop is that the origin classification has finished. Existing
+   webhook subscriptions are recreated once with `includesecuritywebhooks`. The original text follows.) Old code cannot be told to refuse reads, so the cut-over is split into two releases:
    1. **Release A (deny gate).** It ships `corpus_files.sp_origin` and the classification backfill. It denies
       SharePoint-origin content on every read surface, to admins too, while a gate flag `sharepoint.read_gate` is
       `closed`. It is deployed to every replica and worker before anything else changes.
@@ -1082,6 +1094,8 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | O3 decided: this plan ships its own SharePoint tables; they move onto the source-native store once that is implemented | §0.1 | Agreed with Zdeněk Šrotýř, 2026-10-12. |
 | Graph `User.Read.All` alone is enough for membership snapshots; `GroupMember.Read.All` is not needed | §6 | Experiments E-L and E-M, 2026-10-12. |
 | O2 decided (c): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint | §0.1, §6 | Product owner, 2026-10-12: the customer will not grant full control. Folder, library and web permission changes take the `410` path; hidden-membership groups grant nobody (N9). |
+| Plan review (Gemini, structural, 2026-10-12): no switch guard or process registry; one typed `sp_enforced` field and four named mode checks; the scope emits readable relations; `sp_origin` holds only the origin; one ancestry resolver with `parent_acl_set_id`; `sp-delta` verifies `unverified` bindings; existing subscriptions recreated with `includesecuritywebhooks`; generic dependency store with `legacy` records | §3.3, §7 | The guard protected availability, not security, once `collection` mode became today's rule; Folder Reindex files would otherwise stay hidden; the other changes delete duplicated state and helpers. |
+| H2 unchanged: in a channel not bound to an agent, the whole turn is buffered | §4, H2 | Gemini review 2026-10-12 proposed streaming until the first SharePoint mark and holding only the rest; the product owner rejected it on 2026-10-12 in favour of the simpler always-buffer flow. |
 | SharePoint-API `Sites.Selected` (site role `read`) is enough for site groups and role definitions | §6 | Research experiment E-H, 2026-10-12; the client already uses `Sites.Selected` for Graph. |
 | `collection` mode stays exactly today's rule; sensitive libraries are added after the switch is removed | §7 | Product owner, 2026-10-11: today every user may read every ingested document, so S21 is not a leak there; hiding files before the switch would only take content away. |
 
