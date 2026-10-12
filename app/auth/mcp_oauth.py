@@ -1221,8 +1221,10 @@ def _render_consent_page(
         redirect_target = f"an app on this computer (localhost:{port})"
     elif destination.scheme in ("http", "https"):
         redirect_target = host
-    else:
+    elif host:
         redirect_target = f"{destination.scheme}://{host}"
+    else:
+        redirect_target = f"{destination.scheme}:{destination.path}"
     esc_redirect_target = _esc(redirect_target)
     capability_items = "".join(f"<li>{html.escape(line)}</li>" for line in _access_summary(list(scopes or [])))
     return _page_shell(

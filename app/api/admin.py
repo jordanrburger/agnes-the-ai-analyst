@@ -1641,10 +1641,26 @@ def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]])
     if not isinstance(patch, dict):
         return
     value = patch.get("oauth_redirect_uri_allowlist")
-    if isinstance(value, list) and [item.strip() for item in value if isinstance(item, str)] == list(
+    if not isinstance(value, list) or [item.strip() for item in value if isinstance(item, str)] != list(
         MCP_OAUTH_REDIRECT_URI_DEFAULTS
     ):
-        patch["oauth_redirect_uri_allowlist"] = None
+        return
+    if _static_mcp_redirect_allowlist_is_set():
+        return
+    patch["oauth_redirect_uri_allowlist"] = None
+
+
+def _static_mcp_redirect_allowlist_is_set() -> bool:
+    try:
+        from config.loader import load_instance_config as load_static_instance_config
+
+        static_mcp = (load_static_instance_config() or {}).get("mcp")
+    except FileNotFoundError:
+        return False
+    except Exception:
+        logger.exception("could not read the static instance.yaml; keeping the explicit redirect allowlist")
+        return True
+    return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
 
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:

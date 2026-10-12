@@ -2076,6 +2076,7 @@ def test_consent_refuses_redirect_removed_while_pending(seeded_app, action):
         ("http://localhost:9999/callback", "an app on this computer (localhost:9999)"),
         ("http://[::1]:8080/cb", "an app on this computer (localhost:8080)"),
         ("claude://claude.ai/mcp-auth-callback/", "claude://claude.ai"),
+        ("com.example.app:/oauth/callback", "com.example.app:/oauth/callback"),
         ("custom://<img src=x onerror=alert(1)>/cb", "custom://&lt;img src=x onerror=alert(1)&gt;"),
     ],
 )
