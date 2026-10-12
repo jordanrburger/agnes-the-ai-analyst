@@ -705,10 +705,7 @@ criterion 9's five-minute target needs.
 ### The job and re-queues
 
 `corporate-memory-check` runs every 10 minutes on processes that run chat
-(`all` and the gateway role), on the agent lane, one run at a time. The
-scheduler registers it whenever the backend is Postgres and the job reads the
-switch itself, answering `skipped` while memory is off, so turning memory on
-needs no scheduler restart. A run that
+(`all` and the gateway role), on the agent lane, one run at a time: a run that
 starts while another holds the instance-wide lock ends at once with
 `another check run is in progress`. A run first resumes any evaluation left
 running and claims new proposals only when there is none. `POST /api/jobs` accepts it on role-split
@@ -881,10 +878,11 @@ checked, or since it last changed. Requests come from two places:
   (`withdrawal.withdraw_evidence` → `recheck_items`;
   `sync_kai_memory` reports `rechecks_requested`).
 
-**The job.** `corporate-memory-recheck` runs hourly on every Postgres
-instance (the scheduler row does not depend on the switch, so turning memory
-on needs no scheduler restart for re-checks) and returns `skipped` while
-`corporate_memory_v2.enabled` is off. A tick re-checks at most three items,
+**The job.** `corporate-memory-recheck` runs hourly on Postgres instances
+with `corporate_memory_v2.enabled` on. Like every scheduler row it is
+re-derived every minute, so it appears within a minute of the switch going on
+and disappears when it goes off, with no restart; a run that starts after the
+switch went off returns `skipped`. A tick re-checks at most three items,
 running every active check of each `check_runs_per_arm` times, within a
 780-second budget, so a verdict always covers all of the item's checks. It registers only on processes with a chat runtime, like
 `corporate-memory-check`.
@@ -985,12 +983,9 @@ Enabling an instance is an admin action on that instance: settings in `/admin/se
 
 ### Operator steps after the settings
 
-1. **Restart the scheduler process once, if session analysis was off.** The settings themselves are live: every request and every job reads them on each call. What is not live is the scheduler's own job list, which it builds at start-up. One row is added there only when its feature is on at that moment:
-   - `session-facets`: session analysis. `config/instance.yaml.example` documents this under `session_analysis.interval`.
+1. **Nothing to restart.** The settings are live: every request and every job reads them on each call, and the scheduler re-derives its job list every minute (`RECONCILE_INTERVAL_SECONDS`), so a row whose feature you just turned on is added within a minute. That covers `session-facets` (session analysis), `corporate-memory-improve` (hourly), `corporate-memory-check` (every 10 minutes) and `corporate-memory-recheck` (hourly).
 
-   Without a restart, that job never runs on schedule. The `corporate-memory-check` and `corporate-memory-recheck` rows are registered whenever the backend is Postgres and read the switch themselves, so they need no restart.
-
-   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. If a restart is not possible right away, "Run now" on `/admin/session-analysis` starts one session-analysis pass.
+   **Verify they started:** open `/admin/improvement/health` → *Runs*, or run `agnes admin memory pipeline --json`. Within an hour `session-facets` has a recent run, and within 10 minutes `corporate-memory-check` does. "Run now" on `/admin/session-analysis` starts a session-analysis pass straight away.
 2. **Create memory domains** in `/admin/corporate-memory`. At least one is shared with **Everyone**, because a memory check runs only on everyone-addressed proposals and sees everyone's domains (spec rows 21 and 32). Share the group domains with their groups.
 3. **Name curators** in `/admin/access`: grant `memory_domain_curation` on a domain to the people who review it.
 4. **Kai notes** (instances with a Keboola connection only). In `/admin/semantic-layer`, make sure a Keboola Metastore semantic source with a `connection_id` is enabled. Its sweep imports approved Kai notes (M5b). Without one, the source is absent, not failing.

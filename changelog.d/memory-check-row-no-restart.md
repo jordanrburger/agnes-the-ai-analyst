@@ -1,2 +1,2 @@
 ### Changed
-- **Turning on `corporate_memory_v2.enabled` no longer needs a scheduler restart for memory checks.** The `corporate-memory-check` row is now registered on every Postgres instance, like `corporate-memory-recheck`. The job reads the switch on each run and reports `skipped` while memory is off.
+- **The `corporate-memory-recheck` scheduler row now appears only while `corporate_memory_v2.enabled` is on**, like `corporate-memory-check`. Instances with memory off no longer enqueue an hourly job that only reports `skipped`. Turning memory on still needs no restart, because the scheduler re-derives its rows every minute.
