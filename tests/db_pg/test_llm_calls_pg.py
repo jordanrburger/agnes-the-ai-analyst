@@ -186,6 +186,7 @@ def test_has_error_counts_an_incomplete_stream_not_just_an_error(repo):
 def test_latest_turn_model_is_the_token_dominant_model_of_the_newest_turn(repo):
     base = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
     big = {**_USAGE, "input_tokens": 50_000}
+    bigger = {**_USAGE, "input_tokens": 80_000}
     small = {**_USAGE, "input_tokens": 200}
     rows = [
         {**_row(workload="chat", turn_id="t1", model="claude-opus-5-5", usage=big), "created_at": base},
@@ -208,6 +209,14 @@ def test_latest_turn_model_is_the_token_dominant_model_of_the_newest_turn(repo):
         {
             **_row(workload="agent_api", turn_id="t4", model="claude-haiku-4-5", usage=big),
             "created_at": base + timedelta(minutes=5),
+        },
+        {
+            **_row(workload="agent_api", turn_id="t2", model="claude-sonnet-5", usage=big),
+            "created_at": base + timedelta(minutes=6),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", agent_id="a1", model="claude-sonnet-5", usage=bigger),
+            "created_at": base + timedelta(minutes=7),
         },
     ]
     repo.insert_batch(rows)

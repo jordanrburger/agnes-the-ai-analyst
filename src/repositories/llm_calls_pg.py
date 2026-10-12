@@ -229,7 +229,7 @@ class LlmCallsPgRepository:
                    COUNT(*) AS calls,
                    MAX(created_at) AS created_at
             FROM llm_calls
-            WHERE turn_id = (SELECT turn_id FROM latest) AND status = 'ok'
+            WHERE {where} AND turn_id = (SELECT turn_id FROM latest)
             GROUP BY 1
             ORDER BY SUM(
                 COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0)
