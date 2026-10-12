@@ -1869,6 +1869,23 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("sharepoint")
+    if not isinstance(patch, dict) or patch.get("read_model") != "document":
+        return
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    if switch_value("sharepoint_read_model") == "document":
+        return
+    if not use_pg():
+        raise HTTPException(status_code=422, detail="requires_postgres_backend")
+    from src.sharepoint_access.origin import classification_pending
+
+    if classification_pending() > 0:
+        raise HTTPException(status_code=422, detail="sharepoint_origin_classification_pending")
+
+
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("jira")
     if not isinstance(patch, dict):
@@ -2884,7 +2901,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "data_apps": "live",
     "agents": "live",
     "graph": "live",  # both switches (enabled/visibility_mode) are read per-call — feature_enabled()/switch_value(), no cached object
-    "sharepoint": "live",  # matches its switch — no other known key under this section
+    "sharepoint": "live",
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",
@@ -3468,6 +3485,19 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "source-ACL mirroring including permission zones and the ingest "
                 "gate. One flag; per-scope choices (mirrored access, anonymize) "
                 "stay in the wizard. New feature — off by default."
+            ),
+        },
+        "read_model": {
+            "kind": "select",
+            "options": ["collection", "document"],
+            "default": _switch_default_path(("sharepoint", "read_model"), "collection"),
+            "hint": (
+                "Which access model decides who sees SharePoint content. collection "
+                "(default): a document is visible through the collection it was "
+                "ingested into. document: each document is visible according to its "
+                "own SharePoint permissions. Switching to document is refused until "
+                "every ingested SharePoint item has been classified by origin, and "
+                "needs the Postgres app-state backend."
             ),
         },
     },
@@ -7532,6 +7562,7 @@ def update_server_config(
     # never typed.
     _validate_support_section(scrubbed_sections)
     _validate_jira_section(scrubbed_sections)
+    _validate_sharepoint_section(scrubbed_sections)
     _validate_group_sources_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
