@@ -5202,19 +5202,10 @@ def _simulate_preview_ctx(request: Request) -> dict | None:
     return resolve_simulate_preview_ctx(request.query_params.get("user") or "")
 
 
-@router.get("/admin/corporate-memory", response_class=HTMLResponse)
-async def corporate_memory_admin(
-    request: Request,
-    user: dict = Depends(require_admin),
-):
-    """Memory domains admin — admin-only: create, edit, share and delete the
-    domains corporate memory items are grouped in."""
-    ctx = _build_context(
-        request,
-        user=user,
-        preview_ctx=_simulate_preview_ctx(request),
-    )
-    return templates.TemplateResponse(request, "admin_corporate_memory.html", ctx)
+@router.get("/admin/corporate-memory")
+async def corporate_memory_admin(request: Request):
+    query = request.url.query
+    return RedirectResponse(url="/admin/improvement/items" + (f"?{query}" if query else ""), status_code=308)
 
 
 @router.get("/activity-center")

@@ -509,11 +509,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * Corporate Memory Admin
-         * @description Memory domains admin — admin-only: create, edit, share and delete the
-         *     domains corporate memory items are grouped in.
-         */
+        /** Corporate Memory Admin */
         get: operations["corporate_memory_admin_admin_corporate_memory_get"];
         put?: never;
         post?: never;
@@ -41968,6 +41964,7 @@ export interface components {
             revision: number;
             /** Revisions */
             revisions: components["schemas"]["MemoryRevisionOut"][];
+            shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Statement */
             statement: string;
             /** Status */
@@ -42002,6 +41999,7 @@ export interface components {
             provenance: string;
             /** Revision */
             revision: number;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
             /** Statement */
             statement: string;
             /** Status */
@@ -42152,6 +42150,11 @@ export interface components {
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
+            /**
+             * Evidence Count
+             * @default 0
+             */
+            evidence_count: number;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -42159,6 +42162,11 @@ export interface components {
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
+            /** Signal Kinds */
+            signal_kinds?: {
+                [key: string]: number;
+            };
             /** Statement */
             statement: string;
             /** Status */
@@ -42200,6 +42208,11 @@ export interface components {
             /** Domain Ids */
             domain_ids: string[];
             evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
+            /**
+             * Evidence Count
+             * @default 0
+             */
+            evidence_count: number;
             /** Id */
             id: string;
             /** Policy Decision */
@@ -42207,6 +42220,11 @@ export interface components {
             /** Retargeted From */
             retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
+            shared_with: components["schemas"]["MemorySharedWithOut"];
+            /** Signal Kinds */
+            signal_kinds?: {
+                [key: string]: number;
+            };
             /** Statement */
             statement: string;
             /** Status */
@@ -42293,6 +42311,20 @@ export interface components {
             status: string;
             /** Written By User Id */
             written_by_user_id?: string | null;
+        };
+        /** MemorySharedWithOut */
+        MemorySharedWithOut: {
+            /** Groups */
+            groups: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "everyone" | "groups" | "admins_only";
+            /** Narrowed By */
+            narrowed_by: string[];
+            /** Unshared Domains */
+            unshared_domains: string[];
         };
         /** MemorySignalOut */
         MemorySignalOut: {
@@ -51623,9 +51655,7 @@ export interface operations {
     corporate_memory_admin_admin_corporate_memory_get: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -51637,16 +51667,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "text/html": string;
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": unknown;
                 };
             };
         };
