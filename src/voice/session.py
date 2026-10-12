@@ -85,19 +85,20 @@ def make_provider() -> VoiceProvider:
 
 _COURTESY_TAIL = (
     r"(?:[\s,.!]+(?:thanks|thank you|díky|děkuju|děkuji|zatím|hezký den|have a (?:nice|good|great) day"
-    r"|měj(?:te)? se|ahoj|bye|goodbye|na shledanou))*[\s.!]*$"
+    r"|měj(?:te)? se|ahoj|bye|goodbye|na shledanou|čus|čau|dík))*[\s.!]*$"
 )
 CALLER_FAREWELL = re.compile(
-    r"\b(?:ahoj|čau|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)"
+    r"\b(?:ahoj|čau|čus|stačí|nashle|na shledanou|měj(?:te)? se|to je (?:všechno|vše)|bye|goodbye|that's all|that is all)"
     + _COURTESY_TAIL,
     re.IGNORECASE,
 )
 AGENT_FAREWELL = re.compile(
-    r"\b(?:ahoj|čau|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)" + _COURTESY_TAIL,
+    r"\b(?:ahoj|čau|čus|nashle|na shledanou|měj(?:te)? se|hezký den|bye|goodbye|take care)" + _COURTESY_TAIL,
     re.IGNORECASE,
 )
 FAREWELL_REPLY_MAX_WORDS = 20
 SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
+SPOKEN_HANGUP_CALL = re.compile(r"[\s,]*\bend[_ ]call\b\s*[{(].*", re.IGNORECASE | re.DOTALL)
 
 
 @dataclass
@@ -112,7 +113,19 @@ class _Turn:
             return False
         return bool(CALLER_FAREWELL.search(caller) and AGENT_FAREWELL.search(agent))
 
+    def strip_spoken_hangup_call(self) -> bool:
+        agent_positions = [index for index, segment in enumerate(self.segments) if segment[0] == "agent"]
+        if not agent_positions:
+            return False
+        last = self.segments[agent_positions[-1]]
+        if not SPOKEN_HANGUP_CALL.search(last[1]):
+            return False
+        last[1] = SPOKEN_HANGUP_CALL.sub("", last[1]).strip()
+        return True
+
     def strip_spoken_hangup(self) -> bool:
+        if self.strip_spoken_hangup_call():
+            return True
         agent_positions = [index for index, segment in enumerate(self.segments) if segment[0] == "agent"]
         if not agent_positions:
             return False
@@ -362,7 +375,11 @@ class VoiceSession:
         elif isinstance(event, InputTranscript):
             self._turn.add("caller", event.text)
         elif isinstance(event, OutputTranscript):
+            if self._done.is_set():
+                return
             self._turn.add("agent", event.text)
+            if self._turn.strip_spoken_hangup_call():
+                await self._hang_up_on_spoken_marker()
         elif isinstance(event, TurnComplete):
             spoken_hangup = self._turn.strip_spoken_hangup()
             farewell = self._completed_turns > 0 and self._turn.is_farewell_exchange()
@@ -384,6 +401,14 @@ class VoiceSession:
                 self._usage[key] = self._usage.get(key, 0) + int(value)
         elif isinstance(event, ToolCall):
             await self._on_tool_call(event)
+
+    async def _hang_up_on_spoken_marker(self) -> None:
+        await self.transport.flush()
+        self._completed_turns += 1
+        await self._persist(self._write_turn(interrupted=False))
+        self._pending_marks.clear()
+        self._turn_completed.set()
+        self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
 
     async def _on_tool_call(self, event: ToolCall) -> None:
         hang_up = False

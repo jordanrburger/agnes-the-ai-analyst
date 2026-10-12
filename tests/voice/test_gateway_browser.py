@@ -433,6 +433,47 @@ def test_spoken_end_call_with_a_space_hangs_up_despite_a_late_caller_transcript(
     assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Thanks, goodbye"]
 
 
+def test_end_call_leaked_with_arguments_is_cut_and_hangs_up_before_the_turn_completes(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        InputTranscript("Stačí, čus."),
+        OutputTranscript("Dík, čus! end_call{reason:the caller said goodbye"),
+        OutputTranscript("Tak jo, měj se. Čus! end_call{reason: \"caller ended conversation\"}"),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until_closed(ws)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    chunks = _chunks(t["call_id"])
+    assert [c["text"] for c in chunks if c["speaker"] == "agent"] == ["Dík, čus!"]
+    assert not any("end_call" in c["text"] for c in chunks)
+
+
+def test_czech_colloquial_farewell_exchange_hangs_up(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Dobrý den, tady CEO."),
+        TurnComplete(),
+        InputTranscript("Stačí, čus."),
+        AudioOut(b"\x05\x00" * 240),
+        OutputTranscript("Dík, čus!"),
+        TurnComplete(),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 1})
+        _until_closed(ws)
+    assert _call(t["call_id"])["end_reason"] == "agent_hangup"
+
+
 def test_farewell_exchange_after_the_greeting_hangs_up(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),

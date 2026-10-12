@@ -51,7 +51,7 @@ def compose_voice_instruction(*, resolved_text: str, agent_name: str, language: 
         ),
         (
             f"When the caller ends the conversation or says goodbye, say a short goodbye, then hang up by invoking "
-            f"the {END_CALL_TOOL} function as a tool call. Never say the function's name out loud. Never invoke it "
+            f"the {END_CALL_TOOL} function as a tool call. Never say or write the function's name or its arguments out loud. Never invoke it "
             "while the caller still wants to talk."
         ),
     ]
