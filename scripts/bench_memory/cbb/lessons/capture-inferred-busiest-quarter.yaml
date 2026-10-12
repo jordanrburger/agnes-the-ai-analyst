@@ -5,7 +5,8 @@ route: none
 labels:
   rubric: 3
   failure_tags: []
-tiers: []
+tiers:
+- regression
 conversations: []
 questions:
 - asker: omar@outfitters.example

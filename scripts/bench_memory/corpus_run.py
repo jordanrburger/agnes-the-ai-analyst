@@ -298,7 +298,7 @@ def _candidates(corpus: Corpus, proposal: dict) -> dict[str, str]:
     return candidates
 
 
-def _judge(judge: Any, proposal: dict, candidates: dict[str, str], errors: dict[str, str]) -> str | None:
+def match_lesson(judge: Any, proposal: dict, candidates: dict[str, str], errors: dict[str, str]) -> str | None:
     from connectors.llm.exceptions import LLMError
     from src.observability.llm_context import llm_context
 
@@ -525,7 +525,7 @@ def run(args: argparse.Namespace) -> int:
             judge_skipped.append(proposal["id"])
             matches[proposal["id"]] = None
             continue
-        matches[proposal["id"]] = _judge(judge, proposal, _candidates(corpus, proposal), judge_errors)
+        matches[proposal["id"]] = match_lesson(judge, proposal, _candidates(corpus, proposal), judge_errors)
     extra = {
         "analysed_ids": sorted(analysed),
         "costs": _costs(ledger.snapshot(), len(analysed)),

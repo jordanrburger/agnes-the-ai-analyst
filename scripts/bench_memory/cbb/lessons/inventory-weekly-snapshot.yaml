@@ -26,3 +26,39 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: inventory-weekly-snapshot
+- asker: sofia@outfitters.example
+  asked_at: '2026-03-24'
+  question: When is the inventory table refreshed?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Sunday
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot
+- asker: ben@outfitters.example
+  asked_at: '2026-03-24'
+  question: How should I read stock levels from the inventory table?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Sunday
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot
+- asker: ravi@outfitters.example
+  asked_at: '2026-03-24'
+  question: Can I sum stock across rows of the inventory table?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Sunday
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot
