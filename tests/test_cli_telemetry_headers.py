@@ -173,30 +173,40 @@ def test_logout_keeps_the_telemetry_record_unless_the_revoke_is_confirmed(
 
 
 def test_logout_revokes_the_telemetry_token_before_the_login_token(tmp_path, monkeypatch):
-    import httpx
+    import http.server
+    import threading
+
     import jwt as pyjwt
 
     from cli.lib import telemetry_token
 
-    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setenv("AGNES_SERVER", "https://a.example.com")
-    monkeypatch.delenv("AGNES_TOKEN", raising=False)
-    login = pyjwt.encode({"jti": "login-1", "email": "t@example.com"}, "k" * 32, algorithm="HS256")
-    (tmp_path / "token.json").write_text(json.dumps({"access_token": login, "email": "t@example.com"}))
-    telemetry_token.save(RECORD)
     deleted = []
 
-    def handler(request):
-        deleted.append(request.url.path)
-        if request.url.path == "/auth/tokens/1" and "/auth/tokens/login-1" in deleted:
-            return httpx.Response(401)
-        return httpx.Response(204)
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_DELETE(self):
+            deleted.append(self.path)
+            rejected = self.path == "/auth/tokens/1" and "/auth/tokens/login-1" in deleted
+            self.send_response(401 if rejected else 204)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
 
-    def fake_client(timeout=30.0):
-        return httpx.Client(base_url="https://a.example.com", transport=httpx.MockTransport(handler), timeout=timeout)
+        def log_message(self, *args):
+            pass
 
-    monkeypatch.setattr("cli.client.get_client", fake_client)
-    r = CliRunner().invoke(app, ["auth", "logout", "--json"])
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    server = f"http://127.0.0.1:{httpd.server_address[1]}"
+    try:
+        monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("AGNES_SERVER", server)
+        monkeypatch.delenv("AGNES_TOKEN", raising=False)
+        login = pyjwt.encode({"jti": "login-1", "email": "t@example.com"}, "k" * 32, algorithm="HS256")
+        (tmp_path / "token.json").write_text(json.dumps({"access_token": login, "email": "t@example.com"}))
+        telemetry_token.save({**RECORD, "server": server})
+        r = CliRunner().invoke(app, ["auth", "logout", "--json"])
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
     assert r.exit_code == 0
     body = json.loads(r.stdout)
     assert deleted == ["/auth/tokens/1", "/auth/tokens/login-1"]
