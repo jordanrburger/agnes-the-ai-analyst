@@ -766,6 +766,8 @@ const answeredApprovalIds = new Set();
 // approval maps above, kept separate because the render/resolve handlers
 // differ.
 const pendingQuestionFrames = new Map();
+const QUESTION_ISLAND = '[data-agnes-island="question-panel"][data-ready]';
+const _islandQuestionIds = new Set();
 const answeredQuestionIds = new Set();
 
 // §5.3 Co-presence: the current user's email for per-message sender attribution.
@@ -5246,6 +5248,7 @@ async function archiveSession(chatId) {
     markActiveSidebar(null);
     if (ws) { ws.close(); ws = null; }
     $("chat-messages").innerHTML = "";
+    _clearQuestionIsland();
     _endToolGroup();
     setStatus("");
     setThreadTitle(null);
@@ -6587,13 +6590,13 @@ function _paintTrustLine(host, agent) {
     return;
   }
   if (reach.dataOpen) {
-    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+    host.textContent = `Answers with your access: anything you and ${owner} can both reach.`;
   } else if (reach.nothing) {
-    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+    host.textContent = `Answers with your access. Nothing is attached yet, so it can't read data.`;
   } else if (reach.otherOpen) {
-    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+    host.textContent = `Answers with your access. Data is limited to what ${owner} attached; its other areas are open-ended.`;
   } else {
-    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+    host.textContent = `Answers with your access, limited to what ${owner} attached.`;
   }
   host.hidden = false;
 }
@@ -7857,6 +7860,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   answeredApprovalIds.clear();
   pendingQuestionFrames.clear();
   answeredQuestionIds.clear();
+  _islandQuestionIds.clear();
   // Are we ATTACHING to a different conversation, or re-opening this one? Not
   // the same thing: submitUserMessage -> ensureWsReady re-enters openSession
   // for the CURRENT session whenever the socket is closed, so treating every
@@ -10284,6 +10288,7 @@ function _turnShowsItsOwnActivity() {
   // ever resolve, and would suppress the indicator for every later turn in the
   // conversation. The class is on the card actually on screen, so this
   // self-heals where the maps do not.
+  if (_islandQuestionIds.size > 0) return true;
   return !!document.querySelector(".cloud-chat-approval.is-running, .cloud-chat-question.is-running");
 }
 
@@ -11769,6 +11774,7 @@ function renderQuestionRequest(frame) {
   if (document.querySelector(`[data-question-id="${CSS.escape(frame.request_id)}"]`)) return;
   const questions = Array.isArray(frame.questions) ? frame.questions : [];
   if (!questions.length) return;
+  if (_askViaQuestionIsland(frame, questions)) return;
   pendingQuestionFrames.set(frame.request_id, frame);
   clearThinkingPlaceholder();
   _sealStreamingSegment();
@@ -11955,6 +11961,7 @@ function resolveQuestionCard(frame) {
     pendingQuestionFrames.delete(frame.request_id);
     answeredQuestionIds.add(frame.request_id);
   }
+  if (_settleViaQuestionIsland(frame.request_id, frame.decision, frame.answers)) return;
   const el = frame.request_id
     ? document.querySelector(`[data-question-id="${CSS.escape(frame.request_id)}"]`)
     : null;
@@ -12006,6 +12013,11 @@ function resolveQuestionCard(frame) {
  *  `pendingQuestionFrames`, keeps whatever the reader had already picked. */
 function reopenQuestionCard(frame) {
   if (!frame.request_id) return;
+  if (_islandQuestionIds.has(frame.request_id)) {
+    document.dispatchEvent(new CustomEvent("agnes:question-reopen", { detail: { requestId: frame.request_id } }));
+    renderSystemNote(chatErrorCopy("", frame.reason), chatErrorTone("", frame.reason));
+    return;
+  }
   const el = document.querySelector(`[data-question-id="${CSS.escape(frame.request_id)}"]`);
   if (!el) return;
   el.querySelectorAll("button, input").forEach((x) => {
@@ -12023,6 +12035,55 @@ function reopenQuestionCard(frame) {
   }
   renderSystemNote(chatErrorCopy("", frame.reason), chatErrorTone("", frame.reason));
 }
+
+
+function _askViaQuestionIsland(frame, questions) {
+  if (!document.querySelector(QUESTION_ISLAND)) return false;
+  pendingQuestionFrames.set(frame.request_id, frame);
+  _islandQuestionIds.add(frame.request_id);
+  clearThinkingPlaceholder();
+  _sealStreamingSegment();
+  const slot = document.createElement("div");
+  slot.className = "tailwindcss-preflight";
+  slot.dataset.questionId = frame.request_id;
+  slot.setAttribute("data-agnes-question-record", "");
+  slot.setAttribute("data-agnes-spa-portal", "");
+  _endToolGroup();
+  $("chat-messages").appendChild(slot);
+  document.dispatchEvent(new CustomEvent("agnes:question-open", {
+    detail: { requestId: frame.request_id, brand: _brandName(), questions, recordSlot: slot },
+  }));
+  maybeScrollToBottom();
+  return true;
+}
+
+function _settleViaQuestionIsland(requestId, decision, answers) {
+  if (!requestId || !_islandQuestionIds.has(requestId)) return false;
+  _islandQuestionIds.delete(requestId);
+  pendingQuestionFrames.delete(requestId);
+  document.dispatchEvent(new CustomEvent("agnes:question-resolved", {
+    detail: { requestId, decision, answers: answers || {} },
+  }));
+  maybeScrollToBottom();
+  return true;
+}
+
+function _clearQuestionIsland() {
+  _islandQuestionIds.clear();
+  document.dispatchEvent(new CustomEvent("agnes:question-clear"));
+}
+
+document.addEventListener("agnes:question-answer", (e) => {
+  const d = e.detail || {};
+  if (!d.requestId || !_islandQuestionIds.has(d.requestId)) return;
+  const payload = d.dismissed ? { dismissed: true } : { answers: d.answers || {} };
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    setStatus("Not connected — reconnecting. Try answering again in a moment.", "warn");
+    document.dispatchEvent(new CustomEvent("agnes:question-reopen", { detail: { requestId: d.requestId } }));
+    return;
+  }
+  ws.send(JSON.stringify({ type: "question_answer", request_id: d.requestId, ...payload }));
+});
 
 /** The tool card, shared by the live stream and the reload path so a
  *  refresh cannot silently downgrade to a different-looking block (it used
@@ -12812,6 +12873,7 @@ function _collapseFinishedToolCalls() {
   // no outcome badge: what the decision WAS is resolveApprovalCard's to say,
   // from the server's own frame, and inventing one here would be a worse lie
   // than the one being fixed.
+  for (const id of [..._islandQuestionIds]) _settleViaQuestionIsland(id, "cancelled", null);
   for (const card of document.querySelectorAll(
     ".cloud-chat-approval.is-running, .cloud-chat-question.is-running",
   )) {
@@ -14822,6 +14884,7 @@ async function startNewChatFromGesture() {
     _syncSessionUrl(null);
     markActiveSidebar(null);
     $("chat-messages").innerHTML = "";
+    _clearQuestionIsland();
     _endToolGroup();
     showCapabilities();
     setThreadTitle(null);
