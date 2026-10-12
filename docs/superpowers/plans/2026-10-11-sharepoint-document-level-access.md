@@ -100,7 +100,10 @@ is ready, without adding a wider path:
   1. `manifest_readable` for a subject with no record;
   2. the `agnes pull` package build and download (packages without SharePoint-origin chunks);
   3. the H2 hold in Slack and Telegram channels not bound to an agent;
-  4. hiding legacy alias rows without a file (slice 4).
+  4. hiding legacy alias rows without a file (slice 4);
+  5. the content freshness path (slice 5): `content_managed` (a walked drive **and** `read_model.current() ==
+     "document"`) decides whether a drive's content, its security-notification subscription and its webhook secret
+     move to `sp-content-delta` and the vault; slice 8 makes it "walked" alone.
   Slice 8 deletes `sp_enforced`, so the type checker finds every remaining use.
 - **No switch guard.** `collection` mode is today's behaviour, so no state of the instance makes `document` mode
   wider than `collection`: an unclassified SharePoint file in `collection` mode follows today's rule, an old process

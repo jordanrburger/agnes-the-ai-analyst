@@ -30,6 +30,16 @@ successful `commit_walk` sets it the first time). `sharepoint_acl_repo().managed
 
 So the #3449 handler cursor and held-cursor code **stay** for unmanaged drives and go in slice 8 (deviation 1).
 
+**Gate split (agreed with sp-acl-impl-lead after the first build).** The customer's first walk runs before the switch
+to `document` (§6 step 2), so `managed` alone would change live content freshness before the switch. The ACL side
+(`sp-delta`, `sp-acl-refresh`, membership chain, 5-minute backstop, ACL part of the reconcile) keeps `managed`. The
+content side, subscription recreation and the webhook-secret move use `content_managed = managed and
+read_model.current() == "document"` (residual mode check 5 in programme plan §2; slice 8 reduces it to `managed`).
+At the switch the dispatcher re-seeds `content_cursor` with `token=latest`, enqueues one catch-up
+`corpus-extraction`, recreates the subscriptions with `includesecuritywebhooks` and moves the secret; on a rollback it
+recreates them without the header and the #3449 cursor and crawler delta links recover through their own 410/resync
+(one possibly full listing per target, no re-downloads).
+
 ## What the code looks like today (findings that shape the tasks)
 
 1. **One fence for two writers.** `acquire_drive_lease` (`sharepoint_acl_pg.py:68`) bumps `lease_epoch`

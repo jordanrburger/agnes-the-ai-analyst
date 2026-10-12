@@ -427,6 +427,26 @@ instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is
 never refused.
 
+**What the switch to `document` starts** for every SharePoint library whose
+permissions have been walked (see
+[SharePoint document permissions](#sharepoint-document-permissions)),
+within about 5 minutes:
+
+- {{ brand }} starts reading the library's content changes itself from the
+  current moment, and runs one extraction of the connection to pick up
+  anything that changed just before, so nothing is missed;
+- the connection's notification subscriptions are deleted and created again
+  with permission changes included; a notification that arrives in those
+  seconds is picked up by the 5-minute check;
+- the connection's webhook secret moves into the vault; rotating it
+  afterwards no longer shows the new value.
+
+**Switching back to `collection`** returns content to the previous path: the
+subscriptions are created again without permission changes, and the first
+extraction after the switch may list each library in full once, because its
+place in the change list has expired by then. Documents that did not change
+are not downloaded again. The webhook secret stays in the vault.
+
 ## SharePoint document permissions
 
 This applies only when you have connected SharePoint. To decide per document
@@ -484,22 +504,23 @@ It also counts:
   the `document` read model is on.
 
 **How changes arrive.** Once a library's first walk has completed,
-{{ brand }} keeps it current without another walk. SharePoint tells
-{{ brand }} about every change in the library (content and permissions)
-through a change notification, and {{ brand }} reads what changed and
-applies it within minutes: a changed permission updates the ACL Sets and
-ACL Bindings, a changed document updates its text. A check every 5 minutes
-is the backstop: it reads the changes of any library whose notification did
-not arrive, so a lost notification, or a notification subscription that has
-lapsed, delays a change by about 5 minutes instead of losing it. Every
-library is also reconciled in full every
-`sharepoint.access.reconcile_interval_hours`, which catches what no change
-list reports, such as a change in a Microsoft 365 or Entra group's members.
-At the first walk, {{ brand }} recreates the connection's notification
-subscriptions once so that they include permission changes, and moves the
-connection's webhook secret into the vault: rotating it afterwards no longer
-shows the new value, and `agnes admin sharepoint webhook-secret status`
-shows only whether it is set.
+{{ brand }} keeps its permissions current without another walk: every 5
+minutes it reads the library's permission changes and applies them to the
+ACL Sets and ACL Bindings, and every library is also reconciled in full
+every `sharepoint.access.reconcile_interval_hours`, which catches what no
+change list reports, such as a change in a Microsoft 365 or Entra group's
+members. This runs in either read model. Document content keeps arriving
+exactly as before (the connection's change notifications start an
+extraction) while the read model is `collection`.
+
+When the read model is `document`, {{ brand }} also takes over the content
+of every walked library and listens for permission changes: SharePoint's
+change notification then reports content and permission changes, and
+{{ brand }} applies both within minutes. The 5-minute check stays as the
+backstop, so a lost notification, or a notification subscription that has
+lapsed, delays a change by about 5 minutes instead of losing it. What the
+switch starts is described under
+[SharePoint read model](#sharepoint-read-model).
 
 **When Microsoft forgets the position.** If Microsoft answers that
 {{ brand }}'s place in a library's change list is gone (for example after a
@@ -512,8 +533,8 @@ a large library it can take as long as the first walk.
 **When Microsoft cannot reach the instance.** Change notifications need
 Microsoft to reach the instance's public address. An instance Microsoft
 cannot reach (for example one on a private network) gets no notifications and
-runs on the 5-minute backstop and the reconcile; its permissions are never
-older than the reconcile interval, and the backstop keeps content current.
+runs on the 5-minute check and the reconcile; its permissions are never
+older than the reconcile interval.
 
 **Refreshing by hand.** *Refresh permissions now* on the connection's card
 re-reads the permissions of every ACL Set of every walked library at once
