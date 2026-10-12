@@ -58,6 +58,8 @@ def test_the_tool_hands_the_callers_bearer_to_the_entry_point(monkeypatch):
         "reason": "",
         "replaces": "",
         "scope": "personal",
+        "client": "",
+        "client_session_id": "",
     }
 
 
