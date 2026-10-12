@@ -498,6 +498,8 @@ full reference.
 | Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
 | Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
 | Memory-check attempts of one proposal run at once | `corporate_memory_v2.check_parallel_attempts` | `4` (clamped `1`-`16`) | `get_memory_config()`; the check runner's chat concurrency cap is raised to it |
+| How often each memory item's checks are re-run (`0` = only when requested) | `corporate_memory_v2.recheck_interval_days` | `14` (clamped `0`-`365`) | `get_memory_config()` |
+| Days without use or a passing re-check before an item is proposed for retirement (`0` = never) | `corporate_memory_v2.stale_after_days` | `90` (clamped `0`-`3650`) | `get_memory_config()` |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what

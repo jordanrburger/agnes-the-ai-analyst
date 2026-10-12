@@ -7427,6 +7427,7 @@ the page is `/me/profile`.
   caller (an admin sees every active item), each
   `{id, title, content, status, revision, audience}`. Empty while
   `corporate_memory_v2` is off.
+- /api/memory/impact
 - /api/memory/items
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
@@ -7438,6 +7439,7 @@ the page is `/me/profile`.
   Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
   domain with `items_count`, the number of its active memory items that reach
   the caller.
+- /api/memory/pipeline
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
@@ -7505,6 +7507,28 @@ already answered or dismissed (reopen it first). All three need an admin's own c
 `memory.open_question_answered`, `memory.open_question_dismissed` and
 `memory.open_question_reopened`. Postgres-only: the typed `501` on the DuckDB
 app-state backend.
+
+`GET /api/memory/pipeline` (`days`, 1-90, default 7) is the improvement
+loop's health, admin only: `stages` (one per job kind — `session-facets`,
+`corporate-memory-improve`, `corporate-memory-check`,
+`corporate-memory-recheck` — with queued/running `counts` and the last ten
+runs' `status`, `created_at`, `finished_at`, `error` and a `summary` of their
+counters), `cost` (corporate-memory LLM spend per purpose in the window),
+`check_budget_usd` and `check_spent_today_usd`, `signals` (`by_kind`,
+`by_origin`), `judgement` (per signal kind, the memory proposals approved as
+they were, approved with edits and rejected in the window, plus those still
+open), `embeddings` (`available`, and `fallback: "lexical"` when they are
+not) and `kai` (active and withdrawn Kai-note signals).
+`GET /api/memory/impact` (`days`, 1-90, default 14) is the improvement loop's
+impact, admin only, over chat conversations only (`corpus: "chat"`):
+`proposals_created`, `proposals_open`, `share_approved` (applied ÷ decided
+among the window's proposals), `share_verified` (verified ÷ checked by their
+memory checks), `items_delivered`, `conversations_attributed` and
+`attributed_success_rate`, a `comparison` with conversations that used no
+item (`basis` is `same_topics` when topic clustering has an active run, else
+`all_conversations`) and every `topic` with an attributed conversation, with both counts. A share is `null`
+when there is nothing to divide. Both are Postgres-only: the typed `501` on
+the DuckDB app-state backend.
 
 `GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
 `update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`

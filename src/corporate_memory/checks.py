@@ -97,6 +97,27 @@ def _request(ids: list[str]) -> dict:
     }
 
 
+def _request_rechecks(ids: list[str]) -> dict:
+    from src.repositories import memory_items_repo
+
+    if get_memory_config() is None:
+        return {"status": "skipped", "reason": "corporate_memory_v2 disabled", "item_ids": ids}
+    try:
+        items = memory_items_repo()
+    except RequiresPostgresBackend:
+        return {"status": "skipped", "reason": "requires the Postgres app-state backend", "item_ids": ids}
+    return {"status": "requested", "item_ids": ids, "count": items.request_recheck(ids)}
+
+
+def request_item_rechecks(item_ids: Sequence[str]) -> dict:
+    ids = _ids(item_ids)
+    try:
+        return _request_rechecks(ids)
+    except Exception:
+        logger.warning("memory checks: a re-check request failed; the item is re-checked on its interval", exc_info=True)
+        return {"status": "error", "reason": "internal_error", "item_ids": ids}
+
+
 def request_memory_checks(proposal_ids: Sequence[str]) -> dict:
     ids = _ids(proposal_ids)
     try:

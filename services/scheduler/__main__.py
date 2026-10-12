@@ -582,6 +582,18 @@ def _corporate_memory_check_schedule() -> "str | None":
     return _seconds_to_schedule(600)
 
 
+def _corporate_memory_recheck_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no corporate-memory-recheck row")
+        return None
+    return _seconds_to_schedule(3600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted on DuckDB).
@@ -929,6 +941,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "corporate-memory-check": {
         "kind": "corporate-memory-check",
         "idempotency_key": "corporate-memory-check",
+    },
+    "corporate-memory-recheck": {
+        "kind": "corporate-memory-recheck",
+        "idempotency_key": "corporate-memory-recheck",
     },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
@@ -1438,6 +1454,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["corporate-memory-check"],
+            )
+        )
+
+    recheck_sched = _corporate_memory_recheck_schedule()
+    if recheck_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-recheck",
+                recheck_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-recheck"],
             )
         )
 

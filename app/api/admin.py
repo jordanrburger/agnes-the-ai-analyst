@@ -4227,6 +4227,16 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": 4,
             "hint": "How many memory-check attempts of one proposal run at the same time. The check runner may hold this many chat sessions at once, above chat.concurrency_per_user. Clamped 1-16.",
         },
+        "recheck_interval_days": {
+            "kind": "int",
+            "default": 14,
+            "hint": "Re-run each memory item's checks this often, within the daily check budget. 0 runs re-checks only when one is requested (an edited approval, a withdrawn Kai note). Clamped 0-365.",
+        },
+        "stale_after_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": "Propose retiring a memory item nobody used and no re-check verified for this many days. A person decides each proposal. 0 never proposes it. Clamped 0-3650.",
+        },
         "trust_upstream_approval": {
             "kind": "bool",
             "default": False,

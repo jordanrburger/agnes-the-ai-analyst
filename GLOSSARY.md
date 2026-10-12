@@ -397,6 +397,10 @@ _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question 
 A question with literal phrases its answer must and must not contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
+**Memory Re-check**:
+A memory item's own memory checks run again, on a schedule or when asked, against what agents receive today, to show the item is still true and still changes the answer. Only the item as delivered is tested, never a version without it. A check that stops passing opens an improvement proposal to update the item; a re-check never changes the item by itself, and one that errored is no verdict at all. An item addressed to one group is not re-checked, because the check runner cannot act as the group.
+_Avoid_: Re-verification, revalidation, health check
+
 **Candidate Overlay**:
 What a memory check's run sees instead of the delivered memory: the same bundle with the proposed change applied, as it would be after approval. Only check runs receive it.
 _Avoid_: Preview, sandbox memory; not the Effective Document (a semantic model with its annotations applied)

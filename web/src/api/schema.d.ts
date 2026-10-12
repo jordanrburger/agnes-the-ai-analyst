@@ -20531,6 +20531,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/memory/impact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Impact
+         * @description Corporate memory's impact on chat conversations in the last `days` days: proposals created and approved, the share verified by memory checks, items delivered, and conversations that used an item with their success rate beside comparable conversations without one. Admin only.
+         */
+        get: operations["memory_impact_api_memory_impact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/memory/items": {
         parameters: {
             query?: never;
@@ -20714,6 +20734,26 @@ export interface paths {
          *     `GET /api/stack`.
          */
         get: operations["memory_overview_api_memory_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/pipeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Pipeline
+         * @description Corporate memory's loop health for the last `days` days: runs per stage, cost per purpose, signal volume, how reviewers judged each signal kind, and whether embeddings or the lexical fallback are in use. Admin only.
+         */
+        get: operations["memory_pipeline_api_memory_pipeline_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -35635,6 +35675,15 @@ export interface components {
             /** Skill Url */
             skill_url: string;
         };
+        /** CostRowOut */
+        CostRowOut: {
+            /** Calls */
+            calls: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /** Purpose */
+            purpose: string | null;
+        };
         /** CoverUpdate */
         CoverUpdate: {
             /**
@@ -37703,6 +37752,13 @@ export interface components {
             /** Versions */
             versions: number[];
         };
+        /** EmbeddingsOut */
+        EmbeddingsOut: {
+            /** Available */
+            available: boolean;
+            /** Fallback */
+            fallback: string | null;
+        };
         /**
          * EngineReplyRequest
          * @description One final reply from the engine session, raw, for parsing.
@@ -39159,6 +39215,45 @@ export interface components {
             /** Unassigned */
             unassigned: number;
         };
+        /** ImpactComparisonOut */
+        ImpactComparisonOut: {
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "same_topics" | "all_conversations";
+            /** Unattributed Conversations */
+            unattributed_conversations: number;
+            /** Unattributed Success Rate */
+            unattributed_success_rate: number | null;
+        };
+        /** ImpactOut */
+        ImpactOut: {
+            /** Attributed Success Rate */
+            attributed_success_rate: number | null;
+            comparison: components["schemas"]["ImpactComparisonOut"];
+            /** Conversations Attributed */
+            conversations_attributed: number;
+            /**
+             * Corpus
+             * @constant
+             */
+            corpus: "chat";
+            /** Days */
+            days: number;
+            /** Items Delivered */
+            items_delivered: number;
+            /** Proposals Created */
+            proposals_created: number;
+            /** Proposals Open */
+            proposals_open: number;
+            /** Share Approved */
+            share_approved: number | null;
+            /** Share Verified */
+            share_verified: number | null;
+            /** Topics */
+            topics: components["schemas"]["TopicImpactOut"][];
+        };
         /** ImportBody */
         ImportBody: {
             /** Project Ids */
@@ -39966,6 +40061,26 @@ export interface components {
             successful_answers?: number | null;
             /** Use Anywhere */
             use_anywhere?: boolean | null;
+        };
+        /** JudgementRowOut */
+        JudgementRowOut: {
+            /** Approved As Is */
+            approved_as_is: number;
+            /** Approved Edited */
+            approved_edited: number;
+            /** Open */
+            open: number;
+            /** Rejected */
+            rejected: number;
+            /** Signal Kind */
+            signal_kind: string;
+        };
+        /** KaiOut */
+        KaiOut: {
+            /** Active */
+            active: number;
+            /** Withdrawn */
+            withdrawn: number;
         };
         /**
          * KaiSessionResponse
@@ -43695,6 +43810,24 @@ export interface components {
             /** Pinned */
             pinned: boolean;
         };
+        /** PipelineOut */
+        PipelineOut: {
+            /** Check Budget Usd */
+            check_budget_usd: number;
+            /** Check Spent Today Usd */
+            check_spent_today_usd: number;
+            /** Cost */
+            cost: components["schemas"]["CostRowOut"][];
+            /** Days */
+            days: number;
+            embeddings: components["schemas"]["EmbeddingsOut"];
+            /** Judgement */
+            judgement: components["schemas"]["JudgementRowOut"][];
+            kai: components["schemas"]["KaiOut"];
+            signals: components["schemas"]["SignalVolumeOut"];
+            /** Stages */
+            stages: components["schemas"]["StageOut"][];
+        };
         /**
          * PluginCandidate
          * @description A capability the page is offering in its picker.
@@ -47249,6 +47382,17 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** SignalVolumeOut */
+        SignalVolumeOut: {
+            /** By Kind */
+            by_kind: {
+                [key: string]: number;
+            };
+            /** By Origin */
+            by_origin: {
+                [key: string]: number;
+            };
+        };
         /** SkillEntry */
         SkillEntry: {
             /** Body */
@@ -47706,6 +47850,32 @@ export interface components {
         StackItemsResponse: {
             /** Items */
             items: components["schemas"]["StackItem"][];
+        };
+        /** StageOut */
+        StageOut: {
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Kind */
+            kind: string;
+            /** Recent */
+            recent: components["schemas"]["StageRunOut"][];
+        };
+        /** StageRunOut */
+        StageRunOut: {
+            /** Created At */
+            created_at: string | null;
+            /** Error */
+            error?: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Status */
+            status: string | null;
+            /** Summary */
+            summary: {
+                [key: string]: number | string;
+            };
         };
         /** StatsRebuildRequest */
         StatsRebuildRequest: {
@@ -48928,6 +49098,21 @@ export interface components {
             purchase_count: number;
             /** Settled Usd */
             settled_usd: string;
+        };
+        /** TopicImpactOut */
+        TopicImpactOut: {
+            /** Attributed */
+            attributed: number;
+            /** Attributed Succeeded */
+            attributed_succeeded: number;
+            /** Name */
+            name: string;
+            /** Topic Id */
+            topic_id: number;
+            /** Unattributed */
+            unattributed: number;
+            /** Unattributed Succeeded */
+            unattributed_succeeded: number;
         };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
@@ -90297,6 +90482,53 @@ export interface operations {
             };
         };
     };
+    memory_impact_api_memory_impact_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_memory_items_api_memory_items_get: {
         parameters: {
             query?: {
@@ -90706,6 +90938,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryOverviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    memory_pipeline_api_memory_pipeline_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PipelineOut"];
                 };
             };
             /** @description Not authenticated */

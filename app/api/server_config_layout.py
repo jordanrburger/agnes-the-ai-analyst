@@ -2855,6 +2855,23 @@ FIELDS: dict[str, _Field] = {
         "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
         "this many chat sessions at once. Between 1 and 16.",
     },
+    "corporate_memory_v2.recheck_interval_days": {
+        "label": "Re-check memory items every",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days between re-runs of each memory item's checks, within the daily check budget. A check that "
+        "stops passing opens a proposal to update the item. 0 re-checks only when one is requested. Between 0 and "
+        "365.",
+    },
+    "corporate_memory_v2.stale_after_days": {
+        "label": "Propose retiring unused items after",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "Days without use and without a passing re-check before an item is proposed for retirement. A "
+        "person decides each proposal. 0 never proposes it. Between 0 and 3650.",
+    },
     "voice.switchboard_number": {
         "label": "Switchboard number",
         "area": "ai",
