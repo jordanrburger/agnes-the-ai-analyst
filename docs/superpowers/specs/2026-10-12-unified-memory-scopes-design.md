@@ -176,7 +176,7 @@ does.
 | `memory_items` | Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
 | `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope`, for a scope change within one agent (§9). A proposal whose scope is personal or agent skips evaluation: `drafted → applied / rejected`. |
 | `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. Gains `evidence_kind = promotion` (§9): the user and the statement they submitted, never the personal item's text or id. |
-| `memory_item_links` | New (M13): `(personal_item_id, organisation_item_id, created_at)`, readable only by the personal item's owner. Records that a personal item was promoted. |
+| `memory_item_links` | New (M13): `(personal_item_id, signal_id, status, organisation_item_id, created_at, decided_at)`, readable only by the personal item's owner. Records a promotion from submission to outcome (§9). |
 | `memory_signals` | Gains `owner_user_id`, set on every personal signal. The organisation pipeline's reads filter `owner_user_id IS NULL` through the reader (§7.1). |
 | `memory_item_usage`, `memory_item_dismissals` | Unchanged. Usage rows for personal and agent items are readable only by an owner reader. Dismissal applies only to `all` and `group:*` items. |
 | `agent_memories` | Migrated (§4.2) and dropped. |
@@ -531,13 +531,29 @@ of reviewers. So:
   evidence kind `promotion` (§4.1): the user and the submitted statement,
   never the note's text, id or revisions. From there it is the M5a path
   unchanged: improvement agent, proposal, memory check, review;
-- when the resulting proposal is applied, a `memory_item_links` row records the
-  personal item and the organisation item it led to, readable only by the
-  person; their note gains a "shared with your organisation" mark;
-- the person's item is untouched: it stays active and delivered (its precedence
-  is presentation and focus, §8.4), a rejection changes nothing, and the person
-  may retire it themselves;
-- erasing the personal item erases the link, not the organisation item;
+- the association is kept on the person's side only. Submitting writes the
+  signal and a `memory_item_links` row (`personal_item_id`, `signal_id`,
+  status `submitted`) in one transaction; the signal and its evidence never
+  name the personal item, so nothing on the organisation side can follow the
+  link back;
+- the row follows its signal, read by an owner reader:
+  - the improvement agent groups the signal into a proposal: still
+    `submitted` (the person sees "under review");
+  - the proposal is applied (`create`, or `update` / `resolve_conflict` on an
+    existing item): `adopted`, with `organisation_item_id` set to the item it
+    created or changed; the note gains a "shared with your organisation" mark;
+  - the proposal is rejected, or the agent decides `no_change` for the signal:
+    `not_adopted`;
+  - the signal is withdrawn (rebuild §5.9 semantics): `withdrawn`;
+- the person's item is untouched throughout: it stays active and delivered (its
+  precedence is presentation and focus, §8.4), a `not_adopted` outcome changes
+  nothing, and the person may retire it themselves. One note may be promoted
+  again after `not_adopted`; while a row is `submitted` the dialog shows it
+  instead of offering a second submission;
+- erasing the personal item deletes its link rows and nothing else. The signal
+  stays: it holds only the generalised statement the person chose to share,
+  and it is kept or erased with the person's account under the same rule as
+  every other explicit capture (rebuild §5.8);
 - on the line under an answer, **Suggest for everyone** stays the M5a path
   exactly, because there the fact is not yet anyone's note.
 
