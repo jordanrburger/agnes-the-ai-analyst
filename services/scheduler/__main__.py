@@ -607,7 +607,9 @@ def _certified_queries_check_schedule() -> "str | None":
     except Exception:
         logger.exception("scheduler: could not tell the app-state backend; no certified-queries-check row")
         return None
-    return "daily 02:30"
+    from src.semantic.certified_query_checks import check_schedule
+
+    return check_schedule()
 
 
 def _wallet_reconcile_schedule() -> "str | None":

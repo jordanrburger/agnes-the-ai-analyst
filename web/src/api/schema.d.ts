@@ -34120,6 +34120,11 @@ export interface components {
             health: "healthy" | "missing" | "lapsed";
             /** Last Check At */
             last_check_at?: string | null;
+            /**
+             * Next Sweep At
+             * @description Estimate of the next scheduled check sweep; null when no artifact uses the query, because an unused query is not checked automatically.
+             */
+            next_sweep_at?: string | null;
             /** Reason */
             reason?: string | null;
             /** Status */
