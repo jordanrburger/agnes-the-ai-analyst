@@ -1128,13 +1128,20 @@ def _create(ctx: _Ctx) -> None:
         _live_queries(ctx, queries)
     declared = ctx.get("actions")
     if isinstance(declared, list) and declared:
-        labels = [str(a.get("label") or a.get("id")) for a in declared if isinstance(a, dict)]
-        ctx.fact(
-            "Report actions",
-            f"{len(declared)} action"
-            + ("" if len(declared) == 1 else "s")
-            + (f" ({_names(labels)})" if labels else ""),
-        )
+        for position, action in enumerate(declared[:8], start=1):
+            if not isinstance(action, dict):
+                ctx.fact(f"Report action {position}", "not a valid declaration")
+                continue
+            task = str(action.get("task") or "")
+            inputs = action.get("inputs") if isinstance(action.get("inputs"), dict) else {}
+            mapping = ", ".join(f"{k}={v}" for k, v in inputs.items())
+            ctx.fact(
+                f"Report action: {action.get('label') or action.get('id')}",
+                f"agent {action.get('agent_id')}"
+                + (f"; inputs {mapping}" if mapping else "")
+                + f"; task: {task[:400]}"
+                + (" [truncated]" if len(task) > 400 else ""),
+            )
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)

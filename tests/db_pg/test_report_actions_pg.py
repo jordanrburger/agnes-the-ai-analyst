@@ -370,6 +370,18 @@ def test_confirm_is_refused_over_the_api_for_a_token_credential(state_backend, s
     monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: store)
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
     monkeypatch.setenv("AGNES_ARTIFACTS_HOST", "hub.agnes.example.com")
+    monkeypatch.setenv("AGNES_ARTIFACTS_EXTERNAL_ACCESS", "allow")
+    monkeypatch.setattr(
+        "app.api.artifacts.artifacts_config",
+        lambda: {
+            "enabled": True,
+            "host": "hub.agnes.example.com",
+            "external_access": "allow",
+            "default_visibility": "instance",
+            "reader_menu_default": True,
+            "upload_grace_seconds": 900,
+        },
+    )
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
     pub = c.post("/api/artifacts", json={"markdown": "# Q3\n\nbody"}, headers=tok).json()
     minted = c.post("/auth/tokens", json={"name": "ci", "expires_in_days": 1}, headers=tok)

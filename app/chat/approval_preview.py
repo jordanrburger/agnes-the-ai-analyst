@@ -551,9 +551,9 @@ def _live_data(
     return out
 
 
-def _actions_preview(value: Any) -> list[dict]:
+def _actions_preview(value: Any) -> list[dict] | None:
     if not isinstance(value, list):
-        return []
+        return None
     out: list[dict] = []
     for item in value[:8]:
         if not isinstance(item, dict):
@@ -566,6 +566,10 @@ def _actions_preview(value: Any) -> list[dict]:
                 "agent_id": str(item.get("agent_id") or ""),
                 "task": task or "",
                 "task_truncated": cut,
+                "inputs": {
+                    str(alias): str(query)
+                    for alias, query in (item.get("inputs") if isinstance(item.get("inputs"), dict) else {}).items()
+                },
             }
         )
     return out

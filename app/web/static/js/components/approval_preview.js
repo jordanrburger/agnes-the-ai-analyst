@@ -178,9 +178,12 @@
    *  it never guesses "unchanged". Null when there is nothing to say. */
   function actionsNote(preview) {
     var list = preview && preview.actions;
-    if (!Array.isArray(list) || !list.length) { return null; }
+    if (!Array.isArray(list)) { return null; }
+    if (!list.length) { return "Removes all report actions."; }
     return "Declares " + formatCount(list.length, "report action", "report actions") + ": " + list.map(function (a) {
-      return String(a.label || a.id) + " (agent " + String(a.agent_id) + "): " + String(a.task) + (a.task_truncated ? "…" : "");
+      var inputs = a.inputs && typeof a.inputs === "object" ? Object.keys(a.inputs).map(function (k) { return k + "=" + a.inputs[k]; }).join(", ") : "";
+      return String(a.label || a.id) + " (agent " + String(a.agent_id) + (inputs ? "; inputs " + inputs : "") + "): " +
+        String(a.task) + (a.task_truncated ? " [truncated]" : "");
     }).join("; ");
   }
 
