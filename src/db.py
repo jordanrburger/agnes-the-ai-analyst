@@ -2580,9 +2580,7 @@ _TEMP_DIR_SEQUENCE = itertools.count(1)
 def _instance_temp_dir(label: str) -> Path:
     parent = _get_state_dir() / "duckdb-tmp"
     parent.mkdir(parents=True, exist_ok=True)
-    tmp = parent / f"{label}-{os.getpid()}-{next(_TEMP_DIR_SEQUENCE)}"
-    tmp.mkdir()
-    return tmp
+    return parent / f"{label}-{os.getpid()}-{next(_TEMP_DIR_SEQUENCE)}"
 
 
 def _remove_temp_dir_if_empty(tmp: Path) -> None:
