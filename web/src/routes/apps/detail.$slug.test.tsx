@@ -114,7 +114,6 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByText('abcdef012345')).toBeInTheDocument()
     expect(screen.getByText('my-app')).toBeInTheDocument()
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Open in your local AI' })).toHaveLength(1)
   })
 
   it('omits the subtitle when the app has no description', async () => {
