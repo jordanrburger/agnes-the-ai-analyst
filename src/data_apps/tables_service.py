@@ -224,11 +224,17 @@ def _pending_dir() -> Path:
     return _extracts_dir() / _PENDING_DIR_NAME
 
 
-def _mark_rebuild_pending(source_name: str) -> None:
+_APPEND_MARKER = "append"
+
+
+def _mark_rebuild_pending(source_name: str, origin: str = "") -> None:
     try:
         d = _pending_dir()
         d.mkdir(parents=True, exist_ok=True)
-        (d / source_name).touch()
+        marker = d / source_name
+        if origin and marker.exists():
+            return
+        marker.write_text(origin)
     except OSError as exc:  # pragma: no cover - a marker is best-effort bookkeeping
         logger.warning("could not record pending rebuild for %s: %s", source_name, exc)
 
@@ -242,6 +248,12 @@ def _clear_rebuild_pending(source_name: str | None = None) -> None:
     targets = [d / source_name] if source_name else list(d.iterdir())
     for path in targets:
         path.unlink(missing_ok=True)
+
+
+def _clear_append_pending(source_name: str) -> None:
+    marker = _pending_dir() / source_name
+    if marker.is_file() and marker.read_text() == _APPEND_MARKER:
+        marker.unlink(missing_ok=True)
 
 
 def pending_rebuild_sources() -> list[str]:
@@ -443,9 +455,9 @@ def _refresh_after_append(source_name: str) -> bool:
         with _debounce_lock:
             if appended is not None:
                 _appended_tables.setdefault(source_name, set()).update(appended)
-        _mark_rebuild_pending(source_name)
+        _mark_rebuild_pending(source_name, _APPEND_MARKER)
         return False
-    _clear_rebuild_pending(source_name)
+    _clear_append_pending(source_name)
     return True
 
 

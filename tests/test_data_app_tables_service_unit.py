@@ -373,3 +373,11 @@ def test_an_append_refresh_leaves_sibling_tables_of_the_same_app_unstamped(data_
 
     assert sync_state_repo().get_table_state("app_answers") is not None
     assert sync_state_repo().get_table_state("app_other") is None
+
+
+def test_a_successful_append_refresh_keeps_a_marker_left_by_a_failed_delete_rebuild(data_dir):
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    tables_service._mark_rebuild_pending("data_app_a")
+
+    assert tables_service._refresh_after_append("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]

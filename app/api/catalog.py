@@ -12,6 +12,7 @@ from app.api.table_docs import TableGotcha, normalize_gotchas, normalize_platfor
 from app.auth.access import _allowed_ids_for_user, is_unrestricted_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.utils import get_data_dir as _get_data_dir
+from src.registry_view_name import display_name_for_registry_row
 from src.rbac import can_access_table, get_accessible_ids, get_accessible_tables
 from src.repositories import (
     data_packages_repo,
@@ -72,6 +73,7 @@ class CatalogParentPackage(BaseModel):
 class CatalogTableDetail(BaseModel):
     id: str
     name: str
+    display_name: str | None = None
     description: str | None = None
     color: str | None = None
     icon: str | None = None
@@ -240,6 +242,7 @@ def list_catalog_tables(
             {
                 "id": t["id"],
                 "name": t["name"],
+                "display_name": display_name_for_registry_row(t),
                 "description": t.get("description"),
                 "source_type": t.get("source_type"),
                 "sync_strategy": t.get("sync_strategy"),
@@ -323,6 +326,7 @@ def get_catalog_table_detail(
     return {
         "id": table["id"],
         "name": table["name"],
+        "display_name": display_name_for_registry_row(table),
         "description": table.get("description"),
         "color": table.get("color"),
         "icon": table.get("icon"),

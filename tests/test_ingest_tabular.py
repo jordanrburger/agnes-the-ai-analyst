@@ -164,6 +164,7 @@ def test_ingest_tabular_temp_is_per_process_and_never_matches_the_parquet_glob(t
 
 def test_collection_table_resolves_for_metrics_and_gets_an_id_keyed_sync_state(tmp_path, monkeypatch):
     from src.repositories import sync_state_repo, table_registry_repo
+    from src.registry_view_name import display_name_for_registry_row
     from src.semantic.metric_approval import metric_table
     from src.sync_state_key import resolve_sync_state_key_and_kind
 
@@ -174,6 +175,7 @@ def test_collection_table_resolves_for_metrics_and_gets_an_id_keyed_sync_state(t
 
     row = table_registry_repo().get(table_id)
     assert row["name"] == table_id
+    assert display_name_for_registry_row(row) == "sales"
     assert metric_table({"tables": [table_id]})["id"] == table_id
     state = sync_state_repo().get_table_state(table_id)
     assert state is not None

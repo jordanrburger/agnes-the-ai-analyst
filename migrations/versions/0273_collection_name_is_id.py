@@ -50,7 +50,12 @@ def upgrade() -> None:
     op.execute(
         sa.text(
             f"""UPDATE table_registry AS t
-               SET name = t.id
+               SET name = t.id,
+                   description = CASE
+                       WHEN t.description LIKE 'Uploaded file in collection %'
+                       THEN 'Uploaded file ' || t.name || substr(t.description, length('Uploaded file') + 1)
+                       ELSE t.description
+                   END
                WHERE {RENAMABLE}"""
         )
     )
