@@ -548,9 +548,13 @@ class FilteredRuns:
         with bq_references.collect_source_bases() as bases:
             result = live._run(query, user, shared_identity=shared, http_request=http_request, sql=sql)
         scope = result_records.execution_scope(getattr(result, "row_scope", None))
+        invalid_time = result_records.invalid_time_count(
+            resolution,
+            lambda check_sql: live._run(query, user, shared_identity=shared, http_request=http_request, sql=check_sql),
+        )
         after = provenance.read_versions(tables, registry_rows)
         evidence = result_records.run_evidence(
-            resolution, provenance.pinned_through_run(before, after), clock, None, scope
+            resolution, provenance.pinned_through_run(before, after), clock, None, scope, invalid_time
         )
         core = result_records.result_core(result, clock=clock, ttl_s=plan.ttl_s, evidence=evidence, scope=scope)
         if not shared:

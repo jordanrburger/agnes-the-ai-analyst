@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -7,7 +8,12 @@ from typing import Any
 from src.artifacts import certified_entries, provenance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import MetricRefused, Query
-from src.semantic.metric_compiler import CompiledQuery, CompileError, compile_metric_request
+from src.semantic.metric_compiler import (
+    CompiledQuery,
+    CompileError,
+    compile_invalid_time_check,
+    compile_metric_request,
+)
 from src.semantic.metric_contract import COMPILER_VERSION, definition_hash
 
 APPROVAL_REVOKED = "approval_revoked"
@@ -17,6 +23,8 @@ DATA_TOO_OLD = "data_too_old"
 FEATURE_DISABLED = "feature_disabled"
 SQL_ENTRY = "sql_entry"
 TRUNCATED = "truncated"
+INVALID_TIME_VALUES = "invalid_time_values"
+INVALID_TIME_CHECK_FAILED = "invalid_time_check_failed"
 
 WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED}) | certified_entries.WITHHOLDING_LAPSES
 
@@ -28,6 +36,8 @@ class Resolution:
     metric: dict[str, Any] | None = None
     compiled: CompiledQuery | None = None
     approver_email: str | None = None
+    relation: str | None = None
+    remote: bool = False
 
     @property
     def sql(self) -> str | None:
@@ -132,12 +142,37 @@ def resolve_for_run(query: Query, now: datetime, empty_filter_keys: tuple[str, .
         metric=metric,
         compiled=compiled,
         approver_email=emails.get(approval["approved_by"]),
+        relation=table["name"],
+        remote=str(table.get("query_mode") or "").lower() == "remote",
     )
 
 
-def build_evidence(resolution: Resolution, dependencies: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+def invalid_time_value_count(resolution: Resolution, run: Callable[[str], Any]) -> int | None:
+    assert resolution.approval is not None and resolution.relation is not None and resolution.compiled is not None
+    if resolution.remote:
+        return 0
+    sql = compile_invalid_time_check(
+        resolution.approval["contract"],
+        relation=resolution.relation,
+        filters=resolution.compiled.params_echo.get("filters"),
+    )
+    if sql is None:
+        return 0
+    try:
+        return int(run(sql).rows[0][0])
+    except Exception:
+        return None
+
+
+def build_evidence(
+    resolution: Resolution, dependencies: list[dict[str, Any]], now: datetime, invalid_time_count: int | None = 0
+) -> dict[str, Any]:
     assert resolution.approval is not None and resolution.compiled is not None and resolution.metric is not None
     data_as_of, unverified = provenance.summarize(dependencies)
+    if invalid_time_count is None:
+        unverified = INVALID_TIME_CHECK_FAILED
+    elif invalid_time_count > 0:
+        unverified = INVALID_TIME_VALUES
     expires_at = None
     if data_as_of is not None:
         expires_at = datetime.fromisoformat(data_as_of) + timedelta(seconds=int(resolution.approval["max_age_s"]))
@@ -158,6 +193,7 @@ def build_evidence(resolution: Resolution, dependencies: list[dict[str, Any]], n
         "data_as_of": data_as_of,
         "expires_at": _iso(expires_at),
         "unverified": unverified,
+        "invalid_time_count": invalid_time_count,
         "computed_at": now.isoformat(),
     }
 

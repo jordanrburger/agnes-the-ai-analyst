@@ -5204,6 +5204,17 @@
             "title": "Findings",
             "type": "array"
           },
+          "invalid_time_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalid Time Count"
+          },
           "metric_definition_hash": {
             "title": "Metric Definition Hash",
             "type": "string"
@@ -123413,6 +123424,23 @@
             "schema": {
               "title": "Metric Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "time_column_cast",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(DATE|TIMESTAMP)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Time Column Cast"
             }
           },
           {

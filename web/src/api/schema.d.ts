@@ -31737,6 +31737,8 @@ export interface components {
             eligible: boolean;
             /** Findings */
             findings: components["schemas"]["ApprovalFinding"][];
+            /** Invalid Time Count */
+            invalid_time_count?: number | null;
             /** Metric Definition Hash */
             metric_definition_hash: string;
             /** Metric Id */
@@ -91734,7 +91736,9 @@ export interface operations {
     };
     preview_metric_approval_api_metric_approvals__metric_id__preview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                time_column_cast?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

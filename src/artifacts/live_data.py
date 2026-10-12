@@ -579,6 +579,10 @@ class LiveDataService:
                 self._assert_result_size(payload)
                 evidence = None
                 if resolution is not None and tables is not None:
+                    invalid_time = result_records.invalid_time_count(
+                        resolution,
+                        lambda check_sql, q=query: self._run(q, identity, shared_identity=True, sql=check_sql),
+                    )
                     after = provenance.read_versions(tables, registry_rows)
                     dependencies = provenance.pinned_through_run(before, after)
                     evidence = result_records.run_evidence(
@@ -587,6 +591,7 @@ class LiveDataService:
                         clock,
                         artifact.get("data_identity_user_id"),
                         result_records.execution_scope(result.row_scope),
+                        invalid_time,
                     )
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
@@ -781,7 +786,14 @@ class LiveDataService:
                     source_bases=self._result_record(bases, sql, tables=dependencies.get("tables")),
                     result_id=result_records.new_result_id(),
                     execution_scope=scope,
-                    evidence=self._viewer_evidence(resolution, dependencies, versions_before, viewer, scope),
+                    evidence=self._viewer_evidence(
+                        resolution,
+                        dependencies,
+                        versions_before,
+                        viewer,
+                        scope,
+                        lambda check_sql, q=query: self._run(q, viewer, http_request=http_request, sql=check_sql),
+                    ),
                     binding=self._result_binding(artifact, manifest, query.name, viewer),
                     **dependencies,
                 )
@@ -885,10 +897,17 @@ class LiveDataService:
             return provenance.unknown_versions(tables)
 
     def _viewer_evidence(
-        self, resolution: Any, dependencies: dict[str, Any], before: Any, viewer: dict, scope: dict
+        self,
+        resolution: Any,
+        dependencies: dict[str, Any],
+        before: Any,
+        viewer: dict,
+        scope: dict,
+        run_check: Any,
     ) -> dict | None:
         if resolution is None or before is None:
             return None
+        invalid_time = result_records.invalid_time_count(resolution, run_check)
         after = self._read_versions(dependencies)
         return result_records.run_evidence(
             resolution,
@@ -896,6 +915,7 @@ class LiveDataService:
             datetime.now(UTC),
             self._viewer_id(viewer),
             scope,
+            invalid_time,
         )
 
     def _viewer_principal(self, artifact: dict, viewer: dict) -> str:
