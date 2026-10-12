@@ -213,9 +213,17 @@ def lines(report: Report, workflow_urls: Mapping[str, str]) -> list[str]:
     return out
 
 
+def headline(report: Report) -> str:
+    if report.stop is not None:
+        return "the chain did not finish"
+    if report.baseline.status != OK:
+        return "no baseline"
+    return "all arrived"
+
+
 def render_summary(report: Report, workflow_urls: Mapping[str, str], run_url: str) -> str:
     body = lines(report, workflow_urls)
-    title = f"## RC watchdog {report.night}: {'the chain did not finish' if report.alert else 'all arrived'}"
+    title = f"## RC watchdog {report.night}: {headline(report)}"
     return "\n".join([title, "", body[0], "", *[f"- {line}" for line in body[1:]], "", f"Run: {run_url}"]) + "\n"
 
 

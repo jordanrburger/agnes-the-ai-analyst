@@ -33,7 +33,9 @@ REASON_CHANGED = "test file differs between the baseline and candidate test comm
 REASON_SKIPPED = "skipped on the baseline"
 REASON_ABSENT = "not run on the baseline"
 REASON_SHARED = "shared test code differs between the baseline and candidate test commits"
-NO_BASELINE_VERDICT = "Without a baseline the night is AMBER, and the last green digest stays where it was."
+NO_BASELINE_VERDICT = (
+    "Without a baseline the night can be no better than AMBER, and the last green digest stays where it was."
+)
 
 TESTS_PREFIX = "tests/remote/"
 TEST_MODULE_PREFIX = "test_"
