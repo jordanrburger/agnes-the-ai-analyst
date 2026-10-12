@@ -136,6 +136,12 @@ def test_migration_chain_is_linear_with_a_single_head():
         "migrations/versions/0091_merge_semantic_facts.py or "
         "0093_merge_train23_semantic.py for the pattern)"
     )
+    recorded = (REPO_ROOT / "migrations" / "HEAD").read_text(encoding="utf-8").strip()
+    assert recorded == heads[0], (
+        f"migrations/HEAD names {recorded!r} but the chain's head is {heads[0]!r}. Every migration PR "
+        "rewrites that one line, so two PRs on the same parent conflict in git instead of in the merge "
+        "queue. Run `python3 scripts/dev/renumber_migration.py` to re-parent, renumber and record it."
+    )
 
 
 # ---------------------------------------------------------------------------
