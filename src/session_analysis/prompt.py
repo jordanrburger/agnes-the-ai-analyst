@@ -118,11 +118,17 @@ None of these is a knowledge signal:
 - the state of this workspace or of the assistant's tools: which tables are
   registered or synced, what the user may access, which connectors or
   documents exist, settings, errors, or how the assistant's own commands work;
+- what a document collection, knowledge base or fact graph the assistant
+  searched contains, lacks or gets wrong: a figure no document records, a
+  duplicate or unlinked entity, two notes that disagree;
+- how an app, tool, pipeline or outside service behaves, including a bug the
+  conversation ran into;
 - the results of this conversation's analysis: counts, totals, rankings, or
   findings about particular records;
 - one-off details of a single deal or project, such as its fee, a date or who
   signs it;
-- an assumption or workaround of the assistant's that the user did not confirm;
+- an assumption, guess or workaround of the assistant's that the user did not
+  confirm, such as a likely cause of an odd number;
 - a refused request or a missing permission;
 - preferences about how the assistant should write or format.
 
