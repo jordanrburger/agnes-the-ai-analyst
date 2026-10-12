@@ -842,8 +842,8 @@ checked, or since it last changed. Requests come from two places:
 instance (the scheduler row does not depend on the switch, so turning memory
 on needs no scheduler restart for re-checks) and returns `skipped` while
 `corporate_memory_v2.enabled` is off. A tick re-checks at most three items,
-running up to two checks each `check_runs_per_arm` times, within a 780-second
-budget. It registers only on processes with a chat runtime, like
+running every active check of each `check_runs_per_arm` times, within a
+780-second budget, so a verdict always covers all of the item's checks. It registers only on processes with a chat runtime, like
 `corporate-memory-check`.
 
 **What a verdict does.** Each re-check is a `memory_check_evaluations` row

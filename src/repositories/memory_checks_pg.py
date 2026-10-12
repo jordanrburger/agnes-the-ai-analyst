@@ -151,22 +151,6 @@ class MemoryChecksPgRepository:
             sa.or_(checks.c.item_id.is_(None), on_item),
         )
 
-    def checks_for_recheck(self, item_id: str, *, limit: int) -> list[dict]:
-        checks, runs = self._checks, self._runs
-        last_run = (
-            sa.select(sa.func.max(runs.c.created_at))
-            .where(runs.c.check_id == checks.c.id, runs.c.role == TRIGGER_RECHECK)
-            .scalar_subquery()
-        )
-        stmt = (
-            sa.select(checks)
-            .where(checks.c.item_id == item_id, checks.c.status == CHECK_ACTIVE)
-            .order_by(last_run.asc().nulls_first(), checks.c.created_at, checks.c.id)
-            .limit(limit)
-        )
-        with self._engine.connect() as conn:
-            return [_row(r) for r in conn.execute(stmt)]
-
     def active_checks_for_items(self, item_ids: Sequence[str], *, limit: int) -> list[dict]:
         wanted = list(dict.fromkeys(item_ids))
         if not wanted:

@@ -58,7 +58,7 @@ from src.repository_errors import RequiresPostgresBackend
 logger = logging.getLogger(__name__)
 
 MAX_ITEMS_PER_TICK = 3
-MAX_RECHECK_CHECKS = 2
+MAX_RECHECK_CHECKS = 20
 MAX_STALE_PROPOSALS_PER_TICK = 10
 RECHECK_ACTOR = "memory-recheck"
 RECHECK_SOURCE = "memory_check"
@@ -360,7 +360,7 @@ def _recheck_item(
     if recheck_audience(item, domain_ids=runner_domain_ids()) is None:
         _record_not_checkable(item, moment)
         return NOT_CHECKABLE
-    adopted = checks.checks_for_recheck(item["id"], limit=MAX_RECHECK_CHECKS)
+    adopted = checks.list_checks(item_id=item["id"], limit=MAX_RECHECK_CHECKS)
     if not adopted:
         items.mark_checked(item["id"], verification=None, now=moment)
         return NO_CHECKS

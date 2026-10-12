@@ -218,15 +218,14 @@ def test_an_edited_approval_is_not_marked_verified_and_is_queued_for_a_recheck(w
     )
 
 
-def test_an_item_with_more_checks_than_a_tick_runs_rotates_through_all_of_them(world):
+def test_one_recheck_runs_every_check_the_item_has(world):
     from src.repositories import memory_checks_repo
 
     item_id = _item(world, checks=3)
-    for prefix in ("a", "b"):
-        _request(item_id)
-        _run(_executor(prefix=prefix))
+    _request(item_id)
+    _run(_executor())
     checks = memory_checks_repo().list_checks(item_id=item_id)
-    assert all(memory_checks_repo().runs_for_check(c["id"]) for c in checks)
+    assert len(checks) == 3 and all(memory_checks_repo().runs_for_check(c["id"]) for c in checks)
 
 
 def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
