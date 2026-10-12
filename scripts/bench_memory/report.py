@@ -120,19 +120,20 @@ def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
         for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
         if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
     ]
-    sessions = sorted({str(r["chat_session_id"]) for r in rows if r.get("chat_session_id")})
-    if not sessions:
-        return {}
-    if not settings.admin_token:
-        return {"unrecorded": len(sessions)}
-    admin = agnes.Admin(settings.base_url, settings.admin_token)
+    admin = agnes.Admin(settings.base_url, settings.admin_token) if settings.admin_token else None
     seen: Counter = Counter()
-    for session_id in sessions:
-        try:
-            seen.update(admin.session_models(session_id) or ["unrecorded"])
-        except httpx.HTTPError:
-            seen.update(["unrecorded"])
+    for row in rows:
+        seen.update(row.get("engine_models") or _session_models(admin, row.get("chat_session_id")))
     return dict(seen)
+
+
+def _session_models(admin: agnes.Admin | None, session_id: str | None) -> list[str]:
+    if admin is None or not session_id:
+        return ["unrecorded"]
+    try:
+        return admin.session_models(str(session_id)) or ["unrecorded"]
+    except httpx.HTTPError:
+        return ["unrecorded"]
 
 
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
