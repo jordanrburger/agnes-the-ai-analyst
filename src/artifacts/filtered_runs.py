@@ -689,6 +689,47 @@ class FilteredRuns:
         item["detail"] = self.live.evidence_detail(entry.get("evidence"), reader)
         return item
 
+    def action_result(self, artifact: dict, result_id: str, reader: dict | None) -> dict | None:
+        run_key = self.index.get(result_id)
+        entry = self._load(run_key) if run_key else None
+        if (
+            entry is None
+            or entry.get("status") != "ready"
+            or entry.get("artifact_id") != artifact["id"]
+            or entry.get("result_id") != result_id
+        ):
+            return None
+        mode = artifact.get("data_mode") or "none"
+        if mode == "viewer":
+            if not isinstance(reader, dict) or entry.get("credential") != result_records.credential_scope(reader):
+                return None
+            try:
+                principal, _budget = self._principal(artifact, reader)
+            except ArtifactError:
+                return None
+            if entry.get("principal") != principal:
+                return None
+        elif mode != "shared":
+            return None
+        expires = entry.get("expires_at")
+        if expires and datetime.fromisoformat(expires) <= _now():
+            return {"state": "expired", "query": entry.get("query"), "reason": "this result expired and is not recomputed"}
+        body = self._body(artifact, str(run_key), entry, reader if mode == "viewer" else None, reader)
+        if body["status"] != "ready" or body.get("error"):
+            return {"state": "withheld", "query": entry.get("query"), "reason": body.get("error") or "unavailable"}
+        return {
+            "state": "ready",
+            "query": str(entry.get("query")),
+            "columns": body.get("columns") or [],
+            "rows": body.get("rows") or [],
+            "row_count": body.get("row_count") or 0,
+            "truncated": bool(body.get("truncated")),
+            "computed_at": body.get("computed_at"),
+            "expires_at": body.get("expires_at"),
+            "result_id": result_id,
+            "filters": body.get("filters"),
+        }
+
     def owned_query_name(self, artifact: dict, result_id: str, reader: dict | None) -> str | None:
         run_key = self.index.get(result_id)
         entry = self._load(run_key) if run_key else None

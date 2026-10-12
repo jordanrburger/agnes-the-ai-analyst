@@ -2805,6 +2805,18 @@ CATALOG: dict[str, AuditEvent] = {
         "An Editor asked the server-side model to draft decisions for a version (returned to them, not saved; "
         "the model call itself is in the llm_calls ledger).",
     ),
+    "artifact.action.prepare": AuditEvent(
+        "artifact.action.prepare",
+        "mutation",
+        "A reader prepared a report action: its inputs were frozen from their own results and the exact task "
+        "shown; nothing was started.",
+    ),
+    "artifact.action.confirm": AuditEvent(
+        "artifact.action.confirm",
+        "mutation",
+        "A reader confirmed a prepared report action: the run was reserved once and the pinned agent's session "
+        "started (or the existing run answered).",
+    ),
     "artifact.access_request.create": AuditEvent(
         "artifact.access_request.create",
         "mutation",

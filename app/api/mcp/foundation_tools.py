@@ -1190,6 +1190,7 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_access_requests",
     "artifact_access_request_decide",
     "artifact_decisions",
+    "artifact_actions",
     "artifact_decision_add",
     "artifact_decision_update",
     "artifact_decision_delete",
@@ -9061,6 +9062,7 @@ def register_foundation_tools(
         visibility: Literal["instance", "public"] | None = None,
         design_system: str | None = None,
         queries: list[dict] | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
         content_system: str | None = None,
@@ -9110,6 +9112,13 @@ def register_foundation_tools(
                               and refresh results — see the
                               ``artifact-live-data`` skill for how to write
                               this and render freshness in the document.
+            actions:         Optional report actions (needs the
+                              ``report_actions`` switch): a list of
+                              ``{"id", "label", "agent_id", "task",
+                              "inputs"}``. ``task`` holds ``{alias}``
+                              placeholders and ``inputs`` maps each alias to
+                              a query name of this version; ``agent_id`` is
+                              an agent profile you may run.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the
@@ -9168,6 +9177,8 @@ def register_foundation_tools(
             payload["design_system"] = None
         if queries is not None:
             payload["queries"] = queries
+        if actions is not None:
+            payload["actions"] = actions
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(f"{base_url}/api/artifacts", json=payload, headers=headers_fn(), timeout=60)
@@ -9203,6 +9214,7 @@ def register_foundation_tools(
         design_system: str | None = None,
         clear_design_system: bool = False,
         queries: list[dict] | None = None,
+        actions: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
         require_head: bool = False,
@@ -9256,6 +9268,11 @@ def register_foundation_tools(
                               ``none`` and ``artifact_data`` shows no
                               queries; ``[]`` removes the queries; a list
                               replaces them.
+            actions:         Optional report actions, as on
+                              ``artifact_create``. Omitted (or null), the
+                              base version's actions are carried forward;
+                              ``[]`` removes them. Republishing them is also
+                              how the author accepts a changed agent.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the
@@ -9315,6 +9332,8 @@ def register_foundation_tools(
             payload["writing_style"] = style_change.value
         if queries is not None:
             payload["queries"] = queries
+        if actions is not None:
+            payload["actions"] = actions
         if require_head:
             payload["require_head"] = True
         _artifact_summary_payload(payload, summary, keywords)
@@ -11422,6 +11441,32 @@ def register_foundation_tools(
         """
         artifact_id = await _artifact_id(artifact_id)
         return await _artifact_call("get", f"/api/artifacts/{_path_segment(artifact_id)}/decisions")
+
+    @tool(read_only=True, title="List Report Actions Or Read An Action Run")
+    async def artifact_actions(artifact_id: str, run_id: str | None = None) -> dict:
+        """List the actions a report declares, or read one action run's status.
+
+        Without ``run_id``: ``{"version", "actions": [{"id", "label",
+        "inputs"}]}`` for the artifact's current version. With ``run_id``:
+        that run's status (``prepared``, ``running``, ``succeeded``,
+        ``failed``, ``unknown``, ``cancelled`` or ``expired``), its external
+        link and, for the reader who confirmed it, the frozen task. Preparing
+        and confirming an action is a browser-session gesture on the trusted
+        page and has no tool.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+            run_id:      An action run id; omit to list the declarations.
+
+        Mirrors ``GET /api/artifacts/{id}/actions``,
+        ``GET /api/artifacts/{id}/action-runs/{run_id}`` and
+        ``agnes artifact actions``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        base = f"/api/artifacts/{_path_segment(artifact_id)}"
+        if run_id:
+            return await _artifact_call("get", f"{base}/action-runs/{_path_segment(run_id)}")
+        return await _artifact_call("get", f"{base}/actions")
 
     @tool(read_only=False, title="Add Artifact Decision")
     async def artifact_decision_add(

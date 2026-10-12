@@ -1,0 +1,274 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from src.artifacts import action_inputs, actions
+from src.artifacts.errors import ArtifactError
+
+PREPARE_TTL_SECONDS = 600
+UNKNOWN_AFTER_SECONDS = 3600
+RESERVED = ("running", "succeeded", "unknown")
+OUTCOMES = ("succeeded", "failed", "unknown", "cancelled")
+
+
+def _refuse(code: str, status: int, message: str, hint: str | None = None) -> ArtifactError:
+    return ArtifactError(code, status, message, hint=hint)
+
+
+def _repo() -> Any:
+    from src.repositories import report_action_runs_repo
+
+    return report_action_runs_repo()
+
+
+def _reader_id(reader: dict) -> str:
+    return str(reader["id"])
+
+
+def _iso(value: Any) -> str | None:
+    return value.isoformat() if isinstance(value, datetime) else None
+
+
+def view(run: dict[str, Any], *, owner: bool) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "id": run["id"],
+        "artifact_id": run["artifact_id"],
+        "version": run["version_number"],
+        "action_id": run["action_id"],
+        "status": run["status"],
+        "scope": run["scope_mode"],
+        "external_link": run.get("external_link"),
+        "error_code": run.get("error_code"),
+        "created_at": _iso(run.get("created_at")),
+        "confirmed_at": _iso(run.get("confirmed_at")),
+        "finished_at": _iso(run.get("finished_at")),
+        "mine": owner,
+    }
+    if owner:
+        payload = run.get("frozen_payload") or {}
+        out.update(
+            {
+                "session_id": run.get("session_id"),
+                "payload_hash": run["payload_hash"],
+                "task": payload.get("task"),
+                "inputs": payload.get("inputs") or [],
+                "agent": payload.get("agent"),
+                "prepared_expires_at": _iso(run.get("prepared_expires_at")),
+            }
+        )
+    return out
+
+
+def _head_version(artifact: dict) -> dict[str, Any]:
+    from src.repositories import artifacts_repo
+
+    number = artifact.get("head_version")
+    version = artifacts_repo().get_version(artifact["id"], int(number)) if number else None
+    if version is None or version.get("state") != "live":
+        raise _refuse("no_such_version", 404, "this artifact has no published version")
+    return version
+
+
+def _declared(version: dict[str, Any], action_id: str) -> dict[str, Any]:
+    for action in version.get("actions") or []:
+        if action.get("id") == action_id:
+            return action
+    raise _refuse("action_not_found", 404, f"this version declares no action {action_id!r}")
+
+
+def _check_template(action: dict[str, Any], reader: dict, *, frozen_fingerprint: str | None = None) -> dict[str, Any]:
+    from src.repositories import agents_repo
+
+    agent = agents_repo().get_runnable_by_slug(_reader_id(reader), action["agent_id"])
+    if agent is None:
+        raise _refuse(
+            "agent_not_runnable",
+            403,
+            "you may not run the agent this action uses",
+            hint="ask the report's author or an admin to share the agent with you",
+        )
+    current = actions.template_fingerprint(agent["id"])
+    expected = frozen_fingerprint or action.get("fingerprint")
+    if current is None or current != expected or current != action.get("fingerprint"):
+        raise _refuse(
+            "action_template_changed",
+            409,
+            "the agent behind this action changed after the report was published",
+            hint="the author republishes the report with its actions to approve the new agent",
+        )
+    return agent
+
+
+def prepare(
+    artifact: dict, reader: dict, action_id: str, result_ids: dict[str, str] | None, http_request: Any = None
+) -> dict[str, Any]:
+    actions.require_enabled()
+    version = _head_version(artifact)
+    action = _declared(version, action_id)
+    agent = _check_template(action, reader)
+    result_ids = dict(result_ids or {})
+    unknown = sorted(set(result_ids) - set(action["inputs"]))
+    if unknown:
+        raise _refuse("unknown_action_input", 422, f"this action has no input {', '.join(unknown)}")
+    resolved = [
+        action_inputs.resolve_input(artifact, alias, query, result_ids.get(alias), reader, http_request)
+        for alias, query in action["inputs"].items()
+    ]
+    task = actions.render_task(action["task"], {i.alias: i.serialized for i in resolved})
+    payload = {
+        "task": task,
+        "inputs": [i.summary() | {"rows": i.rows, "result_id": i.result_id} for i in resolved],
+        "agent": {"id": agent["id"], "name": agent.get("name")},
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+    if len(encoded.encode("utf-8")) > action_inputs.MAX_PAYLOAD_BYTES:
+        raise _refuse("action_payload_too_large", 413, "the task with its numbers is too large to hand to an agent")
+    payload_hash = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    if resolved and (artifact.get("data_mode") == "shared"):
+        scope_mode, scope_key = "shared", action_inputs.shared_context_key(resolved)
+    else:
+        scope_mode, scope_key = "viewer", _reader_id(reader)
+    repo = _repo()
+    existing = repo.find_reserved(artifact["id"], int(version["number"]), action_id, scope_key)
+    if existing is not None:
+        existing = _settle(repo, existing)
+        return {
+            "state": "already_started",
+            "run": view(existing, owner=existing["reader_user_id"] == _reader_id(reader)),
+        }
+    run = repo.upsert_prepared(
+        artifact_id=artifact["id"],
+        version_number=int(version["number"]),
+        action_id=action_id,
+        actions_hash=str(version.get("actions_hash") or ""),
+        agent_id=agent["id"],
+        template_fingerprint=str(action["fingerprint"]),
+        reader_user_id=_reader_id(reader),
+        scope_mode=scope_mode,
+        scope_key=scope_key,
+        frozen_payload=payload,
+        payload_hash=payload_hash,
+        ttl_seconds=PREPARE_TTL_SECONDS,
+    )
+    return {"state": "prepared", "run": view(run, owner=True)}
+
+
+def _settle(repo: Any, run: dict[str, Any]) -> dict[str, Any]:
+    if run["status"] == "running":
+        stale = repo.mark_unknown_if_stale(run["id"], UNKNOWN_AFTER_SECONDS)
+        if stale is not None:
+            return stale
+    return run
+
+
+def reserve(artifact: dict, reader: dict, run_id: str, payload_hash: str) -> tuple[str, dict[str, Any]]:
+    actions.require_enabled()
+    repo = _repo()
+    run = repo.get(run_id)
+    if run is None or run["artifact_id"] != artifact["id"] or run["reader_user_id"] != _reader_id(reader):
+        raise _refuse("action_run_not_found", 404, "no such action run")
+    if run["status"] != "prepared":
+        return "existing", view(_settle(repo, run), owner=True)
+    if payload_hash != run["payload_hash"]:
+        raise _refuse(
+            "action_payload_changed",
+            409,
+            "the task you confirmed is not the one that was prepared",
+            hint="prepare the action again and confirm what you see",
+        )
+    prepared_until = run["prepared_expires_at"]
+    if prepared_until <= datetime.now(UTC):
+        repo.finish(run_id, "expired", from_statuses=("prepared",))
+        raise _refuse("action_prepare_expired", 409, "this preview expired", hint="prepare the action again")
+    version = _head_version(artifact)
+    if int(version["number"]) != int(run["version_number"]):
+        raise _refuse(
+            "action_version_changed",
+            409,
+            "the report was republished after this preview",
+            hint="prepare the action again on the current version",
+        )
+    declared = _declared(version, run["action_id"])
+    _check_template(declared, reader, frozen_fingerprint=run["template_fingerprint"])
+    outcome, row = repo.reserve(run_id, _reader_id(reader))
+    if outcome == "reserved" and row is not None:
+        return "reserved", view(row, owner=True)
+    if outcome == "conflict":
+        holder = repo.find_reserved(artifact["id"], int(run["version_number"]), run["action_id"], run["scope_key"])
+        if holder is not None:
+            return "existing", view(holder, owner=holder["reader_user_id"] == _reader_id(reader))
+        raise _refuse("action_conflict", 409, "another confirmation is in progress; check the action's status")
+    current = repo.get(run_id)
+    if current is not None and current["status"] != "prepared":
+        return "existing", view(current, owner=True)
+    raise _refuse("action_prepare_expired", 409, "this preview is no longer valid", hint="prepare the action again")
+
+
+async def confirm(
+    artifact: dict, reader: dict, run_id: str, payload_hash: str, manager: Any, origin: str | None = None
+) -> dict[str, Any]:
+    from src.artifacts.action_session import start_action_session
+
+    outcome, shown = await asyncio.to_thread(reserve, artifact, reader, run_id, payload_hash)
+    if outcome != "reserved":
+        return {"state": "already_started", "run": shown}
+    repo = _repo()
+    run = await asyncio.to_thread(repo.get, run_id)
+    payload = run["frozen_payload"]
+    try:
+        if manager is None:
+            raise _refuse("action_runner_unavailable", 503, "agent sessions are not available on this server")
+        session = await start_action_session(
+            manager,
+            agent_id=run["agent_id"],
+            reader=reader,
+            task_text=payload["task"],
+            frozen_inputs=payload["inputs"],
+            run_id=run_id,
+            title=f"Action: {run['action_id']}",
+            origin=origin,
+        )
+    except Exception as exc:
+        await asyncio.to_thread(
+            repo.finish, run_id, "failed", from_statuses=("running",), error_code="session_start_failed"
+        )
+        if isinstance(exc, ArtifactError):
+            raise
+        raise _refuse(
+            "action_start_failed", 503, "the agent session could not be started", hint="try again in a moment"
+        ) from exc
+    bound = await asyncio.to_thread(repo.bind_session, run_id, session.session_id)
+    return {
+        "state": "started",
+        "run": view(bound or run, owner=True),
+        "first_message": session.first_message,
+    }
+
+
+def status(artifact: dict, reader: dict, run_id: str) -> dict[str, Any]:
+    repo = _repo()
+    run = repo.get(run_id)
+    if run is None or run["artifact_id"] != artifact["id"]:
+        raise _refuse("action_run_not_found", 404, "no such action run")
+    owner = run["reader_user_id"] == _reader_id(reader)
+    if not owner and not (run["scope_mode"] == "shared" and run["status"] in RESERVED + ("failed", "cancelled")):
+        raise _refuse("action_run_not_found", 404, "no such action run")
+    return view(_settle(repo, run), owner=owner)
+
+
+def record_outcome(
+    run_id: str, to_status: str, *, external_link: str | None = None, error_code: str | None = None
+) -> dict[str, Any] | None:
+    if to_status not in OUTCOMES:
+        raise ValueError(f"not an outcome: {to_status}")
+    return _repo().finish(
+        run_id, to_status, from_statuses=("running", "unknown"), external_link=external_link, error_code=error_code
+    )
+
+
+def run_for_session(session_id: str) -> dict[str, Any] | None:
+    return _repo().get_by_session(session_id)
