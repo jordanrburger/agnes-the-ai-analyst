@@ -13,7 +13,13 @@ logger = logging.getLogger(__name__)
 
 MEMORY_DEFAULT_MODEL = "claude-haiku-5-5"
 CLAUDE_PROVIDERS = (None, "anthropic", "vertex")
-DEFAULT_MODEL_UNREACHABLE = (LLMModelNotFoundError, LLMAuthError)
+PERMISSION_DENIED_STATUS = 403
+
+
+def default_model_unreachable(exc: BaseException) -> bool:
+    if isinstance(exc, LLMModelNotFoundError):
+        return True
+    return isinstance(exc, LLMAuthError) and getattr(exc.__cause__, "status_code", None) == PERMISSION_DENIED_STATUS
 
 
 def configured_memory_model() -> str:
@@ -103,5 +109,7 @@ class DefaultModelExtractor:
             return current.extract_json(*args, **kwargs)
         try:
             return current.extract_json(*args, **kwargs)
-        except DEFAULT_MODEL_UNREACHABLE as exc:
+        except (LLMModelNotFoundError, LLMAuthError) as exc:
+            if not default_model_unreachable(exc):
+                raise
             return self._switch(current, exc).extract_json(*args, **kwargs)

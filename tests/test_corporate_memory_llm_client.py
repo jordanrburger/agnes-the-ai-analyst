@@ -1,6 +1,6 @@
 import pytest
 
-from connectors.llm.exceptions import LLMModelNotFoundError, LLMRateLimitError
+from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMRateLimitError
 from src.corporate_memory.llm_client import DefaultModelExtractor, build_memory_extractor
 from src.session_analysis.llm_model import extractor_model
 
@@ -55,6 +55,20 @@ def test_an_unreachable_default_falls_back_once_and_stays_there():
     assert extractor.extract_json("p", 10, {}, "s") == {"model": "claude-haiku-4-5-20251001"}
     assert (primary.calls, fallback.calls) == (1, 2)
     assert extractor_model(extractor) == "claude-haiku-4-5-20251001"
+
+
+def _auth_error(status):
+    error = LLMAuthError(str(status))
+    error.__cause__ = type("ProviderError", (Exception,), {"status_code": status})()
+    return error
+
+
+def test_a_permission_denied_default_falls_back_but_a_bad_credential_is_raised():
+    denied = DefaultModelExtractor(_Fake("claude-haiku-5-5", _auth_error(403)), lambda: _Fake("fallback"))
+    assert denied.extract_json("p", 10, {}, "s") == {"model": "fallback"}
+    rejected = DefaultModelExtractor(_Fake("claude-haiku-5-5", _auth_error(401)), lambda: _Fake("fallback"))
+    with pytest.raises(LLMAuthError):
+        rejected.extract_json("p", 10, {}, "s")
 
 
 def test_other_errors_and_a_same_model_fallback_are_raised():

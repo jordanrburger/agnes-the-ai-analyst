@@ -323,7 +323,7 @@ improvement agent and memory-check drafting build one client through
 | `corporate_memory_v2.model` | Provider | Model used |
 |---|---|---|
 | set | any | that model, with no fallback |
-| blank | `anthropic`, `vertex`, legacy `anthropic_api_key`, or environment credentials | `claude-haiku-5-5`; when the provider answers that model with *not found* or *permission denied*, the run switches once to the model memory used before (`session_analysis.model` on the `ai:` block, else `ai.model`, else the factory default) and logs a warning naming the fix |
+| blank | `anthropic`, `vertex`, legacy `anthropic_api_key`, or environment credentials | `claude-haiku-5-5`; when the provider answers that model with 404 *not found* or 403 *permission denied* (not 401, which is a bad credential and is raised as before), the run switches once to the model memory used before (`session_analysis.model` on the `ai:` block, else `ai.model`, else the factory default) and logs a warning naming the fix |
 | blank | `openai_compat` | `session_analysis.model` on the `ai:` block, else `ai.model`, as before, because a gateway may not route a Claude id at all |
 
 Session facet extraction keeps `session_analysis.model`. On Vertex, Haiku 5.5
