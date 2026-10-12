@@ -24,14 +24,23 @@ REVISIONS_NAME_TO_ID = """
 UPDATE memory_item_revisions r SET audience = 'group:' || g.id
 FROM user_groups g
 WHERE r.audience = 'group:' || g.name
-  AND NOT EXISTS (SELECT 1 FROM user_groups k WHERE 'group:' || k.id = r.audience)
 """
 
 PROPOSALS_NAME_TO_ID = """
 UPDATE improvement_proposals p SET payload = jsonb_set(p.payload, '{audience}', to_jsonb('group:' || g.id))
 FROM user_groups g
 WHERE p.payload->>'audience' = 'group:' || g.name
-  AND NOT EXISTS (SELECT 1 FROM user_groups k WHERE 'group:' || k.id = p.payload->>'audience')
+"""
+
+AMBIGUOUS = """
+SELECT DISTINCT a.audience FROM (
+  SELECT audience FROM memory_item_revisions
+  UNION
+  SELECT payload->>'audience' FROM improvement_proposals
+) a
+JOIN user_groups named ON a.audience = 'group:' || named.name
+JOIN user_groups keyed ON a.audience = 'group:' || keyed.id AND keyed.id <> named.id
+ORDER BY 1
 """
 
 UNRESOLVED = """
@@ -57,6 +66,12 @@ WHERE p.payload->>'audience' = 'group:' || g.id
 
 
 def upgrade() -> None:
+    ambiguous = op.get_bind().execute(sa.text(AMBIGUOUS)).scalars().all()
+    if ambiguous:
+        logger.warning(
+            "memory audiences matching one group's name and another group's id, kept on the named group: %s",
+            ", ".join(ambiguous),
+        )
     op.execute(sa.text(REVISIONS_NAME_TO_ID))
     op.execute(sa.text(PROPOSALS_NAME_TO_ID))
     unresolved = op.get_bind().execute(sa.text(UNRESOLVED)).scalars().all()

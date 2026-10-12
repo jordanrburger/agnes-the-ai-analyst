@@ -12,7 +12,7 @@ _THIS = "0275_memory_audience_group_ids"
 AUDIENCES = {
     "named": ("group:Finance", "group:g_fin"),
     "already_an_id": ("group:g_fin", "group:g_fin"),
-    "id_equal_to_a_name": ("group:Sales", "group:Sales"),
+    "name_equal_to_another_id": ("group:Sales", "group:g_ops"),
     "unknown": ("group:Gone", "group:Gone"),
     "everyone": ("all", "all"),
 }
@@ -58,7 +58,7 @@ def _audiences(conn) -> tuple[dict, dict]:
     return revisions, proposals
 
 
-def test_upgrade_rewrites_group_names_to_ids_and_leaves_ids_and_unknowns(pg_engine):
+def test_upgrade_resolves_group_names_to_ids_and_leaves_ids_and_unknowns(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))
