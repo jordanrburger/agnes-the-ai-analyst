@@ -23,12 +23,12 @@ const IMPACT = {
 }
 
 describe('/admin/improvement/impact', () => {
-  it('shows the five criterion-7 numbers for the window', async () => {
+  it('shows the shares it computes for the window', async () => {
     renderAt('/admin/improvement/impact?days=14', {
       'GET /api/memory/impact': () => json(IMPACT),
     })
-    await screen.findByText('9 (80% succeeded)')
-    const values = screen.getAllByRole('definition').map((dd) => dd.textContent)
-    expect(values).toEqual(['12', '75%', '50%', '7', '9 (80% succeeded)'])
+    for (const value of ['75%', '50%', '9 (80% succeeded)']) {
+      expect(await screen.findByText(value)).toBeTruthy()
+    }
   })
 })

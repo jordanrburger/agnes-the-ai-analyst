@@ -216,3 +216,38 @@ def test_an_edited_approval_is_not_marked_verified_and_is_queued_for_a_recheck(w
         None,
         True,
     )
+
+
+def test_an_item_with_more_checks_than_a_tick_runs_rotates_through_all_of_them(world):
+    from src.repositories import memory_checks_repo
+
+    item_id = _item(world, checks=3)
+    for prefix in ("a", "b"):
+        _request(item_id)
+        _run(_executor(prefix=prefix))
+    checks = memory_checks_repo().list_checks(item_id=item_id)
+    assert all(memory_checks_repo().runs_for_check(c["id"]) for c in checks)
+
+
+def test_a_verdict_never_lands_on_a_revision_approved_mid_run(world):
+    from src.repositories import memory_items_repo
+
+    item_id = _item(world)
+    _request(item_id)
+
+    def approve_an_edit(call, session_id):
+        if call == CONFIG["check_runs_per_arm"]:
+            current = memory_items_repo().get(item_id)
+            memory_items_repo().add_revision(
+                item_id,
+                title=current["title"],
+                statement="Bench is anyone without hours.",
+                entities=[],
+                audience="all",
+                domain_ids=current["domain_ids"],
+                proposal_id=None,
+                created_by="admin1",
+            )
+
+    _run(_executor(on_call=approve_an_edit))
+    assert _get(item_id)["verification"] != "verified"

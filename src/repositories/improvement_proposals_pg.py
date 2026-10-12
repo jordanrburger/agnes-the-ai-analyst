@@ -49,17 +49,17 @@ _JUDGEMENT = sa.text(
     "WHERE p.target_kind = 'memory' AND e.evidence_kind = 'signal' AND e.signal_kind IS NOT NULL "
     "GROUP BY e.signal_kind ORDER BY e.signal_kind"
 )
-_CHECK_EXISTS = (
-    "EXISTS (SELECT 1 FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
-    "AND v.status IN "
+_LATEST_CHECK = (
+    "(SELECT v.status FROM memory_check_evaluations v WHERE v.proposal_id = p.id AND v.trigger <> 'recheck' "
+    "AND v.status IN ('verified', 'unverified') ORDER BY v.started_at DESC, v.id DESC LIMIT 1)"
 )
 _IMPACT = sa.text(
     "SELECT COUNT(*) AS created, "
     f"COUNT(*) FILTER (WHERE p.status IN {_OPEN_SQL}) AS open, "
     "COUNT(*) FILTER (WHERE p.status = 'applied') AS applied, "
     "COUNT(*) FILTER (WHERE p.status IN ('applied', 'rejected')) AS decided, "
-    f"COUNT(*) FILTER (WHERE {_CHECK_EXISTS}('verified'))) AS verified, "
-    f"COUNT(*) FILTER (WHERE {_CHECK_EXISTS}('verified', 'unverified'))) AS checked "
+    f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} = 'verified') AS verified, "
+    f"COUNT(*) FILTER (WHERE {_LATEST_CHECK} IS NOT NULL) AS checked "
     "FROM improvement_proposals p "
     "WHERE p.target_kind = 'memory' AND p.created_at >= :since AND p.created_at < :until"
 )

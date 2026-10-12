@@ -124,13 +124,13 @@ def _sweep_stale(moment: datetime, owner: str) -> int:
     return swept
 
 
-def _propose_retire(item: Mapping, days: int) -> str | None:
+def _propose_retire(item: Mapping, days: int, moment: datetime) -> str | None:
     proposals = improvement_proposals_repo()
     items = memory_items_repo()
     with items.transaction() as conn:
         if items.lock_items([item["id"]], conn=conn).get(item["id"]) != ITEM_ACTIVE:
             return None
-        if proposals.has_open_for_target(target_id=item["id"], action="retire", conn=conn):
+        if not items.still_stale(item["id"], stale_after_days=days, now=moment, conn=conn):
             return None
         payload = {
             "title": item["title"],
@@ -160,7 +160,7 @@ def _propose_stale_retirements(config: Mapping, moment: datetime) -> int:
     created = 0
     for row in items.stale_candidates(stale_after_days=days, limit=MAX_STALE_PROPOSALS_PER_TICK, now=moment):
         item = items.get(row["id"])
-        if item is not None and _propose_retire(item, days) is not None:
+        if item is not None and _propose_retire(item, days, moment) is not None:
             created += 1
     return created
 
@@ -292,20 +292,34 @@ def _act(
     if verdict.status == RECHECK_PASSING:
         _close(evaluation, STATUS_VERIFIED, verdict.reason, verdict.rate)
         items.mark_checked(
-            item["id"], verification=VERIFICATION_VERIFIED, now=moment, requested_before=evaluation["started_at"]
+            item["id"],
+            verification=VERIFICATION_VERIFIED,
+            now=moment,
+            requested_before=evaluation["started_at"],
+            revision=item["revision"],
         )
         return RECHECK_PASSING
     if verdict.status == RECHECK_FAILING:
         _close(evaluation, STATUS_UNVERIFIED, verdict.reason, verdict.rate)
         items.mark_checked(
-            item["id"], verification=VERIFICATION_FAILING, now=moment, requested_before=evaluation["started_at"]
+            item["id"],
+            verification=VERIFICATION_FAILING,
+            now=moment,
+            requested_before=evaluation["started_at"],
+            revision=item["revision"],
         )
         if _propose_update(item, evaluation, checks, results, verdict.failing_check_ids) is not None:
             stats["update_proposals"] += 1
         return RECHECK_FAILING
     if verdict.status == RECHECK_FLAKY:
         _close(evaluation, STATUS_UNVERIFIED, verdict.reason, verdict.rate)
-        items.mark_checked(item["id"], verification=None, now=moment, requested_before=evaluation["started_at"])
+        items.mark_checked(
+            item["id"],
+            verification=None,
+            now=moment,
+            requested_before=evaluation["started_at"],
+            revision=item["revision"],
+        )
         return RECHECK_FLAKY
     _close(evaluation, STATUS_UNVERIFIED, verdict.reason, verdict.rate)
     return STATUS_UNVERIFIED
@@ -346,7 +360,7 @@ def _recheck_item(
     if recheck_audience(item, domain_ids=runner_domain_ids()) is None:
         _record_not_checkable(item, moment)
         return NOT_CHECKABLE
-    adopted = checks.active_checks_for_items([item["id"]], limit=MAX_RECHECK_CHECKS)
+    adopted = checks.checks_for_recheck(item["id"], limit=MAX_RECHECK_CHECKS)
     if not adopted:
         items.mark_checked(item["id"], verification=None, now=moment)
         return NO_CHECKS

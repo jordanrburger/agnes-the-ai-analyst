@@ -128,15 +128,24 @@ def test_without_topics_impact_compares_with_all_chat_conversations(w):
     }
 
 
-def test_share_approved_counts_only_decided_proposals(w):
+def test_shares_count_decided_proposals_and_each_proposals_latest_check(w):
     from src.corporate_memory.impact import compute_impact
 
     w.proposal(status="applied")
     w.proposal(status="rejected")
     w.proposal(status="unverified")
+    for n, status in ((1, "verified"), (1, "unverified"), (2, "verified")):
+        w._exec(
+            "INSERT INTO memory_check_evaluations (id, proposal_id, trigger, status, runs_per_arm, margin, started_at) "
+            "VALUES (:id, :p, 'proposal', :s, 3, 0.5, :t)",
+            id=f"e{n}{status}",
+            p=f"p{n}",
+            s=status,
+            t=NOW - timedelta(hours=10 if status == "verified" and n == 1 else 5),
+        )
     body = compute_impact(days=14, now=NOW)
     assert (body["proposals_created"], body["proposals_open"], body["share_approved"]) == (3, 1, 0.5)
-    assert body["share_verified"] is None
+    assert body["share_verified"] == 0.5
 
 
 def test_pipeline_reports_judgement_by_signal_kind(w):

@@ -21,8 +21,13 @@ def _summary(result: Any) -> dict[str, int | str]:
     }
 
 
-def _stage(kind: str, counts: Mapping[str, Mapping[str, int]]) -> dict:
-    recent = jobs_repo().list(kind=kind, limit=RECENT_RUNS)
+def _in_window(job: Mapping, since: datetime) -> bool:
+    created = job.get("created_at")
+    return isinstance(created, datetime) and created >= since
+
+
+def _stage(kind: str, counts: Mapping[str, Mapping[str, int]], since: datetime) -> dict:
+    recent = [job for job in jobs_repo().list(kind=kind, limit=RECENT_RUNS) if _in_window(job, since)]
     return {
         "kind": kind,
         "counts": dict(counts.get(kind) or {}),
@@ -53,7 +58,7 @@ def pipeline(*, days: int, now: datetime, config: Mapping) -> dict:
     cost = llm_calls_repo().cost_summary(since=since, by="purpose", workload=CHECK_WORKLOAD)
     return {
         "days": days,
-        "stages": [_stage(kind, counts) for kind in STAGE_KINDS],
+        "stages": [_stage(kind, counts, since) for kind in STAGE_KINDS],
         "cost": [
             {"purpose": row.get("key"), "calls": int(row.get("calls") or 0), "cost_usd": float(row.get("cost_usd") or 0)}
             for row in cost

@@ -45,16 +45,19 @@ _CHAT_CONVERSATIONS = sa.text(
     "AND a.thread_id = f.thread_id "
     "WHERE f.source = 'chat' AND f.conversation_end >= :since AND f.conversation_end < :until"
 )
-_STALE_CANDIDATES = sa.text(
-    "SELECT i.id, i.current_revision AS revision FROM memory_items i "
-    "WHERE i.status = 'active' AND i.updated_at < :cutoff "
+_STALE_WHERE = (
+    "i.status = 'active' AND i.updated_at < :cutoff "
     "AND NOT EXISTS (SELECT 1 FROM memory_item_usage u WHERE u.item_id = i.id AND u.first_seen_at >= :cutoff) "
     "AND NOT EXISTS (SELECT 1 FROM memory_check_evaluations e WHERE e.item_id = i.id AND e.trigger = 'recheck' "
     "AND e.status = 'verified' AND e.finished_at >= :cutoff) "
     "AND NOT EXISTS (SELECT 1 FROM improvement_proposals p WHERE p.target_kind = 'memory' AND p.target_id = i.id "
-    f"AND p.action = 'retire' AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff)) "
+    f"AND p.action = 'retire' AND (p.status IN {_OPEN_PROPOSAL_STATUSES} OR p.created_at >= :cutoff))"
+)
+_STALE_CANDIDATES = sa.text(
+    f"SELECT i.id, i.current_revision AS revision FROM memory_items i WHERE {_STALE_WHERE} "
     "ORDER BY i.updated_at, i.id LIMIT :limit"
 )
+_STILL_STALE = sa.text(f"SELECT 1 FROM memory_items i WHERE i.id = :item_id AND {_STALE_WHERE}")
 
 
 def new_item_id() -> str:
@@ -361,8 +364,14 @@ class MemoryItemsPgRepository:
             return [dict(r._mapping) for r in rows]
 
     def mark_checked(
-        self, item_id: str, *, verification: str | None, now: datetime, requested_before: datetime | None = None
-    ) -> None:
+        self,
+        item_id: str,
+        *,
+        verification: str | None,
+        now: datetime,
+        requested_before: datetime | None = None,
+        revision: int | None = None,
+    ) -> bool:
         requested = self._items.c.recheck_requested_at
         cutoff = requested_before or now
         values: dict[str, Any] = {
@@ -371,11 +380,18 @@ class MemoryItemsPgRepository:
         }
         if verification is not None:
             values["verification"] = verification
+        stmt = sa.update(self._items).where(self._items.c.id == item_id).values(**values)
+        if revision is not None:
+            stmt = stmt.where(self._items.c.current_revision == revision)
         with self._engine.begin() as conn:
-            conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(**values))
+            return bool(conn.execute(stmt).rowcount)
 
     def set_verification(self, item_id: str, verification: str, *, conn: Connection) -> None:
         conn.execute(sa.update(self._items).where(self._items.c.id == item_id).values(verification=verification))
+
+    def still_stale(self, item_id: str, *, stale_after_days: int, now: datetime, conn: Connection) -> bool:
+        cutoff = now - timedelta(days=stale_after_days)
+        return conn.execute(_STILL_STALE, {"item_id": item_id, "cutoff": cutoff}).first() is not None
 
     def stale_candidates(self, *, stale_after_days: int, limit: int, now: datetime) -> list[dict]:
         cutoff = now - timedelta(days=stale_after_days)
