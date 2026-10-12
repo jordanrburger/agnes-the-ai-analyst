@@ -1,0 +1,48 @@
+{
+  "issue": 2151,
+  "rules_version": "v2 (1bc2c6bcf0)",
+  "title": "collections_search returns HTTP 500 on the [redacted] instance — corpus retrieval was down for an entire skill run",
+  "body": "Observed on [redacted], 2026-09-03 ~13:48–14:01 CEST, during a sales-proposal plugin run in web chat.\n\n`collections_search` returned **HTTP 500 on every attempt — six calls over ~13 minutes** — while other tools on the same session (semantic layer reads, `fact_search`, `collection_get`) worked normally. The skill degraded as designed (graph-only precedents, disclosed as ungrounded), but corpus retrieval being down silently weakens every retrieval-dependent workflow, and TCRD-187's A4 eval arm runs on this instance this week — a 500 streak during a graded run would tank grounding scores for reasons that have nothing to do with the model.\n\nNo request IDs available from chat; server logs for that window should show the traceback. Worth checking whether it correlates with the ongoing corpus re-ingestion (the SharePoint collection sync added ~1,150 files on 2026-09-02).\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  "kind": null,
+  "inherits": null,
+  "issue_type": null,
+  "labels": [],
+  "state": "closed",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [
+    "ZdenekSrotyr"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "fail",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "fail",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a"
+  },
+  "reasons": {
+    "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
+    "C2-title-outcome": "Names the symptom (returns HTTP 500 on one instance), not the end state.",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "No other issue on collections_search returning 500.",
+    "C11-no-sensitive-data": "Names a client and its instance hostname together with its usage and an outage on its corpus; both are [redacted] in this copy."
+  }
+}

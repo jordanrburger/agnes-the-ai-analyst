@@ -1020,6 +1020,21 @@ def test_a_drafting_timeout_every_tick_still_goes_stale(world):
     assert memory_checks_repo().get_evaluation(evaluation_id)["reason"] == "stale"
 
 
+def test_a_provider_that_refuses_the_draft_request_ends_the_evaluation_as_error(world):
+    from connectors.llm.exceptions import LLMUnsupportedError
+
+    class RefusingExtractor:
+        def extract_json(self, **kwargs):
+            raise LLMUnsupportedError("request rejected by the provider: maxItems")
+
+    proposal, _ = _update_proposal(world)
+    executor = _executor()
+    _run(executor, extractor=RefusingExtractor())
+    latest = _latest(proposal["id"])
+    assert (latest["status"], latest["reason"]) == ("unverified", "error")
+    assert executor.calls == 0
+
+
 def test_an_account_level_model_error_fails_the_tick(world):
     from connectors.llm.exceptions import LLMAuthError
 

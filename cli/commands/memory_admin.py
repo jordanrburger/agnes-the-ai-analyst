@@ -451,3 +451,67 @@ def questions_reopen(question_id: str):
     if resp.status_code != 204:
         _fail(resp, "reopen open knowledge question")
     typer.echo(f"{question_id}: reopened")
+
+
+def _percent(value) -> str:
+    return "—" if value is None else f"{value * 100:.0f}%"
+
+
+@memory_admin_app.command("pipeline")
+def memory_pipeline(
+    days: int = typer.Option(7, "--days", min=1, max=90),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show corporate memory's loop health: runs per stage, cost, signal volume and reviewer judgement."""
+    resp = api_get("/api/memory/pipeline", params={"days": days})
+    if resp.status_code != 200:
+        _fail(resp, "read the memory pipeline")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    for stage in body["stages"]:
+        last = stage["recent"][0] if stage["recent"] else {}
+        typer.echo(
+            f"{stage['kind']:<28} last={last.get('status') or '—'}  finished={last.get('finished_at') or '—'}  "
+            f"queued={stage['counts'].get('queued', 0)}  running={stage['counts'].get('running', 0)}"
+        )
+    typer.echo(f"checks today: ${body['check_spent_today_usd']:.2f} of ${body['check_budget_usd']:.2f}")
+    embeddings = body["embeddings"]
+    typer.echo("embeddings: on" if embeddings["available"] else f"embeddings: {embeddings['fallback']} fallback")
+    for kind, count in sorted(body["signals"]["by_kind"].items()):
+        typer.echo(f"signals {kind}: {count}")
+    for row in body["judgement"]:
+        typer.echo(
+            f"judged {row['signal_kind']}: as-is={row['approved_as_is']}  edited={row['approved_edited']}  "
+            f"rejected={row['rejected']}  open={row['open']}"
+        )
+    typer.echo(f"kai notes: active={body['kai']['active']}  withdrawn={body['kai']['withdrawn']}")
+
+
+@memory_admin_app.command("impact")
+def memory_impact(
+    days: int = typer.Option(14, "--days", min=1, max=90),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show corporate memory's impact on chat conversations: proposals, verification, delivery and success rates."""
+    resp = api_get("/api/memory/impact", params={"days": days})
+    if resp.status_code != 200:
+        _fail(resp, "read memory impact")
+    body = resp.json()
+    if as_json:
+        _echo_json(body)
+        return
+    comparison = body["comparison"]
+    typer.echo(f"proposals created: {body['proposals_created']}  open: {body['proposals_open']}")
+    typer.echo(f"share approved: {_percent(body['share_approved'])}")
+    typer.echo(f"share verified: {_percent(body['share_verified'])}")
+    typer.echo(f"items delivered: {body['items_delivered']}")
+    typer.echo(
+        f"chat conversations that used an item: {body['conversations_attributed']}  "
+        f"succeeded: {_percent(body['attributed_success_rate'])}"
+    )
+    typer.echo(
+        f"compared with ({comparison['basis']}): {comparison['unattributed_conversations']}  "
+        f"succeeded: {_percent(comparison['unattributed_success_rate'])}"
+    )

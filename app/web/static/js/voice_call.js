@@ -457,7 +457,10 @@
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lang: (window.navigator && window.navigator.language) || null })
+      body: JSON.stringify({
+        lang: (window.navigator && window.navigator.language) || null,
+        chat_session_id: c.chatSessionId || null
+      })
     }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (body) {
         if (!r.ok) throw callError(r.status, body);
@@ -480,7 +483,7 @@
     scheduleHide();
   }
 
-  function start(slug, name) {
+  function start(slug, name, opts) {
     if (!slug) return false;
     if (C && C.phase !== 'ended') { toast('You are already on a call.'); return false; }
     if (presence && presence.phase !== 'ended') { toast('You are already on a phone call.'); return false; }
@@ -492,7 +495,8 @@
     presence = null;
     var c = {
       phase: 'ringing', slug: slug, name: name || slug, channel: 'browser', ctx: ctx,
-      muted: false, playing: [], playhead: 0, callId: null, ws: null, ring: null
+      muted: false, playing: [], playhead: 0, callId: null, ws: null, ring: null,
+      chatSessionId: (opts && opts.chatSessionId) || null
     };
     C = c;
     if (ctx.state === 'suspended') ctx.resume().catch(function () { });

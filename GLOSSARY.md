@@ -397,6 +397,10 @@ _Avoid_: Knowledge gap (reads as a gap in a written-down source), open question 
 A question with literal phrases its answer must and must not contain, run against an agent with and without a proposed memory change to show whether the change makes the answer right. A proposal is verified when the check passes clearly more often with the change than without it, and no neighbouring item's check gets worse. When the proposal is applied, its checks become the item's checks.
 _Avoid_: Test, eval (alone), validation, data probe (a different instrument that checks a claim against the data)
 
+**Memory Re-check**:
+A memory item's own memory checks run again, on a schedule or when asked, against what agents receive today, to show the item is still true and still changes the answer. Only the item as delivered is tested, never a version without it. A check that stops passing opens an improvement proposal to update the item; a re-check never changes the item by itself, and one that errored is no verdict at all. An item addressed to one group is not re-checked, because the check runner cannot act as the group.
+_Avoid_: Re-verification, revalidation, health check
+
 **Candidate Overlay**:
 What a memory check's run sees instead of the delivered memory: the same bundle with the proposed change applied, as it would be after approval. Only check runs receive it.
 _Avoid_: Preview, sandbox memory; not the Effective Document (a semantic model with its annotations applied)
@@ -666,6 +670,14 @@ _Avoid_: Metric spec, approval scope
 **Certified Query**:
 A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
 _Avoid_: Verified query, approved query, saved query
+
+**Certified Query Check**:
+One re-run of a certified query's current certification as its owner, compared with the stored expected result; it ends ok, mismatch or error. A check older than 26 hours counts as overdue. An admin can request a single check on demand.
+_Avoid_: Verification run, health probe
+
+**Check Sweep**:
+The scheduled daily run, at the time an admin sets, that performs a Certified Query Check for every certified query some artifact uses. A certified query no artifact uses is not part of the sweep and is not checked automatically.
+_Avoid_: Nightly job, check cron
 
 **Certification Request**:
 A request, filed by a person or an agent, for a metric or certified query to be certified. An open request for the same ask is never duplicated: asking again adds a vote. An admin resolves it as an approved metric, a certified query, a duplicate of another request or declined, and the requester and voters are told.
