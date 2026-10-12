@@ -15,7 +15,8 @@
     "masks": [
       "thead"
     ],
-    "reason": "The React index renders the design-system table's column header (Name / Slug / State / Owner / Open) above its empty state, while the legacy page drops the table entirely when there is no row; the empty-state copy and every action still compare."
+    "reason": "The React index renders the design-system table's column header (Name / Slug / State / Owner / Open) above its empty state, while the legacy page drops the table entirely when there is no row; the empty-state copy and every action still compare.",
+    "skip": "Redirect, not a page, on the gate server: the instance setup seeds a linked data app (for /apps/detail/{slug}) that the admin can see, and /apps then sends every viewer who sees an app to /library?section=data_app, which is gated as /library. The page only renders for a viewer who sees no app, and that empty state was compared when /apps flipped."
   },
   "mirror": {
     "legacy_route": "/_legacy/apps",

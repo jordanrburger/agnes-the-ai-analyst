@@ -19,7 +19,7 @@ def _source_url() -> str:
     from src.repositories import mcp_sources_repo
 
     mcp_sources_repo().upsert(id="src_page", name="page_src", transport="http", url="https://mcp.example.com/mcp")
-    return "/admin/mcp-sources/src_page"
+    return "/_legacy/admin/mcp-sources/src_page"
 
 
 class TestMcpSourceDetailEditFormDropdowns:
@@ -102,5 +102,5 @@ def test_the_stale_auth_warning_survives_reopening_the_form():
 
 
 def test_a_missing_source_is_not_found(seeded_app):
-    resp = seeded_app["client"].get("/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app))
+    resp = seeded_app["client"].get("/_legacy/admin/mcp-sources/does-not-exist", headers=_auth(seeded_app))
     assert resp.status_code == 404

@@ -1,16 +1,23 @@
 {
   "path": "/admin/mcp-sources/{source_id}",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "MCP source",
     "chrome": "admin",
     "admin": true,
     "entity": "admin_mcp_source"
   },
-  "staged": {
+  "gate": {
+    "maxDiffRatio": 0.001,
+    "masks": [],
+    "seed": "mcp-source"
+  },
+  "mirror": {
+    "legacy_route": "/_legacy/admin/mcp-sources/{source_id}",
+    "flipped": "2026-10-12",
     "heads": {
       "jinja": [
         "app/web/templates/admin_mcp_source_detail.html",

@@ -253,7 +253,7 @@ class TestAdminUsersGroupFilterDropdown:
     def test_dropdown_js_module_is_loaded(self, app_client, fresh_db):
         _, token = _seed_admin(fresh_db)
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Accept": "text/html"},
             cookies={"access_token": token},
         )
@@ -276,7 +276,7 @@ def test_admin_users_page_denies_non_admin(app_client, fresh_db):
     finally:
         conn.close()
     resp = app_client.get(
-        "/admin/users",
+        "/_legacy/admin/users",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
         follow_redirects=False,
@@ -526,7 +526,7 @@ class TestPeopleOutcomeColumns:
     def test_the_page_renders_both_columns(self, app_client, fresh_db):
         _admin_id, token = _seed_admin(fresh_db)
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Accept": "text/html"},
             cookies={"access_token": token},
         )

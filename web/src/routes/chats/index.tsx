@@ -224,10 +224,13 @@ function ChatsRoute() {
             </>
           ) : (
             <>
-              <p>No conversations yet.</p>
+              <p>No conversations yet</p>
               <p>
                 Start one and it lands here — with the agent that ran it, when you last touched it,
                 and everything you said in it, searchable.
+              </p>
+              <p>
+                <a href="/chat">Start a chat</a>
               </p>
             </>
           ),
