@@ -232,6 +232,7 @@ __all__ = [
     "sp_content_dependencies_repo",
     "sp_origin_repo",
     "sharepoint_acl_repo",
+    "sharepoint_drive_sync_repo",
     "sharepoint_memberships_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
@@ -909,6 +910,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "sharepoint_acl": {
         PG: ("src.repositories.sharepoint_acl_pg", "SharePointAclPgRepository"),
+    },
+    "sharepoint_drive_sync": {
+        PG: ("src.repositories.sharepoint_drive_sync_pg", "SharePointDriveSyncPgRepository"),
     },
     "sharepoint_memberships": {
         PG: ("src.repositories.sharepoint_memberships_pg", "SharePointMembershipsPgRepository"),
@@ -1711,6 +1715,10 @@ def sp_origin_repo() -> Any:
 
 def sharepoint_acl_repo() -> Any:
     return _build("sharepoint_acl")
+
+
+def sharepoint_drive_sync_repo() -> Any:
+    return _build("sharepoint_drive_sync")
 
 
 def sharepoint_memberships_repo() -> Any:

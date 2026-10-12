@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -13,18 +13,87 @@ from src.models.sharepoint_access import (
     SpAclSet,
     SpAclSetPrincipal,
     SpDrive,
+    SpDriveFolder,
     SpFileBinding,
     SpSiteGroupSnapshot,
 )
+from src.repositories.sharepoint_fence_pg import lock_fenced, write_stream_cursor
 from src.sharepoint_access.store_types import (
+    AclPageEffects,
     AclSetRead,
     ChangedSet,
     CommitReport,
+    FileMove,
+    FolderParent,
     LeaseLost,
+    Stream,
+    UnverifiedBinding,
     WalkResult,
 )
 
 _GRAPH_PREFIX = "graph:"
+_MAX_TREE_DEPTH = 10000
+_CHUNK = 5000
+
+_NEAREST_ROOT_ABOVE = sa.text(
+    "WITH RECURSIVE up(item_id, parent_item_id, depth) AS ("
+    " SELECT item_id, parent_item_id, 0 FROM sp_drive_folders"
+    "  WHERE connection_id = :cid AND drive_id = :did AND item_id = :start"
+    " UNION ALL"
+    " SELECT f.item_id, f.parent_item_id, up.depth + 1 FROM sp_drive_folders f"
+    "  JOIN up ON f.item_id = up.parent_item_id AND f.connection_id = :cid AND f.drive_id = :did"
+    "  WHERE up.depth < :max_depth"
+    ") SELECT s.root_item_id FROM up JOIN sp_acl_sets s"
+    " ON s.connection_id = :cid AND s.drive_id = :did AND s.root_item_id = up.item_id"
+    " ORDER BY up.depth LIMIT 1"
+)
+
+_SUBTREE = (
+    "WITH RECURSIVE tree(item_id, inherited_root, own_root, depth) AS ("
+    " SELECT f.item_id, CAST(:inherited AS text),"
+    "  COALESCE((SELECT r.root_item_id FROM sp_acl_sets r WHERE r.connection_id = :cid"
+    "   AND r.drive_id = :did AND r.root_item_id = f.item_id), CAST(:inherited AS text)), 0"
+    " FROM sp_drive_folders f WHERE f.connection_id = :cid AND f.drive_id = :did AND f.item_id = :folder"
+    " UNION ALL"
+    " SELECT f.item_id, t.own_root, COALESCE(r.root_item_id, t.own_root), t.depth + 1"
+    " FROM sp_drive_folders f JOIN tree t ON f.parent_item_id = t.item_id"
+    "  AND f.connection_id = :cid AND f.drive_id = :did"
+    " LEFT JOIN sp_acl_sets r ON r.connection_id = f.connection_id AND r.drive_id = f.drive_id"
+    "  AND r.root_item_id = f.item_id"
+    " WHERE t.depth < :max_depth) "
+)
+
+_REPARENT_FOLDER_SETS = sa.text(
+    _SUBTREE + "UPDATE sp_acl_sets s SET parent_acl_set_id = p.id FROM tree t"
+    " LEFT JOIN sp_acl_sets p ON p.connection_id = :cid AND p.drive_id = :did AND p.root_item_id = t.inherited_root"
+    " WHERE s.connection_id = :cid AND s.drive_id = :did AND s.root_item_id = t.item_id"
+)
+
+_REPARENT_FILE_SETS = sa.text(
+    _SUBTREE + "UPDATE sp_acl_sets s SET parent_acl_set_id = p.id FROM sp_file_bindings b"
+    " JOIN tree t ON t.item_id = b.parent_item_id"
+    " LEFT JOIN sp_acl_sets p ON p.connection_id = :cid AND p.drive_id = :did AND p.root_item_id = t.own_root"
+    " WHERE b.connection_id = :cid AND b.drive_id = :did"
+    " AND s.connection_id = :cid AND s.drive_id = :did AND s.root_item_id = b.item_id"
+)
+
+_REBIND_FILES = sa.text(
+    _SUBTREE + "UPDATE sp_file_bindings b SET acl_set_id = p.id,"
+    " binding_state = CASE WHEN p.id IS NULL THEN 'unverified' ELSE 'verified' END,"
+    " binding_version = :version FROM tree t"
+    " LEFT JOIN sp_acl_sets p ON p.connection_id = :cid AND p.drive_id = :did AND p.root_item_id = t.own_root"
+    " WHERE b.connection_id = :cid AND b.drive_id = :did AND b.parent_item_id = t.item_id"
+    " AND NOT EXISTS (SELECT 1 FROM sp_acl_sets r WHERE r.connection_id = :cid AND r.drive_id = :did"
+    "  AND r.root_item_id = b.item_id)"
+)
+
+_VERIFY = sa.text(
+    "UPDATE sp_file_bindings b SET acl_set_id = s.id, binding_state = 'verified', binding_version = :version"
+    " FROM unnest(CAST(:items AS text[]), CAST(:roots AS text[])) AS m(item_id, root_item_id)"
+    " JOIN sp_acl_sets s ON s.connection_id = :cid AND s.drive_id = :did AND s.root_item_id = m.root_item_id"
+    " WHERE b.connection_id = :cid AND b.drive_id = :did AND b.item_id = m.item_id"
+    " AND b.binding_state = 'unverified'"
+)
 
 
 def _now() -> datetime:
@@ -54,6 +123,7 @@ class SharePointAclPgRepository:
         self._exclusions = cast(sa.Table, SpAclEntryExclusion.__table__)
         self._bindings = cast(sa.Table, SpFileBinding.__table__)
         self._groups = cast(sa.Table, SpSiteGroupSnapshot.__table__)
+        self._folders = cast(sa.Table, SpDriveFolder.__table__)
 
     def ensure_drive(self, connection_id: str, drive_id: str, site_id: str, web_url: str) -> None:
         stmt = pg_insert(self._drives).values(
@@ -65,18 +135,13 @@ class SharePointAclPgRepository:
         with self._engine.begin() as conn:
             conn.execute(stmt)
 
-    def acquire_drive_lease(self, connection_id: str, drive_id: str) -> int:
+    def acquire_walk_lease(self, connection_id: str, drive_id: str) -> int:
         d = self._drives
         stmt = (
             sa.update(d)
             .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
-            .values(
-                lease_epoch=d.c.lease_epoch + 1,
-                delta_status="running",
-                walk_started_at=_now(),
-                walk_error=None,
-            )
-            .returning(d.c.lease_epoch)
+            .values(walk_epoch=d.c.walk_epoch + 1, walk_started_at=_now(), walk_error=None)
+            .returning(d.c.walk_epoch)
         )
         with self._engine.begin() as conn:
             epoch = conn.execute(stmt).scalar_one_or_none()
@@ -84,86 +149,366 @@ class SharePointAclPgRepository:
             raise LookupError(f"drive {drive_id} of connection {connection_id} is not registered")
         return int(epoch)
 
-    def _lock_fenced(self, conn: Connection, connection_id: str, drive_id: str, epoch: int) -> dict[str, Any]:
-        d = self._drives
-        row = (
-            conn.execute(
-                sa.select(d.c.lease_epoch, d.c.binding_version)
-                .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
-                .with_for_update()
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if row is None or int(row["lease_epoch"]) != epoch:
-            raise LeaseLost(f"lease on drive {drive_id} moved past epoch {epoch}")
-        return dict(row)
-
     def fail_walk(self, connection_id: str, drive_id: str, epoch: int, error: str) -> bool:
         d = self._drives
         with self._engine.begin() as conn:
             try:
-                self._lock_fenced(conn, connection_id, drive_id, epoch)
+                lock_fenced(conn, d, connection_id, drive_id, epoch, "walk_epoch")
             except LeaseLost:
                 return False
             conn.execute(
                 sa.update(d)
                 .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
-                .values(delta_status="failed", walk_error=error[:2000], walk_finished_at=_now())
+                .values(walk_error=error[:2000], walk_finished_at=_now())
             )
         return True
 
     def commit_walk(self, connection_id: str, drive_id: str, epoch: int, result: WalkResult) -> CommitReport:
         now = _now()
+        d = self._drives
         with self._engine.begin() as conn:
-            drive = self._lock_fenced(conn, connection_id, drive_id, epoch)
+            drive = lock_fenced(conn, d, connection_id, drive_id, epoch, "walk_epoch")
             binding_version = int(drive["binding_version"]) + 1
-            existing = {
-                row["root_item_id"]: dict(row)
-                for row in conn.execute(
-                    sa.select(
-                        self._sets.c.id,
-                        self._sets.c.root_item_id,
-                        self._sets.c.version,
-                        self._sets.c.principals_hash,
-                        self._sets.c.status,
-                    ).where(self._sets.c.connection_id == connection_id, self._sets.c.drive_id == drive_id)
-                ).mappings()
-            }
-            ids: dict[str, int] = {}
-            changed: list[ChangedSet] = []
-            for read in _top_down(result.sets):
-                parent_id = ids.get(read.parent_root_item_id) if read.parent_root_item_id else None
-                set_id, change = self._write_set(conn, connection_id, drive_id, read, parent_id, existing, now)
-                ids[read.root_item_id] = set_id
-                if change is not None:
-                    changed.append(change)
+            self._replace_folder_tree(conn, connection_id, drive_id, result.folders)
+            ids, changed = self._apply_sets(conn, connection_id, drive_id, result.sets, now)
+            written = {read.root_item_id for read in result.sets}
             bound = self._write_bindings(conn, connection_id, drive_id, result, ids, binding_version, now)
             unverified = self._unverify_unseen(conn, connection_id, drive_id, result)
-            deleted = self._delete_gone_sets(conn, connection_id, drive_id, set(ids))
-            d = self._drives
+            deleted = self._delete_gone_sets(conn, connection_id, drive_id, written)
             conn.execute(
                 sa.update(d)
                 .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
                 .values(
                     site_id=result.site_id,
-                    content_cursor=result.content_cursor,
+                    content_cursor=sa.func.coalesce(d.c.content_cursor, result.content_cursor),
                     acl_cursor=result.acl_cursor,
+                    acl_gap_since=None,
                     delta_status="ok",
                     delta_synced_at=now,
                     walk_finished_at=now,
                     walk_error=None,
                     binding_version=binding_version,
+                    lease_epoch=d.c.lease_epoch + 1,
+                    requested_gen=d.c.requested_gen + 1,
                     walk_stats=result.stats,
                 )
             )
         return CommitReport(
             changed=tuple(changed),
-            sets_total=len(ids),
+            sets_total=len(written),
             bound=bound,
             unverified=unverified,
             deleted_sets=deleted,
         )
+
+    def commit_acl_page(
+        self, connection_id: str, drive_id: str, epoch: int, effects: AclPageEffects, cursor: str | None
+    ) -> CommitReport:
+        now = _now()
+        d = self._drives
+        with self._engine.begin() as conn:
+            drive = lock_fenced(conn, d, connection_id, drive_id, epoch, "lease_epoch")
+            binding_version = int(drive["binding_version"]) + 1
+            self._apply_folder_tree(conn, connection_id, drive_id, effects.folder_upserts, effects.folder_deletes)
+            _, changed = self._apply_sets(conn, connection_id, drive_id, effects.sets, now)
+            deleted = self._apply_roots(conn, connection_id, drive_id, effects.removed_roots, binding_version)
+            bound = self._apply_file_moves(conn, connection_id, drive_id, effects.file_moves, binding_version)
+            for folder_id in effects.subtree_rebinds:
+                bound += self._apply_rebinds(conn, connection_id, drive_id, folder_id, binding_version)
+            conn.execute(
+                sa.update(d)
+                .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
+                .values(binding_version=binding_version)
+            )
+            write_stream_cursor(conn, d, connection_id, drive_id, Stream.ACL, epoch, cursor)
+        return CommitReport(
+            changed=tuple(changed),
+            sets_total=len(effects.sets),
+            bound=bound,
+            unverified=0,
+            deleted_sets=deleted,
+        )
+
+    def verify_unverified(self, connection_id: str, drive_id: str, epoch: int, resolved: Mapping[str, str]) -> int:
+        if not resolved:
+            return 0
+        d = self._drives
+        with self._engine.begin() as conn:
+            drive = lock_fenced(conn, d, connection_id, drive_id, epoch, "lease_epoch")
+            result = conn.execute(
+                _VERIFY,
+                {
+                    "cid": connection_id,
+                    "did": drive_id,
+                    "version": int(drive["binding_version"]),
+                    "items": list(resolved.keys()),
+                    "roots": list(resolved.values()),
+                },
+            )
+        return int(result.rowcount or 0)
+
+    def upsert_unverified_bindings(self, connection_id: str, drive_id: str, rows: Iterable[UnverifiedBinding]) -> int:
+        batch = list(rows)
+        if not batch:
+            return 0
+        d, b = self._drives, self._bindings
+        with self._engine.begin() as conn:
+            drive = (
+                conn.execute(
+                    sa.select(d.c.site_id, d.c.binding_version).where(
+                        d.c.connection_id == connection_id, d.c.drive_id == drive_id
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if drive is None:
+                raise LookupError(f"drive {drive_id} of connection {connection_id} is not registered")
+            values = [
+                {
+                    "corpus_file_id": x.corpus_file_id,
+                    "connection_id": connection_id,
+                    "site_id": drive["site_id"],
+                    "drive_id": drive_id,
+                    "item_id": x.item_id,
+                    "parent_item_id": x.parent_item_id,
+                    "acl_set_id": None,
+                    "binding_state": "unverified",
+                    "binding_version": drive["binding_version"],
+                }
+                for x in batch
+            ]
+            stmt = pg_insert(b)
+            stmt = stmt.on_conflict_do_update(
+                index_elements=["corpus_file_id"],
+                set_={
+                    col: stmt.excluded[col]
+                    for col in ("connection_id", "site_id", "drive_id", "item_id", "parent_item_id")
+                },
+            )
+            conn.execute(stmt, values)
+        return len(values)
+
+    def sets_due_refresh(self, connection_id: str, drive_id: str, older_than: datetime | None) -> list[dict[str, Any]]:
+        s = self._sets
+        stmt = sa.select(s.c.id, s.c.root_item_id, s.c.version, s.c.fetched_at).where(
+            s.c.connection_id == connection_id, s.c.drive_id == drive_id
+        )
+        if older_than is not None:
+            stmt = stmt.where(sa.or_(s.c.fetched_at.is_(None), s.c.fetched_at < older_than))
+        with self._engine.connect() as conn:
+            return [dict(r) for r in conn.execute(stmt.order_by(s.c.id)).mappings()]
+
+    def orphan_files(self, collection_ids: Iterable[str]) -> list[tuple[str, str]]:
+        wanted = sorted(set(collection_ids))
+        if not wanted:
+            return []
+        sql = sa.text(
+            "SELECT f.id, s.source_stable_id FROM corpus_files f "
+            "JOIN corpus_file_sources s ON s.corpus_file_id = f.id "
+            "LEFT JOIN sp_file_bindings b ON b.corpus_file_id = f.id "
+            "WHERE f.corpus_id = ANY(:collections) AND f.sp_origin = 'sharepoint' AND b.corpus_file_id IS NULL "
+            "AND s.source_stable_id LIKE :prefix ORDER BY f.id"
+        )
+        with self._engine.connect() as conn:
+            return [
+                (str(file_id), str(stable_id).removeprefix(_GRAPH_PREFIX))
+                for file_id, stable_id in conn.execute(sql, {"collections": wanted, "prefix": f"{_GRAPH_PREFIX}%"})
+            ]
+
+    def unverified_items(self, connection_id: str, drive_id: str) -> list[tuple[str, str | None]]:
+        b = self._bindings
+        stmt = (
+            sa.select(b.c.item_id, b.c.parent_item_id)
+            .where(b.c.connection_id == connection_id, b.c.drive_id == drive_id, b.c.binding_state == "unverified")
+            .distinct()
+            .order_by(b.c.item_id)
+        )
+        with self._engine.connect() as conn:
+            return [(str(i), p) for i, p in conn.execute(stmt)]
+
+    def folder_parents(self, connection_id: str, drive_id: str) -> dict[str, str | None]:
+        f = self._folders
+        stmt = sa.select(f.c.item_id, f.c.parent_item_id).where(
+            f.c.connection_id == connection_id, f.c.drive_id == drive_id
+        )
+        with self._engine.connect() as conn:
+            return {str(i): p for i, p in conn.execute(stmt)}
+
+    def acl_roots(self, connection_id: str, drive_id: str) -> dict[str, int]:
+        s = self._sets
+        stmt = sa.select(s.c.root_item_id, s.c.id).where(s.c.connection_id == connection_id, s.c.drive_id == drive_id)
+        with self._engine.connect() as conn:
+            return {str(r): int(i) for r, i in conn.execute(stmt)}
+
+    def _apply_sets(
+        self, conn: Connection, connection_id: str, drive_id: str, reads: Iterable[AclSetRead], now: datetime
+    ) -> tuple[dict[str, int], list[ChangedSet]]:
+        reads = list(reads)
+        if not reads:
+            return {}, []
+        wanted = {r.root_item_id for r in reads} | {r.parent_root_item_id for r in reads if r.parent_root_item_id}
+        existing = {
+            row["root_item_id"]: dict(row)
+            for row in conn.execute(
+                sa.select(
+                    self._sets.c.id,
+                    self._sets.c.root_item_id,
+                    self._sets.c.version,
+                    self._sets.c.principals_hash,
+                    self._sets.c.status,
+                ).where(
+                    self._sets.c.connection_id == connection_id,
+                    self._sets.c.drive_id == drive_id,
+                    self._sets.c.root_item_id.in_(sorted(wanted)),
+                )
+            ).mappings()
+        }
+        ids: dict[str, int] = {root: int(row["id"]) for root, row in existing.items()}
+        changed: list[ChangedSet] = []
+        for read in _top_down(reads):
+            parent_id = ids.get(read.parent_root_item_id) if read.parent_root_item_id else None
+            set_id, change = self._write_set(conn, connection_id, drive_id, read, parent_id, existing, now)
+            ids[read.root_item_id] = set_id
+            if change is not None:
+                changed.append(change)
+        return ids, changed
+
+    def _apply_roots(
+        self, conn: Connection, connection_id: str, drive_id: str, roots: Iterable[str], binding_version: int
+    ) -> int:
+        s, b = self._sets, self._bindings
+        removed = 0
+        for root in roots:
+            row = conn.execute(
+                sa.select(s.c.id, s.c.parent_acl_set_id).where(
+                    s.c.connection_id == connection_id, s.c.drive_id == drive_id, s.c.root_item_id == root
+                )
+            ).one_or_none()
+            if row is None:
+                continue
+            set_id, parent_id = int(row[0]), row[1]
+            conn.execute(
+                sa.update(b)
+                .where(b.c.acl_set_id == set_id)
+                .values(
+                    acl_set_id=parent_id,
+                    binding_state="verified" if parent_id is not None else "unverified",
+                    binding_version=binding_version,
+                )
+            )
+            conn.execute(sa.update(s).where(s.c.parent_acl_set_id == set_id).values(parent_acl_set_id=parent_id))
+            conn.execute(sa.delete(s).where(s.c.id == set_id))
+            removed += 1
+        return removed
+
+    def _apply_file_moves(
+        self, conn: Connection, connection_id: str, drive_id: str, moves: Iterable[FileMove], binding_version: int
+    ) -> int:
+        moves = list(moves)
+        if not moves:
+            return 0
+        s, b = self._sets, self._bindings
+        roots = {m.root_item_id for m in moves if m.root_item_id}
+        set_ids = {
+            str(r): int(i)
+            for r, i in conn.execute(
+                sa.select(s.c.root_item_id, s.c.id).where(
+                    s.c.connection_id == connection_id, s.c.drive_id == drive_id, s.c.root_item_id.in_(sorted(roots))
+                )
+            )
+        }
+        touched = 0
+        for move in moves:
+            set_id = set_ids.get(move.root_item_id) if move.root_item_id else None
+            result = conn.execute(
+                sa.update(b)
+                .where(b.c.connection_id == connection_id, b.c.drive_id == drive_id, b.c.item_id == move.item_id)
+                .values(
+                    parent_item_id=move.parent_item_id,
+                    acl_set_id=set_id,
+                    binding_state="verified" if set_id is not None else "unverified",
+                    binding_version=binding_version,
+                )
+            )
+            touched += int(result.rowcount or 0)
+        return touched
+
+    def _apply_rebinds(
+        self, conn: Connection, connection_id: str, drive_id: str, folder_id: str, binding_version: int
+    ) -> int:
+        folder = conn.execute(
+            sa.select(self._folders.c.parent_item_id).where(
+                self._folders.c.connection_id == connection_id,
+                self._folders.c.drive_id == drive_id,
+                self._folders.c.item_id == folder_id,
+            )
+        ).one_or_none()
+        if folder is None:
+            return 0
+        inherited = None
+        if folder[0] is not None:
+            inherited = conn.execute(
+                _NEAREST_ROOT_ABOVE,
+                {"cid": connection_id, "did": drive_id, "start": folder[0], "max_depth": _MAX_TREE_DEPTH},
+            ).scalar_one_or_none()
+        params = {
+            "cid": connection_id,
+            "did": drive_id,
+            "folder": folder_id,
+            "inherited": inherited,
+            "max_depth": _MAX_TREE_DEPTH,
+            "version": binding_version,
+        }
+        conn.execute(_REPARENT_FOLDER_SETS, params)
+        conn.execute(_REPARENT_FILE_SETS, params)
+        return int(conn.execute(_REBIND_FILES, params).rowcount or 0)
+
+    def _apply_folder_tree(
+        self,
+        conn: Connection,
+        connection_id: str,
+        drive_id: str,
+        upserts: Iterable[FolderParent],
+        deletes: Iterable[str],
+    ) -> None:
+        f = self._folders
+        rows = [
+            {
+                "connection_id": connection_id,
+                "drive_id": drive_id,
+                "item_id": x.item_id,
+                "parent_item_id": x.parent_item_id,
+            }
+            for x in upserts
+        ]
+        for start in range(0, len(rows), _CHUNK):
+            stmt = pg_insert(f)
+            conn.execute(
+                stmt.on_conflict_do_update(
+                    index_elements=["connection_id", "drive_id", "item_id"],
+                    set_={"parent_item_id": stmt.excluded.parent_item_id},
+                ),
+                rows[start : start + _CHUNK],
+            )
+        gone = sorted(set(deletes))
+        if gone:
+            conn.execute(
+                sa.delete(f).where(f.c.connection_id == connection_id, f.c.drive_id == drive_id, f.c.item_id.in_(gone))
+            )
+
+    def _replace_folder_tree(
+        self, conn: Connection, connection_id: str, drive_id: str, folders: tuple[FolderParent, ...]
+    ) -> None:
+        f = self._folders
+        known = {
+            str(i)
+            for (i,) in conn.execute(
+                sa.select(f.c.item_id).where(f.c.connection_id == connection_id, f.c.drive_id == drive_id)
+            )
+        }
+        keep = {x.item_id for x in folders}
+        self._apply_folder_tree(conn, connection_id, drive_id, folders, known - keep)
 
     def _write_set(
         self,
@@ -300,6 +645,7 @@ class SharePointAclPgRepository:
                 "acl_set_id": ids[b.root_item_id],
                 "binding_state": "verified",
                 "binding_version": binding_version,
+                "parent_item_id": b.parent_item_id,
                 "bound_at": now,
             }
             for b in result.bindings
@@ -320,6 +666,7 @@ class SharePointAclPgRepository:
                     "acl_set_id",
                     "binding_state",
                     "binding_version",
+                    "parent_item_id",
                     "bound_at",
                 )
             },
@@ -385,6 +732,12 @@ class SharePointAclPgRepository:
             d.c.web_url,
             d.c.delta_status,
             d.c.delta_synced_at,
+            sa.case(
+                (d.c.walk_started_at.is_(None), "never"),
+                (sa.or_(d.c.walk_finished_at.is_(None), d.c.walk_finished_at < d.c.walk_started_at), "running"),
+                (d.c.walk_error.is_not(None), "failed"),
+                else_="ok",
+            ).label("walk_state"),
             d.c.walk_started_at,
             d.c.walk_finished_at,
             d.c.walk_error,

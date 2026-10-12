@@ -1386,7 +1386,7 @@ function _spDocPermissionsHtml(body) {
       const b = d.bindings || {};
       const stats = d.walk_stats || {};
       const err = d.walk_error ? `<br><span style="color:var(--ds-accent-danger-ink)">${_esc(d.walk_error)}</span>` : "";
-      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.delta_status)}${d.delta_synced_at ? `, last ${_esc(d.delta_synced_at)}` : ""}${d.fresh ? "" : " (not fresh)"} · ACL Sets ok ${_esc(sets.ok || 0)}, partial ${_esc(sets.partial || 0)}, last read failed ${_esc(sets.last_read_failed || 0)} · files bound ${_esc(b.verified || 0)}, unverified ${_esc(b.unverified || 0)}${stats.seconds ? ` · ${_esc(stats.seconds)} s` : ""}${err}</li>`;
+      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.walk_state)}${d.delta_synced_at ? `, last ${_esc(d.delta_synced_at)}` : ""}${d.fresh ? "" : " (not fresh)"} · ACL Sets ok ${_esc(sets.ok || 0)}, partial ${_esc(sets.partial || 0)}, last read failed ${_esc(sets.last_read_failed || 0)} · files bound ${_esc(b.verified || 0)}, unverified ${_esc(b.unverified || 0)}${stats.seconds ? ` · ${_esc(stats.seconds)} s` : ""}${err}</li>`;
     })
     .join("");
   const e = body.entries || {};

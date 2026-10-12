@@ -187,7 +187,7 @@ def test_walk_without_shared_on_root_fails_and_keeps_earlier_data(graph, pg_env)
     graph.root_shared = False
     with pytest.raises(EnumerationInvalid):
         asyncio.run(walk.run_walk("conn1", DRIVE))
-    assert _rows(pg_env, "SELECT delta_status FROM sp_drives") == [("failed",)]
+    assert _rows(pg_env, "SELECT delta_status, walk_error IS NOT NULL FROM sp_drives") == [("ok", True)]
     assert _rows(pg_env, "SELECT count(*) FROM sp_acl_sets WHERE status = 'ok'") == [(3,)]
 
 

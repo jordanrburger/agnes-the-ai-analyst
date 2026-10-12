@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 
 @dataclass(frozen=True, order=True)
@@ -38,11 +39,37 @@ class AclSetRead:
         return hashlib.sha256("\n".join(lines).encode()).hexdigest()
 
 
+class Stream(StrEnum):
+    ACL = "acl"
+    CONTENT = "content"
+
+
 @dataclass(frozen=True)
 class FileBinding:
     corpus_file_id: str
     item_id: str
     root_item_id: str
+    parent_item_id: str | None = None
+
+
+@dataclass(frozen=True)
+class FolderParent:
+    item_id: str
+    parent_item_id: str | None
+
+
+@dataclass(frozen=True)
+class FileMove:
+    item_id: str
+    parent_item_id: str | None
+    root_item_id: str | None
+
+
+@dataclass(frozen=True)
+class UnverifiedBinding:
+    corpus_file_id: str
+    item_id: str
+    parent_item_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +80,17 @@ class WalkResult:
     content_cursor: str | None
     acl_cursor: str | None
     stats: dict = field(default_factory=dict)
+    folders: tuple[FolderParent, ...] = ()
+
+
+@dataclass(frozen=True)
+class AclPageEffects:
+    sets: tuple[AclSetRead, ...] = ()
+    removed_roots: tuple[str, ...] = ()
+    folder_upserts: tuple[FolderParent, ...] = ()
+    folder_deletes: tuple[str, ...] = ()
+    subtree_rebinds: tuple[str, ...] = ()
+    file_moves: tuple[FileMove, ...] = ()
 
 
 @dataclass(frozen=True)

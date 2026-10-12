@@ -15,7 +15,7 @@ from connectors.sharepoint.drive_paths import connection_collection_ids, scope_d
 from connectors.sharepoint.graph_batch import BatchStats, batch_get
 from connectors.sharepoint.graph_client import GRAPH_BASE
 from connectors.sharepoint.settings import SharePointSettings, resolve_sharepoint_settings
-from src.sharepoint_access.store_types import AclSetRead, ChangedSet, CommitReport, WalkResult
+from src.sharepoint_access.store_types import AclSetRead, ChangedSet, CommitReport, FolderParent, WalkResult
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +164,7 @@ async def run_walk(connection_id: str, drive_id: str) -> dict[str, Any]:
     async with access_http(settings) as http:
         site = await drive_site(http, drive_id)
         repo.ensure_drive(connection_id, drive_id, site.site_id, site.site_url)
-        epoch = repo.acquire_drive_lease(connection_id, drive_id)
+        epoch = repo.acquire_walk_lease(connection_id, drive_id)
         try:
             report, stats = await _walk(http, repo, connection_id, drive_id, epoch, site, config, settings, started)
         except Exception as exc:
@@ -233,6 +233,11 @@ async def _walk(
         content_cursor=content_cursor,
         acl_cursor=acl_cursor,
         stats=stats,
+        folders=tuple(
+            FolderParent(item_id, parent)
+            for item_id, parent in sorted(inventory.parents.items())
+            if item_id not in inventory.files_seen
+        ),
     )
     report = repo.commit_walk(connection_id, drive_id, epoch, result)
     _log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)

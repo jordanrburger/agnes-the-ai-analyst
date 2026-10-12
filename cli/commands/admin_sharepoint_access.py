@@ -41,7 +41,7 @@ def access_status(
         sets = drive.get("acl_sets") or {}
         stats = drive.get("walk_stats") or {}
         typer.echo(
-            f"drive {drive['drive_id']}: walk {drive['delta_status']} (last {drive.get('delta_synced_at') or 'never'}, "
+            f"drive {drive['drive_id']}: walk {drive['walk_state']} (last {drive.get('delta_synced_at') or 'never'}, "
             f"{'fresh' if drive.get('fresh') else 'not fresh'}) · ACL Sets ok {sets.get('ok', 0)}, "
             f"partial {sets.get('partial', 0)} · files bound {drive['bindings'].get('verified', 0)}, "
             f"unverified {drive['bindings'].get('unverified', 0)} · {stats.get('seconds', '-')} s"

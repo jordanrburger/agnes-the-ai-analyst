@@ -28,9 +28,9 @@ def test_files_bind_to_their_nearest_acl_root_and_roots_nest():
     )
     assert plan.parent_root == {"root": None, "unique": "root", "f_unique_file": "root"}
     assert set(plan.bindings) == {
-        FileBinding("c1", "f_inherit", "root"),
-        FileBinding("c2", "f_unique_file", "f_unique_file"),
-        FileBinding("c2_copy", "f_unique_file", "f_unique_file"),
-        FileBinding("c3", "f_deep", "unique"),
+        FileBinding("c1", "f_inherit", "root", "inherit"),
+        FileBinding("c2", "f_unique_file", "f_unique_file", "inherit"),
+        FileBinding("c2_copy", "f_unique_file", "f_unique_file", "inherit"),
+        FileBinding("c3", "f_deep", "unique", "deep"),
     }
     assert plan.unresolved_items == ("f_orphan",)
