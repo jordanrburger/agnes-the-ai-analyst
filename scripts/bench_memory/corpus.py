@@ -82,6 +82,7 @@ class Lesson:
     conversations: tuple[dict, ...]
     questions: tuple[dict, ...]
     tiers: tuple[str, ...]
+    seed_conversations: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,7 @@ class Corpus:
     conversations: dict[str, Conversation]
     labels: dict[str, ConversationLabel]
     lessons: dict[str, Lesson]
+    seeds: dict[str, Conversation] = field(default_factory=dict)
 
 
 def _yaml(path: Path) -> Any:
@@ -160,6 +162,7 @@ def _lesson(path: Path) -> Lesson:
         conversations=tuple(raw.get("conversations") or ()),
         questions=tuple(raw.get("questions") or ()),
         tiers=tuple(raw.get("tiers") or ()),
+        seed_conversations=tuple(raw.get("seed_conversations") or ()),
     )
 
 
@@ -176,6 +179,9 @@ def _check_references(corpus: Corpus) -> None:
         for ref in lesson.conversations:
             if ref.get("id") not in corpus.conversations:
                 raise CorpusError(f"lessons/{lesson.id}.yaml: unknown conversation {ref.get('id')!r}")
+        for seed_id in lesson.seed_conversations:
+            if seed_id not in corpus.seeds:
+                raise CorpusError(f"lessons/{lesson.id}.yaml: unknown seed conversation {seed_id!r}")
 
 
 def load_corpus(root: Path = CORPUS_ROOT) -> Corpus:
@@ -184,6 +190,7 @@ def load_corpus(root: Path = CORPUS_ROOT) -> Corpus:
         conversations={p.stem: _conversation(p) for p in sorted((root / "conversations").glob("*.jsonl"))},
         labels={p.stem: _label(p) for p in sorted((root / "labels").glob("*.yaml"))},
         lessons={lesson.id: lesson for lesson in (_lesson(p) for p in sorted((root / "lessons").glob("*.yaml")))},
+        seeds={p.stem: _conversation(p) for p in sorted((root / "seeds").glob("*.jsonl"))},
     )
     _check_references(corpus)
     return corpus

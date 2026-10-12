@@ -12,7 +12,7 @@ interface Doc {
 
 function view(
   markdown: string,
-  extra: Partial<React.ComponentProps<typeof ProseView<Doc>>> = {},
+  extra: Omit<Partial<React.ComponentProps<typeof ProseView<Doc>>>, 'html'> = {},
   query?: QueryLike<Doc>,
 ) {
   return render(

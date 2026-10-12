@@ -2480,7 +2480,7 @@ flowchart LR
   e_wkRuntime -->|"sharepoint-facts-extraction [in-process]"| e_wkFacts
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync
   e_wkRuntime -->|"corporate-memory-improve [in-process]"| e_wkMemoryCapture
-  e_wkRuntime -->|"corporate-memory-check, claimed only by a process that runs chat [in-process]"| e_wkMemoryChecks
+  e_wkRuntime -->|"corporate-memory-check and corporate-memory-recheck, claimed only by a process…"| e_wkMemoryChecks
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review and usage jobs…"| e_wkArtifactsJobs
@@ -2837,7 +2837,7 @@ flowchart LR
   e_apiSessionPipeline -->|"Captures memory signals [in-process]"| e_wkMemoryCapture
   e_wkRuntime -->|"marketplaces-sync [in-process]"| e_wkMarketplaceSync
   e_wkRuntime -->|"corporate-memory-improve [in-process]"| e_wkMemoryCapture
-  e_wkRuntime -->|"corporate-memory-check, claimed only by a process that runs chat [in-process]"| e_wkMemoryChecks
+  e_wkRuntime -->|"corporate-memory-check and corporate-memory-recheck, claimed only by a process…"| e_wkMemoryChecks
   e_wkRuntime -->|"session-collector [in-process]"| e_wkSessionCollector
   e_wkRuntime -->|"knowledge-packaging [in-process]"| e_wkKnowledgePackaging
   e_wkRuntime -->|"artifacts blob delete, reconcile, summarize, code-review and usage jobs…"| e_wkArtifactsJobs

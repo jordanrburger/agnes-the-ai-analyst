@@ -30,6 +30,7 @@ function CertificationRequestsRoute() {
         value: term,
         onChange: setTerm,
         searchText: (row) => [
+          row.id,
           row.question,
           row.metric_id ?? '',
           row.certified_query_id ?? '',

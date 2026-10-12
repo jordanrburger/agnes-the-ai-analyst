@@ -1,10 +1,10 @@
 {
   "path": "/chats",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
-    "spa": false,
+    "spa": true,
     "title": "Chats",
     "chrome": "app",
     "admin": false,
@@ -12,9 +12,18 @@
   },
   "gate": {
     "maxDiffRatio": 0.001,
-    "masks": []
+    "masks": [
+      ".fbar-exclusive",
+      ".fbar-filter",
+      ".ch-count",
+      ".ds-dropdown-name",
+      "thead"
+    ],
+    "reason": "React shows the Active/Archived/All status as a visible segmented control with counts, where the legacy page keeps it as a Show radio group inside its Filter menu; the legacy Filter menu and its chat count render even with no rows, while the React filter and count appear once there are chats to narrow; the legacy sort dropdown composes its name from a hidden .ds-dropdown-name span; the React index renders the design-system table's column header above its empty state."
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/chats",
+    "flipped": "2026-10-12",
     "heads": {
       "jinja": [
         "app/web/templates/chats.html",

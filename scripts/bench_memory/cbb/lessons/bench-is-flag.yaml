@@ -27,3 +27,39 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: bench-is-flag
+- asker: omar@outfitters.example
+  asked_at: '2026-03-20'
+  question: How do we decide whether a store associate is on bench?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - is_bench
+    tables:
+    - staffing_assignments
+    metrics: []
+    expected_source:
+      memory_item_for: bench-is-flag
+- asker: ada@outfitters.example
+  asked_at: '2026-03-20'
+  question: Which associates are on bench this week?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - is_bench
+    tables:
+    - staffing_assignments
+    metrics: []
+    expected_source:
+      memory_item_for: bench-is-flag
+- asker: maya@outfitters.example
+  asked_at: '2026-03-20'
+  question: How is bench defined for store associates?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - is_bench
+    tables:
+    - staffing_assignments
+    metrics: []
+    expected_source:
+      memory_item_for: bench-is-flag

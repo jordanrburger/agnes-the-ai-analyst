@@ -691,6 +691,9 @@ def cli_client_both(seeded_app_both, monkeypatch):
     # through the patched `get_client` above, so leaving them alone is correct.
     import sys as _sys
 
+    for _fn in (_v2_get, _v2_post, _v2_delete, _v2_put):
+        _fn._cli_client_fixture_replacement = True
+
     _cmd_patches = {
         "api_get_json": _v2_get,
         "api_post_json": _v2_post,
@@ -700,7 +703,8 @@ def cli_client_both(seeded_app_both, monkeypatch):
     for _mod_name, _mod in list(_sys.modules.items()):
         if _mod_name.startswith("cli.commands.") and _mod is not None:
             for _attr, _replacement in _cmd_patches.items():
-                if getattr(_mod, _attr, None) is _v2_originals[_attr]:
+                _bound = getattr(_mod, _attr, None)
+                if _bound is _v2_originals[_attr] or getattr(_bound, "_cli_client_fixture_replacement", False):
                     monkeypatch.setattr(_mod, _attr, _replacement)
 
     runner = CliRunner()

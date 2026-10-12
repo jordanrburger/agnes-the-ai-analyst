@@ -50,6 +50,16 @@ def test_entra_group_and_direct_user_are_direct():
     }
 
 
+def test_empty_inherited_from_is_inherited():
+    rows = snapshot_principals(
+        [
+            _perm(grantedToV2={"group": {"id": "g-1", "displayName": "Finance"}}, inheritedFrom={}),
+            _perm(grantedToV2={"group": {"id": "g-2", "displayName": "Sales"}}, inheritedFrom={"id": "parent"}),
+        ]
+    )
+    assert [r["via"] for r in rows] == ["inherited", "inherited"]
+
+
 def test_unmapped_site_group_still_appears_in_snapshot():
     """`classify_permissions` would mark this `unhonored: site_group` — the
     snapshot shows it anyway (informational, independent of honoring)."""
