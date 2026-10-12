@@ -71,8 +71,15 @@ class ParentSource:
         self._roots: set[str] = set()
         self._gone: set[str] = set()
         self._lookups = 0
+        self.lookup_errors = 0
         self._max_lookups = max_lookups
         self._max_depth = max_depth
+
+    def learn(self, item_id: str, parent_id: str | None, *, is_root: bool = False) -> None:
+        if is_root:
+            self._roots.add(item_id)
+        else:
+            self._parents[item_id] = parent_id or None
 
     async def _look_up(self, item_id: str) -> None:
         self._lookups += 1
@@ -82,6 +89,8 @@ class ParentSource:
         except SharePointGraphError as exc:
             if exc.status_code == 404:
                 self._gone.add(item_id)
+            else:
+                self.lookup_errors += 1
             self._parents[item_id] = None
             return
         reference = body.get("parentReference")

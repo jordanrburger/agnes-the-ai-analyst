@@ -327,6 +327,17 @@ class SharePointAclPgRepository:
         with self._engine.connect() as conn:
             return [(str(i), p) for i, p in conn.execute(stmt)]
 
+    def bound_items(self, connection_id: str, drive_id: str) -> dict[str, list[str]]:
+        b = self._bindings
+        stmt = sa.select(b.c.item_id, b.c.corpus_file_id).where(
+            b.c.connection_id == connection_id, b.c.drive_id == drive_id
+        )
+        items: dict[str, list[str]] = {}
+        with self._engine.connect() as conn:
+            for item_id, file_id in conn.execute(stmt):
+                items.setdefault(str(item_id), []).append(str(file_id))
+        return items
+
     def folder_parents(self, connection_id: str, drive_id: str) -> dict[str, str | None]:
         f = self._folders
         stmt = sa.select(f.c.item_id, f.c.parent_item_id).where(

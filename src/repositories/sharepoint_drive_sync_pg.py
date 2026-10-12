@@ -130,6 +130,12 @@ class SharePointDriveSyncPgRepository:
     ) -> None:
         write_stream_cursor(conn, self._drives, connection_id, drive_id, stream, epoch, cursor)
 
+    def advance_stream_cursor(
+        self, connection_id: str, drive_id: str, stream: Stream, epoch: int, cursor: str | None
+    ) -> None:
+        with self._engine.begin() as conn:
+            write_stream_cursor(conn, self._drives, connection_id, drive_id, stream, epoch, cursor)
+
     def commit_stream_round(
         self,
         connection_id: str,
