@@ -29,6 +29,7 @@ export default defineConfig({
         'share-request-review': 'src/islands/share-request-review/main.tsx',
         'share-dialog': 'src/islands/share-dialog/main.tsx',
         'decision-panel': 'src/islands/decision-panel/main.tsx',
+        'transcript-items': 'src/islands/transcript-items/main.tsx',
       },
     },
   },

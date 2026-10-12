@@ -37,6 +37,7 @@ import {
 } from "./chat_turn_status.js";
 import {
   chatErrorCopy,
+  chatErrorDetail,
   chatErrorTone,
   refusalCopy,
   requestErrorCopy,
@@ -1500,7 +1501,69 @@ let _liveNoteAction = null;
 /** Withdraw the offer. Called wherever a user message is drawn — whoever sent
  *  it, this client or a co-drive peer — which is the one seam every path to a
  *  new turn passes through. */
+const TRANSCRIPT_ISLAND = '[data-agnes-island="transcript-items"][data-ready]';
+let _transcriptItemSeq = 0;
+let _liveNoteActionId = null;
+const _transcriptNoteActions = new Map();
+
+function _transcriptSlot() {
+  if (!document.querySelector(TRANSCRIPT_ISLAND)) return null;
+  const slot = document.createElement("div");
+  slot.className = "tailwindcss-preflight";
+  slot.setAttribute("data-agnes-transcript-item", "");
+  slot.setAttribute("data-agnes-spa-portal", "");
+  return { slot, id: `item-${++_transcriptItemSeq}` };
+}
+
+function _followTranscriptSlot(slot) {
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => {
+    if (!slot.isConnected) {
+      observer.disconnect();
+      return;
+    }
+    if (_stickToBottom) scrollToFloor($("chat-messages"));
+  });
+  observer.observe(slot);
+  setTimeout(() => observer.disconnect(), 5000);
+}
+
+function _historyNoteNode(text) {
+  const item = _transcriptSlot();
+  if (item) {
+    document.dispatchEvent(new CustomEvent("agnes:transcript-notice", {
+      detail: { id: item.id, slot: item.slot, text, tone: "warn" },
+    }));
+    _followTranscriptSlot(item.slot);
+    return item.slot;
+  }
+  const note = window.agnesNotice
+    ? window.agnesNotice(text, "warn", { placement: "inline", extraClass: "cloud-chat-system-note" })
+    : Object.assign(document.createElement("div"), { className: "cloud-chat-system-note is-warn", textContent: text });
+  note.setAttribute("role", "status");
+  return note;
+}
+
+function _clearTranscriptItems() {
+  _transcriptNoteActions.clear();
+  _liveNoteActionId = null;
+  document.dispatchEvent(new CustomEvent("agnes:transcript-clear"));
+}
+
+document.addEventListener("agnes:transcript-notice-action", (e) => {
+  const id = e.detail && e.detail.id;
+  const action = id ? _transcriptNoteActions.get(id) : null;
+  if (!action) return;
+  _retireNoteAction();
+  action.onClick();
+});
+
 function _retireNoteAction() {
+  if (_liveNoteActionId) {
+    _transcriptNoteActions.delete(_liveNoteActionId);
+    document.dispatchEvent(new CustomEvent("agnes:transcript-notice-retire", { detail: { id: _liveNoteActionId } }));
+    _liveNoteActionId = null;
+  }
   if (!_liveNoteAction) return;
   _liveNoteAction.remove();
   _liveNoteAction = null;
@@ -1517,8 +1580,24 @@ function _retireNoteAction() {
  *  the one before it, and `_retireNoteAction` withdraws it as soon as any user
  *  message is drawn. The sentence stays — it is the record of what happened —
  *  and only the control goes. */
-function renderSystemNote(text, tone, { action } = {}) {
+function renderSystemNote(text, tone, { action, detail } = {}) {
   const kind = tone === "error" ? "error" : "warn";
+  const item = _transcriptSlot();
+  if (item) {
+    if (action) {
+      _retireNoteAction();
+      _transcriptNoteActions.set(item.id, action);
+      _liveNoteActionId = item.id;
+    }
+    document.dispatchEvent(new CustomEvent("agnes:transcript-notice", {
+      detail: { id: item.id, slot: item.slot, text, tone: kind, detail: detail || undefined, actionLabel: action ? action.label : undefined },
+    }));
+    _endToolGroup();
+    $("chat-messages").appendChild(item.slot);
+    _followTranscriptSlot(item.slot);
+    maybeScrollToBottom();
+    return;
+  }
   // window.agnesNotice (app.js) builds the shared .notice — one icon+message
   // layout for the transcript, the upload dialogs and every toast. The
   // `cloud-chat-system-note` class rides along so chat.css keeps its column
@@ -7863,6 +7942,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   answeredQuestionIds.clear();
   _islandQuestionIds.clear();
   _islandApprovalIds.clear();
+  _clearTranscriptItems();
   // Are we ATTACHING to a different conversation, or re-opening this one? Not
   // the same thing: submitUserMessage -> ensureWsReady re-enters openSession
   // for the CURRENT session whenever the socket is closed, so treating every
@@ -8421,7 +8501,6 @@ function handleFrame(frame) {
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
       _flushStreamingTail();
       renderSystemNote("Turn cancelled.", "warn");
-      setStatus(`Cancelled tool: ${frame.tool || ""}`, "warn");
       setTurnInFlight(false);
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
@@ -8498,18 +8577,11 @@ function handleFrame(frame) {
           retryAfterSeconds: frame.retry_after_seconds,
         }),
         chatErrorTone(frame.message, frame.kind),
-        canResume ? { action: { label: "Continue", onClick: () => submitUserMessage("continue") } } : undefined,
+        {
+          action: canResume ? { label: "Continue", onClick: () => submitUserMessage("continue") } : undefined,
+          detail: chatErrorDetail(frame.message, frame.kind),
+        },
       );
-      // The status line keeps the raw pair: it is the one place a developer
-      // or an admin reading over a shoulder can still see `frame.kind`, and
-      // it is not the sentence the user is being asked to act on — except
-      // for an answer to a submit, whose whole answer is the note above: the
-      // status line is not cleared by `done`, so the raw pair would sit
-      // there through the resend and every turn after it, reading as a
-      // live error long after the reader has moved on.
-      if (!answersSubmit) {
-        setStatus(`Error: ${frame.kind} (${frame.message || ""})`, "error");
-      }
       setTurnInFlight(false);
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
@@ -9206,26 +9278,14 @@ function renderMessage(m) {
   // persist nothing at all, a turn interrupted before its first token, now
   // leaves a row whose whole content is this line.
   if (m.role === "assistant" && _isInterruptedRow(m)) {
-    const note = document.createElement("div");
-    note.className = "cloud-chat-system-note is-warn";
-    note.setAttribute("role", "status");
-    // A question/approval card nobody answered stops the turn on
-    // QuestionGate/ApprovalGate's own graceful timeout — persisted with this
-    // specific reason (ChatManager._persist_interrupted_message) precisely so
-    // reload can say THAT, not the generic "this answer was interrupted"
-    // note below, which names no next step (#2834 / TEAG-215). Reuses
-    // chatErrorCopy — the server's own sentence — rather than a third copy
-    // of it, which is the whole point #2484 centralized it for. The generic
-    // fallback below reads the instance's own brand (TEAG-217), not the
-    // literal "Agnes".
-    note.textContent = _interruptedReason(m) === "human_input_timeout"
+    const text = _interruptedReason(m) === "human_input_timeout"
       ? chatErrorCopy(m.content, "human_input_timeout")
       : _interruptedReason(m) === "turn_paused"
       ? chatErrorCopy("", "turn_paused")
       : (m.content || "").trim()
         ? "This answer was interrupted before it finished."
         : `This answer was interrupted before ${_brandName()} wrote anything — ask again to retry.`;
-    nodes.push(note);
+    nodes.push(_historyNoteNode(text));
   }
   // Runs of consecutive cards fold into groups here exactly as they do live,
   // so a reload renders the same compact trail the turn settled into rather
@@ -12165,6 +12225,7 @@ function _settleViaQuestionIsland(requestId, decision, answers) {
 function _clearQuestionIsland() {
   _islandQuestionIds.clear();
   _islandApprovalIds.clear();
+  _clearTranscriptItems();
   document.dispatchEvent(new CustomEvent("agnes:decision-clear"));
 }
 
@@ -12745,6 +12806,14 @@ function _artifactAudienceLabel(item) {
 }
 
 function _buildArtifactResultCard(item, { undoable = false } = {}) {
+  const transcriptItem = _transcriptSlot();
+  if (transcriptItem) {
+    document.dispatchEvent(new CustomEvent("agnes:transcript-artifact", {
+      detail: { id: transcriptItem.id, slot: transcriptItem.slot, artifact: item, undoable },
+    }));
+    _followTranscriptSlot(transcriptItem.slot);
+    return transcriptItem.slot;
+  }
   const card = document.createElement("section");
   card.className = "cloud-chat-artifact-result";
   card.dataset.artifactId = item.id;

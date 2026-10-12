@@ -235,7 +235,7 @@ export function refusalCopy(refusal, fallback) {
 // widening this one to any 5xx would repaint those red-for-a-reason
 // messages too, not just a failed connection ATTEMPT.
 const _TRANSIENT_RE =
-  /(^|\D)429(\D|$)|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
+  /(^|\D)(429|529)(\D|$)|overloaded|turn_paused|rate.?limit|resource_exhausted|quota|concurrency_cap|job_session_busy|budget|server_restarting|restarting|timeout|timed out|max_session_tokens|cannot reach|econnrefused|connection refused|operation was aborted|enotfound|getaddrinfo|network is unreachable|socket hang up|delivery_failed/i;
 // The reader's own next step, or somebody's: a smaller file, a different
 // type, fewer attachments, a grant to ask for, a setting an admin has not
 // filled in yet. A caution, not a fault — `not_configured` in particular is
@@ -396,7 +396,7 @@ export function chatErrorCopy(raw, kind, opts) {
   // into the monthly-budget branch above and told the room the instance was
   // out of money for the month, which is both wrong and unfixable by the
   // reader; it is neither.
-  if (/(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota/i.test(both)) {
+  if (/(^|\D)(429|529)(\D|$)|rate.?limit|resource_exhausted|quota|overloaded/i.test(both)) {
     return SAY.upstreamRateLimit;
   }
   if (/runner_not_ready|did not become ready/i.test(both)) {
@@ -415,7 +415,12 @@ export function chatErrorCopy(raw, kind, opts) {
   }
   // Unrecognised: say plainly that it failed and keep the detail visible
   // rather than inventing a cause we do not know.
-  return msg
-    ? `${BRAND} could not finish that answer. The engine reported: ${msg}`
-    : `${BRAND} could not finish that answer. Try again, or ask an admin to check the chat engine.`;
+  return `${BRAND} could not finish that answer. Try again, and if it keeps happening, ask an admin to check the chat engine.`;
+}
+
+export function chatErrorDetail(raw, kind) {
+  const msg = String(raw == null ? "" : raw).trim();
+  const k = String(kind == null ? "" : kind).trim();
+  if (!msg && !k) return "";
+  return k && msg ? `${k}: ${msg}` : k || msg;
 }
