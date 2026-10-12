@@ -531,7 +531,9 @@ produces phantom failures that cost more to disprove than the run was worth.
 
 What CI treats as documentation-only is decided by `scripts/ci/ci_scope.py`: a
 pull request or merge-queue entry in which every changed path is a root-level
-`*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or `changelog.d/`.
+`*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or `changelog.d/`, or any
+file under `docs/product/product-pages/` (the product pages and their
+generator, published as artifacts, never shipped or tested by the suite).
 Such a diff skips the test matrices and `docker-build` and runs only the
 `docs-tests` job: the test files whose string literals name the changed tree
 (or a `*.md` glob), plus `ALWAYS_RUN`. A non-markdown file under those trees,

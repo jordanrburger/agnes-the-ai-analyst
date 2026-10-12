@@ -1,0 +1,72 @@
+{
+ "p00-front": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/bWASUKrSLH1jDo-mpfUpT78M",
+  "raw": ""
+ },
+ "p01-ask-agnes": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/IzXx9fF9z1XIInDjU67bP0lW",
+  "raw": ""
+ },
+ "p02-trusted-data": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/nqFJpzTrx1sKTFmd3E0rMpo6",
+  "raw": ""
+ },
+ "p03-trusted-numbers": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/Ei4N-cWnWT3BoHgKWH_28bLZ",
+  "raw": ""
+ },
+ "p04-company-knowledge": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/xOWjHTe0o4xO4EWzQ0hUBQQ1",
+  "raw": ""
+ },
+ "p05-agents": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/zO7qdxjP3EwfD3P2ayfqng6c",
+  "raw": ""
+ },
+ "p06-artifacts": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/rk_8KNBoc-EQQUahoJXkTzKG",
+  "raw": ""
+ },
+ "p07-data-apps": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/4uIVA5B_ZsaRw7yRY7Rdem6r",
+  "raw": ""
+ },
+ "p08-skills-and-plugins": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/Z7EI659CzSy5JSyBQyH3Icud",
+  "raw": ""
+ },
+ "p09-your-tools": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/WeOADVCr4Pztp4Q4MHVrGAvN",
+  "raw": ""
+ },
+ "p10-governance": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/6fbl4lFD9WJD3nBMcNUP9DX1",
+  "raw": ""
+ },
+ "p11-agent-wallet": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/RCwPXqt8CyrV6C5Bcw_rhZNp",
+  "raw": ""
+ },
+ "t-technical-deep-dive": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/rngokzipDZAJFMCis1RsFoYf",
+  "raw": ""
+ },
+ "whats-new": {
+  "rc": 0,
+  "url": "https://artifacts.agnes.keboola.dev/p/onkt4BatYWUK9vGFbghWBlZ4",
+  "raw": ""
+ }
+}
