@@ -3442,7 +3442,7 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     return item
 
 
-def _viewer_result_item(live: Any, ctx: ReaderContext, request: Request, result_id: str) -> dict:
+def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str) -> dict:
     from src.source_access.refusals import SourceAccessRefusal
 
     unavailable = {
@@ -3456,8 +3456,11 @@ def _viewer_result_item(live: Any, ctx: ReaderContext, request: Request, result_
     }
     try:
         found = live.get_viewer_result(ctx.artifact, result_id, ctx.user, http_request=request)
-    except (ArtifactError, SourceAccessRefusal):
+    except SourceAccessRefusal:
         return unavailable
+    except ArtifactError:
+        item = runs.numbers_item(ctx.artifact, result_id, ctx.user)
+        return {**item, "mode": "viewer"} if item.get("verification", {}).get("result_id") else unavailable
     query = live.manifest(ctx.artifact).get(str(found["query"]))
     item = {
         **unavailable,
@@ -3477,6 +3480,9 @@ def _viewer_result_item(live: Any, ctx: ReaderContext, request: Request, result_
     )
     item["error"] = None
     item["refreshed_at"] = found.get("computed_at")
+    if verified_metrics.withholds_rows(item["verification"]):
+        item["error"] = item["verification"]["reason"]
+        return item
     columns = list(found.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
     rows = found.get("rows") or []
     item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
@@ -3490,13 +3496,13 @@ def _viewer_result_item(live: Any, ctx: ReaderContext, request: Request, result_
     return item
 
 
-def _viewer_numbers(live: Any, ctx: ReaderContext, request: Request, result_id: str | None) -> list[dict]:
+def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str | None) -> list[dict]:
     from src.artifacts.code_review import viewer_hold
 
     if result_id:
-        return [_viewer_result_item(live, ctx, request, result_id)]
+        return [_viewer_result_item(live, runs, ctx, request, result_id)]
     artifact = ctx.artifact
-    hold = viewer_hold(artifact, artifact.get("head_version"))
+    hold = viewer_hold(artifact, artifact.get("head_version"), schedule=False)
     queries = live.manifest(artifact).queries
     if hold is not None:
         message = str(hold.get("message") or "per-reader data is held for this report")
@@ -3552,7 +3558,7 @@ def numbers(
         else:
             items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
     elif data_mode == "viewer":
-        items = _viewer_numbers(live, ctx, request, result)
+        items = _viewer_numbers(live, runs, ctx, request, result)
     for item in items:
         item.setdefault("mode", data_mode)
     response = HTMLResponse(

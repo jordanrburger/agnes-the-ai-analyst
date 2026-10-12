@@ -590,6 +590,18 @@ class FilteredRuns:
         finally:
             self.cache.lease_release(lease, holder)
 
+    def _numbers_principal_ok(self, artifact: dict, entry: dict, reader: dict | None) -> bool:
+        mode = artifact.get("data_mode") or "none"
+        if mode == "shared":
+            return True
+        if mode != "viewer":
+            return False
+        try:
+            principal, _budget = self._principal(artifact, reader)
+        except ArtifactError:
+            return False
+        return entry.get("principal") == principal
+
     def numbers_item(self, artifact: dict, result_id: str, reader: dict | None) -> dict:
         now = _now()
         run_key = self.index.get(result_id)
@@ -599,7 +611,7 @@ class FilteredRuns:
             or entry.get("status") != "ready"
             or entry.get("artifact_id") != artifact["id"]
             or entry.get("result_id") != result_id
-            or (artifact.get("data_mode") or "none") != "shared"
+            or not self._numbers_principal_ok(artifact, entry, reader)
         ):
             return {
                 "name": "filtered result",
@@ -609,7 +621,8 @@ class FilteredRuns:
                 "error": "this filtered result has expired; run the filters again from the document",
                 "verification": verified_metrics.unavailable(None, now),
             }
-        body = self._body(artifact, str(run_key), entry, None, reader)
+        shared = (artifact.get("data_mode") or "none") == "shared"
+        body = self._body(artifact, str(run_key), entry, None if shared else reader, reader)
         if body["status"] != "ready":
             return {
                 "name": str(entry.get("query")),

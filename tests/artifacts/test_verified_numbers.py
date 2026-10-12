@@ -317,6 +317,26 @@ def test_another_readers_result_id_is_refused_like_an_unknown_one(svc, repos, me
     assert live.get_viewer_result(pub, result_id, VIEWER)["state"] == "ready"
 
 
+def test_the_inspection_page_withholds_a_revoked_result_and_schedules_no_review(svc, repos, metrics, live, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import artifacts_reader
+    from src.artifacts import code_review
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    ctx = SimpleNamespace(artifact=pub, user=VIEWER)
+    item = artifacts_reader._viewer_result_item(live, None, ctx, None, result_id)
+    assert item["rows"] == [] and item["verification"]["status"] == "lapsed"
+
+    seen = []
+    monkeypatch.setattr(code_review, "viewer_hold", lambda *a, **k: seen.append(k) or None)
+    artifacts_reader._viewer_numbers(live, None, ctx, None, None)
+    assert seen and all(call.get("schedule") is False for call in seen)
+
+
 def test_the_check_numbers_capability_follows_the_switch_and_the_mode(svc, repos, metrics, live, monkeypatch):
     from app.api.artifacts_reader import verifiable_numbers_capability
 

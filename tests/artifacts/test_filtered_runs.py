@@ -272,6 +272,16 @@ def test_a_viewer_mode_filtered_result_runs_as_the_reader_and_verifies(svc, repo
     assert runner.calls[-1]["user"]["id"] == "u2" and runner.calls[-1]["shared_identity"] is False
 
 
+def test_the_inspection_page_finds_a_viewer_filtered_result_for_its_owner_only(svc, repos, metrics, runs, runner):
+    pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
+    _status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
+    result_id = body["verification"]["result_id"]
+    owned = runs.numbers_item(pub, result_id, VIEWER)
+    assert owned["rows"] and owned["verification"]["status"] == "verified"
+    foreign = runs.numbers_item(pub, result_id, {**VIEWER, "id": "u9"})
+    assert not foreign["rows"] and foreign["verification"]["result_id"] is None
+
+
 def test_filtered_runs_and_manifest_capability_are_off_with_the_switch(runs, metrics, monkeypatch):
     from app import instance_config
 
