@@ -175,6 +175,11 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
         return None, "not_a_chat_session", claims
     if (user.get("credential_surface") or "all") not in ("all", "stack"):
         return None, "not_a_chat_session", claims
+    from app.auth.dependencies import is_person_token_payload
+    from src.service_accounts import is_person
+
+    if not is_person(user) or not is_person_token_payload(claims):
+        return None, "not_a_chat_session", claims
     user_id = str(user["id"])
     if not _may_chat(user_id):
         return None, "chat_not_granted", claims

@@ -1,10 +1,3 @@
-"""Personal Memory Notes written from outside a chat.
-
-- GET    /api/me/memory/notes              : the caller's own notes, filterable by status
-- POST   /api/me/memory/notes              : save a note the person confirmed, or suggest a fact for everyone
-- DELETE /api/me/memory/notes/{memory_id}  : take a note out of use
-"""
-
 from __future__ import annotations
 
 import re
@@ -14,9 +7,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
-from app.api.agent_memory import MemoryWriteRefused, current_memory_config, write_memory
+from app.api.agent_memory import MEMORY_SCOPES, MemoryWriteRefused, current_memory_config, write_memory
 from app.api.agents_admin import MemoryListResponse, MemoryRow, _in_budget_ids, _serialize_memory
-from app.auth.dependencies import is_chat_session_credential, require_session_or_user_pat
+from app.auth.dependencies import is_chat_session_credential, require_person_credential, require_session_or_user_pat
 from app.chat import user_memory
 from src.audit_helpers import log_safe
 from src.corporate_memory import explicit_capture
@@ -43,7 +36,7 @@ def current_user(request: Request, user: dict = Depends(_session_or_user_pat)) -
                 "session, never from a chat sandbox or a connector token.",
             },
         )
-    return user
+    return require_person_credential(request, user)
 
 
 CLIENTS = ("claude_code", "codex")
@@ -150,6 +143,8 @@ def write_personal_note(
     assert agent is not None
     user_id = str(user["id"])
     client, client_session_id = _client_session(user_id, client, client_session_id)
+    if scope not in MEMORY_SCOPES:
+        raise MemoryWriteRefused(400, "invalid_scope", "scope must be personal or organization")
     organization = scope == "organization"
     cfg = current_memory_config()
     if organization:
@@ -248,5 +243,7 @@ def remove_note(memory_id: str, user: dict = Depends(current_user)) -> None:
         raise _err(MemoryWriteRefused(404, "memory_not_found"))
     if row["status"] == "suggested":
         raise _err(MemoryWriteRefused(409, "memory_suggested"))
+    if row["status"] == "archived":
+        return
     repo.archive(memory_id)
     _audit_step(str(user["id"]), agent["id"], "agent.memory.archive", memory_id, "cli")

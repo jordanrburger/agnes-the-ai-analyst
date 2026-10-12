@@ -10,14 +10,16 @@ pytestmark = pytest.mark.pg
 ADMIN = {"id": "admin1", "email": "admin@test.com"}
 
 
-def _mint_pat(user: dict, *, surface: str = "stack", typ: str = "pat", agent_id: str | None = None) -> str:
+def _mint_pat(
+    user: dict, *, surface: str = "stack", typ: str = "pat", agent_id: str | None = None, scope: str | None = None
+) -> str:
     from app.auth.jwt import create_access_token
     from src.repositories import access_token_repo
 
     token_id = str(uuid.uuid4())
-    extra = {"agent_id": agent_id} if agent_id else None
+    extra = {k: v for k, v in {"agent_id": agent_id, "scope": scope}.items() if v}
     jwt_token = create_access_token(
-        user_id=user["id"], email=user["email"], token_id=token_id, typ=typ, extra_claims=extra
+        user_id=user["id"], email=user["email"], token_id=token_id, typ=typ, extra_claims=extra or None
     )
     access_token_repo().create(
         id=token_id,
@@ -68,7 +70,10 @@ def test_a_laptop_token_saves_an_active_note_with_its_session_and_takes_it_back(
 
     assert client.delete(f"/api/me/memory/notes/{note['id']}", headers=headers).status_code == 204
     archived = client.get("/api/me/memory/notes", params={"status": "archived"}, headers=headers).json()["data"]
-    assert note["id"] in {row["id"] for row in archived}
+    first_removal = {row["id"]: row["archived_at"] for row in archived}[note["id"]]
+    assert client.delete(f"/api/me/memory/notes/{note['id']}", headers=headers).status_code == 204
+    archived = client.get("/api/me/memory/notes", params={"status": "archived"}, headers=headers).json()["data"]
+    assert {row["id"]: row["archived_at"] for row in archived}[note["id"]] == first_removal
 
 
 def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_token_cannot(laptop):
@@ -85,9 +90,20 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     assert (row["client"], row["client_session_id"], row["source_session_id"]) == ("codex", "thread-7", None)
     assert row["agent_id"] == agents_repo().get_or_create_default("admin1")["id"]
 
+    typo = um.remember_from_chat(
+        f"Bearer {laptop['pat']}", content="Our fiscal year starts in July.", scope="organizatoin"
+    )
+    assert typo == {"ok": False, "code": "invalid_scope"}
+
     agent_pat = _mint_pat(ADMIN, typ="agent_pat", agent_id=row["agent_id"])
     assert um.remember_from_chat(f"Bearer {agent_pat}", content="x") == {"ok": False, "code": "not_a_chat_session"}
     assert um.caller_may_remember(f"Bearer {agent_pat}") is False
+    scoped_pat = _mint_pat(ADMIN, scope="telemetry")
+    assert um.remember_from_chat(f"Bearer {scoped_pat}", content="x") == {"ok": False, "code": "not_a_chat_session"}
+    scoped = laptop["client"].post(
+        "/api/me/memory/notes", json={"content": "x"}, headers={"Authorization": f"Bearer {scoped_pat}"}
+    )
+    assert scoped.status_code in (401, 403), scoped.text
 
     agents_repo().update(row["agent_id"], memory_write_mode="off")
     refused = laptop["client"].post("/api/me/memory/notes", json={"content": "x"}, headers=laptop["headers"])

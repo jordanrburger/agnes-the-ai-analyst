@@ -597,7 +597,13 @@ records `client` and `client_session_id` (Postgres-only columns, migration
 `0274`): the laptop session the note came from, verified against
 `client_sessions` when telemetry already knows it. The rendered workspace
 `CLAUDE.md` carries the recipe (ask once, write only after a yes, repeat the
-undo line) when user memory is available on the instance.
+undo line) when user memory is available on the instance. An admin's
+workspace-prompt override (`/admin/workspace-prompt`) replaces the shipped
+template wholesale, so an instance that overrides it adds the section
+itself; the live default on that page shows the text to copy. Only a
+person's own credential writes: a session or a personal PAT whose scope is
+one a person signs in with (`require_person_credential`), never a service
+account, a sandbox or a connector token.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
