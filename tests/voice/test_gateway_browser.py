@@ -149,6 +149,12 @@ def _until_closed(ws) -> list[dict]:
     return _until(ws, lambda message: False)
 
 
+def _wait_for(condition, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.02)
+
+
 def test_full_browser_call(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x01\x00" * 240),
@@ -478,13 +484,14 @@ def test_agent_explaining_the_end_call_function_keeps_the_call(env, fake_provide
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),
         OutputTranscript(sentence),
+        TurnComplete(),
         _hold,
     ]
     t = _ticket(env)
     with _socket(env, t) as ws:
         _until(ws, _is_audio)
         ws.send_json({"type": "ack", "mark": 0})
-        time.sleep(0.5)
+        _wait_for(lambda: _chunks(t["call_id"]))
         ws.send_json({"type": "hangup"})
         _until_closed(ws)
     assert _call(t["call_id"])["end_reason"] == "hangup"
