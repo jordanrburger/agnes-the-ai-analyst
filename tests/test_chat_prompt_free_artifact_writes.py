@@ -62,41 +62,29 @@ def artifact(monkeypatch):
     return row
 
 
-def test_a_private_create_skips_the_prompt(default_visibility):
+def test_only_a_create_nobody_else_can_open_skips_the_prompt(default_visibility):
     assert approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, OWNER)
     assert approval_policy.skips_prompt("artifact_create", {"visibility": "instance"}, OWNER)
-
-
-def test_a_public_create_keeps_the_prompt(default_visibility):
     assert not approval_policy.skips_prompt("artifact_create", {"visibility": "public"}, OWNER)
+    assert not approval_policy.skips_prompt("artifact_share", {"artifact_id": "art-1"}, OWNER)
+    assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, object())
+    assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, None)
     default_visibility["value"] = "public"
     assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, OWNER)
 
 
-def test_a_version_of_your_own_private_artifact_skips_the_prompt(artifact):
+def test_only_a_version_of_your_own_unshared_artifact_skips_the_prompt(artifact):
     assert approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1", "base_version": 1}, OWNER)
-
-
-def test_a_version_of_someone_elses_or_a_public_artifact_keeps_the_prompt(artifact):
     other = {"id": "u-other", "email": "other@example.com"}
     assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, other)
-    artifact["visibility"] = "public"
-    assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, OWNER)
     assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "missing"}, OWNER)
-
-
-def test_a_version_of_an_artifact_others_can_open_keeps_the_prompt(artifact):
-    artifact["instance_audience"] = "everyone"
-    assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, OWNER)
-    artifact["instance_audience"] = "shared"
     artifact["_shares"]["users"].append("u-colleague")
     assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, OWNER)
-
-
-def test_other_tools_and_narrowed_identities_keep_the_prompt(default_visibility):
-    assert not approval_policy.skips_prompt("artifact_share", {"artifact_id": "art-1"}, OWNER)
-    assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, object())
-    assert not approval_policy.skips_prompt("artifact_create", {"title": "Deck"}, None)
+    artifact["_shares"]["users"].clear()
+    artifact["instance_audience"] = "everyone"
+    assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, OWNER)
+    artifact["visibility"] = "public"
+    assert not approval_policy.skips_prompt("artifact_update", {"artifact_id": "art-1"}, OWNER)
 
 
 @pytest.fixture

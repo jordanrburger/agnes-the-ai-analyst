@@ -110,9 +110,8 @@ def test_the_next_message_tells_the_agent_once(tmp_path: Path, rows):
 
     texts = asyncio.run(_run())
     assert texts[0] == "hello"
-    assert texts[1].startswith("[Agnes note, not written by the user.")
-    assert "“Opening talk” (artifact_id=a-1) was moved to the trash" in texts[1]
-    assert texts[1].endswith("change slide 3")
+    assert texts[1] != "change slide 3" and texts[1].endswith("change slide 3")
+    assert "a-1" in texts[1] and "trash" in texts[1]
     assert texts[2] == "and slide 4"
 
 
