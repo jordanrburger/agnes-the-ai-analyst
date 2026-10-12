@@ -330,6 +330,27 @@ def test_a_remote_table_is_never_verified(svc, repos, metrics, live, catalog):
     assert (verification["status"], verification["reason"]) == ("unverified", "remote_table")
 
 
+def test_a_failing_invalid_time_count_keeps_the_result_and_remote_tables_skip_it(
+    svc, repos, metrics, live, runner, catalog
+):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    approval = metrics["approve"](time_column_cast="DATE")
+    pub = _published(svc, repos)
+    runner.results[compile_invalid_time_check(approval["contract"], relation="subs")] = RuntimeError("scan cap")
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    snapshot = live.snapshot(pub, "mrr_by_country")
+    assert snapshot["verification"]["reason"] == "invalid_time_check_failed"
+    assert snapshot["row_count"] == 1
+
+    catalog.rows[0]["query_mode"] = "remote"
+    repos["pub"].set_data_settings(pub["id"], remote_allowed=True)
+    runner.calls.clear()
+    live.refresh_shared(repos["pub"].get(pub["id"]), actor_user_id="u1", only=["mrr_by_country"])
+    assert not any("TRY_CAST" in call["sql"] and "COUNT(*)" in call["sql"] for call in runner.calls)
+
+
 def test_auto_refresh_runs_only_due_metric_entries_the_owner_allows(svc, repos, metrics, live):
     metrics["approve"]()
     sql_entry = {"name": "raw_orders", "sql": "SELECT 1 AS n FROM orders", "description": None}

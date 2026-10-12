@@ -31331,6 +31331,8 @@ export interface components {
             eligible: boolean;
             /** Findings */
             findings: components["schemas"]["ApprovalFinding"][];
+            /** Invalid Time Count */
+            invalid_time_count?: number | null;
             /** Metric Definition Hash */
             metric_definition_hash: string;
             /** Metric Id */

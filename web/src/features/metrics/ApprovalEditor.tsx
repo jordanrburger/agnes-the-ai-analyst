@@ -114,6 +114,7 @@ export function ApprovalEditor({
   const [revokeOpen, setRevokeOpen] = useState(false)
   const [reason, setReason] = useState('')
   const [revoking, setRevoking] = useState(false)
+  const [invalidTimeCount, setInvalidTimeCount] = useState<number | null | undefined>(undefined)
 
   const dirty = !sameDraft(draft, start) || predicatesDirty || dimensionsDirty
   const report = useRef(onDirtyChange)
@@ -122,6 +123,24 @@ export function ApprovalEditor({
     report.current(dirty)
   }, [dirty])
   useEffect(() => () => report.current(false), [])
+
+  const cast = draft.time_column_cast
+  useEffect(() => {
+    setInvalidTimeCount(undefined)
+    if (!cast) return
+    let current = true
+    client
+      .preview(metric.id, cast)
+      .then((fresh) => {
+        if (current) setInvalidTimeCount(fresh.invalid_time_count ?? null)
+      })
+      .catch(() => {
+        if (current) setInvalidTimeCount(null)
+      })
+    return () => {
+      current = false
+    }
+  }, [cast, client, metric.id])
 
   const hasSaved = approval.contract != null
   const previewFields = asContractFields(preview.contract)
@@ -326,6 +345,18 @@ export function ApprovalEditor({
                 Needed when the time column is stored as text. Values that cannot be converted are
                 left out of the numbers and keep them from being verified.
               </FormGroup.Help>
+              {cast && invalidTimeCount !== undefined && (
+                <Note tone={invalidTimeCount ? 'warn' : 'neutral'}>
+                  {invalidTimeCount === null ? (
+                    'The unconvertible values could not be counted.'
+                  ) : (
+                    <>
+                      Values that cannot be converted:{' '}
+                      <strong data-testid="invalid-time-count">{invalidTimeCount}</strong>
+                    </>
+                  )}
+                </Note>
+              )}
             </FormGroup>
             <FormGroup>
               <Label>{`Grains${flag('grains')}`}</Label>

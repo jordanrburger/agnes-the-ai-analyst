@@ -164,3 +164,7 @@ def test_text_time_column_needs_the_cast_and_invalid_values_are_counted_strictly
     assert rows == [(10.0,)]
     assert con.execute(compile_invalid_time_check(contract)).fetchone() == (1,)
     assert compile_invalid_time_check(BASE) is None
+    scoped = compile_invalid_time_check(contract, filters={"country": ["CZ"]})
+    assert con.execute(scoped).fetchone() == (1,)
+    assert con.execute(compile_invalid_time_check(contract, filters={"country": ["SK"]})).fetchone() == (0,)
+    assert con.execute(compile_invalid_time_check(contract, filters={"country": []})).fetchone() == (0,)

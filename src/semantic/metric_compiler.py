@@ -71,13 +71,25 @@ def _time_expression(contract: dict[str, Any]) -> str:
     return column
 
 
-def compile_invalid_time_check(contract: dict[str, Any], *, relation: str | None = None) -> str | None:
+def compile_invalid_time_check(
+    contract: dict[str, Any], *, relation: str | None = None, filters: dict[str, list[Any]] | None = None
+) -> str | None:
     contract = normalize_contract(contract)
     cast = contract.get("time_column_cast")
     if not cast:
         return None
     column = f"{TABLE_ALIAS}.{quote_ident(contract['time_column'])}"
     conditions = [f"({_qualified_sql(predicate)})" for predicate in contract["required_predicates"]]
+    allowed = set(contract["dimensions"])
+    given = filters or {}
+    for name, values in _compile_filters({k: v for k, v in given.items() if v} or None, allowed):
+        target = f"{TABLE_ALIAS}.{quote_ident(name)}"
+        if len(values) == 1:
+            conditions.append(f"{target} = {literal(values[0])}")
+        else:
+            conditions.append(f"{target} IN ({', '.join(literal(v) for v in values)})")
+    if any(not values for values in given.values()):
+        conditions.append("FALSE")
     conditions.append(f"{column} IS NOT NULL")
     conditions.append(f"TRY_CAST({column} AS {cast}) IS NULL")
     source = quote_ident(relation if relation is not None else contract["table"])

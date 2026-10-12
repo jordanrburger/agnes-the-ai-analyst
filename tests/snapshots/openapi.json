@@ -4243,6 +4243,17 @@
             "title": "Findings",
             "type": "array"
           },
+          "invalid_time_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invalid Time Count"
+          },
           "metric_definition_hash": {
             "title": "Metric Definition Hash",
             "type": "string"

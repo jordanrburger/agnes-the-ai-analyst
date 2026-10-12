@@ -107,6 +107,7 @@ class ApprovalPreview(BaseModel):
     findings: list[ApprovalFinding]
     canonical_sql: str | None = None
     warnings: list[str]
+    invalid_time_count: int | None = None
 
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
@@ -320,10 +321,15 @@ def remove_metric_owner(
     )
 
 
-def _invalid_time_warning(user: dict, contract: dict[str, Any], relation: str) -> str:
+def _invalid_time_count(user: dict, contract: dict[str, Any], relation: str) -> int | None:
     try:
-        count = _count_invalid_time_values(_run_for_caller(user), contract, relation)
+        return _count_invalid_time_values(_run_for_caller(user), contract, relation)
     except Exception:
+        return None
+
+
+def _invalid_time_warning(count: int | None, contract: dict[str, Any]) -> str:
+    if count is None:
         return (
             "the invalid-date check could not be run; verified numbers stay unverified if values cannot be converted."
         )
@@ -355,6 +361,7 @@ def preview_metric_approval(
     table = metric_table(metric)
     prefilled = prefill_contract(metric, table["id"] if table else None, time_column_cast)
     normalized, findings = eligibility_findings(metric, prefilled, _today())
+    invalid_count = None
     warnings = [
         (
             "required_predicates were prefilled from the metric's filters and may be incomplete; "
@@ -363,7 +370,8 @@ def preview_metric_approval(
         "grains is empty: no time breakdown is approved until grains are listed.",
     ]
     if normalized is not None and not findings and table is not None and time_column_cast:
-        warnings.append(_invalid_time_warning(user, normalized, table["name"]))
+        invalid_count = _invalid_time_count(user, normalized, table["name"])
+        warnings.append(_invalid_time_warning(invalid_count, normalized))
     return {
         "metric_id": metric_id,
         "owner": {"user_id": owner["owner_user_id"], "email": owner.get("owner_email")} if owner else None,
@@ -374,6 +382,7 @@ def preview_metric_approval(
         "findings": [f.as_dict() for f in findings],
         "canonical_sql": metric.get("sql"),
         "warnings": warnings,
+        "invalid_time_count": invalid_count,
     }
 
 

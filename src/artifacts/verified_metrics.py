@@ -25,6 +25,7 @@ SQL_ENTRY = "sql_entry"
 VIEWER_MODE = "viewer_mode"
 TRUNCATED = "truncated"
 INVALID_TIME_VALUES = "invalid_time_values"
+INVALID_TIME_CHECK_FAILED = "invalid_time_check_failed"
 
 WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED}) | certified_entries.WITHHOLDING_LAPSES
 
@@ -37,6 +38,7 @@ class Resolution:
     compiled: CompiledQuery | None = None
     approver_email: str | None = None
     relation: str | None = None
+    remote: bool = False
 
     @property
     def sql(self) -> str | None:
@@ -142,23 +144,35 @@ def resolve_for_run(query: Query, now: datetime, empty_filter_keys: tuple[str, .
         compiled=compiled,
         approver_email=emails.get(approval["approved_by"]),
         relation=table["name"],
+        remote=str(table.get("query_mode") or "").lower() == "remote",
     )
 
 
-def invalid_time_value_count(resolution: Resolution, run: Callable[[str], Any]) -> int:
-    assert resolution.approval is not None and resolution.relation is not None
-    sql = compile_invalid_time_check(resolution.approval["contract"], relation=resolution.relation)
+def invalid_time_value_count(resolution: Resolution, run: Callable[[str], Any]) -> int | None:
+    assert resolution.approval is not None and resolution.relation is not None and resolution.compiled is not None
+    if resolution.remote:
+        return 0
+    sql = compile_invalid_time_check(
+        resolution.approval["contract"],
+        relation=resolution.relation,
+        filters=resolution.compiled.params_echo.get("filters"),
+    )
     if sql is None:
         return 0
-    return int(run(sql).rows[0][0])
+    try:
+        return int(run(sql).rows[0][0])
+    except Exception:
+        return None
 
 
 def build_evidence(
-    resolution: Resolution, dependencies: list[dict[str, Any]], now: datetime, invalid_time_count: int = 0
+    resolution: Resolution, dependencies: list[dict[str, Any]], now: datetime, invalid_time_count: int | None = 0
 ) -> dict[str, Any]:
     assert resolution.approval is not None and resolution.compiled is not None and resolution.metric is not None
     data_as_of, unverified = provenance.summarize(dependencies)
-    if invalid_time_count > 0:
+    if invalid_time_count is None:
+        unverified = INVALID_TIME_CHECK_FAILED
+    elif invalid_time_count > 0:
         unverified = INVALID_TIME_VALUES
     expires_at = None
     if data_as_of is not None:
