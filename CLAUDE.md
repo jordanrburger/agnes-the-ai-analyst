@@ -266,8 +266,10 @@ uvicorn app.main:app --reload
 #
 # What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
 # pull request or merge-queue entry as markdown-only when every changed path is
-# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
-# `changelog.d/`. Such a diff skips the test matrices and `docker-build` and
+# a root-level `*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`, or any file under `docs/product/product-pages/` (the product
+# pages and their generator, published as artifacts, never shipped or tested
+# by the suite). Such a diff skips the test matrices and `docker-build` and
 # runs only the `docs-tests` job: the test files whose string literals name the
 # changed tree (or a `*.md` glob), plus the fixed doc guards. A non-markdown
 # file under `docs/` or `.claude/`, or a markdown file that non-test Python
@@ -711,9 +713,14 @@ verification — `verify-agnes-change` (the pre-merge loop); testing —
 an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
-tracked work; verify against `main` before filing anything) and
+tracked work; verify against `main` before filing anything),
+`agnes-backlog` (one sentence to a deduplicated, swept issue draft; dry run,
+writes nothing to GitHub yet) and
 `stale-pr-sweep` (why each idle PR is stuck, and who has to act);
-language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current).
+language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
+test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated
+Microsoft 365 trial tenant, its Graph apps and a filled document corpus for the
+SharePoint connector).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
@@ -892,10 +899,15 @@ never deleted: security and invariant tests, the guards named in
 migration and schema tests, `tests/remote`, `tests/e2e`, and the whole-surface
 sweeps. For those, the code or the test is fixed.
 
-**Review recommends; nothing enforces.** No CI check counts test lines.
-Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
-new test outside the exceptions or of a banned kind as a recommendation, and
-the PR description names the exception each new test uses.
+**CI refuses the kinds it can detect; review covers the rest.** No CI check
+counts test lines or caps how many tests a PR adds.
+`tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
+copies or nearly copies another test of the same file, reads one source file
+and asserts a string in it, waits with a fixed sleep, starts a process, or
+builds its own app. Existing cases are frozen per file in
+`tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
+(Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
+recommendation, and the PR description names the exception each new test uses.
 
 **TDD applies only to a test this rule allows:** write it first and watch it
 fail. This overrides the superpowers `test-driven-development` skill and the
@@ -968,7 +980,7 @@ holds no implementation detail. Decision records for hard-to-reverse naming or
 design choices live in `docs/adr/`.
 
 ### Issue economy — fix or close, don't spawn
-The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
+The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it. When filing is justified, search the backlog first (open issues, issues closed in the last 180 days, open PRs) and file through the `agnes-backlog` skill, which does that search, the sibling sweep and the draft.
 
 ### Dual-backend discipline — PG-first ratchet (A3)
 

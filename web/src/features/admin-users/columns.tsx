@@ -1,16 +1,16 @@
 import { Avatar, Badge, Switch } from '@keboola/design'
-import type { Column, RowAction } from '../../patterns'
+import type { Column, OverflowMenuItem, RowAction } from '../../patterns'
 import { ageInDays, formatDate, formatDateTime, formatRelative, plural } from './format'
 import type { AdminUser, GroupBrief, ServiceAccount } from './types'
 
 const STALE_PULL_DAYS = 7
 const WARN = { color: 'var(--ds-accent-warn-ink)' } as const
 
-type BadgeColor = 'amber' | 'gray' | 'green' | 'purple'
+type BadgeColor = 'amber' | 'gray-inverse' | 'green' | 'purple'
 
 function chipColor(group: GroupBrief): BadgeColor {
   if (group.name === 'Admin') return 'amber'
-  if (group.name === 'Everyone') return 'gray'
+  if (group.name === 'Everyone') return 'gray-inverse'
   return group.origin === 'google_sync' ? 'green' : 'purple'
 }
 
@@ -18,9 +18,12 @@ function Person({ user }: { user: AdminUser }) {
   const named = user.name && user.name !== user.email
   return (
     <a className="tw:flex tw:items-center tw:gap-2" href={`/admin/users/${user.id}`}>
-      <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
+      <span aria-hidden="true">
+        <Avatar user={{ name: user.name ?? undefined, email: user.email }} size={32} />
+      </span>
       <span className="tw:flex tw:flex-col">
         <strong>{named ? user.name : user.email}</strong>
+        {named && ' '}
         {named && <small className="tw:text-muted-foreground">{user.email}</small>}
       </span>
     </a>
@@ -132,17 +135,17 @@ export interface UserActionHandlers {
   onDelete: (user: AdminUser) => void
 }
 
-export function userRowActions(user: AdminUser, handlers: UserActionHandlers): RowAction[] {
-  const actions: RowAction[] = [
+export function userRowActions(user: AdminUser, handlers: UserActionHandlers): OverflowMenuItem[] {
+  const actions: OverflowMenuItem[] = [
     { label: 'Open profile', href: `/admin/users/${user.id}` },
     { label: 'Access tokens', href: `/admin/users/${user.id}#tokens` },
   ]
   if (user.is_sso_user) return actions
   return [
     ...actions,
-    { label: 'Send reset link', onClick: () => handlers.onResetLink(user) },
-    { label: 'Set a password', onClick: () => handlers.onSetPassword(user) },
-    { label: 'Delete account', tone: 'danger', onClick: () => handlers.onDelete(user) },
+    { label: 'Send reset link', onSelect: () => handlers.onResetLink(user) },
+    { label: 'Set a password', onSelect: () => handlers.onSetPassword(user) },
+    { label: 'Delete account', danger: true, onSelect: () => handlers.onDelete(user) },
   ]
 }
 

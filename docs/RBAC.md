@@ -503,11 +503,18 @@ collection, since consolidation unions grants onto the target and that
 would silently turn a secure-folder's grant into a whole-site one.
 
 `PATCH …/connections/{id}/scopes/bulk` (`agnes admin sharepoint scope
-set-mode <id> --all|--scope <source_scope_id> --mode manual|mirrored`)
-flips `access_mode` on many already-confirmed scopes in one call — the fast
-path for turning mirroring on across a large site split into hundreds of
-bulk-added scopes; switching a scope to `manual` deletes the sync's own
-sentinel-owned grants for its collection.
+set-mode <id> --all|--scope <source_scope_id> --mode manual`)
+flips `access_mode` on many already-confirmed scopes in one call; switching
+a scope to `manual` deletes the sync's own sentinel-owned grants for its
+collection.
+
+**Mirrored mode is retired for new scopes** (#4176): switching a scope to it
+removed the scope's documents. `POST …/scopes`, `POST …/scopes/bulk` and
+`PATCH …/scopes/bulk` answer `409 mirrored_mode_retired` when they would make
+a scope mirrored that is not mirrored already; scopes already mirrored keep
+their grant sync until the document access model replaces it. The subtree
+sweep that excluded and purged files is retired with it (`409
+subtree_sweep_retired`).
 
 Full connector setup: [`sharepoint-extraction.md`](sharepoint-extraction.md).
 

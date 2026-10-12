@@ -7350,6 +7350,20 @@ class ChatManager:
             self._resuming_chat_ids.add(chat_id)
             return True
 
+    async def _text_with_voice_handoff(self, live: LiveSession, text: str) -> str:
+        from app.chat.kai_engine_provider import KaiEngineHandle
+
+        if isinstance(live.handle, KaiEngineHandle):
+            return text
+        from src.voice.lifecycle import engine_handoff_context
+
+        try:
+            seed = await asyncio.to_thread(engine_handoff_context, live.chat_id)
+        except Exception:
+            logger.warning("voice handoff lookup failed for %s", live.chat_id, exc_info=True)
+            return text
+        return f"{seed}\n\n{text}" if seed else text
+
     async def _deliver_local_user_message(
         self,
         live: LiveSession,
@@ -7463,7 +7477,8 @@ class ChatManager:
                     self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
-                payload = json.dumps({"type": "user_msg", "text": text, "turn_id": live.turn_id}) + "\n"
+                wire_text = await self._text_with_voice_handoff(live, text)
+                payload = json.dumps({"type": "user_msg", "text": wire_text, "turn_id": live.turn_id}) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
                 # back-pressure, and a runner that already started this turn

@@ -1824,21 +1824,27 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     return ("\n" + tag).encode("utf-8")
 
 
-def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+NUMBERS_DATA_MODES = ("shared", "viewer")
+
+
+def verifiable_numbers_capability(artifact: dict, *, signed_in: bool, version: Any = None) -> bool:
     from app.instance_config import get_metric_governance_enabled
 
-    if not get_metric_governance_enabled():
+    if not get_metric_governance_enabled() or not signed_in:
         return False
-    pub = ctx.artifact
-    if ctx.actor is None or (pub.get("data_mode") or "none") != "shared":
+    if (artifact.get("data_mode") or "none") not in NUMBERS_DATA_MODES:
         return False
-    head = pub.get("head_version")
-    if head is None:
+    number = artifact.get("head_version") if version is None else version
+    if number is None:
         return False
     from src.repositories import artifacts_repo
 
-    version = artifacts_repo().get_version(ctx.artifact_id, int(head))
-    return bool((version or {}).get("queries_metrics"))
+    row = artifacts_repo().get_version(artifact["id"], int(number))
+    return bool((row or {}).get("queries_metrics"))
+
+
+def _has_verifiable_numbers(ctx: ReaderContext) -> bool:
+    return verifiable_numbers_capability(ctx.artifact, signed_in=ctx.actor is not None)
 
 
 def _record_read(ctx: ReaderContext, version_number: int, *, source: str = "page") -> None:
@@ -1999,9 +2005,7 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         binding=ctx.binding,
     )
     ttl = data_token_ttl(ctx.binding)
-    tag = pages.live_data_script_tag(
-        str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown
-    )
+    tag = pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl, form_responses=forms, version=shown)
     return ("\n" + tag).encode("utf-8")
 
 
@@ -2880,9 +2884,7 @@ def list_comments(status: str | None = None, kind: str | None = None, ctx: Reade
             "counts": out["counts"],
             "may_comment": bool(out["may_comment"]) and not ctx.read_only,
             "may_moderate": out["may_moderate"],
-            "threads": _thread_payload(
-                out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id
-            ),
+            "threads": _thread_payload(out["data"], names, (ctx.actor or {}).get("id"), ctx.artifact_id),
         }
     )
     apply_chrome_headers(response)
@@ -2966,7 +2968,11 @@ async def create_comment(request: Request, ctx: ReaderContext = _READ) -> Respon
                 mentions=mentions,
             )
         _audit_comment(
-            ctx, "artifact.comment.create", thread["id"], kind=thread["kind"], mentions=len(thread.get("mentions") or [])
+            ctx,
+            "artifact.comment.create",
+            thread["id"],
+            kind=thread["kind"],
+            mentions=len(thread.get("mentions") or []),
         )
         return thread
 
@@ -3127,6 +3133,7 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
+    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
     return _data_json(manifest)
 
 
@@ -3389,24 +3396,36 @@ NUMBERS_ROW_LIMIT = 20
 NUMBERS_COLUMN_LIMIT = 8
 
 
+def _pending_item(query: Any, mode: str) -> dict:
+    return {
+        "name": query.name,
+        "columns": [],
+        "rows": [],
+        "total_rows": 0,
+        "pending": True,
+        "mode": mode,
+        "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+    }
+
+
 def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     from src.source_access.refusals import SourceAccessRefusal
 
     artifact = ctx.artifact
-    item: dict[str, Any] = {"name": query.name, "columns": [], "rows": [], "total_rows": 0}
+    mode = artifact.get("data_mode") or "none"
+    item: dict[str, Any] = {"name": query.name, "columns": [], "rows": [], "total_rows": 0, "mode": mode}
     try:
-        snapshot = live.snapshot(artifact, query.name)
+        snapshot = live.snapshot(artifact, query.name, viewer=ctx.user if mode == "viewer" else None)
     except (ArtifactError, SourceAccessRefusal) as exc:
         message = exc.message if isinstance(exc, ArtifactError) else "these numbers cannot be shown to you"
         item["error"] = message
         item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
         return item
     if snapshot is None:
-        item["error"] = "no result yet"
-        item["verification"] = verified_metrics.unavailable(query, datetime.now(UTC))
-        return item
+        return _pending_item(query, mode)
     item["verification"] = snapshot["verification"]
     item["error"] = snapshot.get("last_error")
+    item["refreshed_at"] = snapshot.get("refreshed_at")
     columns = list(snapshot.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
     rows = snapshot.get("rows") or []
     item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
@@ -3416,10 +3435,95 @@ def _numbers_item(live: Any, ctx: ReaderContext, query: Any) -> dict:
     origin = main_origin()
     if metric_id and origin:
         item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
-    item["detail"] = live.verification_detail(
-        artifact, query.name, ctx.user, item["verification"].get("result_id")
-    )
+    item["detail"] = live.verification_detail(artifact, query.name, ctx.user, item["verification"].get("result_id"))
     return item
+
+
+def _held_items(live: Any, artifact: dict, message: str) -> list[dict]:
+    return [
+        {
+            "name": query.name,
+            "columns": [],
+            "rows": [],
+            "total_rows": 0,
+            "mode": "viewer",
+            "error": message,
+            "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+        }
+        for query in live.manifest(artifact).queries
+    ]
+
+
+def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str) -> dict:
+    from src.source_access.refusals import SourceAccessRefusal
+
+    unavailable = {
+        "name": "result",
+        "columns": [],
+        "rows": [],
+        "total_rows": 0,
+        "mode": "viewer",
+        "error": "no such result, or it is not available to you",
+        "verification": verified_metrics.unavailable(None, datetime.now(UTC)),
+    }
+    try:
+        held = live.viewer_inspection_gate(ctx.artifact, ctx.user, request)
+        if held is not None:
+            return {**unavailable, "error": held}
+        found = live.get_viewer_result(ctx.artifact, result_id, ctx.user, http_request=request)
+    except SourceAccessRefusal:
+        return unavailable
+    except ArtifactError:
+        return runs.viewer_numbers_item(ctx.artifact, result_id, ctx.user) or unavailable
+    query = live.manifest(ctx.artifact).get(str(found["query"]))
+    item = {
+        **unavailable,
+        "name": str(found["query"]),
+        "verification": verified_metrics.unavailable(query, datetime.now(UTC)),
+    }
+    if found["state"] != "ready":
+        item["error"] = found["reason"]
+        return item
+    evidence = found.get("evidence")
+    item["verification"] = verified_metrics.evaluate(
+        query,
+        mode="viewer",
+        row={"evidence": evidence, "result_id": result_id, "truncated": found.get("truncated")},
+        has_object=True,
+        now=datetime.now(UTC),
+    )
+    item["error"] = None
+    item["exact"] = True
+    item["refreshed_at"] = found.get("computed_at")
+    if verified_metrics.withholds_rows(item["verification"]):
+        item["error"] = item["verification"]["reason"]
+        return item
+    columns = list(found.get("columns") or [])[:NUMBERS_COLUMN_LIMIT]
+    rows = found.get("rows") or []
+    item["columns"] = [c.get("name") if isinstance(c, dict) else c for c in columns]
+    item["rows"] = [list(row)[:NUMBERS_COLUMN_LIMIT] for row in rows[:NUMBERS_ROW_LIMIT]]
+    item["total_rows"] = len(rows)
+    metric_id = item["verification"].get("metric_id")
+    origin = main_origin()
+    if metric_id and origin:
+        item["metric_href"] = f"{origin}/metric-catalog/{quote(str(metric_id), safe='/')}"
+    item["detail"] = live.evidence_detail(evidence, ctx.user)
+    return item
+
+
+def _viewer_numbers(live: Any, runs: Any, ctx: ReaderContext, request: Request, result_id: str | None) -> list[dict]:
+    if result_id:
+        return [_viewer_result_item(live, runs, ctx, request, result_id)]
+    artifact = ctx.artifact
+    from src.source_access.refusals import SourceAccessRefusal
+
+    try:
+        held = live.viewer_inspection_gate(artifact, ctx.user, request)
+    except (ArtifactError, SourceAccessRefusal):
+        held = "these numbers cannot be shown to you"
+    if held is not None:
+        return _held_items(live, artifact, held)
+    return [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
 
 
 @router.get("/p/{share_id}/numbers", dependencies=[Depends(_require_host_scope)])
@@ -3451,12 +3555,17 @@ def numbers(
         raise ArtifactError("sign_in_required", 403, "sign in to this Agnes instance to check the numbers")
     artifact = ctx.artifact
     items: list[dict] = []
-    if (artifact.get("data_mode") or "none") == "shared":
+    data_mode = artifact.get("data_mode") or "none"
+    if data_mode == "shared":
         require_audience(artifact)
         if result:
             items = [runs.numbers_item(artifact, result, ctx.user)]
         else:
             items = [_numbers_item(live, ctx, query) for query in live.manifest(artifact).queries]
+    elif data_mode == "viewer":
+        items = _viewer_numbers(live, runs, ctx, request, result)
+    for item in items:
+        item.setdefault("mode", data_mode)
     response = HTMLResponse(
         pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
     )

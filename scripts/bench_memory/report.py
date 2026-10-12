@@ -6,14 +6,18 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory import cost, locomo, longmemeval, scoring
+import httpx
+
+from scripts.bench_memory import agnes, cost, locomo, longmemeval, scoring
 from scripts.bench_memory.items import Item
 from scripts.bench_memory.run import (
     ALL_ARMS,
     ARM_NAMES,
+    E2E_ARM,
     NOTEBOOK_ARMS,
     Settings,
     _item_dir,
+    _segment,
     current_for,
     latest,
     read_jsonl,
@@ -103,6 +107,38 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
     return {purpose: dict(row) for purpose, row in totals.items()}
 
 
+def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
+    by_id = {item.item_id: item for item in items}
+    rows = [
+        r
+        for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl"))
+        if path.parent.name in {_segment(item_id) for item_id in by_id}
+        for r in read_jsonl(path)
+    ]
+    rows += [
+        r
+        for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
+        if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+    ]
+    admin = agnes.Admin(settings.base_url, settings.admin_token) if settings.admin_token else None
+    seen: Counter = Counter()
+    for row in rows:
+        seen.update(row.get("engine_models") or _session_models(admin, row.get("chat_session_id")))
+    return dict(seen)
+
+
+def _session_models(admin: agnes.Admin | None, session_id: str | None) -> list[str]:
+    if admin is None or not session_id:
+        return ["unrecorded"]
+    try:
+        calls = admin.session_calls(str(session_id))
+    except httpx.HTTPError:
+        return ["unrecorded"]
+    if agnes.turn_failure(calls):
+        return ["did not complete"]
+    return agnes.turn_models(calls) or ["unrecorded"]
+
+
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
     owners = {item.item_id: (item.owner, item.partner) for item in items if item.dataset == "locomo"}
     item_ids = {item.item_id for item in items}
@@ -111,6 +147,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "tier": settings.tier,
         "answerer_model": settings.answerer_model,
         "judge_model": settings.judge_model,
+        "engine_models": engine_models(settings, items),
         "judges": {
             "locomo_j": scoring.J_JUDGE_SOURCE,
             "locomo_f1": scoring.F1_SOURCE,
@@ -240,6 +277,11 @@ def markdown(result: dict[str, Any]) -> str:
         f"# Memory benchmark — tier `{result['tier']}`",
         "",
         f"Answerer `{result['answerer_model']}`; judge `{result['judge_model']}`.",
+        (
+            "Engine models in relays and end-to-end answers, counted per session (the kai engine's `LLM_MODEL_NAME`, "
+            f"read back from each session's `llm_calls` rows when the report is written): "
+            f"{json.dumps(result.get('engine_models') or {})}."
+        ),
         (
             "LoCoMo headline: categories 1–4, J judge (Mem0-paper prompt) with official token F1; adversarial "
             "(category 5) is scored separately with LongMemEval's abstention prompt. LongMemEval: official per-type "
