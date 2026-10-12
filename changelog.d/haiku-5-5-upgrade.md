@@ -1,6 +1,6 @@
 ### Added
 
-- Claude Haiku 5.5 (`claude-haiku-5-5`) is offered in the admin model list when the provider cannot list its own models, and is priced at $0.10 / $0.50 per million input / output tokens in LLM cost accounting and in graph-ingest run estimates. Haiku 4.5 stays in the list.
+- Claude Haiku 5.5 (`claude-haiku-5-5`) is offered in the admin model list when the provider cannot list its own models, and is priced in LLM cost accounting at $0.10 / $0.50 per million input / output tokens, or $0.50 / $2.50 when a call's prompt exceeds 100,000 tokens. Graph-ingest run estimates don't price it, because a run's totals can't tell which calls were long. Haiku 4.5 stays in the list.
 
 ### Fixed
 

@@ -53,6 +53,8 @@ class ModelPrice:
     output_per_mtok: float
     cache_write_multiplier: float = CACHE_WRITE_MULTIPLIER
     cache_read_multiplier: float = CACHE_READ_MULTIPLIER
+    long_prompt_tokens: int | None = None
+    long_prompt_price: ModelPrice | None = None
 
     @property
     def cache_write_per_mtok(self) -> float:
@@ -78,7 +80,7 @@ PRICES: dict[str, ModelPrice] = {
     # pricing (matching Sonnet 4.6) applies from 2026-09-01.
     "claude-sonnet-5": ModelPrice(3.0, 15.0),
     "claude-sonnet-4-6": ModelPrice(3.0, 15.0),
-    "claude-haiku-5-5": ModelPrice(0.10, 0.50),
+    "claude-haiku-5-5": ModelPrice(0.10, 0.50, long_prompt_tokens=100_000, long_prompt_price=ModelPrice(0.50, 2.50)),
     "claude-haiku-4-5": ModelPrice(1.0, 5.0),
 }
 
@@ -158,6 +160,9 @@ def cost_usd(
     portion of its usage separately and sums the two costs.
     """
     p = resolve_price(model)
+    prompt_tokens = input_tokens + cache_read_tokens + cache_creation_tokens
+    if p.long_prompt_price is not None and p.long_prompt_tokens is not None and prompt_tokens > p.long_prompt_tokens:
+        p = p.long_prompt_price
     cost = (
         input_tokens * p.input_per_mtok
         + output_tokens * p.output_per_mtok
