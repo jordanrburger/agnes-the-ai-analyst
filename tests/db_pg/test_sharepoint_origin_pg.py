@@ -173,3 +173,12 @@ def test_job_classifies_files_of_a_sharepoint_scope_collection_without_graph_id(
     assert _run_job() == {"status": "ok", "classified": 1}
     assert _origin(repos, in_scope) == "sharepoint"
     assert _origin(repos, elsewhere) == "non_sharepoint"
+
+
+def test_job_does_nothing_in_collection_mode_unless_requested(repos):
+    spoofed = _upsert(repos, path="x.md", stable_id="graph:fake", sha256="s1")
+    from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
+
+    result = run_sharepoint_origin_classify({})
+    assert result["status"] == "skipped"
+    assert _origin(repos, spoofed) == "non_sharepoint"

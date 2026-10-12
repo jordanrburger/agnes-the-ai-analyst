@@ -349,15 +349,6 @@ def test_data_app_table_routes_boundary_is_not_matched(path):
 # --------------------------------------------------------------------------
 # The admin bypass (§12) must not follow the service token
 # --------------------------------------------------------------------------
-#
-# The scope allowlist above governs WHICH paths the token can reach; it says
-# nothing about WHAT the token sees once there. A data app owned by an Admin
-# is a second, independent way that Admin-ness could leak through: if the
-# token is minted with the repository's default `surface="all"`, every table
-# access policy is skipped outright on every read the app makes (see
-# `src/access_policy.py::is_admin_bypass` and
-# `docs/table-access-policies.md` -- "The admin bypass"), even though a
-# non-admin can be granted the very same app via `_can_view`.
 
 
 def test_mint_service_token_uses_the_stack_surface(client):

@@ -1146,13 +1146,14 @@ FIELDS: dict[str, _Field] = {
         "area": "privacy",
         "group": "Document permissions",
         "tier": "advanced",
-        "help": "Whether SharePoint content is shown through the collection it was added to, or by each "
-        "document's own SharePoint permissions. Switching to per-document is refused until every "
-        "ingested item has been classified.",
+        "help": "Under the collection model SharePoint content is shown to the readers of the collection it "
+        "sits in. The document model will judge each document by its own SharePoint permissions; until "
+        "those checks ship it hides SharePoint content from everyone except an admin with full access. "
+        "Switching to the document model is refused until every document's origin has been classified.",
         "control": "radio",
         "option_labels": {
-            "collection": ["By collection", "The current behavior. Recommended until the per-document model is ready"],
-            "document": ["By document", "Each document follows its own SharePoint permissions"],
+            "collection": ["Collection model", "The current behavior. Keep it until the document model is complete"],
+            "document": ["Document model", "Not complete yet: hides SharePoint content from everyone except full-access admins"],
         },
     },
     "acl_sync.guarantee_mode": {

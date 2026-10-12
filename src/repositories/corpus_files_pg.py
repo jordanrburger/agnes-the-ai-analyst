@@ -233,17 +233,17 @@ class CorpusFilesPgRepository:
         return int(row["n"]) if row else 0
 
     def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
-        readable = scope.readable_files("cf")
+        source_sql, source_params = ("corpus_files", {}) if not scope.sp_active else self._source(scope)
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
                     sa.text(
-                        f"SELECT COUNT(*) FROM (SELECT 1 FROM {readable.text} "
+                        f"SELECT COUNT(*) FROM (SELECT 1 FROM {source_sql} "
                         "WHERE corpus_id = :corpus_id AND LOWER(path) LIKE LOWER(:prefix) ESCAPE '\\' "
                         "LIMIT :cap) AS under_folder"
                     ),
                     {
-                        **readable.params,
+                        **source_params,
                         "corpus_id": corpus_id,
                         "prefix": f"{self._escape_like(folder)}/%",
                         "cap": cap,
@@ -276,7 +276,7 @@ class CorpusFilesPgRepository:
     def count_by_corpus(self, scope: ReadScope | None = None) -> dict[str, int]:
         """``corpus_id -> file count`` for every corpus that has readable
         files, in one query. See the DuckDB sibling for why this exists."""
-        source_sql, params = self._source(scope)
+        source_sql, params = self._source(scope if scope is not None and scope.sp_active else None)
         with self._engine.connect() as conn:
             rows = conn.execute(
                 sa.text(f"SELECT corpus_id, COUNT(*) AS n FROM {source_sql} GROUP BY corpus_id"), params

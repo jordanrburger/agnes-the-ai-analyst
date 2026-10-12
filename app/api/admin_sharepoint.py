@@ -1806,9 +1806,9 @@ def facts_graph_counts(
     therefore reads ``graph_repo().approximate_counts_for_collections`` — one
     flat, indexed `GROUP BY` over `claims`, capped at a 5s
     `statement_timeout` (see that method's own docstring for what it does
-    not account for); a caller the read scope restricts (a SharePoint part
-    in ``document`` read mode) gets the exact counts.
-    ``graph_counts_kind: "approximate"`` names the tradeoff in the response.
+    not account for). A caller the read scope restricts (``document`` read
+    mode, no full-access credential) gets null counts and
+    ``graph_counts_kind: "unavailable"``: the exact count is the incident.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -1824,14 +1824,11 @@ def facts_graph_counts(
     from src.repositories import graph_repo
     from src.sharepoint_access.scope import read_scope_for_request
 
-    repo, scope = graph_repo(), read_scope_for_request(_user)
-    if scope.unrestricted:
-        counts = repo.approximate_counts_for_collections(scope_ids)
-        nodes_count = sum(c["facts"] for c in counts.values())
-        edges_count = sum(c["edges"] for c in counts.values())
-    else:
-        nodes_count = sum(repo.count_visible_nodes_for_collections(scope, scope_ids).values())
-        edges_count = sum(repo.count_visible_edges_for_collections(scope, scope_ids).values())
+    if not read_scope_for_request(_user).admin_fast_path(True):
+        return {"facts": None, "edges": None, "graph_counts_kind": "unavailable"}
+    counts = graph_repo().approximate_counts_for_collections(scope_ids)
+    nodes_count = sum(c["facts"] for c in counts.values())
+    edges_count = sum(c["edges"] for c in counts.values())
     return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 

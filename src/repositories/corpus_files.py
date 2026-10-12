@@ -206,8 +206,6 @@ class CorpusFilesRepository:
         return int(row[0]) if row else 0
 
     def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
-        if not scope.can_read_corpus(corpus_id):
-            return 0
         row = self.conn.execute(
             "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
             "WHERE corpus_id = ? AND LOWER(path) LIKE LOWER(?) ESCAPE '\\' LIMIT ?) AS under_folder",
@@ -245,7 +243,7 @@ class CorpusFilesRepository:
         With a ``scope``, only the corpora its collection set reaches.
         """
         rows = self.conn.execute("SELECT corpus_id, COUNT(*) FROM corpus_files GROUP BY corpus_id").fetchall()
-        readable = _readable_ids(scope)
+        readable = _readable_ids(scope) if scope is not None and scope.sp_active else None
         return {r[0]: int(r[1]) for r in rows if readable is None or r[0] in readable}
 
     def search_across_corpora(self, q: str, *, limit: int = 50, scope: ReadScope | None = None) -> list[dict[str, Any]]:
