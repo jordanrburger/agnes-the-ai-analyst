@@ -75,7 +75,11 @@ def _collide(repo: Path, theirs: str, parent: str) -> None:
 
 def test_a_collision_conflicts_in_git_and_one_command_renumbers_the_branch(tmp_path):
     repo = _repo(tmp_path)
-    _git(repo, "checkout", "-q", "-b", "feature")
+    _git(repo, "checkout", "-q", "-b", "other")
+    _add_revision(repo, "0003_mine", "0002_tables")
+    _commit(repo, "an unrelated branch's revision of the same name")
+    _push(repo, "other")
+    _git(repo, "checkout", "-q", "-b", "feature", "main")
     _add_revision(repo, "0003_mine", "0002_tables")
     (repo / "notes.md").write_text("see 0003_mine, not 0003_mine_extra\n", encoding="utf-8")
     _commit(repo, "mine")
@@ -105,17 +109,17 @@ def test_a_collision_conflicts_in_git_and_one_command_renumbers_the_branch(tmp_p
     assert not (repo / "migrations/renumbered").exists()
 
 
-def test_a_pushed_revision_gets_a_boot_repair_and_a_second_renumber_moves_it(tmp_path):
+def test_a_pushed_revision_gets_a_boot_repair_and_a_second_renumber_moves_it_past_the_old_key(tmp_path):
     repo = _repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "feature")
-    _add_revision(repo, "0003_mine", "0002_tables")
+    _add_revision(repo, "0005_mine", "0002_tables")
     _commit(repo, "mine")
     _push(repo, "feature")
     _collide(repo, "0003_theirs", "0002_tables")
 
     assert main(["--base", "main", "--repo", str(repo)]) == 0
 
-    assert _repair(repo, "0003_mine") == {"apply": ["0003_theirs"], "stamp": "0004_mine"}
+    assert _repair(repo, "0005_mine") == {"apply": ["0003_theirs"], "stamp": "0004_mine"}
 
     _commit(repo, "renumber")
     _push(repo, "feature")
@@ -123,8 +127,9 @@ def test_a_pushed_revision_gets_a_boot_repair_and_a_second_renumber_moves_it(tmp
 
     assert main(["--base", "main", "--repo", str(repo)]) == 0
 
-    assert _repair(repo, "0004_mine") == {"apply": ["0004_more"], "stamp": "0005_mine"}
-    assert _repair(repo, "0003_mine") == {"apply": ["0003_theirs", "0004_more"], "stamp": "0005_mine"}
+    assert _read(repo, "migrations/HEAD") == "0006_mine\n"
+    assert _repair(repo, "0004_mine") == {"apply": ["0004_more"], "stamp": "0006_mine"}
+    assert _repair(repo, "0005_mine") == {"apply": ["0003_theirs", "0004_more"], "stamp": "0006_mine"}
 
 
 def test_a_chain_of_own_revisions_sharing_a_name_is_renumbered_in_order_once_the_base_is_merged(tmp_path):

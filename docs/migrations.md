@@ -249,9 +249,11 @@ somewhere else: `release.yml` builds a `:dev-<slug>` image on every branch
 push, and that image migrates its database at boot. Renumbering the id then
 leaves that database stamped at a string no image knows, which is how #2086
 (`0077_facts_ingest_runs`) and the seven source-access ids of #3428 were
-stranded. So when an old id is present on any remote branch (`refs/remotes/*`
-as of your last fetch), the script also writes
-`migrations/renumbered/<old id>.json`:
+stranded. So when the commit that added an old id on your branch is on any
+remote branch (`refs/remotes/*` as of your last fetch), the script also writes
+`migrations/renumbered/<old id>.json`. Another branch that happens to use the
+same id for its own migration does not count; only your commit does. A new id
+also never reuses the key of an existing repair file:
 
 ```json
 {

@@ -7,8 +7,8 @@ and renumbered after the base's highest number, together with its
 migrations/shipped/ marker, the references to it in files this branch changed,
 and migrations/HEAD; the result must have a single head.
 
-An old id that any remote branch already carries may have been applied by that
-branch's dev image, so it gets a repair in migrations/renumbered/<old id>.json
+An old id whose adding commit is on any remote branch may have been applied by
+that branch's dev image, so it gets a repair in migrations/renumbered/<old id>.json
 that the app applies at boot, and an existing repair that stamped a renumbered
 id is moved to the new one.
 """
@@ -138,7 +138,9 @@ def own_chain(base: dict[str, Revision], working: dict[str, Revision]) -> list[R
     return chain
 
 
-def plan(base: dict[str, Revision], working: dict[str, Revision]) -> tuple[str, list[Move]]:
+def plan(
+    base: dict[str, Revision], working: dict[str, Revision], reserved: frozenset[str] = frozenset()
+) -> tuple[str, list[Move]]:
     base_head = single_head(base, "the base branch")
     number = max(_number(rid) for rid in base) + 1
     moves: list[Move] = []
@@ -149,7 +151,7 @@ def plan(base: dict[str, Revision], working: dict[str, Revision]) -> tuple[str, 
         slug = NUMBER_PREFIX.sub("", rev.revision)
         new_id = f"{number:04d}_{slug}"
         while (new_id == rev.revision and rev.parents != (parent,)) or (
-            new_id != rev.revision and (new_id in old_ids or new_id in base)
+            new_id != rev.revision and (new_id in old_ids or new_id in base or new_id in reserved)
         ):
             number += 1
             new_id = f"{number:04d}_{slug}"
@@ -184,24 +186,16 @@ def skipped_base_revisions(base: dict[str, Revision], old_parent: str, base_head
 
 
 def pushed_ids(repo: Path, moves: list[Move]) -> set[str]:
-    candidates = {m.old.revision: m.old.path for m in moves if m.old.revision != m.new_id}
-    refs = sorted(set(_git(repo, "for-each-ref", "--format=%(objectname)", "refs/remotes").split()))
-    if not candidates or not refs:
-        return set()
-    queries = [
-        (rid, f"{ref}:{path}")
-        for rid, versions_path in candidates.items()
-        for ref in refs
-        for path in (versions_path, f"{SHIPPED_DIR}/{rid}")
-    ]
-    output = subprocess.run(
-        ["git", "-C", str(repo), "cat-file", "--batch-check"],
-        input="".join(f"{query}\n" for _, query in queries),
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    return {rid for (rid, _), line in zip(queries, output) if not line.endswith(" missing")}
+    pushed = set()
+    for move in moves:
+        if move.old.revision == move.new_id:
+            continue
+        log = _git(
+            repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
+        ).split()
+        if log and _git(repo, "for-each-ref", "--contains", log[0], "refs/remotes").strip():
+            pushed.add(move.old.revision)
+    return pushed
 
 
 def _replace_down_revision(source: str, new_parent: str) -> str:
@@ -323,7 +317,8 @@ def run(repo: Path, base: str, dry_run: bool) -> int:
     unmerged = sorted(set(base_revs) - set(working))
     if unmerged:
         raise RenumberError(f"merge {base} first; this tree lacks its revisions {unmerged}")
-    base_head, moves = plan(base_revs, working)
+    reserved = frozenset(path.stem for path in (repo / REPAIRS_DIR).glob("*.json"))
+    base_head, moves = plan(base_revs, working, reserved)
     if not moves:
         print(f"this branch adds no revision; {HEAD_FILE} is {base_head}")
         if not dry_run:

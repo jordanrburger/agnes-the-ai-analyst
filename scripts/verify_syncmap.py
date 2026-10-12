@@ -28,7 +28,7 @@ belongs in the edit loop instead:
 * a NEW boolean scope flag in a CLI command (command-UX standard)
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
-* a deleted or renamed ``migrations/shipped/<revision_id>`` marker or ``migrations/renumbered/`` repair
+* a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
 * a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 

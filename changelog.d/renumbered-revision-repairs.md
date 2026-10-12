@@ -1,6 +1,6 @@
 ### Internal
 - **Renumbering a pushed Alembic revision no longer strands its branch's dev
-  database.** When an old id is on any remote branch,
+  database.** When the commit that added an old id is on any remote branch,
   `scripts/dev/renumber_migration.py` writes a boot repair in
   `migrations/renumbered/<old id>.json`, updates older repairs that stamped a
   renumbered id, and never reuses an old id of the same branch.
