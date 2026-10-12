@@ -440,6 +440,24 @@
         "title": "AccessList",
         "type": "object"
       },
+      "AccessNotWalkedScope": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "AccessNotWalkedScope",
+        "type": "object"
+      },
       "AccessReadiness": {
         "properties": {
           "drives_fresh": {
@@ -449,6 +467,10 @@
           "drives_walked": {
             "title": "Drives Walked",
             "type": "boolean"
+          },
+          "files_not_ready": {
+            "title": "Files Not Ready",
+            "type": "integer"
           },
           "origin_classification_pending": {
             "title": "Origin Classification Pending",
@@ -463,7 +485,8 @@
           "origin_classification_pending",
           "drives_walked",
           "drives_fresh",
-          "unbound_sharepoint_files"
+          "unbound_sharepoint_files",
+          "files_not_ready"
         ],
         "title": "AccessReadiness",
         "type": "object"
@@ -17696,6 +17719,13 @@
             "title": "Membership Snapshots",
             "type": "object"
           },
+          "not_walked_scopes": {
+            "items": {
+              "$ref": "#/components/schemas/AccessNotWalkedScope"
+            },
+            "title": "Not Walked Scopes",
+            "type": "array"
+          },
           "readiness": {
             "$ref": "#/components/schemas/AccessReadiness"
           },
@@ -17726,6 +17756,7 @@
           "sites",
           "membership_snapshots",
           "unbound_sharepoint_files",
+          "not_walked_scopes",
           "readiness"
         ],
         "title": "ConnectionAccessStatus",

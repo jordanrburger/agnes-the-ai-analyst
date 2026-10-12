@@ -64,6 +64,12 @@ class AccessReadiness(BaseModel):
     drives_walked: bool
     drives_fresh: bool
     unbound_sharepoint_files: int
+    files_not_ready: int
+
+
+class AccessNotWalkedScope(BaseModel):
+    kind: str
+    id: str
 
 
 class ConnectionAccessStatus(BaseModel):
@@ -75,6 +81,7 @@ class ConnectionAccessStatus(BaseModel):
     sites: list[AccessSitePolicy]
     membership_snapshots: dict[str, int]
     unbound_sharepoint_files: AccessUnboundFiles
+    not_walked_scopes: list[AccessNotWalkedScope]
     readiness: AccessReadiness
 
 
