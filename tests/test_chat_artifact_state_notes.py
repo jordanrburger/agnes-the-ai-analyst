@@ -15,7 +15,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.coordination.factory import reset_coordination_for_tests
 from tests._system_db import migrated_system_db
-from tests.chat_fakes import FakeWS
+from tests.chat_fakes import FakeWS, _wait_until
 from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _make_workdir_mgr, _stdin_user_texts
 
 
@@ -184,8 +184,9 @@ def test_two_overlapping_messages_carry_the_note_once(tmp_path: Path, rows):
         rows["a-1"]["status"] = "trashed"
         working = type(live.handle)
         handle = live.handle
+        entered, release = asyncio.Event(), asyncio.Event()
 
-        class _Slow(working):
+        class _Held(working):
             @property
             def stdin(self):
                 class S:
@@ -193,15 +194,19 @@ def test_two_overlapping_messages_carry_the_note_once(tmp_path: Path, rows):
                         handle._stdin_buf.append(b)
 
                     async def drain(self) -> None:
-                        await asyncio.sleep(0.05)
+                        if not entered.is_set():
+                            entered.set()
+                            await release.wait()
 
                 return S()
 
-        live.handle.__class__ = _Slow
-        await asyncio.gather(
-            manager._deliver_local_user_message(live, "first"),
-            manager._deliver_local_user_message(live, "second"),
-        )
+        live.handle.__class__ = _Held
+        first = asyncio.create_task(manager._deliver_local_user_message(live, "first"))
+        await entered.wait()
+        second = asyncio.create_task(manager._deliver_local_user_message(live, "second"))
+        await _wait_until(lambda: bool(getattr(live._stdin_lock, "_waiters", None)))
+        release.set()
+        await asyncio.gather(first, second)
         return _stdin_user_texts(live.handle)
 
     texts = asyncio.run(_run())
