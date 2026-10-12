@@ -193,16 +193,19 @@ def apply(repo: Path, base: str, moves: list[Move]) -> list[str]:
             touched.append(move.old.path)
     if renames:
         touched += _rename_references(repo, base, renames)
-    for move in moves:
-        new_path = _renamed_path(move)
-        if new_path != move.old.path:
-            (repo / move.old.path).rename(repo / new_path)
-            touched += [move.old.path, new_path]
-        if move.old.revision != move.new_id:
-            (repo / SHIPPED_DIR / move.old.revision).unlink(missing_ok=True)
-            touched.append(f"{SHIPPED_DIR}/{move.old.revision}")
-        (repo / SHIPPED_DIR / move.new_id).touch()
-        touched.append(f"{SHIPPED_DIR}/{move.new_id}")
+    path_moves = [(move.old.path, _renamed_path(move)) for move in moves if _renamed_path(move) != move.old.path]
+    for old_path, _ in path_moves:
+        (repo / old_path).rename(repo / f"{old_path}.renumbering")
+    for old_path, new_path in path_moves:
+        (repo / f"{old_path}.renumbering").rename(repo / new_path)
+        touched += [old_path, new_path]
+    new_ids = {move.new_id for move in moves}
+    for old_id in set(renames) - new_ids:
+        (repo / SHIPPED_DIR / old_id).unlink(missing_ok=True)
+        touched.append(f"{SHIPPED_DIR}/{old_id}")
+    for new_id in new_ids:
+        (repo / SHIPPED_DIR / new_id).touch()
+        touched.append(f"{SHIPPED_DIR}/{new_id}")
     (repo / HEAD_FILE).write_text(moves[-1].new_id + "\n", encoding="utf-8")
     touched.append(HEAD_FILE)
     _git(repo, "add", "-A", "--", *sorted(set(touched)))
@@ -230,7 +233,11 @@ def verify(repo: Path, base: dict[str, Revision]) -> str:
 
 def run(repo: Path, base: str, dry_run: bool) -> int:
     base_revs = base_revisions(repo, base)
-    base_head, moves = plan(base_revs, working_revisions(repo))
+    working = working_revisions(repo)
+    unmerged = sorted(set(base_revs) - set(working))
+    if unmerged:
+        raise RenumberError(f"merge {base} first; this tree lacks its revisions {unmerged}")
+    base_head, moves = plan(base_revs, working)
     if not moves:
         print(f"this branch adds no revision; {HEAD_FILE} is {base_head}")
         if not dry_run:

@@ -87,24 +87,38 @@ def test_a_collision_conflicts_in_git_and_one_command_renumbers_the_branch(tmp_p
     assert _read(repo, "notes.md") == "see 0004_mine, not 0003_mine_extra\n"
 
 
-def test_a_chain_of_own_revisions_is_renumbered_in_order_onto_the_base_head(tmp_path):
+def test_a_chain_of_own_revisions_sharing_a_name_is_renumbered_in_order_once_the_base_is_merged(tmp_path):
     repo = _repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "feature")
-    _add_revision(repo, "0003_first", "0002_tables")
-    _add_revision(repo, "0004_second", "0003_first")
+    _add_revision(repo, "0003_add_index", "0002_tables")
+    _add_revision(repo, "0004_add_index", "0003_add_index")
     _commit(repo, "mine")
     _git(repo, "checkout", "-q", "main")
     _add_revision(repo, "0003_theirs", "0002_tables")
-    _add_revision(repo, "0004_more", "0003_theirs")
     _commit(repo, "theirs")
     _git(repo, "checkout", "-q", "feature")
-    _git(repo, "merge", "-q", "main", check=False)
 
+    assert main(["--base", "main", "--repo", str(repo)]) == 1
+    assert _git(repo, "status", "--porcelain").stdout == ""
+
+    _git(repo, "merge", "-q", "main", check=False)
     assert main(["--base", "main", "--repo", str(repo)]) == 0
 
-    assert 'down_revision: str | None = "0004_more"' in _read(repo, "migrations/versions/0005_first.py")
-    assert 'down_revision: str | None = "0005_first"' in _read(repo, "migrations/versions/0006_second.py")
-    assert _read(repo, "migrations/HEAD") == "0006_second\n"
+    first = _read(repo, "migrations/versions/0004_add_index.py")
+    second = _read(repo, "migrations/versions/0005_add_index.py")
+    assert 'revision: str = "0004_add_index"' in first
+    assert 'down_revision: str | None = "0003_theirs"' in first
+    assert 'revision: str = "0005_add_index"' in second
+    assert 'down_revision: str | None = "0004_add_index"' in second
+    assert not (repo / "migrations/versions/0003_add_index.py").exists()
+    assert sorted(p.name for p in (repo / "migrations/shipped").iterdir()) == [
+        "0001_base",
+        "0002_tables",
+        "0003_theirs",
+        "0004_add_index",
+        "0005_add_index",
+    ]
+    assert _read(repo, "migrations/HEAD") == "0005_add_index\n"
 
 
 def test_a_branch_whose_own_revisions_fork_is_refused_untouched(tmp_path):

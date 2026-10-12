@@ -65,8 +65,9 @@ write, and `SCHEMA_VERSION` must not move.
 ## Steps
 
 1. A new table/column needs no test of its own; the Alembic roundtrip and drift gates in step 5 cover it.
-2. Alembic: new revision (up + down), chained to head; add an empty marker
-   file `migrations/shipped/<revision_id>`.
+2. Alembic: new revision (up + down), chained to head; then run
+   `python3 scripts/dev/renumber_migration.py`, which adds the empty marker
+   file `migrations/shipped/<revision_id>` and rewrites `migrations/HEAD`.
 3. Update `src/db_pg.py` `Base.metadata`.
 4. Do NOT touch `src/db.py` / `SCHEMA_VERSION`.
 5. Green `test_db_schema_version_frozen.py` + `test_alembic_roundtrip.py`
