@@ -37,7 +37,12 @@ from app.api.mcp_policy import (
     tool_error_text,
     upstream_failure_text,
 )
-from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, exc_summary
+from connectors.mcp.client import (
+    PerUserCredentialUnavailable,
+    ReaderCredentialRequired,
+    call_tool_async,
+    exc_summary,
+)
 from src.mcp_tool_shape import passthrough_schema_problem
 from src.mcp_tooling import passthrough_tool_result
 from src.repositories import mcp_sources_repo, tool_registry_repo
@@ -91,6 +96,7 @@ class _AuthorizedCall:
     forward_user_id: Optional[str]
     caller_is_admin: bool
     pii_fields: Optional[List[str]]
+    reader_credential_only: bool = False
 
 
 _IDENTITY_FIELDS = ("source_id", "original_name", "exposed_name", "input_schema")
@@ -148,10 +154,12 @@ def _authorize_call(
         SignInUnavailable,
         agent_call_authority,
         credential_agent_id,
+        enforce_agent_tool_arguments,
         enforce_passthrough_access,
         enforce_per_user_credential,
         enforce_personal_sign_in,
         enforce_source_url_runtime_policy,
+        forward_agent_id,
     )
     from src.agent_credentials import AgentCredentialUnavailable
 
@@ -189,23 +197,29 @@ def _authorize_call(
         forward_user_id = enforce_personal_sign_in(fresh, live_source, authority)
     except (OwnerLoginNotLent, GrantDenied, MutatingNotAllowed) as exc:
         raise PassthroughRefusal(str(exc)) from exc
+    forwarded_agent_id = forward_agent_id(authority, caller_agent_id)
     try:
-        enforce_per_user_credential(live_source, forward_user_id, agent_id=caller_agent_id)
+        enforce_per_user_credential(live_source, forward_user_id, agent_id=forwarded_agent_id)
     except PerUserCredentialMissing as exc:
         raise PassthroughRefusal(str(exc)) from exc
     except AgentCredentialUnavailable as exc:
         raise PassthroughRefusal(str(SignInUnavailable(live_source.get("name") or live_source["id"]))) from exc
     except PerUserCredentialUnavailable as exc:
         raise PassthroughRefusal(credential_read_refusal(live_source)) from exc
+    try:
+        enforce_agent_tool_arguments(fresh, authority, arguments)
+    except GrantDenied as exc:
+        raise PassthroughRefusal(str(exc)) from exc
     pii = fresh.get("pii_fields")
     return _AuthorizedCall(
         source=live_source,
         original_name=fresh["original_name"],
         arguments=arguments,
-        caller_agent_id=caller_agent_id,
+        caller_agent_id=forwarded_agent_id,
         forward_user_id=forward_user_id,
         caller_is_admin=authority.is_admin,
         pii_fields=pii if isinstance(pii, list) else None,
+        reader_credential_only=authority.action_mode,
     )
 
 
@@ -256,11 +270,24 @@ async def _forward_with_gates(
             arguments=call.arguments,
             caller_user_id=call.forward_user_id,
             caller_agent_id=call.caller_agent_id,
+            reader_credential_only=call.reader_credential_only,
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
     except PerUserCredentialUnavailable as exc:
         raise PassthroughRefusal(credential_read_refusal(call.source)) from exc
+    except ReaderCredentialRequired as exc:
+        from app.api.mcp_policy import PerUserCredentialMissing
+
+        raise PassthroughRefusal(
+            str(
+                PerUserCredentialMissing(
+                    source_label=call.source.get("name") or call.source["id"],
+                    source_id=call.source["id"],
+                    oauth=(call.source.get("auth_method") or "").lower() == "oauth",
+                )
+            )
+        ) from exc
     except Exception as exc:
         logger.warning("mcp tool call to source %s failed: %s", call.source.get("id"), exc_summary(exc), exc_info=True)
         raise PassthroughRefusal(upstream_failure_text(exc, call.source, is_admin=call.caller_is_admin)) from exc

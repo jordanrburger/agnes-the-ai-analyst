@@ -18386,6 +18386,21 @@
       },
       "CreateAgentRequest": {
         "properties": {
+          "action_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Policy"
+          },
           "connections": {
             "anyOf": [
               {
@@ -58300,6 +58315,21 @@
       },
       "UpdateAgentRequest": {
         "properties": {
+          "action_policy": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Policy"
+          },
           "connections": {
             "anyOf": [
               {
