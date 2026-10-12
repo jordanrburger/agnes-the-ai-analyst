@@ -1516,7 +1516,7 @@ function _transcriptSlot() {
 }
 
 function _followTranscriptSlot(slot) {
-  if (typeof ResizeObserver === "undefined") return;
+  if (typeof globalThis.ResizeObserver === "undefined") return;
   const observer = new ResizeObserver(() => {
     if (!slot.isConnected) {
       observer.disconnect();
