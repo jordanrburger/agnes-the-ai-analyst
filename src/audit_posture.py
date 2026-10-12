@@ -2649,6 +2649,8 @@ JOB_POSTURE: dict[str, str] = {
     "admin-queue-notifications": "job.run",
     "sharepoint-crawl-watch": "job.run",
     "sharepoint-origin-classify": "job.run",
+    "sp-acl-walk": "job.run",
+    "sp-membership-refresh": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

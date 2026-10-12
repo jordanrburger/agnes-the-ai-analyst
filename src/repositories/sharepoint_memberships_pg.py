@@ -115,7 +115,7 @@ class SharePointMembershipsPgRepository:
         sql = sa.text(
             "SELECT i.user_id, i.tenant_id, i.subject AS object_id FROM user_external_identities i "
             "LEFT JOIN sp_membership_snapshots s ON s.user_id = i.user_id "
-            "AND s.tenant_id = i.tenant_id AND s.object_id = lower(i.subject) "
+            "AND lower(s.tenant_id) = lower(i.tenant_id) AND s.object_id = lower(i.subject) "
             "WHERE i.provider_type = :pt AND lower(i.tenant_id) = lower(:tid) "
             "AND (s.completed_at IS NULL OR s.completed_at < :older) "
             "AND (s.last_attempt_at IS NULL OR s.last_attempt_at < :older OR s.completed_at IS NULL) "

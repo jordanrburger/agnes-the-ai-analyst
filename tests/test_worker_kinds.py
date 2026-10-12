@@ -114,6 +114,8 @@ class TestRegisterAllKinds:
         "admin-queue-notifications",
         "sharepoint-crawl-watch",
         "sharepoint-origin-classify",
+        "sp-acl-walk",
+        "sp-membership-refresh",
         "wallet-catalog-sync",
         "agent-job-deliveries",
         "agent-job-sweep",

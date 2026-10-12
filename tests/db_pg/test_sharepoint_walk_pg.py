@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from connectors.sharepoint import graph_client
+from connectors.sharepoint.access import memberships, walk
+from connectors.sharepoint.access.enumerate import EnumerationInvalid
+from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.settings import SharePointSettings
+from src.repositories import sharepoint_memberships_repo
+from tests.db_pg.test_graph_audience import (  # noqa: F401
+    _seed_collection,
+    _seed_corpus_file,
+    _seed_uploader,
+    pg_env,
+)
+
+TENANT = "11111111-1111-1111-1111-111111111111"
+DRIVE = "b!drive"
+SITE_URL = "https://contoso.sharepoint.com/sites/x"
+SITE_ID = "contoso.sharepoint.com,site-guid,web-guid"
+SETTINGS = SharePointSettings(tenant_id=TENANT, client_id="c", private_key="pem", credential_source="vault")
+CONFIG = {"scopes": [{"source_scope_id": "folder-a", "drive_id": DRIVE, "collection_id": "col_a"}]}
+
+
+def _perm(pid: str, grant: dict, *, roles=("read",), inherited: bool = False) -> dict:
+    entry = {"id": pid, "roles": list(roles), "grantedToV2": grant}
+    if inherited:
+        entry["inheritedFrom"] = {}
+    return entry
+
+
+class FakeGraph:
+    def __init__(self) -> None:
+        self.root_shared = True
+        self.rows = [
+            {"id": "root", "root": {}, "folder": {}, "shared": {}},
+            {"id": "folder-a", "folder": {}, "parentReference": {"id": "root"}},
+            {"id": "folder-b", "folder": {}, "parentReference": {"id": "root"}, "shared": {}},
+            {"id": "item-plain", "file": {}, "parentReference": {"id": "folder-a"}},
+            {"id": "item-unique", "file": {}, "parentReference": {"id": "folder-a"}, "shared": {}},
+            {"id": "item-in-b", "file": {}, "parentReference": {"id": "folder-b"}},
+            {"id": "item-shared-inherits", "file": {}, "parentReference": {"id": "folder-a"}, "shared": {}},
+        ]
+        self.permissions = {
+            "root": [
+                _perm("p-site", {"siteGroup": {"id": "5"}}, inherited=True),
+                _perm("p-admin", {"user": {"id": "ADMIN-OID"}}, roles=("owner",), inherited=True),
+            ],
+            "folder-b": [_perm("p-g", {"group": {"id": "group-oid"}}), _perm("p-app", {"application": {"id": "a"}})],
+            "item-unique": [
+                _perm("p-direct", {"user": {"id": "direct-oid"}}),
+                {
+                    "id": "p-link",
+                    "roles": ["read"],
+                    "link": {"scope": "organization"},
+                    "grantedToIdentitiesV2": [{"user": {"id": "redeemer-oid"}}],
+                },
+                _perm("p-restricted", {"user": {"id": "viewer-oid"}}, roles=("restrictedView",)),
+            ],
+            "item-shared-inherits": [_perm("p-site", {"siteGroup": {"id": "5"}}, inherited=True)],
+        }
+        self.users = {
+            "full-oid": {"accountEnabled": True, "userType": "Member", "groups": ["group-oid"], "owned": []},
+            "off-oid": {"accountEnabled": False, "userType": "Member", "groups": ["group-oid"], "owned": []},
+        }
+        self.site_groups = {"5": [{"PrincipalType": 1, "AadObjectId": {"NameId": "FULL-OID"}}], "9": None}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        url = urlsplit(str(request.url))
+        path, query = url.path, parse_qs(url.query)
+        if request.method == "POST" and path.endswith("/$batch"):
+            responses = []
+            for sub in json.loads(request.content)["requests"]:
+                item = sub["url"].split("/items/")[1].split("/")[0]
+                responses.append({"id": sub["id"], "status": 200, "body": {"value": self.permissions.get(item, [])}})
+            return httpx.Response(200, json={"responses": responses})
+        if path == f"/v1.0/drives/{DRIVE}":
+            return httpx.Response(
+                200, json={"sharePointIds": {"siteUrl": SITE_URL, "siteId": "site-guid", "webId": "web-guid"}}
+            )
+        if path.endswith("/root/delta"):
+            if query.get("token") == ["latest"]:
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": "https://graph/delta-link"})
+            rows = [dict(r) for r in self.rows]
+            if not self.root_shared:
+                rows[0].pop("shared")
+            return httpx.Response(200, json={"value": rows})
+        if url.hostname == "contoso.sharepoint.com":
+            if path.endswith("/roledefinitions"):
+                return httpx.Response(200, json={"value": []})
+            if path.endswith("/sitegroups"):
+                return httpx.Response(200, json={"value": [{"Id": k, "Title": f"g{k}"} for k in self.site_groups]})
+            group_id = path.split("sitegroups(")[1].split(")")[0]
+            members = self.site_groups[group_id]
+            return httpx.Response(403) if members is None else httpx.Response(200, json={"value": members})
+        if path.startswith("/v1.0/users/"):
+            oid = path.split("/")[3]
+            user = self.users[oid]
+            if path.endswith("transitiveMemberOf/microsoft.graph.group"):
+                return httpx.Response(200, json={"value": [{"id": g} for g in user["groups"]]})
+            if path.endswith("ownedObjects/microsoft.graph.group"):
+                return httpx.Response(200, json={"value": [{"id": g} for g in user["owned"]]})
+            return httpx.Response(200, json={"id": oid, **user})
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def graph(pg_env, monkeypatch):  # noqa: F811
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id="col_a", created_by="uploader1")
+    fake = FakeGraph()
+    files = {"f_plain": "item-plain", "f_unique": "item-unique", "f_b": "item-in-b", "f_inh": "item-shared-inherits"}
+    for file_id, item in files.items():
+        _seed_corpus_file(corpus_id="col_a", file_id=file_id, path=file_id)
+        with pg_env.begin() as conn:
+            conn.execute(
+                sa.text(
+                    "INSERT INTO corpus_file_sources (corpus_file_id, corpus_id, source_stable_id) VALUES (:f, 'col_a', :s)"
+                ),
+                {"f": file_id, "s": f"graph:{item}"},
+            )
+            conn.execute(sa.text("UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id = :f"), {"f": file_id})
+
+    async def token(*_a, **_k):
+        return "tok"
+
+    monkeypatch.setattr(graph_client, "get_app_token", token)
+    for module in (walk, memberships):
+        monkeypatch.setattr(module, "load_connection", lambda _cid: {"id": "conn1", "config": CONFIG})
+        monkeypatch.setattr(module, "resolve_sharepoint_settings", lambda _c: SETTINGS)
+        monkeypatch.setattr(module, "access_http", lambda s: AccessHttp(s, transport=httpx.MockTransport(fake.handler)))
+    return fake
+
+
+def _rows(engine, sql: str) -> list[tuple]:
+    with engine.connect() as conn:
+        return [tuple(r) for r in conn.execute(sa.text(sql))]
+
+
+def test_walk_writes_sets_bindings_and_exclusions(graph, pg_env):  # noqa: F811
+    summary = asyncio.run(walk.run_walk("conn1", DRIVE))
+    assert summary["roots"] == 3 and summary["candidates"] == 4
+    assert _rows(
+        pg_env,
+        "SELECT c.root_item_id, p.root_item_id FROM sp_acl_sets c LEFT JOIN sp_acl_sets p ON p.id = c.parent_acl_set_id ORDER BY 1",
+    ) == [
+        ("folder-b", "root"),
+        ("item-unique", "root"),
+        ("root", None),
+    ]
+    assert _rows(
+        pg_env,
+        "SELECT b.corpus_file_id, s.root_item_id FROM sp_file_bindings b JOIN sp_acl_sets s ON s.id = b.acl_set_id ORDER BY 1",
+    ) == [
+        ("f_b", "folder-b"),
+        ("f_inh", "root"),
+        ("f_plain", "root"),
+        ("f_unique", "item-unique"),
+    ]
+    assert _rows(
+        pg_env,
+        "SELECT s.root_item_id, p.principal_kind, p.principal_ref FROM sp_acl_set_principals p JOIN sp_acl_sets s ON s.id = p.acl_set_id ORDER BY 1, 3",
+    ) == [
+        ("folder-b", "entra_group", "group-oid"),
+        ("item-unique", "entra_user", "direct-oid"),
+        ("root", "entra_user", "admin-oid"),
+        ("root", "sp_site_group", f"{SITE_ID}|5"),
+    ]
+    assert _rows(pg_env, "SELECT reason, entry_kind FROM sp_acl_entry_exclusions ORDER BY 1") == [
+        ("redeemed_link", "link:organization"),
+        ("unknown_role", "user"),
+    ]
+    assert _rows(pg_env, "SELECT delta_status, acl_cursor IS NOT NULL, site_id FROM sp_drives") == [
+        ("ok", True, SITE_ID)
+    ]
+
+
+def test_walk_without_shared_on_root_fails_and_keeps_earlier_data(graph, pg_env):  # noqa: F811
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    graph.root_shared = False
+    with pytest.raises(EnumerationInvalid):
+        asyncio.run(walk.run_walk("conn1", DRIVE))
+    assert _rows(pg_env, "SELECT delta_status FROM sp_drives") == [("failed",)]
+    assert _rows(pg_env, "SELECT count(*) FROM sp_acl_sets WHERE status = 'ok'") == [(3,)]
+
+
+def test_second_walk_bumps_only_the_changed_set(graph, pg_env):  # noqa: F811
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    graph.permissions["item-unique"] = graph.permissions["item-unique"][1:]
+    graph.permissions["item-unique"].append(_perm("p-other", {"user": {"id": "other-oid"}}))
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    assert _rows(pg_env, "SELECT root_item_id, version FROM sp_acl_sets ORDER BY 1") == [
+        ("folder-b", 1),
+        ("item-unique", 2),
+        ("root", 1),
+    ]
+
+
+def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # noqa: F811
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    with pg_env.begin() as conn:
+        for user_id, oid in (("u_full", "full-oid"), ("u_off", "off-oid")):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, name) VALUES (:u, :e, :u)"), {"u": user_id, "e": f"{user_id}@x"}
+            )
+            conn.execute(
+                sa.text(
+                    "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
+                    "VALUES (:u, :pt, :s, :t, :e)"
+                ),
+                {"u": user_id, "pt": memberships._entra_provider_type(), "s": oid, "t": TENANT, "e": f"{user_id}@x"},
+            )
+    summary = asyncio.run(memberships.refresh_connection("conn1"))
+    assert summary["users_ok"] == 2 and summary["forbidden_groups"] == 1
+    repo = sharepoint_memberships_repo()
+    full = repo.user_snapshot("u_full")
+    assert {(p.kind, p.ref) for p in full["members"]} == {
+        ("entra_user", "full-oid"),
+        ("entra_group", "group-oid"),
+        ("tenant_members", TENANT),
+        ("tenant_all", TENANT),
+    }
+    off = repo.user_snapshot("u_off")
+    assert off["account_enabled"] is False and off["members"] == []
+    assert {(p.kind, p.ref) for p in repo.site_group_members("conn1", SITE_ID, "5")} == {("entra_user", "full-oid")}
+    assert _rows(pg_env, "SELECT group_id, status FROM sp_site_group_snapshots ORDER BY 1") == [
+        ("5", "ok"),
+        ("9", "forbidden"),
+    ]
