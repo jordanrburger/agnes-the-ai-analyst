@@ -264,10 +264,10 @@ class Driver:
 
         rows = []
         for kind in SIGNAL_KINDS:
-            page = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": kind})["signals"]
-            if len(page) >= SIGNAL_PAGE:
-                raise IngestFailed(f"more than {SIGNAL_PAGE - 1} {kind} signals; the signals API cannot page further")
-            rows += page
+            body = self.call("GET", "/api/memory/signals", params={"limit": SIGNAL_PAGE, "kind": kind})
+            if int((body.get("counts") or {}).get(kind) or 0) > len(body["signals"]):
+                raise IngestFailed(f"more than {SIGNAL_PAGE} {kind} signals; the signals API cannot page further")
+            rows += body["signals"]
         out: dict[str, list[dict]] = {}
         for row in sorted(rows, key=lambda r: (r["thread_id"], r["signal_ordinal"])):
             out.setdefault(row["thread_id"], []).append(

@@ -46,6 +46,7 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
     matches = review.get("matches") or {}
     proposals = _load_json(run_dir / "proposals_final.json", [])
     decisions = list((review.get("decisions") or {}).values())
+    decisions_log = read_jsonl(run_dir / "decisions.jsonl")
     proposed_domains = {
         row["id"]: row.get("domain_ids") or [] for row in reversed(read_jsonl(run_dir / "proposals.jsonl"))
     }
@@ -88,7 +89,10 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
                 p["id"] for p in proposals if matches.get(p["id"]) in personal and p.get("status") == "applied"
             ),
             "decisions": dict(Counter(f"{d['decision']} as {d['decided_as']}" for d in decisions)),
-            "decision_errors": [d for d in decisions if d.get("error")],
+            "decision_errors": [d for d in decisions_log if d.get("error")],
+            "undecided_after_error": sorted(
+                {d["proposal_id"] for d in decisions_log if d.get("error")} - set(review.get("decisions") or {})
+            ),
             "judge_errors": review.get("judge_errors") or {},
             "unfinished_checks": state.unfinished_checks,
         },
@@ -96,7 +100,7 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
         "funnel_counts": cbb_score.stage_counts(funnel, cbb_score.INGEST_STAGES),
         "annotation_questions_skipped": sum(1 for q in tier.questions if q.kind == ANNOTATION),
         "improve_runs": state.improve_runs,
-        "decisions_log": read_jsonl(run_dir / "decisions.jsonl"),
+        "decisions_log": decisions_log,
     }
 
 
@@ -128,7 +132,8 @@ def markdown(result: dict[str, Any]) -> str:
             f"{json.dumps(proposals['by_action'])}; by status {json.dumps(proposals['by_status'])}"
         ),
         (
-            f"- Harness decisions: {json.dumps(proposals['decisions'])}; errors {len(proposals['decision_errors'])}; "
+            f"- Harness decisions: {json.dumps(proposals['decisions'])}; refused by the API "
+            f"{len(proposals['decision_errors'])}, still undecided {len(proposals['undecided_after_error'])}; "
             f"judge failures {len(proposals['judge_errors'])}"
         ),
         (
