@@ -16,10 +16,10 @@ import {
   matchCounts,
   catalogHrefFromUrl,
   metricCatalogHref,
-  metricMatches,
+  metricSearchText,
   metricName,
-  modelMatches,
-  termMatches,
+  modelSearchText,
+  termSearchText,
 } from '../../features/semantic-layer/filter'
 import {
   LayerSortControl,
@@ -122,12 +122,12 @@ function SemanticLayerRoute() {
     error: list.error,
   })
   const failed = list.error ? `Failed to load: ${list.error.message}` : undefined
-  const searchProps = <T,>(matches: (row: T, term: string) => boolean) => ({
+  const searchProps = <T,>(searchText: (row: T) => string[]) => ({
     label: 'Search definitions',
     placeholder: 'Search definitions…',
     value: q,
     onChange: (value: string) => setSearch({ q: value.trim() ? value : undefined }, true),
-    matches,
+    searchText,
   })
   const nothingFound = (
     <NothingFound
@@ -155,7 +155,7 @@ function SemanticLayerRoute() {
       <IndexSection
         title={TAB_LABELS.models}
         query={query(lists?.models)}
-        search={searchProps(modelMatches)}
+        search={searchProps(modelSearchText)}
         facets={
           lists && lists.modelFacets.length > 0
             ? { label: 'Filter', list: lists.modelFacets, selection, onChange: setSelection }
@@ -183,7 +183,7 @@ function SemanticLayerRoute() {
       <IndexSection
         title={TAB_LABELS.all_metrics}
         query={query(lists?.metrics)}
-        search={searchProps(metricMatches)}
+        search={searchProps(metricSearchText)}
         facets={
           lists && lists.metricFacets.length > 0
             ? { label: 'Filter', list: lists.metricFacets, selection, onChange: setSelection }
@@ -207,7 +207,7 @@ function SemanticLayerRoute() {
         title={TAB_LABELS.all_glossary}
         meta={data?.glossary_count_label}
         query={query(lists?.glossary)}
-        search={searchProps(termMatches)}
+        search={searchProps(termSearchText)}
         facets={
           lists && lists.termFacets.length > 0
             ? { label: 'Filter', list: lists.termFacets, selection, onChange: setSelection }

@@ -10,7 +10,7 @@ import {
   type ConflictView,
 } from '../../../features/improvement/conflict-columns'
 import { CONFLICTS_PATH, improvementTabs, proposalPath } from '../../../features/improvement/paths'
-import { matchesProposal } from '../../../features/improvement/proposal-columns'
+import { proposalSearchText } from '../../../features/improvement/proposal-columns'
 import {
   listSearch,
   useListState,
@@ -100,7 +100,7 @@ function ConflictsRoute() {
         placeholder: 'Search conflicts',
         value: term,
         onChange: setTerm,
-        matches: matchesProposal,
+        searchText: proposalSearchText,
       }}
       query={{
         data: rows,

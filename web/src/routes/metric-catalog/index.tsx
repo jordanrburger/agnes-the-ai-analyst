@@ -101,7 +101,7 @@ function MetricCatalogRoute() {
         placeholder: 'Search by name, synonym or id',
         value: term,
         onChange: setTerm,
-        matches: () => true,
+        server: true,
       }}
       primaryAction={
         bootstrap.user.is_admin
