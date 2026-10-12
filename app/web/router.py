@@ -1977,6 +1977,7 @@ async def me_mcp_redirect(request: Request):
     return RedirectResponse("/me/ai-connector", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/me/activity", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/me/activity", response_class=HTMLResponse)
 async def me_activity_page(
     request: Request,
