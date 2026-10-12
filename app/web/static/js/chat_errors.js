@@ -265,6 +265,7 @@ function _tone(text, status) {
  *  `renderSystemNote` tinted every error frame with the danger palette, so a
  *  rate limit arrived in the transcript in the same red as a crashed runner. */
 export function chatErrorTone(raw, kind) {
+  if (/human_input_timeout|turn_paused/i.test(String(kind == null ? "" : kind))) return "info";
   return _tone(`${String(kind == null ? "" : kind)} ${String(raw == null ? "" : raw)}`);
 }
 
