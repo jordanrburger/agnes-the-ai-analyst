@@ -44198,6 +44198,39 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** RecipeOut */
+        RecipeOut: {
+            /** Color */
+            color?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Related Table Ids
+             * @default []
+             */
+            related_table_ids: string[];
+            /** Slug */
+            slug: string;
+            /** Sql Template */
+            sql_template?: string | null;
+            /**
+             * Status
+             * @default prod
+             */
+            status: string;
+            /** Title */
+            title: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
         /** RecipeRelatedTable */
         RecipeRelatedTable: {
             /** Id */
@@ -62999,7 +63032,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Not authenticated */
@@ -63050,7 +63083,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["RecipeOut"];
                 };
             };
             /** @description Not authenticated */

@@ -52,7 +52,13 @@ function CatalogRecipeDetailRoute() {
         back,
         status: RECIPE_STATUS[recipe.status],
         facts: recipeFacts(recipe),
-        ...headerActions({ recipeTitle: recipe.title, brand, sql: recipe.sql_template, canChat }),
+        ...headerActions({
+          recipeTitle: recipe.title,
+          brand,
+          sql: recipe.sql_template,
+          canChat,
+          editHref: bootstrap.user.is_admin ? `/admin/recipes/${recipe.id}` : undefined,
+        }),
       })}
       sections={(recipe) => mainSections(recipe, brand, canChat, api)}
       wide

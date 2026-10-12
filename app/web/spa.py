@@ -332,6 +332,12 @@ def _recipe_slug_exists(slug: str, user: dict[str, Any]) -> bool:
     return visible_recipe_by_slug(slug, user) is not None
 
 
+def _recipe_exists(recipe_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import recipes_repo
+
+    return recipes_repo().get(recipe_id) is not None
+
+
 def _doc_page_exists(slug: str, user: dict[str, Any]) -> bool:
     from app import documentation
 
@@ -536,6 +542,7 @@ ENTITIES: dict[str, EntityLookup] = {
     ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
+    "recipe": EntityLookup(exists=_recipe_exists, not_found="recipe_not_found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
     "memory_proposal": EntityLookup(
         exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
