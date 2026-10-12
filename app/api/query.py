@@ -84,6 +84,7 @@ from src.sql_ident import quote_ident
 from src.sql_length import SqlTooLongError, check_sql_length
 from src.sql_masking import strip_trailing_statement_separator, terminate_subquery_body
 from src.sql_safe import SQL_EMBEDDED_CATALOG_STATEMENT_RE, SQL_INTROSPECTION_RE
+from src.table_registry_read_scope import table_registry_read_scope
 
 logger = logging.getLogger(__name__)
 
@@ -2071,6 +2072,16 @@ def _run_internal_query_without_analytics(sql: str, *, max_rows: int, user, conn
     return internal_result
 
 
+def _within_table_registry_read_scope(fn):
+    @functools.wraps(fn)
+    def scoped(*args, **kwargs):
+        with table_registry_read_scope():
+            return fn(*args, **kwargs)
+
+    return scoped
+
+
+@_within_table_registry_read_scope
 def run_catalog_query(
     sql: str,
     *,
