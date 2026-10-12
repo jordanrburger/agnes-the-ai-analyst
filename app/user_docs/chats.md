@@ -63,8 +63,8 @@ there is usually another route.
 ### When {{ brand }} asks for permission
 
 Some actions pause and ask you first, such as publishing or sharing
-something, deleting, or running a command. The request docks just above the
-message box as a question, with buttons named for what happens: **Share** /
+something, deleting, or running a command. The request appears as a
+question, with buttons named for what happens: **Share** /
 **Don't share**, **Run** / **Don't run**, or **Approve plan** / **Keep
 planning** for a proposed plan. Read what it wants to do before approving.
 Saying no is always safe: {{ brand }} stops that action and tells you.
