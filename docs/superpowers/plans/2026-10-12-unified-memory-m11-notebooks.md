@@ -380,7 +380,7 @@ git commit -m "feat(memory): notes move into memory_items with their ids, scopes
 **Interfaces:**
 - Consumes: Task 1's readers, and Task 2's columns.
 - Produces: `MemoryNotesPgRepository` with:
-  - `create(*, id: str, scope: str, content: str, status: str, created_by: str, origin: str | None, reason: str | None, replaces_id: str | None, source_session_id: str | None, source_turn_id: str | None, source_message_id: str | None) -> None`. When `status == "active"` and `replaces_id` is set, it retires the replaced lineage under the notebook lock.
+  - `create(*, id: str, scope: str, content: str, status: str, created_by: str, origin: str | None, reason: str | None, replaces_id: str | None, source_session_id: str | None, source_turn_id: str | None, source_message_id: str | None, captured_signal_id: str | None = None, auto_applied_at: datetime | None = None) -> None`. `captured_signal_id` goes on revision 1 and `auto_applied_at` on the item, so a note captured after the move keeps its notice and mark exactly as a migrated one does. When `status == "active"` and `replaces_id` is set, it retires the replaced lineage under the notebook lock.
   - `get(id: str, *, reader: MemoryReader) -> dict | None`.
   - `list(*, reader: MemoryReader, status: str | None = None) -> list[dict]`, newest first.
   - `list_active(*, reader: MemoryReader) -> list[dict]`, newest first, `status = 'active'`.
@@ -580,7 +580,7 @@ Expected: the new test FAILS (200 for the admin); every existing test PASSES.
 
 - **`write_memory`.**
   - Read the mode from `personal_mode(user_id)` for a default agent, and from `agent["memory_write_mode"]` otherwise.
-  - Write through `memory_notes_repo().create(...)` with `scope=notebook_scope(agent, user_id)`.
+  - Write through `memory_notes_repo().create(...)` with `scope=notebook_scope(agent, user_id)`, passing M9's `captured_signal_id` through and `auto_applied_at=now` only when `captured_signal_id` is set and the computed status is `active`, as `write_memory` does on `agent_memories` before the move. A pending captured note approved later keeps `auto_applied_at` empty.
   - `replaces` reads the target with `memory_notes_repo().get(replaces, reader=notebook_reader(agent, user_id))`; `may_replace` is unchanged.
   - `count_recent` and `count_pending` take the same reader.
   - Return the same dict.
