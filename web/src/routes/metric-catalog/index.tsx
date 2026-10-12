@@ -1,13 +1,14 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { IndexPage } from '../../patterns'
+import { IndexPage, Note } from '../../patterns'
 import { metricsApi } from '../../features/metrics/api'
 import { CatalogFilters } from '../../features/metrics/CatalogFilters'
 import { metricColumns } from '../../features/metrics/columns'
 import type { CatalogSearch, MetricRow } from '../../features/metrics/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
 import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
+import { attentionExplanation } from '../../features/metrics/state'
 import { metricPath } from '../../features/metrics/url'
 
 const OWNERS = ['mine', 'unassigned'] as const
@@ -100,15 +101,20 @@ function MetricCatalogRoute() {
       }}
       search={{
         label: 'Search metrics',
-        placeholder: 'Search by name, synonym or id',
+        placeholder: 'Search by name, synonym, id or domain',
         value: term,
         onChange: setTerm,
         server: true,
       }}
-      primaryAction={
+      secondaryAction={
         bootstrap.user.is_admin
-          ? { label: 'Requests', onClick: () => void navigate({ to: '/metric-catalog/requests' }) }
+          ? { label: 'Certification requests', href: '/metric-catalog/requests' }
           : undefined
+      }
+      notice={
+        governance && search.approval === 'attention' ? (
+          <Note tone="neutral">{attentionExplanation(bootstrap.user.is_admin)}</Note>
+        ) : undefined
       }
       filter={
         <CatalogFilters
@@ -132,6 +138,7 @@ function MetricCatalogRoute() {
             void navigate({ to: metricPath(row.id), search: detailSearch })
           },
           search.from_chat,
+          search.approval === 'attention',
         ),
         rowKey: (row: MetricRow) => row.id,
         onRowActivate: (row: MetricRow) => {

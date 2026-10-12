@@ -1053,7 +1053,7 @@ function renderUsers(users) {
     tr.innerHTML = `
       <td>
         <a class="user-cell ${hasName ? "" : "no-name"}" href="/admin/users/${encodeURIComponent(u.id)}">
-          <div class="user-avatar" style="background:${avatarColor(u.email || u.id)}">${esc(initials(u))}</div>
+          <div class="user-avatar" aria-hidden="true" style="background:${avatarColor(u.email || u.id)}">${esc(initials(u))}</div>
           <div class="user-meta">
             <span class="name">${esc(u.name || "")}</span>
             <span class="email">${esc(u.email)}</span>
@@ -1087,7 +1087,7 @@ function renderUsers(users) {
           <button type="button" class="pp-more__btn" data-more="${esc(u.id)}"
                   data-user-email="${esc(u.email)}" data-sso="${u.is_sso_user ? "1" : ""}"
                   aria-haspopup="menu" aria-expanded="false"
-                  aria-label="Actions for ${esc(u.email)}">⋯</button>
+                  aria-label="Actions for ${esc(u.email)}"><span aria-hidden="true">⋯</span></button>
         </div>
       </td>`;
     tbody.appendChild(tr);

@@ -214,7 +214,7 @@ class TestModelList:
         /catalog/semantics resolves, so the two pages leave by the same door."""
         _seed_model()
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert '<a class="slb-back" href="/library#lib-defs">' in r.text
         assert "Library" in r.text.split('class="slb-back"', 1)[1].split("</a>", 1)[0]
@@ -222,7 +222,7 @@ class TestModelList:
     def test_list_shows_counts_and_source_badge(self, seeded_app):
         _seed_model(source="manual")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         body = r.text
         assert "retail" in body
@@ -242,7 +242,7 @@ class TestModelList:
     def test_imported_model_carries_the_source_badge(self, seeded_app):
         _seed_model(id="manual/_/kb", slug="kb_retail", source="keboola_metastore")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "Imported from Keboola" in r.text
 
@@ -255,7 +255,7 @@ class TestModelList:
         on its own page."""
         _seed_model(id="manual/_/nosrc", slug="nosrc_retail", source="")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.text
         assert "nosrc_retail" in r.text
         assert "Imported from" not in r.text, "a model with no source is badged as imported"
@@ -272,7 +272,7 @@ class TestModelList:
             validation_errors=["datasets: this document has no datasets"],
         )
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "broken_model" in r.text
         assert "Invalid" in r.text
@@ -281,7 +281,7 @@ class TestModelList:
     def test_non_admin_without_a_grant_does_not_see_the_model(self, seeded_app):
         _seed_model()
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert "retail" not in r.text
 
@@ -296,7 +296,7 @@ class TestModelList:
         (#1707 N5) that cross-link is a TAB of this same page rather than a
         separate one, but its role in the empty state is unchanged."""
         c = seeded_app["client"]
-        admin_r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        admin_r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert admin_r.status_code == 200
         assert 'href="/admin/semantic-sources"' in admin_r.text
         assert "Add a semantic source" in admin_r.text
@@ -304,7 +304,7 @@ class TestModelList:
 
         # A non-admin with nothing readable sees the same empty panel, but
         # the primary CTA (an admin-only action) is absent.
-        no_grant_r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        no_grant_r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert no_grant_r.status_code == 200
         assert 'href="/admin/semantic-sources"' not in no_grant_r.text
         assert "Add a semantic source" not in no_grant_r.text
@@ -314,7 +314,7 @@ class TestModelList:
         row = _seed_model()
         _grant_model(row["id"])
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert "retail" in r.text
 
@@ -328,7 +328,7 @@ class TestModelList:
         _seed_document("dup", doc_a, source="manual")
         _seed_document("dup", doc_b, source="ossie_git")  # coexists (different source), newer
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert r.text.count('href="/semantic-layer/dup"') == 1  # exactly one card for the slug
         d = _overview(seeded_app, "dup/overview")
@@ -356,7 +356,7 @@ class TestSourceRefFilter:
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
         _seed_model(id="manual/_/b", slug="beta", source="ossie_git", source_ref="src-b")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "alpha" in r.text
         assert "beta" not in r.text
@@ -368,7 +368,7 @@ class TestSourceRefFilter:
         _seed_model(id="manual/_/c", slug="charlie", source="ossie_git", source_ref="src-a")
         _grant_model(row["id"])  # analyst can read "alpha" only, not "charlie"
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert "alpha" in r.text
         assert "charlie" not in r.text
@@ -376,21 +376,25 @@ class TestSourceRefFilter:
     def test_unknown_source_ref_renders_the_empty_state_not_an_error(self, seeded_app):
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=does-not-exist", headers=_auth(seeded_app["admin_token"]))
+        r = c.get(
+            "/_legacy/semantic-layer?tab=models&source_ref=does-not-exist", headers=_auth(seeded_app["admin_token"])
+        )
         assert r.status_code == 200
         assert "alpha" not in r.text
 
     def test_banner_falls_back_to_the_raw_source_ref_when_unresolvable(self, seeded_app):
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="legacy-ref-123")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=legacy-ref-123", headers=_auth(seeded_app["admin_token"]))
+        r = c.get(
+            "/_legacy/semantic-layer?tab=models&source_ref=legacy-ref-123", headers=_auth(seeded_app["admin_token"])
+        )
         assert r.status_code == 200
         assert "legacy-ref-123" in r.text
 
     def test_no_banner_when_source_ref_is_absent(self, seeded_app):
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "Showing models from" not in r.text
 
@@ -404,7 +408,7 @@ class TestSourceRefFilter:
         older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
         _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert f"/semantic-layer/dup?model_id={quote(older['id'])}" in r.text
 
@@ -413,7 +417,7 @@ class TestSourceRefFilter:
         browse link must not grow a query param nothing asked for."""
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert 'href="/semantic-layer/alpha"' in r.text
 
@@ -435,7 +439,7 @@ class TestSourceRefFilter:
         monkeypatch.setattr(transports, "resolve_provenance", lambda src: ("keboola_metastore", None))
 
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "alpha" in r.text
         assert "Legacy Keboola project" in r.text
@@ -457,7 +461,7 @@ class TestSourceRefFilter:
         monkeypatch.setattr(transports, "resolve_provenance", lambda src: ("keboola_metastore", "conn-1"))
 
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=ss-legacy", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "keeper" in r.text
         assert "outsider" not in r.text
@@ -472,7 +476,7 @@ class TestSourceRefFilter:
         same way it already does for `q` (`INITIAL_Q`)."""
         _seed_model(id="manual/_/a", slug="alpha", source="ossie_git", source_ref="src-a")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "INITIAL_SOURCE_REF" in r.text
         assert "p.set('source_ref', INITIAL_SOURCE_REF)" in r.text
@@ -488,7 +492,7 @@ class TestSourceRefFilter:
         older = _seed_model(id="manual/_/older", slug="dup", source="ossie_git", source_ref="src-a")
         _seed_model(id="manual/_/newer", slug="dup", source="ossie_upload", source_ref="src-b")
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=models&source_ref=src-a", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         # Pinned by `model_id` (see `test_the_filtered_cards_link_pins_the_exact_row`
         # below) — the bare slug link would resolve to source B's newer row.
@@ -530,7 +534,7 @@ class TestSourceRefFilter:
         glossary_repo().create(id="g1", term="ARR", definition="Annual recurring revenue.", source="manual")
 
         c = seeded_app["client"]
-        r = c.get("/semantic-layer?tab=all_glossary&source_ref=src-b", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer?tab=all_glossary&source_ref=src-b", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert 'class="sl-row__prov">model-a<' in r.text
         assert "Defined directly" not in r.text
@@ -995,7 +999,7 @@ class TestFlatProjectionTabsFold:
 
     def test_every_tab_offers_the_way_back_to_the_others(self, seeded_app):
         for tab in ("models", "all_glossary"):
-            body = self._get(seeded_app, f"/semantic-layer?tab={tab}").text
+            body = self._get(seeded_app, f"/_legacy/semantic-layer?tab={tab}").text
             # The strip is a segmented control now — buckets of one filtered
             # set — so the count rides its own badge instead of the label, and
             # it moves as the reader narrows.
@@ -1006,7 +1010,7 @@ class TestFlatProjectionTabsFold:
     def test_the_metrics_tab_redirects_to_the_metric_catalog_keeping_q(self, seeded_app):
         r = self._get(
             seeded_app,
-            "/semantic-layer?tab=all_metrics&q=arr&model=finance&model=direct&domain=a&domain=b&from_chat=chat_1",
+            "/_legacy/semantic-layer?tab=all_metrics&q=arr&model=finance&model=direct&domain=a&domain=b&from_chat=chat_1",
             follow_redirects=False,
         )
         assert r.status_code == 307
@@ -1037,8 +1041,8 @@ class TestFlatProjectionTabsFold:
             sql="SELECT 1 FROM orders_tbl",
             table_name="orders_tbl",
         )
-        assert "Gated metric" not in self._get(seeded_app, "/semantic-layer", "analyst_token").text
-        assert "Gated metric" in self._get(seeded_app, "/semantic-layer").text
+        assert "Gated metric" not in self._get(seeded_app, "/_legacy/semantic-layer", "analyst_token").text
+        assert "Gated metric" in self._get(seeded_app, "/_legacy/semantic-layer").text
 
     def test_the_readable_model_sweep_runs_once_on_the_metrics_tab(self, seeded_app):
         """The memo from #1850: the model cards, the browse gate and the
@@ -1058,7 +1062,7 @@ class TestFlatProjectionTabsFold:
 
         semantic_models._can_read_model = counting
         try:
-            self._get(seeded_app, "/semantic-layer")
+            self._get(seeded_app, "/_legacy/semantic-layer")
         finally:
             semantic_models._can_read_model = real
         assert len(seen) == 2, f"expected one sweep over the two models, got {len(seen)}: {seen}"
@@ -1104,7 +1108,7 @@ class TestLibrarySemanticSection:
             ]
         }
         _seed_document("kb_retail", doc, source="keboola_metastore")
-        body = seeded_app["client"].get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Imported from Keboola: retail domain." in body
 
     def test_a_rows_own_description_is_not_overridden_by_the_document(self, seeded_app):
@@ -1123,7 +1127,7 @@ class TestLibrarySemanticSection:
             content_hash=row["content_hash"],
             validated_at=None,
         )
-        body = seeded_app["client"].get("/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
+        body = seeded_app["client"].get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"])).text
         assert "Hand-edited row description." in body
         assert "Retail domain: orders and customers." not in body
 
@@ -1166,7 +1170,7 @@ def test_a_term_two_models_declare_does_not_claim_one_of_them(seeded_app):
     glossary_repo().create(id="g-churn", term="Churn", definition="Customers lost.")
 
     c = seeded_app["client"]
-    r = c.get("/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
+    r = c.get("/_legacy/semantic-layer?tab=all_glossary", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "+1 more" in r.text, "a term two documents declare must not be presented as belonging to one of them"
 

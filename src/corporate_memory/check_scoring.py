@@ -15,10 +15,17 @@ REASONS = (
     "stale",
     "audience_not_checkable",
     "directive_flagged",
+    "recheck_passed",
+    "recheck_failed",
+    "recheck_flaky",
 )
 
 ROLE_PROPOSAL = "proposal"
 ROLE_REGRESSION = "regression"
+ROLE_RECHECK = "recheck"
+RECHECK_PASSING = "passing"
+RECHECK_FAILING = "failing"
+RECHECK_FLAKY = "flaky"
 ARM_BASELINE = "baseline"
 ARM_CANDIDATE = "candidate"
 STATUS_VERIFIED = "verified"
@@ -43,6 +50,14 @@ class Verdict:
     reason: str
     baseline_rate: float | None
     candidate_rate: float | None
+
+
+@dataclass(frozen=True)
+class RecheckVerdict:
+    status: str
+    reason: str
+    failing_check_ids: tuple[str, ...]
+    rate: float | None
 
 
 def run_verdict(passes: int, attempts: int, errors: int) -> str:
@@ -96,3 +111,20 @@ def score_evaluation(results: Sequence[ArmResult], *, margin: float) -> Verdict:
     if candidate_rate - baseline_rate < margin - _TOLERANCE:
         return _unverified("no_lift", baseline_rate, candidate_rate)
     return Verdict(STATUS_VERIFIED, "verified", baseline_rate, candidate_rate)
+
+
+def score_recheck(results: Sequence[ArmResult]) -> RecheckVerdict:
+    if not results:
+        return RecheckVerdict(STATUS_UNVERIFIED, "no_checks", (), None)
+    if any(r.errors > 0 for r in results):
+        return RecheckVerdict(STATUS_UNVERIFIED, "error", (), None)
+    if any(r.attempts < r.expected for r in results):
+        return RecheckVerdict(STATUS_UNVERIFIED, "incomplete", (), None)
+    rate = sum(_rate(r) for r in results) / len(results)
+    verdicts = {r.check_id: run_verdict(r.passes, r.attempts, 0) for r in results}
+    failing = tuple(sorted(check_id for check_id, verdict in verdicts.items() if verdict == "fail"))
+    if failing:
+        return RecheckVerdict(RECHECK_FAILING, "recheck_failed", failing, rate)
+    if all(verdict == "pass" for verdict in verdicts.values()):
+        return RecheckVerdict(RECHECK_PASSING, "recheck_passed", (), rate)
+    return RecheckVerdict(RECHECK_FLAKY, "recheck_flaky", (), rate)

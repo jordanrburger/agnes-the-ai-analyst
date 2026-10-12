@@ -43,8 +43,14 @@ import {
 } from '../../features/semantic-layer/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
 
+function legacyTab(raw: Record<string, unknown>): LayerTab | undefined {
+  const glossary = typeof window !== 'undefined' && window.location.hash === '#glossary'
+  if (String(raw.legacy) === '1') return glossary ? 'all_glossary' : 'all_metrics'
+  return glossary && raw.tab == null ? 'all_glossary' : undefined
+}
+
 function validateSearch(raw: Record<string, unknown>): LayerSearch {
-  const tab = LAYER_TABS.find((t) => t === raw.tab)
+  const tab = LAYER_TABS.find((t) => t === raw.tab) ?? legacyTab(raw)
   const sort = LAYER_SORTS.find((s) => s === raw.sort)
   const q = raw.q == null ? '' : String(raw.q)
   const source_ref = raw.source_ref == null ? '' : String(raw.source_ref)

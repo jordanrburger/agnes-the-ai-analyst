@@ -12,6 +12,8 @@ import httpx
 
 from scripts.eval.arms import ChatSurface
 
+SIDE_WORKLOADS = frozenset({"auto_title"})
+LEDGER_FLUSH_S = 35.0
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
 
 
@@ -46,6 +48,16 @@ class Admin:
         response.raise_for_status()
         return response
 
+    def session_rows(self, session_id: str) -> list[dict]:
+        params = {"session_id": session_id, "limit": 1000}
+        return list(self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"])
+
+    def session_calls(self, session_id: str) -> list[dict]:
+        return [row for row in self.session_rows(session_id) if row.get("workload") not in SIDE_WORKLOADS]
+
+    def session_models(self, session_id: str) -> list[str]:
+        return turn_models(self.session_calls(session_id))
+
     def user_costs(self) -> dict[str, dict[str, float]]:
         body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}).json()
         return {str(g.get("key")): {k: float(g.get(k) or 0) for k in TOKEN_KINDS} for g in body.get("groups", [])}
@@ -79,6 +91,34 @@ class Admin:
         agent_id = self.default_agent(pat)
         self.request("PUT", f"/api/v1/agents/{agent_id}", token=pat, json={"memory_write_mode": "auto"})
         return BenchUser(email=email, user_id=user_id, agent_id=agent_id, pat=pat)
+
+
+def turn_models(calls: list[dict]) -> list[str]:
+    return sorted(
+        {
+            str(call.get("model_response") or call.get("model_requested"))
+            for call in calls
+            if call.get("workload") not in SIDE_WORKLOADS
+        }
+    )
+
+
+def turn_failure(calls: list[dict]) -> str | None:
+    turn = sorted(
+        (c for c in calls if c.get("workload") not in SIDE_WORKLOADS),
+        key=lambda c: (str(c.get("created_at") or ""), str(c.get("id") or "")),
+    )
+    if not turn or turn[-1].get("status") == "ok":
+        return None
+    last = turn[-1]
+    return f"{last.get('status')}: {last.get('error_type') or 'no error type'} (HTTP {last.get('http_status')})"
+
+
+def is_model(observed: str, pinned: str) -> bool:
+    if observed == pinned:
+        return True
+    snapshot = observed.removeprefix(f"{pinned}-")
+    return snapshot != observed and snapshot.isdigit()
 
 
 def load_pool(instance_dir: Path) -> list[BenchUser]:

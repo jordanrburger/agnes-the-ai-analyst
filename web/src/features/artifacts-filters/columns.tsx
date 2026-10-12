@@ -1,4 +1,4 @@
-import { Badge, Button, Checkbox, DropdownMenu, StatusDot, Toggle, Tooltip } from '@keboola/design'
+import { Badge, Button, Checkbox, DropdownMenu, Toggle, Tooltip } from '@keboola/design'
 import {
   Activity,
   Bot,
@@ -12,6 +12,7 @@ import {
 } from '@keboola/design/icons'
 import { useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import type { Column } from '../../patterns'
+import { STATUS_INK } from '../../theme/status-ink'
 import { Snippet } from './Snippet'
 import { plural } from './format'
 import { T } from './styles'
@@ -179,11 +180,7 @@ function statusMark(row: ArtifactRowData) {
 function StatusCell({ row }: { row: ArtifactRowData }) {
   const mark = statusMark(row)
   return (
-    <span
-      className="tw:flex tw:items-center tw:gap-2 tw:whitespace-nowrap tw:text-sm"
-      style={{ color: T.textSecondary }}
-    >
-      <StatusDot status={mark.status} size="large" />
+    <span className="tw:whitespace-nowrap tw:text-sm" style={STATUS_INK[mark.status]}>
       {mark.label}
     </span>
   )
@@ -657,7 +654,6 @@ export function ArtifactCard({
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
   const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
   const meta = [
-    seen(ctx, 'status') ? statusMark(row).label : null,
     seen(ctx, 'made_by')
       ? agent
         ? `${agent}, ${agentOwner(row, ctx.me)}`
@@ -692,15 +688,19 @@ export function ArtifactCard({
           {tags}
         </span>
       )}
-      {meta.length > 0 && (
+      {(meta.length > 0 || seen(ctx, 'status')) && (
         <span
           className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5 tw:text-xs"
           style={{ color: T.textMuted }}
         >
-          {seen(ctx, 'status') && <StatusDot status={statusMark(row).status} />}
+          {seen(ctx, 'status') && (
+            <span className="tw:whitespace-nowrap" style={STATUS_INK[statusMark(row).status]}>
+              {statusMark(row).label}
+            </span>
+          )}
           {meta.map((part, i) => (
             <span key={part + i} className="tw:whitespace-nowrap">
-              {i > 0 ? `· ${part}` : part}
+              {i > 0 || seen(ctx, 'status') ? `· ${part}` : part}
             </span>
           ))}
         </span>

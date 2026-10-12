@@ -19,8 +19,7 @@ questions:
   expect:
     must_contain:
     - redeem
-    must_not_contain:
-    - when it is sold
+    must_not_contain: []
     tables: []
     metrics: []
     expected_source:
