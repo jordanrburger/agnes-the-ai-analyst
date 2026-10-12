@@ -25,9 +25,8 @@ _UNANCHORED_IN_SHAREPOINT_COLLECTION = (
     "SELECT cf.id FROM corpus_files cf "
     "WHERE cf.sp_origin = 'non_sharepoint' "
     "AND NOT EXISTS (SELECT 1 FROM corpus_file_sources s WHERE s.corpus_file_id = cf.id) "
-    "AND EXISTS (SELECT 1 FROM corpus_files o WHERE o.corpus_id = cf.corpus_id AND ("
-    "o.sp_origin = 'sharepoint' OR EXISTS (SELECT 1 FROM corpus_file_sources os "
-    "WHERE os.corpus_file_id = o.id AND os.source_stable_id LIKE 'graph:%')))"
+    "AND EXISTS (SELECT 1 FROM corpus_file_sources os "
+    "WHERE os.corpus_id = cf.corpus_id AND os.source_stable_id LIKE 'graph:%')"
 )
 
 
