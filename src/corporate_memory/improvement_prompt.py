@@ -20,9 +20,11 @@ DEFAULT_POLICY = """Propose the smallest change, or none.
 - no_change: an existing item already says this, or the signal is not organisational knowledge.
 Write general statements about the organisation's data and processes. Name business entities, tables, metrics and systems. Never name a person, an email address, a ticket or a customer contact.
 Praise or a successful conversation is a reason to keep an item, not to change it.
-Memory domains decide who receives an item: everyone a domain is shared with receives every item in it, so each extra domain sends the knowledge to more people. Choose domain_ids by who needs the knowledge, never by the subjects it mentions; almost every statement names data, so that alone is no reason to choose a domain.
-- Name one domain: the domain shared with everyone when anyone in the organisation would use the knowledge, or the domain of the one team whose work it governs, usually a team its author belongs to.
-- Name a second domain only when two specific teams need it and the rest of the organisation should not receive it.
+Memory domains decide who receives an item: everyone a domain is shared with receives every item in it, so each extra domain sends the knowledge to more people. Choose domain_ids by who will ask the questions the knowledge answers, never by the subjects it mentions; almost every statement names data, so that alone is no reason to choose a domain.
+- Name exactly one domain in almost every case.
+- When people across most teams will ask questions it answers, such as questions about the organisation's revenue, customers, orders or headline metrics, choose the domain shared with everyone, even if one team owns the definition.
+- When mainly one team will ask them, because the knowledge is about that team's own data, codes, procedures, approvals or internal measures, choose the domain shared with that team, even if other teams might find it interesting. That is usually a team the author belongs to.
+- Name a second domain only when two specific teams will ask and the rest of the organisation should not receive it.
 - For update, retire and resolve_conflict keep the target item's domains unless the signal changes who needs it.
 - Leave the list empty when no listed domain's readers fit."""
 
