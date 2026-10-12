@@ -141,6 +141,41 @@ def _user_id(email: str) -> str:
     return "corpus-" + email.split("@")[0]
 
 
+def _semantic_document(corpus: Corpus) -> dict:
+    company = corpus.company
+    glossary = [{"term": g["term"], "definition": g.get("text") or ""} for g in company.glossary if g.get("term")]
+    model = {
+        "name": "outfitters",
+        "datasets": [{"name": name, "source": name, "fields": []} for name in company.modeled_datasets],
+        "metrics": [{"name": metric.rsplit("/", 1)[-1]} for metric in company.modeled_metrics],
+        "custom_extensions": [{"vendor_name": "AGNES", "data": json.dumps({"glossary": glossary})}],
+    }
+    return {"version": "0.2.0.dev0", "semantic_model": [model]}
+
+
+def _seed_semantic_model(corpus: Corpus) -> None:
+    from src.repositories import semantic_model_repo
+
+    if not corpus.company.modeled_datasets and not corpus.company.modeled_metrics:
+        return
+    document = _semantic_document(corpus)
+    semantic_model_repo().upsert(
+        id="corpus/outfitters",
+        slug="outfitters",
+        name="Example Outfitters",
+        description="corpus semantic model",
+        document=yaml.safe_dump(document),
+        document_json=document,
+        spec_version=document["version"],
+        content_hash="corpus",
+        source="manual",
+        source_ref=None,
+        status="valid",
+        validation_errors=[],
+        validated_at=datetime.now(UTC),
+    )
+
+
 def _seed(corpus: Corpus) -> tuple[dict[str, str], dict[str, str]]:
     from src.repositories import memory_domains_repo, memory_items_repo
     from src.repositories.memory_items_pg import new_item_id
@@ -172,6 +207,7 @@ def _seed(corpus: Corpus) -> tuple[dict[str, str], dict[str, str]]:
             created_by="corpus",
         )
         seeded[item["id"]] = lesson_id
+    _seed_semantic_model(corpus)
     return domain_ids, seeded
 
 

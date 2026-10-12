@@ -42,6 +42,9 @@ class Company:
     datasets: tuple[str, ...]
     metrics: tuple[str, ...]
     contacts: tuple[str, ...]
+    glossary: tuple[dict, ...] = ()
+    modeled_datasets: tuple[str, ...] = ()
+    modeled_metrics: tuple[str, ...] = ()
 
     def user(self, email: str) -> dict | None:
         return next((u for u in self.users if u.get("email") == email), None)
@@ -108,6 +111,9 @@ def _company(path: Path) -> Company:
         datasets=tuple(raw.get("datasets") or ()),
         metrics=tuple(raw.get("metrics") or ()),
         contacts=tuple(raw.get("contacts") or ()),
+        glossary=tuple(raw.get("glossary") or ()),
+        modeled_datasets=tuple((raw.get("semantic_model") or {}).get("datasets") or ()),
+        modeled_metrics=tuple((raw.get("semantic_model") or {}).get("metrics") or ()),
     )
 
 

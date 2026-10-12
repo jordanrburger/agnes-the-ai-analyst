@@ -16,7 +16,7 @@ in the image.
 
 ```
 cbb/
-  company.yaml                users, groups, domains, datasets, metrics, glossary, contacts
+  company.yaml                users, groups, domains, datasets, metrics, glossary, contacts, semantic_model
   conversations/<id>.jsonl    one Claude Code analyst session per file
   labels/<id>.yaml            criterion-2 labels, one file per conversation
   lessons/<id>.yaml           one lesson each: statement, audience, route, questions
@@ -53,6 +53,8 @@ expected:
 - **`failure_tags`:** `instance_state`, `restates_source`, `one_off`, `wrong`, `duplicate`.
 - **`action: semantic`:** a source gap whose fix belongs in the semantic layer. A memory proposal for it is not
   accepted. `create` on a source gap means a table no semantic model covers, where a memory item is the stopgap.
+  `company.yaml`'s `semantic_model` block names the modelled datasets and metrics, and the criterion-2 harness seeds
+  them, with the glossary, as one semantic model before the run.
 
 ### `lessons/<id>.yaml`
 
