@@ -165,14 +165,6 @@ def bound_file_ids_sql(sets: ReadableSets) -> tuple[str, dict[str, Any]]:
     return _BOUND_FILE_IDS, _sets_param(sets)
 
 
-def bound_file_left_join_sql(file_id_col: str, sets: ReadableSets) -> tuple[str, dict[str, Any]]:
-    text = (
-        f"LEFT JOIN sp_file_bindings rs_b ON rs_b.corpus_file_id = {file_id_col} "
-        "AND rs_b.binding_state = 'verified' AND rs_b.acl_set_id = ANY(:rs_sp_sets)"
-    )
-    return text, _sets_param(sets)
-
-
 def bound_file_exists_sql(file_id_col: str, sets: ReadableSets) -> tuple[str, dict[str, Any]]:
     text = (
         f"EXISTS (SELECT 1 FROM sp_file_bindings b WHERE b.corpus_file_id = {file_id_col} "
