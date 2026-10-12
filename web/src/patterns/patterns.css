@@ -4364,3 +4364,11 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   font-weight: revert-layer;
   color: revert-layer;
 }
+
+button[aria-pressed='true'][data-state='on'],
+[role='group'] > [role='radio'][data-state='on'] {
+  background: var(--ds-primary);
+  border-color: var(--ds-primary);
+  color: var(--ds-text-inverse);
+  box-shadow: none;
+}
