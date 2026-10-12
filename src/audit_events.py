@@ -2326,6 +2326,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin (re)generated a SharePoint connection's Graph change-notification webhook secret.",
     ),
+    "sharepoint_connection.webhook_secret_status_read": AuditEvent(
+        "sharepoint_connection.webhook_secret_status_read",
+        "read",
+        "An admin checked whether a SharePoint connection has a Graph change-notification webhook secret.",
+    ),
+    "sharepoint_connection.webhook_secret_delete": AuditEvent(
+        "sharepoint_connection.webhook_secret_delete",
+        "mutation",
+        "An admin deleted a SharePoint connection's Graph change-notification webhook secret.",
+    ),
     "webhook.sharepoint_received": AuditEvent(
         "webhook.sharepoint_received",
         "system",

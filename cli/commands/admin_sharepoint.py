@@ -134,7 +134,7 @@ from rich.console import Console
 from rich.table import Table
 
 from cli.client import api_get, api_patch, api_post
-from cli.commands.admin_sharepoint_access import access_app
+from cli.commands.admin_sharepoint_access import access_app, webhook_secret_app
 from cli.query_hints import sharepoint_connection_not_found_hint
 
 admin_sharepoint_app = typer.Typer(help="Admin: SharePoint connector maintenance triggers")
@@ -149,6 +149,7 @@ admin_sharepoint_app.add_typer(collections_app, name="collections")
 admin_sharepoint_app.add_typer(acl_app, name="acl")
 admin_sharepoint_app.add_typer(graph_app, name="facts")
 admin_sharepoint_app.add_typer(access_app, name="access")
+admin_sharepoint_app.add_typer(webhook_secret_app, name="webhook-secret")
 
 # `runs` renders a nine-column table (connection through error). A default,
 # terminal-detected width truncates every cell to a few characters when

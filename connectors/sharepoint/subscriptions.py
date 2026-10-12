@@ -85,6 +85,7 @@ from urllib.parse import urlsplit
 from connectors.sharepoint import graph_client
 from connectors.sharepoint.graph_client import SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
+from connectors.sharepoint.webhook_secret import webhook_secret
 from src.repositories import source_connections_repo
 
 logger = logging.getLogger(__name__)
@@ -262,14 +263,15 @@ def subscription_state(connection: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         expires_at = item.get("expires_at")
         fingerprint = item.get("client_state_hash")
-        rows.append(
-            {
-                "drive_id": drive_id,
-                "subscription_id": subscription_id,
-                "expires_at": expires_at if isinstance(expires_at, str) else None,
-                "client_state_hash": fingerprint if isinstance(fingerprint, str) else None,
-            }
-        )
+        row = {
+            "drive_id": drive_id,
+            "subscription_id": subscription_id,
+            "expires_at": expires_at if isinstance(expires_at, str) else None,
+            "client_state_hash": fingerprint if isinstance(fingerprint, str) else None,
+        }
+        if item.get("security") is True:
+            row["security"] = True
+        rows.append(row)
     return rows
 
 
@@ -299,6 +301,26 @@ def _client_state_stale(record: Dict[str, Any], secret: str) -> bool:
     instance just because it cannot prove otherwise."""
     stored = record.get("client_state_hash")
     return isinstance(stored, str) and stored != client_state_fingerprint(secret)
+
+
+SECURITY_PREFER = "includesecuritywebhooks"
+
+
+def subscription_spec(drive_managed: bool) -> Dict[str, Any]:
+    return {"prefer": SECURITY_PREFER if drive_managed else None, "security": drive_managed}
+
+
+def _managed_drive_ids(connection_id: str) -> set:
+    from src.repositories import RequiresPostgresBackend, sharepoint_drive_sync_repo
+
+    try:
+        return {d["drive_id"] for d in sharepoint_drive_sync_repo().managed_drives(connection_id)}
+    except RequiresPostgresBackend:
+        return set()
+
+
+def _record_stale(record: Dict[str, Any], secret: str, spec: Dict[str, Any]) -> bool:
+    return _client_state_stale(record, secret) or bool(record.get("security")) != spec["security"]
 
 
 def _persist_state(connection_id: str, records: List[Dict[str, Any]]) -> None:
@@ -406,8 +428,8 @@ def _require_receiver_enabled() -> None:
 
 
 def _require_secret(connection: Dict[str, Any]) -> str:
-    secret = (connection.get("config") or {}).get("webhook_secret")
-    if not isinstance(secret, str) or not secret:
+    secret = webhook_secret(str(connection.get("id")))
+    if not secret:
         raise SubscriptionError(
             "webhook_secret_missing",
             "no webhook secret minted for this connection — POST /api/admin/sharepoint/connections/"
@@ -490,12 +512,13 @@ async def ensure_subscriptions(
     now = now or datetime.now(timezone.utc)
     wanted, skipped = _scope_drive_ids(connection)
     existing = {rec["drive_id"]: rec for rec in subscription_state(connection)}
+    managed = _managed_drive_ids(connection["id"])
 
     resolve_url = _notification_url_resolver(connection["id"], request)
     if any(
         drive_id not in existing
         or _is_expired(existing[drive_id].get("expires_at"), now)
-        or _client_state_stale(existing[drive_id], secret)
+        or _record_stale(existing[drive_id], secret, subscription_spec(drive_id in managed))
         for drive_id in wanted
     ):
         resolve_url()  # eager refusal: this call is definitely creating
@@ -513,6 +536,7 @@ async def ensure_subscriptions(
             resolve_url=resolve_url,
             client_state=secret,
             now=now,
+            spec=subscription_spec(drive_id in managed),
         )
         results.append(outcome["result"])
         counts[outcome["result"]["action"]] += 1
@@ -588,13 +612,15 @@ async def _ensure_one_drive(
     resolve_url: _NotificationUrlResolver,
     client_state: str,
     now: datetime,
+    spec: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """One drive's create-or-renew decision, isolated so a raise here can
     only ever cost this drive. Returns ``{"result": <per-drive row>,
     "record": <state row or None>}``."""
     expiration = _graph_expiry(now)
+    spec = spec or subscription_spec(False)
 
-    if record is not None and _client_state_stale(record, client_state):
+    if record is not None and _record_stale(record, client_state, spec):
         # The webhook secret was rotated since this subscription was created.
         # Graph will not let us change a subscription's `clientState`, and
         # the receiver drops every notification signed with the old one — so
@@ -602,7 +628,7 @@ async def _ensure_one_drive(
         # left pushing an unverifiable clientState is dropped silently by the
         # receiver, which is wasteful but never wrong, and must not stop the
         # replacement from being created.
-        logger.info("sharepoint subscriptions: clientState rotated for drive %s; re-creating", drive_id)
+        logger.info("sharepoint subscriptions: record for drive %s is stale; re-creating", drive_id)
         await _delete_one(token, record["subscription_id"])
         record = None
 
@@ -637,6 +663,8 @@ async def _ensure_one_drive(
                 "expires_at": expires_at,
                 "client_state_hash": record.get("client_state_hash") or client_state_fingerprint(client_state),
             }
+            if record.get("security"):
+                new_record["security"] = True
             return {
                 "result": {
                     "drive_id": drive_id,
@@ -666,6 +694,7 @@ async def _ensure_one_drive(
                 "expirationDateTime": expiration,
                 "clientState": client_state,
             },
+            prefer=spec["prefer"],
         )
     except SharePointGraphError as exc:
         logger.warning("sharepoint subscriptions: create failed for drive %s: %s", drive_id, exc)
@@ -693,6 +722,7 @@ async def _ensure_one_drive(
             "subscription_id": subscription_id,
             "expires_at": expires_at,
             "client_state_hash": client_state_fingerprint(client_state),
+            **({"security": True} if spec["security"] else {}),
         },
     }
 
@@ -792,9 +822,11 @@ def connection_needs_renewal(connection: Dict[str, Any], now: datetime) -> bool:
         return True
     if any(drive_id not in set(wanted) for drive_id in records):
         return True
-    secret = (connection.get("config") or {}).get("webhook_secret")
-    if isinstance(secret, str) and secret and any(_client_state_stale(rec, secret) for rec in records.values()):
-        return True
+    secret = webhook_secret(str(connection.get("id")))
+    if secret:
+        managed = _managed_drive_ids(connection["id"])
+        if any(_record_stale(rec, secret, subscription_spec(rec["drive_id"] in managed)) for rec in records.values()):
+            return True
     return any(_needs_renewal(records[drive_id].get("expires_at"), now) for drive_id in wanted)
 
 

@@ -5,9 +5,12 @@ from typing import Any
 
 import typer
 
-from cli.client import api_get, api_post
+from cli.client import api_delete, api_get, api_post
 
 access_app = typer.Typer(help="Document permissions: permission walks, membership snapshots, consent check")
+
+
+webhook_secret_app = typer.Typer(help="Graph change-notification secret of a SharePoint connection")
 
 
 def _path(connection_id: str, suffix: str = "") -> str:
@@ -94,3 +97,37 @@ def access_consent_check(
         state = {True: "ok", False: "FAILED", None: "skipped"}[check.get("ok")]
         detail = f" ({check['detail']})" if check.get("detail") else ""
         typer.echo(f"{check['check']}: {state}{detail}")
+
+
+def _secret_path(connection_id: str) -> str:
+    return f"/api/admin/sharepoint/connections/{connection_id}/webhook/secret"
+
+
+@webhook_secret_app.command("status")
+def webhook_secret_status(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
+    """Show whether the connection has a webhook secret and whether it is in the vault."""
+    body = _body_or_exit(api_get(_secret_path(connection_id)))
+    typer.echo(f"secret set: {body['has_secret']}, in vault: {body['in_vault']}")
+
+
+@webhook_secret_app.command("rotate")
+def webhook_secret_rotate(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
+    """Generate a new webhook secret. A walked connection keeps it in the vault and it is not shown."""
+    body = _body_or_exit(api_post(f"/api/admin/sharepoint/connections/{connection_id}/webhook"))
+    typer.echo(f"webhook url: {body['webhook_url']}")
+    if body.get("secret"):
+        typer.echo(f"secret: {body['secret']}")
+    else:
+        typer.echo("secret stored in the vault; run subscriptions ensure to apply it")
+
+
+@webhook_secret_app.command("delete")
+def webhook_secret_delete(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
+    """Delete the connection's webhook secret."""
+    _body_or_exit_empty(api_delete(_secret_path(connection_id)))
+    typer.echo("deleted")
+
+
+def _body_or_exit_empty(resp: Any) -> None:
+    if resp.status_code != 204:
+        _body_or_exit(resp, ok=())

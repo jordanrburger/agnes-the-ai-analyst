@@ -3006,6 +3006,10 @@ _EXEMPT: dict[str, str] = {
         "subscription create call — admin-only wizard bookkeeping, no analyst "
         "CLI/MCP analogue"
     ),
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "write-only vault secret of the Graph change-notification receiver — CLI-reachable (agnes admin "
+        "sharepoint webhook-secret status|rotate|delete), never MCP-exposed: vault writes are not MCP tools"
+    ),
     # Graph subscription lifecycle (connectors/sharepoint/subscriptions.py) —
     # same admin/scheduler maintenance class as the extract / run-due /
     # webhook rows above: an admin wiring one connection's near-real-time

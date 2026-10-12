@@ -92647,7 +92647,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/webhook": {
       "post": {
-        "description": "(Re)generate this connection's Graph change-notification receiver\nsecret and return the receiver URL alongside it. The secret becomes the\n``clientState`` of every Graph drive subscription\n``POST .../subscriptions/ensure`` (below) creates for this connection;\nthe URL is what those subscriptions push to.\n\nAlways mints a FRESH random secret \u2014 there is no \"read the current\none\" verb, matching the outbound-webhook pattern\n(``app/api/agent_webhooks.py``): a caller who wants to see it again\ncalls this again, which also rotates it, invalidating whatever Graph\nsubscription was signed with the old value. A rotation does NOT rewrite\na live subscription's ``clientState`` (Graph treats it as immutable), so\nfollow a rotation with ``POST .../subscriptions/ensure`` \u2014 every\nnotification signed with the old secret is dropped silently by the\nreceiver until you do.\n\nUnlike the outbound-webhook secret, this one is NOT hidden after\ncreation: it lives in this connection's own ``config.webhook_secret``\n(see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust\nboundary ``config.tenant_id``/``client_id`` already sit behind, so any\nadmin who can ``GET`` this connection can also read it back later. That\nis an admin-to-admin visibility question, not a public one \u2014 the\nreceiver route (``app/api/sharepoint_webhooks.py``) never returns it and\nverifies every notification's ``clientState`` against it in constant\ntime.",
+        "description": "(Re)generate this connection's Graph change-notification receiver\nsecret and return the receiver URL alongside it. The secret becomes the\n``clientState`` of every Graph drive subscription\n``POST .../subscriptions/ensure`` (below) creates for this connection;\nthe URL is what those subscriptions push to.\n\nAlways mints a FRESH random secret \u2014 there is no \"read the current\none\" verb, matching the outbound-webhook pattern\n(``app/api/agent_webhooks.py``): a caller who wants to see it again\ncalls this again, which also rotates it, invalidating whatever Graph\nsubscription was signed with the old value. A rotation does NOT rewrite\na live subscription's ``clientState`` (Graph treats it as immutable), so\nfollow a rotation with ``POST .../subscriptions/ensure`` \u2014 every\nnotification signed with the old secret is dropped silently by the\nreceiver until you do.\n\nFor a connection with no managed drive the secret lives in this\nconnection's own ``config.webhook_secret`` and is returned here; for a\nwalked connection it is written to the vault and never returned\n(``{\"webhook_url\", \"has_secret\": true}``). The receiver verifies every\nnotification's ``clientState`` against it in constant time.",
         "operationId": "rotate_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_post",
         "parameters": [
           {
@@ -92703,6 +92703,129 @@
           }
         },
         "summary": "Rotate Webhook Secret",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": {
+      "delete": {
+        "description": "Delete the connection's Graph change-notification secret (vault row and any legacy config copy).\nNotifications are dropped until a new secret is rotated in and the subscriptions are ensured again.",
+        "operationId": "remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Webhook Secret",
+        "tags": [
+          "admin"
+        ]
+      },
+      "get": {
+        "description": "Whether a Graph change-notification secret is set for the connection and whether it lives in the\nvault. The value is never returned.",
+        "operationId": "webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Webhook Secret Status Api Admin Sharepoint Connections  Connection Id  Webhook Secret Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Webhook Secret Status",
         "tags": [
           "admin"
         ]

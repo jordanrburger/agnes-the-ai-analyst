@@ -2021,6 +2021,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/extract
 - /api/admin/sharepoint/extraction/run-due
 - /api/admin/sharepoint/connections/{connection_id}/webhook
+- /api/admin/sharepoint/connections/{connection_id}/webhook/secret
 - /api/admin/sharepoint/connections/{connection_id}/subscriptions/ensure
 - /api/admin/sharepoint/connections/{connection_id}/subscriptions
 - /api/admin/sharepoint/subscriptions/run-due
@@ -2442,6 +2443,16 @@ of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
 admin sharepoint access status|walk|membership-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. Reads do not use
 this data yet.
+
+`POST …/connections/{id}/webhook` rotates the Graph change-notification secret.
+For a connection with no walked drive it is stored in the connection config and
+returned; for a walked connection it is written to the vault row
+`sharepoint/<connection_id>/webhook_secret` and the answer is `{webhook_url,
+has_secret: true}` without the secret. `GET …/webhook/secret` answers
+`{has_secret, in_vault}` and `DELETE …/webhook/secret` removes the vault row
+and any legacy config copy (`204`); neither returns the value. CLI: `agnes
+admin sharepoint webhook-secret status|rotate|delete`. `GET …/access` lists the
+drive's `subscriptions` with their `security` flag.
 
 `POST …/acl-sync` is the admin "sync now" trigger for the
 `sharepoint-acl-sync` job (spec §5.1) — enqueues

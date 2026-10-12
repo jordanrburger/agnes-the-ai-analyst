@@ -10495,18 +10495,40 @@ export interface paths {
          *     notification signed with the old secret is dropped silently by the
          *     receiver until you do.
          *
-         *     Unlike the outbound-webhook secret, this one is NOT hidden after
-         *     creation: it lives in this connection's own ``config.webhook_secret``
-         *     (see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust
-         *     boundary ``config.tenant_id``/``client_id`` already sit behind, so any
-         *     admin who can ``GET`` this connection can also read it back later. That
-         *     is an admin-to-admin visibility question, not a public one — the
-         *     receiver route (``app/api/sharepoint_webhooks.py``) never returns it and
-         *     verifies every notification's ``clientState`` against it in constant
-         *     time.
+         *     For a connection with no managed drive the secret lives in this
+         *     connection's own ``config.webhook_secret`` and is returned here; for a
+         *     walked connection it is written to the vault and never returned
+         *     (``{"webhook_url", "has_secret": true}``). The receiver verifies every
+         *     notification's ``clientState`` against it in constant time.
          */
         post: operations["rotate_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/webhook/secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Webhook Secret Status
+         * @description Whether a Graph change-notification secret is set for the connection and whether it lives in the
+         *     vault. The value is never returned.
+         */
+        get: operations["webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove Webhook Secret
+         * @description Delete the connection's Graph change-notification secret (vault row and any legacy config copy).
+         *     Notifications are dropped until a new secret is rotated in and the subscriptions are ensured again.
+         */
+        delete: operations["remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -70920,6 +70942,100 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    webhook_secret_status_api_admin_sharepoint_connections__connection_id__webhook_secret_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_webhook_secret_api_admin_sharepoint_connections__connection_id__webhook_secret_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

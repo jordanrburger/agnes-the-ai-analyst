@@ -206,6 +206,7 @@ from connectors.sharepoint.graph_client import (
 )
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.site_split import format_group_name, pack_folders_into_groups
+from connectors.sharepoint.webhook_secret import store_rotated_secret
 from src.repositories import (
     connection_secrets_repo,
     corpus_file_events_repo,
@@ -4049,21 +4050,17 @@ async def rotate_webhook_secret(
     notification signed with the old secret is dropped silently by the
     receiver until you do.
 
-    Unlike the outbound-webhook secret, this one is NOT hidden after
-    creation: it lives in this connection's own ``config.webhook_secret``
-    (see ``SHAREPOINT_SERVER_WRITTEN_CONFIG_KEYS``), the same trust
-    boundary ``config.tenant_id``/``client_id`` already sit behind, so any
-    admin who can ``GET`` this connection can also read it back later. That
-    is an admin-to-admin visibility question, not a public one — the
-    receiver route (``app/api/sharepoint_webhooks.py``) never returns it and
-    verifies every notification's ``clientState`` against it in constant
-    time.
+    For a connection with no managed drive the secret lives in this
+    connection's own ``config.webhook_secret`` and is returned here; for a
+    walked connection it is written to the vault and never returned
+    (``{"webhook_url", "has_secret": true}``). The receiver verifies every
+    notification's ``clientState`` against it in constant time.
     """
     row = _sharepoint_connection_or_404(connection_id)
     secret = secrets.token_hex(32)
-    new_config = {**(row.get("config") or {}), "webhook_secret": secret}
-    source_connections_repo().update(connection_id, config=new_config)
-
+    vaulted = store_rotated_secret(connection_id, secret)
+    if not vaulted:
+        source_connections_repo().update(connection_id, config={**(row.get("config") or {}), "webhook_secret": secret})
     webhook_url = f"{public_base_url(request=request)}/api/webhooks/sharepoint/{connection_id}"
     log_safe(
         user_id=user.get("id"),
@@ -4071,7 +4068,7 @@ async def rotate_webhook_secret(
         resource=f"source_connection:{connection_id}",
     )
     logger.info("sharepoint connection %s: webhook secret rotated", connection_id)
-    return {"webhook_url": webhook_url, "secret": secret}
+    return {"webhook_url": webhook_url, **({"has_secret": True} if vaulted else {"secret": secret})}
 
 
 class ExtractionRunOptions(BaseModel):

@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.api.admin_sharepoint import _require_sharepoint_enabled, _sharepoint_connection_or_404
 from app.auth.access import require_admin
@@ -31,6 +31,7 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
     membership snapshots, and readiness for the `document` read model."""
     from connectors.sharepoint.drive_paths import connection_collection_ids
     from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
+    from connectors.sharepoint.subscriptions import subscription_state
     from src.repositories import sharepoint_acl_repo, sharepoint_memberships_repo
     from src.sharepoint_access.origin import classification_pending
     from src.sharepoint_access.settings import access_settings
@@ -62,6 +63,10 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
         "connection_id": connection_id,
         "max_age_hours": settings.max_age_hours,
         "drives": drives,
+        "subscriptions": [
+            {"drive_id": r["drive_id"], "expires_at": r["expires_at"], "security": bool(r.get("security"))}
+            for r in subscription_state(row)
+        ],
         "entries": acl.exclusion_counts(connection_id),
         "site_groups": members.site_group_status(connection_id),
         "sites": members.site_policies(connection_id),
@@ -121,6 +126,32 @@ async def refresh_memberships_now(connection_id: str, user: dict = Depends(requi
         params={},
     )
     return {"job_id": job["id"] if job else None, "deduped": bool(job and job.get("deduped"))}
+
+
+@router.get("/connections/{connection_id}/webhook/secret")
+async def webhook_secret_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Whether a Graph change-notification secret is set for the connection and whether it lives in the
+    vault. The value is never returned."""
+    from connectors.sharepoint.webhook_secret import secret_status
+
+    _sharepoint_connection_or_404(connection_id)
+    return secret_status(connection_id)
+
+
+@router.delete("/connections/{connection_id}/webhook/secret", status_code=204)
+async def remove_webhook_secret(connection_id: str, user: dict = Depends(require_admin)) -> Response:
+    """Delete the connection's Graph change-notification secret (vault row and any legacy config copy).
+    Notifications are dropped until a new secret is rotated in and the subscriptions are ensured again."""
+    from connectors.sharepoint.webhook_secret import delete_webhook_secret
+
+    _sharepoint_connection_or_404(connection_id)
+    delete_webhook_secret(connection_id)
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint_connection.webhook_secret_delete",
+        resource=f"source_connection:{connection_id}",
+    )
+    return Response(status_code=204)
 
 
 async def _probe(name: str, call: Any) -> dict[str, Any]:

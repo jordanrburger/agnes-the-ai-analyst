@@ -282,6 +282,9 @@ POSTURE: dict[str, str] = {
     # (Re)generates the Graph change-notification receiver's shared secret.
     # Handler writes its own row (log_safe), same as scope_confirm above.
     "POST /api/admin/sharepoint/connections/{connection_id}/webhook": "sharepoint_connection.webhook_secret_rotate",
+    "DELETE /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "sharepoint_connection.webhook_secret_delete"
+    ),
     # Graph subscription lifecycle (connectors/sharepoint/subscriptions.py) —
     # the half that tells Graph to push at all. Both connection-scoped
     # handlers write their OWN row (log_safe, on the success AND the typed-
@@ -1332,6 +1335,9 @@ READ_POSTURE: dict[str, str] = {
     # data" class as an admin cross-user read.
     "GET /api/admin/sharepoint/connections/{connection_id}/acl-snapshot": "sharepoint_connection.acl_snapshot_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/access": "sharepoint.access_status_read",
+    "GET /api/admin/sharepoint/connections/{connection_id}/webhook/secret": (
+        "sharepoint_connection.webhook_secret_status_read"
+    ),
     "GET /api/admin/sharepoint/connections/{connection_id}/certificate": "sharepoint_connection.certificate_read",
     "GET /api/admin/sharepoint/connections/{connection_id}/changes": "sharepoint_connection.changes_read",
     # The source card's "Facts → graph" cell, fetched lazily per connection
