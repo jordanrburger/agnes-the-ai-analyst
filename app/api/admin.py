@@ -1158,6 +1158,7 @@ _ARTIFACTS_EDITABLE_LIMITS_KEYS: frozenset[str] = frozenset(
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
+        "viewer_results_per_query",
     }
 )
 
@@ -1378,8 +1379,13 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
                 detail=(
                     f"artifacts.limits.{extra[0]} cannot be changed here; only form_response_max_bytes, "
                     "max_filtered_runs_per_hour, max_filtered_runs_per_identity_per_hour and "
-                    "max_filtered_cache_bytes_per_artifact are."
+                    "max_filtered_cache_bytes_per_artifact and viewer_results_per_query are."
                 ),
+            )
+        kept = limits.get("viewer_results_per_query")
+        if kept is not None and (isinstance(kept, bool) or not isinstance(kept, int) or not 1 <= kept <= 50):
+            raise HTTPException(
+                status_code=422, detail="artifacts.limits.viewer_results_per_query must be an integer from 1 to 50"
             )
         for field in (
             "max_filtered_runs_per_hour",
@@ -2721,6 +2727,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("limits", "max_filtered_runs_per_hour"),
         ("limits", "max_filtered_runs_per_identity_per_hour"),
         ("limits", "max_filtered_cache_bytes_per_artifact"),
+        ("limits", "viewer_results_per_query"),
         ("reports", "recommended_design_system"),
         ("reports", "recommended_content_system"),
     ),
@@ -4012,6 +4019,14 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "Largest answer, in bytes, a reader may send through an artifact's form "
                         "(1024 to 204800, the document-comment size cap). Read per call, so a save applies to the next answer."
+                    ),
+                },
+                "viewer_results_per_query": {
+                    "kind": "int",
+                    "default": 5,
+                    "hint": (
+                        "Recent per-reader results of each query that stay inspectable by id (1 to 50). "
+                        "Read per call."
                     ),
                 },
                 "max_filtered_runs_per_hour": {

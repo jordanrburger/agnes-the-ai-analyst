@@ -1420,6 +1420,41 @@ variable "kai_sandbox_image" {
   default     = ""
 }
 
+variable "kai_agent_model" {
+  description = <<-EOT
+    Model id the kai-agent turn engine runs chat turns on, written to the
+    engine's env file as LLM_MODEL_NAME before kai_agent_env is appended. The
+    engine falls back to a schema default of its own when the variable is
+    unset, and that default lags the current Claude generation, so the module
+    always writes one. Keep the default equal to the first entry of
+    connectors/llm/factory.py::CURRENT_CLAUDE_MODELS; /admin/server-config
+    warns when the last chat turn ran on a model outside that list.
+    Per-deployment override: set LLM_MODEL_NAME in kai_agent_env.
+  EOT
+  type        = string
+  default     = "claude-opus-5-5"
+
+  validation {
+    condition     = trimspace(var.kai_agent_model) != "" && !strcontains(var.kai_agent_model, "\n")
+    error_message = "kai_agent_model must be a single-line, non-empty model id: it becomes the engine's LLM_MODEL_NAME line, and an empty value hands the choice back to the engine's own, older default."
+  }
+}
+
+variable "kai_agent_utility_model" {
+  description = <<-EOT
+    Cheap-tier model id for the engine's side tasks, written as
+    TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME (chat titles and follow-up
+    suggestions). Same override rule as kai_agent_model.
+  EOT
+  type        = string
+  default     = "claude-haiku-4-5"
+
+  validation {
+    condition     = trimspace(var.kai_agent_utility_model) != "" && !strcontains(var.kai_agent_utility_model, "\n")
+    error_message = "kai_agent_utility_model must be a single-line, non-empty model id: it becomes the engine's TITLE_MODEL_NAME and SUGGESTIONS_MODEL_NAME lines."
+  }
+}
+
 variable "kai_agent_env" {
   description = <<-EOT
     Extra environment for the engine container, written verbatim into its env
@@ -1442,7 +1477,9 @@ variable "kai_agent_env" {
         engine's env validation even though the jwt host path never reads
         them (all LLM traffic transits the Agnes broker); placeholders are
         fine and expected.
-    Optional extras: LLM_MODEL_NAME, LOG_LEVEL, ...
+    Optional extras: LOG_LEVEL, ... An LLM_MODEL_NAME / TITLE_MODEL_NAME /
+    SUGGESTIONS_MODEL_NAME entry here overrides the module's kai_agent_model /
+    kai_agent_utility_model for this deployment.
 
     HOST_BROKER_MCP_URL is normally NOT set here: the per-VM
     kai_agent_broker_mcp_enabled flag derives it from this instance's own
