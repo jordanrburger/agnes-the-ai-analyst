@@ -59,7 +59,9 @@ function ApprovalObjectView({ object, title }: { object: ApprovalObject; title: 
       </dl>
     )
   }
-  return <div className="approval-panel__markup" dangerouslySetInnerHTML={{ __html: object.html }} />
+  return (
+    <div className="approval-panel__markup" dangerouslySetInnerHTML={{ __html: object.html }} />
+  )
 }
 
 type Props = {
@@ -71,12 +73,17 @@ export function ApprovalPanel({ approval, onDecide }: Props) {
   const title = `${approval.brand} needs your OK`
   const page = approval.object?.type === 'page' ? approval.object : null
   return (
-    <section className="question-panel approval-panel" aria-label={`${title}: ${approval.question}`}>
+    <section
+      className="question-panel approval-panel"
+      aria-label={`${title}: ${approval.question}`}
+    >
       <header className="question-panel__head">
         <Hand className="question-panel__icon" aria-hidden />
         <span className="question-panel__title">{title}</span>
       </header>
-      <div className={`question-panel__body approval-panel__body${page ? ' approval-panel__body--split' : ''}`}>
+      <div
+        className={`question-panel__body approval-panel__body${page ? ' approval-panel__body--split' : ''}`}
+      >
         <div className="approval-panel__main">
           <span className="question-panel__question">{approval.question}</span>
           {approval.refusal && (
@@ -87,11 +94,17 @@ export function ApprovalPanel({ approval, onDecide }: Props) {
           )}
           {approval.consequences.map((c, i) => (
             <p key={i} className="approval-panel__line approval-panel__line--warning">
-              {/link|without signing in|anyone/i.test(c) ? <Globe aria-hidden /> : <TriangleAlert aria-hidden />}
+              {/link|without signing in|anyone/i.test(c) ? (
+                <Globe aria-hidden />
+              ) : (
+                <TriangleAlert aria-hidden />
+              )}
               {c}
             </p>
           ))}
-          {approval.object && !page && <ApprovalObjectView object={approval.object} title={approval.question} />}
+          {approval.object && !page && (
+            <ApprovalObjectView object={approval.object} title={approval.question} />
+          )}
           {approval.detailsHtml && (
             <details className="approval-panel__details">
               <summary>Details</summary>
@@ -106,7 +119,11 @@ export function ApprovalPanel({ approval, onDecide }: Props) {
         <Button variant="secondary" size="small" onClick={() => onDecide('deny')}>
           {approval.denyLabel}
         </Button>
-        <Button variant={approval.danger ? 'danger' : 'primary'} size="small" onClick={() => onDecide('allow')}>
+        <Button
+          variant={approval.danger ? 'danger' : 'primary'}
+          size="small"
+          onClick={() => onDecide('allow')}
+        >
           {approval.allowLabel}
         </Button>
       </footer>

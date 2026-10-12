@@ -204,6 +204,92 @@ describe('answers and events', () => {
     })
     expect(screen.getByText('Second?')).toBeTruthy()
     await user.click(screen.getAllByRole('radio')[0]!)
-    expect((screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+  })
+
+  it('hides and shows the questions without losing the pick', async () => {
+    const user = setup()
+    open('q-1', [SECTIONS])
+    await user.click(screen.getAllByRole('checkbox')[1]!)
+    await user.click(screen.getByRole('button', { name: 'Hide questions' }))
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    const show = screen.getByRole('button', { name: 'Show questions' })
+    expect(show.getAttribute('aria-expanded')).toBe('false')
+    await user.click(show)
+    expect(screen.getAllByRole('checkbox')[1]!.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('keeps focus on the toggle when the header hides the questions', async () => {
+    const user = setup()
+    open('q-1', [SECTIONS])
+    screen.getAllByRole('checkbox')[0]!.focus()
+    await user.click(screen.getByText('Agnes has a question'))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Show questions' }))
+  })
+
+  describe('composer placeholder', () => {
+    let input: HTMLTextAreaElement
+
+    beforeEach(() => {
+      input = document.createElement('textarea')
+      input.id = 'chat-input'
+      input.placeholder = 'Ask a question…'
+      document.body.append(input)
+    })
+
+    afterEach(() => input.remove())
+
+    it('points at the open question and gives its own wording back', async () => {
+      const user = setup()
+      open()
+      expect(input.placeholder).toBe('Pick an answer above…')
+      await user.click(screen.getByRole('button', { name: 'Skip' }))
+      expect(input.placeholder).toBe('Ask a question…')
+      fire(REOPEN, { requestId: 'q-1' })
+      expect(input.placeholder).toBe('Pick an answer above…')
+    })
+
+    it('switches wording when an approval follows a question', () => {
+      setup()
+      open()
+      fire(OPEN, {
+        kind: 'approval',
+        requestId: 'a-1',
+        brand: 'Agnes',
+        question: 'Publish it?',
+        consequences: [],
+        object: { type: 'facts', facts: [] },
+        allowLabel: 'Publish',
+        denyLabel: "Don't publish",
+        recordSlot: slot,
+      })
+      expect(input.placeholder).toBe('Pick an answer above…')
+      fire(RESOLVED, { requestId: 'q-1', decision: 'answered', answers: {} })
+      expect(input.placeholder).toBe('Pick an option above…')
+      fire(RESOLVED, { requestId: 'a-1', decision: 'allow' })
+      expect(input.placeholder).toBe('Ask a question…')
+    })
+
+    it('keeps wording written for the chat while the question was open', () => {
+      setup()
+      open()
+      input.dataset.decisionPlaceholderSaved = 'Reply to Weekly digest…'
+      fire(CLEAR)
+      expect(input.placeholder).toBe('Reply to Weekly digest…')
+      open('q-2')
+      input.placeholder = 'This agent is paused'
+      fire(CLEAR)
+      expect(input.placeholder).toBe('This agent is paused')
+    })
+
+    it('gives the wording back on unmount', () => {
+      const { unmount } = render(<QuestionPanelIsland mount={mount} />)
+      open()
+      unmount()
+      expect(input.placeholder).toBe('Ask a question…')
+      expect(input.dataset.decisionPlaceholderSaved).toBeUndefined()
+    })
   })
 })

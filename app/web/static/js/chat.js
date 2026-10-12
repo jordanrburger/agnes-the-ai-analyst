@@ -5523,12 +5523,21 @@ function _syncComposerForRun(meta) {
   if (!ta) return;
   const scheduled = !!(meta && meta.unattended);
   if (scheduled) {
-    if (!("runPlaceholderSaved" in ta.dataset)) ta.dataset.runPlaceholderSaved = ta.placeholder;
-    ta.placeholder = meta.agent_name ? `Reply to ${meta.agent_name}…` : "Reply…";
+    if (!("runPlaceholderSaved" in ta.dataset)) ta.dataset.runPlaceholderSaved = _composerPlaceholder(ta);
+    _setComposerPlaceholder(ta, meta.agent_name ? `Reply to ${meta.agent_name}…` : "Reply…");
   } else if ("runPlaceholderSaved" in ta.dataset) {
-    ta.placeholder = ta.dataset.runPlaceholderSaved;
+    _setComposerPlaceholder(ta, ta.dataset.runPlaceholderSaved);
     delete ta.dataset.runPlaceholderSaved;
   }
+}
+
+function _composerPlaceholder(ta) {
+  return ta.dataset.decisionPlaceholderSaved ?? ta.placeholder;
+}
+
+function _setComposerPlaceholder(ta, text) {
+  if ("decisionPlaceholderSaved" in ta.dataset) ta.dataset.decisionPlaceholderSaved = text;
+  else ta.placeholder = text;
 }
 
 function _markConversationStarted() {
@@ -6670,9 +6679,9 @@ function _renderAgentHero({ animate = false } = {}) {
     // and the answer simply comes from general knowledge.
     const ta = $("chat-input");
     if (ta && ta.dataset.placeholderBlocked) {
-      ta.placeholder = cannotReach
+      _setComposerPlaceholder(ta, cannotReach
         ? ta.dataset.placeholderBlocked
-        : (ta.dataset.placeholderDefault || ta.placeholder);
+        : (ta.dataset.placeholderDefault || _composerPlaceholder(ta)));
     }
     // The product line belongs under a NAMED agent's description, which talks
     // about the agent, and not under the default one's, which is already the
