@@ -740,6 +740,26 @@ Proposal detail carries a `verification` block. The CLI is
 The routes are admin and curator routes under the same rules as the review
 queue.
 
+### Reading an instance's queue from outside
+
+`scripts/memory_proposal_probe.py` answers "why does every proposal say
+Checks inconclusive" from a laptop, with an admin's saved `agnes` CLI token and
+GET requests only. For each memory proposal it prints the signal kinds and
+statements behind it, its audience hint, its latest evaluation with the
+reason, and the checks and runs drafted for it. It then prints the
+`corporate_memory_v2`, `session_analysis`, `ai` and `chat` settings, the
+serving process's roles and lanes, the totals of the check and improvement
+jobs' results, and the model calls their recent working runs made, by purpose,
+model, status and error type.
+
+```bash
+AGNES_PROFILE=<profile> python scripts/memory_proposal_probe.py --server https://<your-host> --redact --json probe.json
+```
+
+`--redact` replaces titles, statements and questions with their length, for a
+report that leaves the instance. `--dsn` adds the improvement agent's
+decision reason from Postgres, over a read-only connection.
+
 ### Promoting a check into the company-brain benchmark
 
 `src/corporate_memory/check_expect.py::to_benchmark_expect` turns a check's
