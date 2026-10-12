@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy.exc import IntegrityError
 
 from app.instance_config import get_memory_config
-from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError
+from connectors.llm.exceptions import LLMRateLimitError, LLMTimeoutError, LLMUnsupportedError
 from src.corporate_memory.check_budget import CHECK_DRAFT_PURPOSE, CHECK_WORKLOAD, budget_left
 from src.corporate_memory.check_drafting import draft_checks
 from src.corporate_memory.check_expect import ExpectError, parse_expect
@@ -625,6 +625,9 @@ def evaluate_proposal(
     except (LLMRateLimitError, LLMTimeoutError) as exc:
         logger.info("memory checks: drafting for %s paused by a transient model error: %s", proposal_id, exc)
         return STALLED
+    except LLMUnsupportedError as exc:
+        logger.warning("memory checks: the model provider refused to draft checks for %s: %s", proposal_id, exc)
+        return _finish(evaluation, proposal_id, "error")
     if checks is None:
         return _abandon(evaluation)
     if not checks:

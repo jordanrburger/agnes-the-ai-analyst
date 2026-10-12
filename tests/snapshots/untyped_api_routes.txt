@@ -4,14 +4,6 @@ GET /api/admin/access/resources/{resource_type}/search
 GET /api/admin/activity
 GET /api/admin/activity/health
 GET /api/admin/activity/sync
-GET /api/admin/adoption/kpis
-GET /api/admin/adoption/series
-GET /api/admin/adoption/top-skills
-GET /api/admin/adoption/top-users
-GET /api/admin/adoption/users/{user_id}/kpis
-GET /api/admin/adoption/users/{user_id}/series
-GET /api/admin/adoption/users/{user_id}/top-skills
-GET /api/admin/adoption/users/{user_id}/top-tools
 GET /api/admin/cache-warmup/status
 GET /api/admin/cache-warmup/stream
 GET /api/admin/contributed-skills

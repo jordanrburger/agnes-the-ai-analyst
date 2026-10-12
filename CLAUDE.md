@@ -149,7 +149,7 @@ Read the linked file before changing the area.
 | Chart an effort too open to plan | [`agnes-wayfinder`](.claude/skills/agnes-wayfinder/SKILL.md) |
 | Run for hours, or coordinate several agents | [`agnes-autonomous-runs`](.claude/skills/agnes-autonomous-runs/SKILL.md) |
 | Name, rename or redefine a user-visible concept | [`agnes-domain-language`](.claude/skills/agnes-domain-language/SKILL.md) (`GLOSSARY.md`, `docs/adr/`) |
-| Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
+| Triage user reports; file an issue when filing is justified | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md), [`agnes-backlog`](.claude/skills/agnes-backlog/SKILL.md) (dry run) |
 | Regression-test a release candidate on a test instance (explicit invocation only) | [`agnes-rc-regression`](.claude/skills/agnes-rc-regression/SKILL.md) |
 | Wait, act or escalate on your own PR (a hook runs it after `git push` and `gh pr create\|ready\|merge`) | [`pr-next-step`](.claude/skills/pr-next-step/SKILL.md): `python3 scripts/dev/pr_next_step.py <N>`, `--watch` in the background on WAIT |
 | Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md): `python3 scripts/dev/stale_pr_sweep.py` (`--post` comments each author) |

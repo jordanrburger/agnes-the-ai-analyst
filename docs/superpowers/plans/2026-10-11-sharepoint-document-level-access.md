@@ -73,10 +73,13 @@ is ready, without adding a wider path:
   - `ReadScope`, a value object built once per request from the human reader. Every repository method that reads
     corpus files, chunks, claims or aliases takes it as a **required** parameter, replacing today's
     `readable: list | None` and `is_admin` pair. The scope emits **relations, not fragments**:
-    `scope.readable_files()` and `scope.readable_claims()` return a `WITH readable_files AS (…)` /
-    `readable_claims AS (…)` CTE together with its own bound parameters, so methods read
-    `FROM readable_claims` instead of `FROM claims … WHERE <predicate>`, and the filter runs before every cap,
-    count and rank by construction. No caller binds `:readable`, `:tiered_hidden` or `:audience_pairs` itself any
+    `scope.readable_files(alias)` and `scope.readable_claims(alias)` return a relation per alias, a derived table
+    `(SELECT … FROM claims WHERE <rule>) AS c` with its own bound parameters, so methods read
+    `FROM {scope.readable_claims("c")}` instead of `FROM claims c … WHERE <predicate>`, and the filter runs before
+    every cap, count and rank by construction. Where a query applies the rule to rows it already has (a derived CTE
+    row, or the negated `all_evidence` check), it uses the fragment `scope.claim_visible(alias)` from the same
+    scope. A `WITH … AS` CTE is not required: graph queries apply the rule to seven aliases and many already have
+    a `WITH`. No caller binds `:readable`, `:tiered_hidden` or `:audience_pairs` itself any
     more. An admin with a `surface=all` credential bypasses both checks, through the same function the table
     policies use (`access_policy._is_admin_bypass`, made public in slice 1, N5). In `document` mode a non-SharePoint
     file needs today's collection grant; a SharePoint-origin file needs the predicate of design §3.6 (until slice 3:
@@ -132,7 +135,7 @@ The design's §7 text is updated in v6 to point here.
 Large files do not grow: `connectors/sharepoint/crawler.py` (9.5k lines), `src/repositories/graph_pg.py`,
 `app/api/admin_sharepoint.py` and `connectors/sharepoint/facts_extraction.py` only gain calls into the new modules.
 A size check in `scripts/verify_syncmap.py` fails a diff that adds net lines to them; `graph_pg.py` can meet it because
-its claim CTEs read `FROM readable_claims` from the scope instead of adding a predicate each. Two more checks in
+its claim reads take the relation from the scope instead of adding a predicate each. Two more checks in
 `verify_syncmap.py` over a diff's added lines: no new `FROM claims`, `FROM corpus_files`, `FROM corpus_chunks` or
 `node_alias_sources` outside the scope module and an allow-list of internal writers; and only
 `src/sharepoint_access/predicate.py`, `src/sharepoint_access/dependencies.py`, `connectors/sharepoint/access/bindings.py`
@@ -142,7 +145,7 @@ migration.
 | Module | Responsibility |
 |---|---|
 | `app/auth/human_caller.py` | `resolve_human_caller(principal) -> HumanCaller | None`; `src/access_policy.py:578-625` and `src/source_access/principal.py:120-141` call it (the owner fallback stays an explicit parameter of the access-policy caller) |
-| `src/sharepoint_access/scope.py` | `ReadScope` (with `sp_enforced`), `SharePointReader` (human caller + Entra binding + agent scope), `readable_files()` and `readable_claims()` relations with their parameters, `can_open_folder()` |
+| `src/sharepoint_access/scope.py` | `ReadScope` (with `sp_enforced`), `SharePointReader` (human caller + Entra binding + agent scope), `readable_files(alias)` and `readable_claims(alias)` relations with their parameters, `claim_visible(alias)`, `can_open_folder()` |
 | `src/sharepoint_access/predicate.py` | `readable_sp_sets`, `effective_principals`, the one readability cache (keyed by reader, snapshot generation and binding version, invalidated through coordination pub/sub); the only reader of `sp_*` tables |
 | `src/sharepoint_access/dependencies.py` | the dependency store `sp_content_dependencies(subject_kind, subject_id, corpus_file_id, sha256)` with a `legacy` marker, one PG-only repository, `record()`; `subject_kind` is a closed `StrEnum` (digest version, memory revision, agent memory, chat turn). SharePoint-named on purpose: the source-native design (§3.6) plans generic `provenance` on derived artifacts, so this store does not claim a generic name; at the O3 move each row becomes a `provenance` entry (connection = the SharePoint connection, object = the file) |
 | `src/sharepoint_access/manifest.py` | `manifest_readable(scope, subjects)`, the SharePoint-aware reader of the dependency store |
@@ -299,11 +302,18 @@ predicate. Nothing changes in `collection` mode.
    replaces `readable` and `is_admin` on every read method listed in the code map (§1, §2.1–§2.4, §2.11, §2.12):
    `corpus_chunks_pg` (all candidate legs, filename, counts, embeddings), `corpus_files_pg._filter_clause` and
    `count_by_corpus`, `match_filenames`, every `graph_pg` read method, Library facets, `count_under_folder`. Methods
-   read from `scope.readable_files()` / `scope.readable_claims()` (§2), which replace `_visibility_predicate` and
+   read from `scope.readable_files(alias)` / `scope.readable_claims(alias)` (§2), which replace `_visibility_predicate` and
    `_alias_readable_sql` and their hand-bound parameters; the filter is therefore before any `LIMIT`, count or rank.
    An admin with a `surface=all` credential gets "all" for both parts through `access_policy._is_admin_bypass`, made
    public in this PR so the scope calls the table check and does not copy it; a `surface=stack` credential is
    filtered (N5). `sp_enforced` and the four residual mode checks of §2 are listed in the PR description.
+   Also under the scope (found while planning the slice, 2026-10-12): `revealed` corrections pass only the
+   collection part, never the SharePoint part; the admin fast paths that read membership and stats tables run only
+   when `scope.unrestricted`; and admin routes that return SharePoint content or names (access picker search,
+   access overview, ontology chunk text, graph corrections, ingest runs and natural keys, memory domains) filter a
+   `surface=stack` admin in `document` mode, as N5 says. Pure status counts on admin pages stay unfiltered and are
+   listed in #4063. The bypass comes only from the authenticated request; an internal caller that loads a user row
+   itself never bypasses.
 4. **`manifest_readable` and the dependency store** (`src/sharepoint_access/dependencies.py`, PG-only table
    `sp_content_dependencies`, temporary until the O3 move onto the source-native `provenance`; reader in
    `src/sharepoint_access/manifest.py`): the readers of digests, corporate memory
@@ -435,8 +445,8 @@ slice 2's walk, `document` mode:
 
 **Tasks.**
 
-1. Every claims read in `graph_pg.py` (code map §2.4 lists all 30 methods) reads `FROM readable_claims` from
-   `scope.readable_claims()` instead of `FROM claims` plus `_visibility_predicate` (`graph_pg.py:1900`), which is
+1. Every claims read in `graph_pg.py` (code map §2.4 lists all 30 methods) reads the relation
+   `scope.readable_claims(alias)` (or `scope.claim_visible(alias)` on rows it already has) instead of `FROM claims` plus `_visibility_predicate` (`graph_pg.py:1900`), which is
    deleted with its hand-bound parameters (20 call sites). The relation carries the per-file predicate for
    SharePoint-origin files and the admin bypass of `ReadScope` (N5), so each method is filtered before its cap by
    construction and `graph_pg.py` shrinks.
@@ -587,7 +597,7 @@ allowed only when `scope.can_open_folder(drive_id, folder_item_id)` holds: the A
 resolver walks the folder's ancestors; for a pasted link to a folder the walk has not seen yet, it follows Graph
 `parentReference` until it reaches a known ACL root. In `collection` mode `can_open_folder` is `TRUE` (today's rule).
 The collection gate stays as an outer check; the worker re-checks at run time; every count, page and notification
-counts readable documents only, per caller (from `scope.readable_files()` over the job's file list, not a
+counts readable documents only, per caller (from `scope.readable_files(alias)` over the job's file list, not a
 reindex-specific count), also when two callers share a job, and no status, progress or error answer carries a file
 path or name; reindexed files are
 written `unverified` with `requested_gen += 1` (slice 5's `sp-delta` verifies them) and reported as "waiting for a
