@@ -199,6 +199,17 @@ target item's domains. Title, statement and
 reason the model writes, and the entities copied from the signal, have contact
 details masked.
 
+Memory domains are audiences, not topics: an item reaches everyone a domain
+it names is shared with, so each extra domain widens delivery and adds that
+domain's curators as reviewers. The model is shown, for each domain, the groups
+it is shared with (`everyone` for an everyone-scoped grant), and, for the
+signal, the non-system groups of the person who taught it. It is told to name
+one domain: the one shared with everyone when anyone would use the knowledge,
+or the team's domain when one team's work is governed by it, and a second only
+when two specific teams need it and nobody else should receive it. Domains
+shared with no group are not offered at all, so a domain the model names that
+no one receives is dropped like an unknown id.
+
 The agent cannot choose a group, so every proposal it writes has `audience:
 all` and carries the signal's `audience_hint` in its payload. A lesson whose
 hint is `team` or `engagement` is never auto-applied, whatever the approval
