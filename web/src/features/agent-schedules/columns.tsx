@@ -59,8 +59,9 @@ function ConnectionNote({ issues }: { issues: ScheduleRow['connection_issues'] }
 
 const DUE_GRACE_MS = 5 * 60_000
 
-function nextRunWords(iso: string): string {
+function nextRunWords(iso: string, running: boolean): string {
   const overdue = Date.now() - Date.parse(iso)
+  if (overdue >= 0 && running) return 'After this run'
   if (overdue > DUE_GRACE_MS) return `Late · ${formatTime(iso)}`
   if (overdue >= 0) return 'Due now'
   return formatTime(iso)
@@ -70,7 +71,12 @@ function NextRun({ s }: { s: ScheduleRow }) {
   if (s.next_run_at) {
     return (
       <>
-        <time dateTime={s.next_run_at}>{nextRunWords(s.next_run_at)}</time>
+        <time dateTime={s.next_run_at}>
+          {nextRunWords(
+            s.next_run_at,
+            s.last_run?.status === 'running' || s.last_run?.status === 'queued',
+          )}
+        </time>
         <ConnectionNote issues={s.connection_issues} />
       </>
     )
