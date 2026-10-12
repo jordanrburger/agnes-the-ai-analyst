@@ -9678,7 +9678,7 @@ function revealWaitingCard(card) {
   resumeFollowingStream(el);
   scrollToFloor(el);
   showCardTop();
-  if (typeof ResizeObserver === "undefined") return;
+  if (typeof globalThis.ResizeObserver === "undefined") return;
   const observer = new ResizeObserver(() => {
     if (!card.isConnected || !card.classList.contains("is-running")) {
       observer.disconnect();
@@ -11500,7 +11500,7 @@ function _approvalPagePreview(html) {
     if (scale > 0) frame.style.transform = `scale(${scale})`;
   };
   requestAnimationFrame(fit);
-  if (typeof ResizeObserver !== "undefined") {
+  if (typeof globalThis.ResizeObserver !== "undefined") {
     const resizer = new ResizeObserver(() => {
       if (!box.isConnected) {
         resizer.disconnect();
@@ -12845,7 +12845,7 @@ async function _loadArtifactResultFrame(box, item) {
     if (scale > 0) frame.style.transform = `scale(${scale})`;
   };
   fit();
-  if (typeof ResizeObserver !== "undefined") {
+  if (typeof globalThis.ResizeObserver !== "undefined") {
     const resizer = new ResizeObserver(() => {
       if (!box.isConnected) {
         resizer.disconnect();
