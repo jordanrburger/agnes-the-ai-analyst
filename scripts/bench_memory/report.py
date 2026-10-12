@@ -106,9 +106,14 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
     return {purpose: dict(row) for purpose, row in totals.items()}
 
 
-def engine_models(settings: Settings) -> dict[str, int]:
+def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
+    by_id = {item.item_id: item for item in items}
     rows = [r for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl")) for r in read_jsonl(path)]
-    rows += read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl")
+    rows += [
+        r
+        for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
+        if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+    ]
     sessions = sorted({str(r["chat_session_id"]) for r in rows if r.get("chat_session_id")})
     if not sessions:
         return {}
@@ -132,7 +137,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "tier": settings.tier,
         "answerer_model": settings.answerer_model,
         "judge_model": settings.judge_model,
-        "engine_models": engine_models(settings),
+        "engine_models": engine_models(settings, items),
         "judges": {
             "locomo_j": scoring.J_JUDGE_SOURCE,
             "locomo_f1": scoring.F1_SOURCE,
