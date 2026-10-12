@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import duckdb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.api.metric_catalog_models import ApprovalBlock, OwnerRef
@@ -24,14 +24,16 @@ from src.repositories import (
 from src.repositories.metric_reference_links_pg import ReferenceNotCurrent
 from src.semantic import metric_reference
 from src.semantic.certified_query import CertifiedQueryError
+from src.semantic.execution_category import execution_failure_category
 from src.semantic.metric_approval import (
     approval_block,
     eligibility_findings,
     metric_table,
     policy_fields,
     table_findings,
+    time_column_type_findings,
 )
-from src.semantic.metric_compiler import CompileError, compile_metric_request
+from src.semantic.metric_compiler import CompileError, compile_invalid_time_check, compile_metric_request
 from src.semantic.metric_contract import (
     ContractInvalid,
     Finding,
@@ -169,6 +171,37 @@ def _current_certification(certified_query_id: str) -> dict[str, Any]:
     return cert
 
 
+def _reference_execution_failed(category: str | None, reveal: bool) -> HTTPException:
+    extra = {"category": category or "other"} if reveal else {}
+    return _coded(422, "reference_execution_failed", "the reference run failed", **extra)
+
+
+def _invalid_time_values_error(count: int, reveal: bool) -> HTTPException:
+    extra = {"invalid_count": count} if reveal else {}
+    return _coded(
+        422,
+        "invalid_time_values",
+        "the time column holds values that cannot be converted, so the metric cannot be verified",
+        **extra,
+    )
+
+
+def _count_invalid_time_values(run: Any, contract: dict[str, Any], relation: str) -> int:
+    sql = compile_invalid_time_check(contract, relation=relation)
+    if sql is None:
+        return 0
+    return int(run(sql).rows[0][0])
+
+
+def _run_for_caller(user: dict) -> Any:
+    from app.api.certified_queries import EXECUTION_TIMEOUT_S
+    from app.api.query import run_catalog_query
+
+    return lambda sql: run_catalog_query(
+        sql, user=user, max_rows=1, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
+    )
+
+
 def _compare_to_reference(
     metric: dict[str, Any],
     contract: dict[str, Any],
@@ -184,6 +217,10 @@ def _compare_to_reference(
     table = metric_table(metric)
     if table is None:
         raise _coded(422, "metric_table_unresolved", "the metric must reference exactly one registered table")
+    type_findings = time_column_type_findings(contract, table)
+    if type_findings:
+        extra = {"column": contract["time_column"], "category": "type_mismatch"} if reveal else {}
+        raise _coded(422, "time_column_not_temporal", type_findings[0].message, **extra)
     try:
         compiled = compile_metric_request(
             contract, metric_reference.compile_request(normalized_request), today=_today(), relation=table["name"]
@@ -195,9 +232,16 @@ def _compare_to_reference(
     except HTTPException as e:
         if isinstance(e.detail, dict) and e.detail.get("code") == "result_too_large":
             raise _coded(422, "result_too_large", "the reference run returned too many rows") from None
-        raise _coded(422, "reference_execution_failed", "the reference run failed") from None
-    except Exception:
-        raise _coded(422, "reference_execution_failed", "the reference run failed") from None
+        raise _reference_execution_failed(getattr(e, "failure_category", None), reveal) from None
+    except Exception as e:
+        raise _reference_execution_failed(execution_failure_category(e), reveal) from None
+    if contract.get("time_column_cast"):
+        try:
+            invalid = _count_invalid_time_values(lambda sql: _run_as_owner(owner, sql), contract, table["name"])
+        except HTTPException as e:
+            raise _reference_execution_failed(getattr(e, "failure_category", None), reveal) from None
+        if invalid:
+            raise _invalid_time_values_error(invalid, reveal)
     try:
         comparison = metric_reference.compare_scalar(cert["expected_result"], cert["tolerance"], actual)
     except metric_reference.ReferenceInvalid as e:
@@ -276,9 +320,25 @@ def remove_metric_owner(
     )
 
 
+def _invalid_time_warning(user: dict, contract: dict[str, Any], relation: str) -> str:
+    try:
+        count = _count_invalid_time_values(_run_for_caller(user), contract, relation)
+    except Exception:
+        return (
+            "the invalid-date check could not be run; verified numbers stay unverified if values cannot be converted."
+        )
+    if count:
+        return (
+            f"{count} row(s) hold time column values that cannot be converted to "
+            f"{contract['time_column_cast']}; numbers computed over this metric are not verified while any remain."
+        )
+    return "every time column value converts cleanly."
+
+
 @router.get("/api/metric-approvals/{metric_id:path}/preview", response_model=ApprovalPreview)
 def preview_metric_approval(
     metric_id: str,
+    time_column_cast: str | None = Query(default=None, pattern="^(DATE|TIMESTAMP)$"),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
@@ -293,8 +353,17 @@ def preview_metric_approval(
     owner = metric_owners_repo().get(metric_id)
     _authorize(user, metric, owner, conn)
     table = metric_table(metric)
-    prefilled = prefill_contract(metric, table["id"] if table else None)
+    prefilled = prefill_contract(metric, table["id"] if table else None, time_column_cast)
     normalized, findings = eligibility_findings(metric, prefilled, _today())
+    warnings = [
+        (
+            "required_predicates were prefilled from the metric's filters and may be incomplete; "
+            "compare them with canonical_sql, which can hold predicates the filters omit."
+        ),
+        "grains is empty: no time breakdown is approved until grains are listed.",
+    ]
+    if normalized is not None and not findings and table is not None and time_column_cast:
+        warnings.append(_invalid_time_warning(user, normalized, table["name"]))
     return {
         "metric_id": metric_id,
         "owner": {"user_id": owner["owner_user_id"], "email": owner.get("owner_email")} if owner else None,
@@ -304,13 +373,7 @@ def preview_metric_approval(
         "eligible": normalized is not None and not findings,
         "findings": [f.as_dict() for f in findings],
         "canonical_sql": metric.get("sql"),
-        "warnings": [
-            (
-                "required_predicates were prefilled from the metric's filters and may be incomplete; "
-                "compare them with canonical_sql, which can hold predicates the filters omit."
-            ),
-            "grains is empty: no time breakdown is approved until grains are listed.",
-        ],
+        "warnings": warnings,
     }
 
 

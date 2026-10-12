@@ -938,7 +938,7 @@ An entry may also carry `"reader_filters": ["country"]` and
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
   `status` is `verified`, `unverified` (reason `sql_entry`, `viewer_mode`,
-  `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `provenance_unknown`, `remote_table`, `truncated`, `invalid_time_values`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The

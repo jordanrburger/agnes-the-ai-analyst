@@ -572,14 +572,20 @@ class LiveDataService:
                 self._assert_result_size(payload)
                 evidence = None
                 if resolution is not None and tables is not None:
-                    after = provenance.read_versions(tables, registry_rows)
-                    dependencies = provenance.pinned_through_run(before, after)
                     if isinstance(resolution, certified_entries.Resolution):
+                        after = provenance.read_versions(tables, registry_rows)
+                        dependencies = provenance.pinned_through_run(before, after)
                         evidence = certified_entries.build_evidence(
                             resolution, dependencies, clock, artifact.get("data_identity_user_id")
                         )
                     else:
-                        evidence = verified_metrics.build_evidence(resolution, dependencies, clock)
+                        invalid_time = verified_metrics.invalid_time_value_count(
+                            resolution,
+                            lambda check_sql, q=query: self._run(q, identity, shared_identity=True, sql=check_sql),
+                        )
+                        after = provenance.read_versions(tables, registry_rows)
+                        dependencies = provenance.pinned_through_run(before, after)
+                        evidence = verified_metrics.build_evidence(resolution, dependencies, clock, invalid_time)
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
                 log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)

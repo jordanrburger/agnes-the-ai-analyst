@@ -531,8 +531,16 @@ class FilteredRuns:
         result_id = uuid4().hex
         evidence = None
         if shared:
+            invalid_time = verified_metrics.invalid_time_value_count(
+                resolution,
+                lambda check_sql: live._run(
+                    query, user, shared_identity=shared, http_request=http_request, sql=check_sql
+                ),
+            )
             after = provenance.read_versions(tables, registry_rows)
-            evidence = verified_metrics.build_evidence(resolution, provenance.pinned_through_run(before, after), clock)
+            evidence = verified_metrics.build_evidence(
+                resolution, provenance.pinned_through_run(before, after), clock, invalid_time
+            )
         echo = resolution.compiled.params_echo
         return {
             "status": "ready",

@@ -53,6 +53,12 @@ interface Problem {
   changes: string[] | null
 }
 
+const CAST_ITEMS = [
+  { value: 'none', label: 'No conversion' },
+  { value: 'DATE', label: 'Text to date' },
+  { value: 'TIMESTAMP', label: 'Text to timestamp' },
+]
+
 const NO_PROBLEM: Problem = { findings: [], message: null, ownerRequired: false, changes: null }
 
 function detailOf(error: unknown): {
@@ -70,7 +76,13 @@ function initialDraft(approval: ApprovalBlock, preview: ApprovalPreview): Draft 
   const saved = asContractFields(approval.contract)
   const fields = saved ?? asContractFields(preview.contract)
   return draftFrom(
-    fields ?? { time_column: '', required_predicates: [], dimensions: [], grains: [] },
+    fields ?? {
+      time_column: '',
+      time_column_cast: '',
+      required_predicates: [],
+      dimensions: [],
+      grains: [],
+    },
     approval.max_age_s ?? DEFAULT_MAX_AGE_S,
   )
 }
@@ -295,6 +307,25 @@ export function ApprovalEditor({
                 onValueChange={(value) => set({ time_column: value })}
               />
               <FieldProblems messages={findingsFor(findings, 'time_column')} />
+            </FormGroup>
+            <FormGroup>
+              <Label>Convert text to date</Label>
+              <Select
+                aria-label="Convert text to date"
+                sizing="medium"
+                items={CAST_ITEMS}
+                value={draft.time_column_cast || 'none'}
+                disabled={busy}
+                onValueChange={(value) =>
+                  set({
+                    time_column_cast: value === 'none' ? '' : (value as Draft['time_column_cast']),
+                  })
+                }
+              />
+              <FormGroup.Help>
+                Needed when the time column is stored as text. Values that cannot be converted are
+                left out of the numbers and keep them from being verified.
+              </FormGroup.Help>
             </FormGroup>
             <FormGroup>
               <Label>{`Grains${flag('grains')}`}</Label>

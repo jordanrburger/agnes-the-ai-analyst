@@ -76,6 +76,7 @@ from src.repositories import (
     audit_repo,
     table_registry_repo,
 )
+from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.source_access import bq_references
 from src.source_access.refusals import SHARED_IDENTITY_HINT, SourceAccessRefusal
 from src.sql_gate.authorization import INTERNAL_EXTRACT_TABLE_MESSAGE, INTERNAL_EXTRACT_TABLES
@@ -2695,9 +2696,9 @@ def run_catalog_query(
             )
         except Exception:
             logger.exception("audit_log write failed for query (exception path); continuing")
-        if helpful:
-            raise HTTPException(status_code=400, detail=helpful)
-        raise HTTPException(status_code=400, detail=f"Query error: {msg}")
+        raise CategorizedHTTPException(
+            400, helpful or f"Query error: {msg}", failure_category=execution_failure_category(e)
+        )
     finally:
         if _deadline is not None:
             _deadline.cancel()

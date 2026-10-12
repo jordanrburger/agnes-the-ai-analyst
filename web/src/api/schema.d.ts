@@ -90687,7 +90687,9 @@ export interface operations {
     };
     preview_metric_approval_api_metric_approvals__metric_id__preview_get: {
         parameters: {
-            query?: never;
+            query?: {
+                time_column_cast?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };

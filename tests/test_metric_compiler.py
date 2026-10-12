@@ -5,7 +5,7 @@ from datetime import date
 import duckdb
 import pytest
 
-from src.semantic.metric_compiler import CompileError, compile_metric_request
+from src.semantic.metric_compiler import CompileError, compile_invalid_time_check, compile_metric_request
 from src.semantic.metric_contract import (
     ContractInvalid,
     definition_hash,
@@ -132,3 +132,35 @@ def test_an_empty_filter_intersection_returns_no_row_even_for_a_scalar_metric():
         BASE, {**RANGE, "dimensions": ["country"]}, today=TODAY, empty_filter_keys=("country",)
     )
     assert con.execute(grouped.sql).fetchall() == []
+
+
+def test_contract_without_a_cast_keeps_its_hash():
+    metric = {"id": "m", "source": "manual", "table_name": "orders", "expression": "SUM(amount)", "sql": "x"}
+    contract = normalize_contract(BASE)
+    assert "time_column_cast" not in contract
+    assert normalize_contract({**BASE, "time_column_cast": None}) == contract
+    assert definition_hash(metric, contract) == "c29cdb65ac060bda7dfb39be3766642c3746d85df5e64eb32fed27ff98776e74"
+    assert definition_hash(metric, normalize_contract({**BASE, "time_column_cast": "DATE"})) != definition_hash(
+        metric, contract
+    )
+
+
+def test_cast_is_a_closed_enum():
+    with pytest.raises(ContractInvalid):
+        normalize_contract({**BASE, "time_column_cast": "DATE); DROP TABLE orders; --"})
+
+
+def test_text_time_column_needs_the_cast_and_invalid_values_are_counted_strictly():
+    con = duckdb.connect()
+    con.execute("CREATE TABLE orders(amount DOUBLE, status VARCHAR, created_on VARCHAR, country VARCHAR)")
+    con.execute(
+        "INSERT INTO orders VALUES (10,'active','2026-10-05','CZ'),(7,'active','05.10.2026','CZ'),"
+        "(5,'active',NULL,'SK'),(99,'cancelled','garbage','SK')"
+    )
+    with pytest.raises(duckdb.Error):
+        con.execute(_compile().sql).fetchall()
+    contract = {**BASE, "time_column_cast": "DATE"}
+    rows = con.execute(compile_metric_request(contract, RANGE, today=TODAY).sql).fetchall()
+    assert rows == [(10.0,)]
+    assert con.execute(compile_invalid_time_check(contract)).fetchone() == (1,)
+    assert compile_invalid_time_check(BASE) is None

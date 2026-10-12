@@ -148,12 +148,15 @@ def metrics(pg_engine, repos, catalog, sync_states, monkeypatch):
     monkeypatch.setattr("src.semantic.metric_approval.metric_owners_repo", lambda: Owners())
     monkeypatch.setattr("src.semantic.metric_approval.users_repo", lambda: Emails())
 
-    def approve(max_age_s: int = 3600) -> dict:
+    def approve(max_age_s: int = 3600, time_column_cast: str | None = None) -> dict:
+        approved = (
+            normalize_contract({**contract, "time_column_cast": time_column_cast}) if time_column_cast else contract
+        )
         return approvals.create(
             metric_id=METRIC_ID,
-            definition_hash=definition_hash(metric, contract),
-            definition=definition_snapshot(metric, contract),
-            contract=contract,
+            definition_hash=definition_hash(metric, approved),
+            definition=definition_snapshot(metric, approved),
+            contract=approved,
             owner_user_id=None,
             approved_by="u1",
             admin_override=False,
@@ -278,6 +281,22 @@ def test_a_truncated_result_is_unverified(svc, repos, metrics, live, runner):
 
     verification = live.snapshot(pub, "mrr_by_country")["verification"]
     assert (verification["status"], verification["reason"]) == ("unverified", "truncated")
+
+
+def test_invalid_time_values_make_a_cast_metric_unverified(svc, repos, metrics, live, runner):
+    from src.semantic.metric_compiler import compile_invalid_time_check
+
+    approval = metrics["approve"](time_column_cast="DATE")
+    check = compile_invalid_time_check(approval["contract"], relation="subs")
+    pub = _published(svc, repos)
+
+    live.refresh_shared(pub, actor_user_id="u1")
+    verification = live.snapshot(pub, "mrr_by_country")["verification"]
+    assert (verification["status"], verification["reason"]) == ("unverified", "invalid_time_values")
+
+    runner.results[check] = FakeResult(columns=["value"], rows=[[0]])
+    live.refresh_shared(pub, actor_user_id="u1", only=["mrr_by_country"])
+    assert live.snapshot(pub, "mrr_by_country")["verification"]["status"] == "verified"
 
 
 def test_a_revoke_committed_during_the_run_prevents_a_verified_commit(svc, repos, metrics, live, runner):

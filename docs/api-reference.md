@@ -7681,14 +7681,23 @@ IS NULL and the aggregates SUM, COUNT, COUNT(DISTINCT), AVG, MIN, MAX are
 accepted; anything else is refused with `422 metric_not_eligible` and a list of
 `findings`. Every column the contract references must exist in the table's
 profiled columns (`unknown_column`); a table with no column metadata yet is not
-eligible (`columns_unknown`). Approval mutations need a person's own session or
+eligible (`columns_unknown`; refresh the table's profile and retry). The contract's time
+column must be a DATE or TIMESTAMP column of the registered table's current
+schema (`time_column_not_temporal`, checked identically by the preview and by
+the approval) unless the contract sets `time_column_cast` to `DATE` or
+`TIMESTAMP`, which makes the compiler use `TRY_CAST` on the time column. With a
+cast, every verified run also counts rows whose non-null time value does not
+convert; any such row makes the run unverified with reason `invalid_time_values`,
+and the reference comparison refuses with `422 invalid_time_values`. Approval mutations need a person's own session or
 personal access token; sandbox and agent credentials get 403.
 
 - `GET /api/metric-approvals/{metric_id}/preview` (owner or admin) returns a
   contract prefilled from the metric row, its `definition_hash`, the
   `metric_definition_hash` of the row alone, `eligible`/`findings`, the metric's
   `canonical_sql` and warnings: the prefilled predicates come from the metric's
-  `filters` and must be checked against `canonical_sql`.
+  `filters` and must be checked against `canonical_sql`. The optional query
+  parameter `time_column_cast` (`DATE` or `TIMESTAMP`) previews a contract with
+  that cast and adds a warning with the count of unconvertible time values.
 - `PUT /api/metric-approvals/{metric_id}` (owner or admin) takes `contract`,
   `max_age_s` (at least 60) and `expected_definition_hash` and creates a new
   immutable approval. `409 definition_changed` (with `current_definition_hash`)
@@ -7711,7 +7720,9 @@ personal access token; sandbox and agent credentials get 403.
   row with a `value` column (`422 reference_not_scalar`), under the certification's
   tolerance. A NULL equals only a NULL, and an empty result equals only an expected
   empty result. A difference answers `422 reference_mismatch` with a bounded `diff`,
-  a failed run `422 reference_execution_failed`. A successful call replaces any
+  a failed run `422 reference_execution_failed`, which carries a `category`
+  (`bind_error`, `conversion_error`, `timeout` or `other`) for the reference owner
+  or an admin only. A successful call replaces any
   earlier coupling and answers the approval block, whose `reference` member holds the
   link, `last_comparison` and `last_compared_at`. `DELETE` on the same path answers
   `204` and removes the coupling (`404 reference_not_set`); existing approvals are kept.

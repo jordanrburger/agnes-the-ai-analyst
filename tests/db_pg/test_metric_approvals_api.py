@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from tests.metric_governance_helpers import enable_metric_governance
-
 from tests.db_pg._parity_sweep_util import build_seeded_client
+from tests.metric_governance_helpers import enable_metric_governance
 
 METRIC_ID = "revenue/mrr"
 
@@ -209,6 +208,37 @@ def test_table_without_column_metadata_is_not_eligible(approvals_env):
     preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
     assert preview["eligible"] is False
     assert any(f["code"] == "columns_unknown" for f in preview["findings"])
+
+
+def test_text_time_column_is_not_eligible_until_a_cast_is_declared(approvals_env, tmp_path):
+    import duckdb
+
+    client, admin_token, _ = approvals_env
+    _assign_owner(client, admin_token)
+    parquet = tmp_path / "extracts" / "local" / "data" / "subs.parquet"
+    parquet.parent.mkdir(parents=True)
+    seed = duckdb.connect()
+    seed.execute(
+        f"COPY (SELECT 1.5 AS amount, 'active' AS status, '2026-10-05' AS billed_on, 'CZ' AS country) "
+        f"TO '{parquet}' (FORMAT PARQUET)"
+    )
+    seed.close()
+
+    preview = client.get(f"/api/metric-approvals/{METRIC_ID}/preview", headers=_h(admin_token)).json()
+    assert preview["eligible"] is False
+    assert any(f["code"] == "time_column_not_temporal" for f in preview["findings"])
+    refused = _approve(client, admin_token)
+    assert refused.status_code == 422
+    assert any(f["code"] == "time_column_not_temporal" for f in refused.json()["detail"]["findings"])
+
+    cast_preview = client.get(
+        f"/api/metric-approvals/{METRIC_ID}/preview", params={"time_column_cast": "DATE"}, headers=_h(admin_token)
+    ).json()
+    assert cast_preview["eligible"] is True
+    assert cast_preview["contract"]["time_column_cast"] == "DATE"
+    approved = _approve(client, admin_token, time_column_cast="DATE")
+    assert approved.status_code == 200
+    assert approved.json()["contract"]["time_column_cast"] == "DATE"
 
 
 def test_contract_aggregate_must_equal_the_metric_expression(approvals_env):

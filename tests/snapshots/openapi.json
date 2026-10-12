@@ -120578,6 +120578,23 @@
             }
           },
           {
+            "in": "query",
+            "name": "time_column_cast",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(DATE|TIMESTAMP)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Time Column Cast"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

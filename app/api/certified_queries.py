@@ -25,6 +25,7 @@ from src.repositories.certified_queries_pg import DefinitionChanged, SlugTaken
 from src.semantic import certified_query as binder
 from src.semantic import certified_query_checks as checks
 from src.semantic import certified_result as results
+from src.semantic.execution_category import CategorizedHTTPException, execution_failure_category
 from src.semantic.certified_query import CertifiedQueryError
 
 router = APIRouter(tags=["certified-queries"], dependencies=[Depends(require_metric_governance)])
@@ -142,6 +143,12 @@ class CertifiedQueryList(BaseModel):
 
 def _coded(status_code: int, code: str, message: str, **extra: Any) -> HTTPException:
     return HTTPException(status_code=status_code, detail={"code": code, "message": message, **extra})
+
+
+def _execution_failed(message: str, category: str | None) -> CategorizedHTTPException:
+    return CategorizedHTTPException(
+        422, {"code": "reference_execution_failed", "message": message}, failure_category=category
+    )
 
 
 def _invalid(exc: CertifiedQueryError) -> HTTPException:
@@ -386,9 +393,9 @@ def _run_as_owner(owner: dict[str, Any], sql: str) -> results.Tabular:
             sql, user=owner, max_rows=results.MAX_ROWS, timeout_s=EXECUTION_TIMEOUT_S, shared_identity=False
         )
     except HTTPException as exc:
-        raise _coded(422, "reference_execution_failed", _detail_text(exc.detail)) from None
+        raise _execution_failed(_detail_text(exc.detail), getattr(exc, "failure_category", None)) from None
     except Exception as exc:  # noqa: BLE001
-        raise _coded(422, "reference_execution_failed", _detail_text(str(exc))) from None
+        raise _execution_failed(_detail_text(str(exc)), execution_failure_category(exc)) from None
     if outcome.truncated:
         raise _coded(
             422, "result_too_large", f"the query returned more than {results.MAX_ROWS} rows; narrow the reference run"

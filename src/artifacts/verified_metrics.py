@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -7,7 +8,12 @@ from typing import Any
 from src.artifacts import certified_entries, provenance
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import MetricRefused, Query
-from src.semantic.metric_compiler import CompiledQuery, CompileError, compile_metric_request
+from src.semantic.metric_compiler import (
+    CompiledQuery,
+    CompileError,
+    compile_invalid_time_check,
+    compile_metric_request,
+)
 from src.semantic.metric_contract import COMPILER_VERSION, definition_hash
 
 APPROVAL_REVOKED = "approval_revoked"
@@ -18,6 +24,7 @@ FEATURE_DISABLED = "feature_disabled"
 SQL_ENTRY = "sql_entry"
 VIEWER_MODE = "viewer_mode"
 TRUNCATED = "truncated"
+INVALID_TIME_VALUES = "invalid_time_values"
 
 WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED}) | certified_entries.WITHHOLDING_LAPSES
 
@@ -29,6 +36,7 @@ class Resolution:
     metric: dict[str, Any] | None = None
     compiled: CompiledQuery | None = None
     approver_email: str | None = None
+    relation: str | None = None
 
     @property
     def sql(self) -> str | None:
@@ -133,12 +141,25 @@ def resolve_for_run(query: Query, now: datetime, empty_filter_keys: tuple[str, .
         metric=metric,
         compiled=compiled,
         approver_email=emails.get(approval["approved_by"]),
+        relation=table["name"],
     )
 
 
-def build_evidence(resolution: Resolution, dependencies: list[dict[str, Any]], now: datetime) -> dict[str, Any]:
+def invalid_time_value_count(resolution: Resolution, run: Callable[[str], Any]) -> int:
+    assert resolution.approval is not None and resolution.relation is not None
+    sql = compile_invalid_time_check(resolution.approval["contract"], relation=resolution.relation)
+    if sql is None:
+        return 0
+    return int(run(sql).rows[0][0])
+
+
+def build_evidence(
+    resolution: Resolution, dependencies: list[dict[str, Any]], now: datetime, invalid_time_count: int = 0
+) -> dict[str, Any]:
     assert resolution.approval is not None and resolution.compiled is not None and resolution.metric is not None
     data_as_of, unverified = provenance.summarize(dependencies)
+    if invalid_time_count > 0:
+        unverified = INVALID_TIME_VALUES
     expires_at = None
     if data_as_of is not None:
         expires_at = datetime.fromisoformat(data_as_of) + timedelta(seconds=int(resolution.approval["max_age_s"]))
@@ -159,6 +180,7 @@ def build_evidence(resolution: Resolution, dependencies: list[dict[str, Any]], n
         "data_as_of": data_as_of,
         "expires_at": _iso(expires_at),
         "unverified": unverified,
+        "invalid_time_count": invalid_time_count,
         "computed_at": now.isoformat(),
     }
 
