@@ -131,6 +131,8 @@ ORGANISATIONAL_KINDS = frozenset({KIND_ALL, KIND_GROUP})
 
 _ID = r"[^\s:/]{1,128}"
 
+GROUP_SCOPE_SQL = r"^group:[^\s:/]{1,128}$"
+
 _PATTERN = re.compile(
     rf"^(?:all|group:(?P<group>{_ID})|user:(?P<user>{_ID})|agent:(?P<agent>{_ID})(?:/user:(?P<agent_user>{_ID}))?)$"
 )
@@ -219,7 +221,7 @@ class MemoryReader:
         if self.everyone:
             clauses.append(column == ALL)
         if self.all_groups:
-            clauses.append(column.like("group:%"))
+            clauses.append(column.op("~")(GROUP_SCOPE_SQL))
         elif self.group_ids:
             clauses.append(column.in_(sorted(f"group:{gid}" for gid in self.group_ids)))
         return sa.or_(*clauses) if clauses else sa.false()
@@ -229,7 +231,7 @@ class MemoryReader:
         if self.everyone:
             clauses.append(items.c.scope_kind == KIND_ALL)
         if self.all_groups:
-            clauses.append(items.c.scope_kind == KIND_GROUP)
+            clauses.append(sa.and_(items.c.scope_kind == KIND_GROUP, items.c.scope_group_id.isnot(None)))
         elif self.group_ids:
             clauses.append(sa.and_(items.c.scope_kind == KIND_GROUP, items.c.scope_group_id.in_(sorted(self.group_ids))))
         return sa.or_(*clauses) if clauses else sa.false()
@@ -238,7 +240,7 @@ class MemoryReader:
         return self._string_clause(revisions.c.scope)
 
     def proposal_clause(self, proposals: sa.Table) -> ColumnElement[bool]:
-        return self._string_clause(sa.func.coalesce(proposals.c.payload["scope"].astext, ALL))
+        return self._string_clause(proposals.c.payload["scope"].astext)
 
     def signal_clause(self, signals: sa.Table) -> ColumnElement[bool]:
         if self.personal_signals_of is not None:
@@ -246,7 +248,9 @@ class MemoryReader:
         return signals.c.owner_user_id.is_(None)
 ```
 
-`column.like("group:%")` lets through a malformed `group:` value the migration could not repair. Task 2 refuses such values on write and lists any it finds; `admits` refuses them in Python, which is what delivery calls after the SQL filter.
+Each clause fails closed:
+- **Strict group match.** The group match is the same regular expression `Scope.parse` uses, so a malformed stored value such as `group:` is admitted by no reader, in SQL as in Python.
+- **No scope, no proposal.** A proposal with no `scope` key is admitted by none: there is no default to `all`. The migration gives every existing proposal its key, and `payload.py` always writes one.
 
 - [ ] **Step 4: Run it to verify it passes**
 
@@ -353,10 +357,15 @@ def upgrade() -> None:
         """
     )
     op.execute(
+        "UPDATE improvement_proposals SET payload = payload || jsonb_build_object('scope', 'all') "
+        "WHERE target_kind = 'memory' AND NOT payload ? 'scope'"
+    )
+    op.execute(
         """
         UPDATE memory_items i
-        SET scope_kind = CASE WHEN r.scope LIKE 'group:%' THEN 'group' ELSE 'all' END,
-            scope_group_id = CASE WHEN r.scope LIKE 'group:%' THEN substr(r.scope, 7) END
+        SET scope_kind = CASE WHEN r.scope ~ '^group:[^\s:/]{1,128}$' THEN 'group'
+                              WHEN r.scope = 'all' THEN 'all' ELSE 'invalid' END,
+            scope_group_id = CASE WHEN r.scope ~ '^group:[^\s:/]{1,128}$' THEN substr(r.scope, 7) END
         FROM memory_item_revisions r
         WHERE r.item_id = i.id AND r.revision = i.current_revision
         """
@@ -382,7 +391,19 @@ def downgrade() -> None:
     op.alter_column("memory_item_revisions", "scope", new_column_name="audience")
 ```
 
-The downgrade does not turn ids back into names; an id-keyed group scope is correct under either code. After merging `main`, check `alembic heads` prints one head. In the PR, list any stored scope `Scope.parse` refuses after the upgrade. Find them with:
+The upgrade copies a malformed stored scope to the item as `scope_kind = 'invalid'`, which no reader admits. The downgrade turns ids back into names, because the code before this change matches on names. A group renamed since the upgrade comes back under its current name:
+
+```python
+    op.execute(
+        "UPDATE memory_item_revisions r SET scope = 'group:' || g.name FROM user_groups g WHERE r.scope = 'group:' || g.id"
+    )
+    op.execute(
+        "UPDATE improvement_proposals p SET payload = jsonb_set(p.payload, '{scope}', to_jsonb('group:' || g.name)) "
+        "FROM user_groups g WHERE p.payload->>'scope' = 'group:' || g.id"
+    )
+```
+
+Put these two statements at the top of `downgrade()`, before the key and column renames. After merging `main`, check `alembic heads` prints one head. In the PR, list any stored scope `Scope.parse` refuses after the upgrade. Find them with:
 
 ```sql
 SELECT item_id, scope FROM memory_item_revisions WHERE scope <> 'all' AND scope !~ '^group:[^\s:/]{1,128}$'
@@ -473,7 +494,7 @@ In `delivery.py`:
 - `DeliveryAudience` carries `reader: MemoryReader` instead of `groups`.
 - `audience_for` collects group **ids** with `list_groups_for_user` and builds `MemoryReader.member(...)`. For a principal it intersects the ids across `_people_behind(subject)`, exactly as it intersects names today.
 - `admits` replaces `_audience_matches(audience, ...)` with `audience.reader.admits(str(item.get("scope") or ""))`. Delete `_audience_matches`, `GROUP_PREFIX` and `AUDIENCE_ALL`, or alias `AUDIENCE_ALL = ALL` if callers outside the module import it: grep before deleting.
-- `select_items` and `domain_bundle_from` read `items.list_active_for_delivery(reader=audience.reader)`.
+- `select_items` and `domain_bundle_from` read `items.list_active_for_delivery(reader=audience.reader)`. The exception is a call that carries a candidate overlay. There the base read uses `MemoryReader.organisation()`, the overlay is applied, and only then does `admits` filter with the delivery reader. A candidate can change an item's scope (an `update` from `group:<id>` to `all`), so the SQL prefilter must not drop the target before the overlay replaces its revision. `MemoryReader.organisation()` still excludes every personal and agent row, so the wider base read exposes nothing.
 - `bundle_item` returns `"scope": item.get("scope") or ALL, "audience": item.get("scope") or ALL`.
 
 In `memory_items_pg.py`, add the reader's filter to the query:
@@ -490,6 +511,8 @@ In `memory_items_pg.py`, add the reader's filter to the query:
 ```
 
 `check_sessions.check_audience` builds `DeliveryAudience(reader=MemoryReader.member(()), domain_ids=frozenset(domain_ids))`: everyone's access, as row 21 of the rebuild spec decided.
+
+In the same test file, add to the new test: a candidate overlay whose `update` widens a `group:<id>` item to `all` reaches the outsider, through `select_items(audience_for(outsider), overlay=...)`. Build the overlay the way `tests/db_pg/test_memory_overlay_delivery_pg.py` does.
 
 Update the delivery tests' `group:<name>` fixtures to `group:<id>`: `tests/corporate_memory/test_delivery.py`, `tests/db_pg/test_memory_delivery_pg.py`, `test_memory_check_runner_pg.py`, `test_memory_check_sessions_pg.py`, `test_memory_delivery_contract_pg.py`, `test_memory_delivery_slice_pg.py`, `test_memory_received_api_pg.py`, `tests/fixtures/memory_delivery/regression_slice.yaml` and `tests/test_cli_memory_review.py`. The use case holds; only the key changes.
 
@@ -663,6 +686,8 @@ def test_every_memory_read_takes_a_reader_and_every_method_is_classified():
     assert not unknown, f"reader is not annotated MemoryReader: {unknown}"
 ```
 
+The signature guard proves every read *asks* for a reader, not that its SQL *uses* one. Task 6 adds the behavioural half: a sweep that calls every classified read with `MemoryReader.organisation()` against seeded personal and agent rows.
+
 Start `WRITES` from the methods the repositories actually define. Run the guard once, read every name it reports, and move a reported method into `WRITES` only if it writes. If it reads, it gets a reader. The PR lists what `WRITES` holds.
 
 - [ ] **Step 2: Run it to verify it fails**
@@ -819,12 +844,22 @@ What the fixture seeds, directly through the repositories:
 
 `ids` maps every path parameter the memory routes use (`item_id`, `proposal_id`, `check_id`, `question_id`, `agent_id`, `slug`, …) to the seeded row's id. A route whose parameter the fixture cannot fill goes into `EXEMPT` with a reason, and the PR lists the entries. The analyst is a member of no seeded group and is the personal rows' owner. Even the owner must not get them back through an organisation route in M10, because no route serves personal rows until M11.
 
-- [ ] **Step 2: Run it**
+- [ ] **Step 2: The repository half of the sweep**
+
+In the same file, add a second test over the repositories rather than the routes. For every public read method that Task 5's guard classifies as a read, call it with `reader=MemoryReader.organisation()` and the seeded ids, and assert `SECRET` is absent from `repr(result)`.
+
+The arguments come from a table, `READ_CALLS = {"MemoryItemsPgRepository.get": {"item_id": "mi_personal"}, ...}`, with one entry per read method. The test fails on:
+- a read the table does not list, so a new read cannot be added unswept;
+- a table entry that names no method, so the table cannot go stale.
+
+A read whose arguments cannot be built from seeded rows goes into an `EXEMPT_READS` dict with a reason, which the PR lists. This is what turns "every read takes a reader" into "every read filters by it".
+
+- [ ] **Step 3: Run it**
 
 Run: `.venv/bin/pytest tests/db_pg/test_memory_isolation_sweep_pg.py -q -m pg`
 Expected: PASS. A failure names the route that leaked; fix the route's read, never the sweep.
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add tests/db_pg/test_memory_isolation_sweep_pg.py
