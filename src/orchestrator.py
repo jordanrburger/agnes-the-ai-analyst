@@ -526,7 +526,7 @@ class SyncOrchestrator:
             raise FileNotFoundError(f"no extract.duckdb for source {source_name}")
         wanted = set(tables) if tables is not None else None
         with rebuild_mutex():
-            conn = duckdb.connect(str(db_file), read_only=True)
+            conn = _open_duckdb(str(db_file), read_only=True)
             try:
                 meta_rows = conn.execute("SELECT table_name, rows, size_bytes, query_mode FROM _meta").fetchall()
             finally:
