@@ -1634,6 +1634,38 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    patch = sections.get("mcp")
+    if not isinstance(patch, dict):
+        return
+    value = patch.get("oauth_redirect_uri_allowlist")
+    if not isinstance(value, list) or [item.strip() for item in value if isinstance(item, str)] != list(
+        MCP_OAUTH_REDIRECT_URI_DEFAULTS
+    ):
+        return
+    if _static_mcp_redirect_allowlist_is_set():
+        return
+    patch["oauth_redirect_uri_allowlist"] = None
+
+
+def _static_mcp_redirect_allowlist_is_set() -> bool:
+    try:
+        from config.loader import load_instance_config as load_static_instance_config
+
+        static_mcp = (load_static_instance_config() or {}).get("mcp")
+    except FileNotFoundError:
+        return False
+    except Exception as exc:
+        logger.warning(
+            "could not read the static instance.yaml (%s); keeping the explicit redirect allowlist",
+            type(exc).__name__,
+        )
+        return True
+    return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -5058,6 +5090,28 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         },
     },
     "mcp": {
+        "oauth_redirect_uri_allowlist": {
+            "kind": "array",
+            "item_kind": "string",
+            "default": None,
+            "hint": (
+                "Full list of allowed redirect-URI prefixes. Absent = built-in list; "
+                "setting it replaces the built-in list. Loopback (127.0.0.1, ::1, "
+                "localhost, any port) is always allowed. Entries ending in / allow "
+                "paths with that prefix; other entries match an exact path. Defaults: "
+                "https://claude.ai/api/mcp/auth_callback, "
+                "https://claude.com/api/mcp/auth_callback, "
+                "claude://claude.ai/mcp-auth-callback/, https://vscode.dev/redirect, "
+                "https://insiders.vscode.dev/redirect, "
+                "https://chatgpt.com/connector_platform_oauth_redirect, "
+                "https://chatgpt.com/connector/oauth/, "
+                "https://www.cursor.com/agents/mcp/oauth/callback, "
+                "cursor://anysphere.cursor-mcp/oauth/, "
+                "https://antigravity.google/oauth-callback, "
+                "https://oauth.cloud.google.com/callback, "
+                "https://vertexaisearch.cloud.google.com/oauth-redirect."
+            ),
+        },
         "allow_query_param_token": {
             "kind": "bool",
             "default": _flag_default("mcp", "allow_query_param_token", False),
@@ -6687,9 +6741,10 @@ def _known_fields_resolved() -> dict:
     """
     import copy
 
-    from app.instance_config import preset_flag_default, preset_knob_default
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS, preset_flag_default, preset_knob_default
 
     fields = copy.deepcopy(_KNOWN_FIELDS)
+    fields["mcp"]["oauth_redirect_uri_allowlist"]["default"] = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
     fields["features"]["stack_auto_membership"]["default"] = preset_flag_default("stack_auto_membership")
     fields["instance"]["theme"]["default"] = preset_knob_default("theme")
     # Same one-tier-up failure for the Keboola multi-project mode: the
@@ -7458,6 +7513,7 @@ def update_server_config(
     # through. After the scrub the sentinel key is gone, so the merge with the
     # current overlay sees the real stored value (Devin review on #1288).
     _validate_auth_providers_in_patch(scrubbed_sections)
+    _inherit_default_mcp_redirect_allowlist(scrubbed_sections)
 
     # A `*_env` field names a server environment variable; refuse one whose
     # reader would not resolve it, so the pair (name, destination host) this
