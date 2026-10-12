@@ -9,7 +9,13 @@ const PREFIX: Record<ApprovalDecision, string> = {
   unattended: 'Nobody could answer',
 }
 
-export function ApprovalRecord({ question, decision }: { question: string; decision: ApprovalDecision }) {
+export function ApprovalRecord({
+  question,
+  decision,
+}: {
+  question: string
+  decision: ApprovalDecision
+}) {
   const allowed = decision === 'allow'
   const Icon = allowed ? CircleCheck : CircleX
   return (
