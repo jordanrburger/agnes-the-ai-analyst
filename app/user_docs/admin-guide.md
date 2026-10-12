@@ -288,6 +288,11 @@ A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
 
+The overview's **Chat** line names the model the most recent chat turn ran
+on and warns when that model is not a current one. The model itself is set
+where the chat engine is deployed, not in Server config, so pass the warning
+to whoever runs the server.
+
 To stop uploaded collection images from leaving the instance for text extraction,
 turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
 [Server config](/admin/server-config). It is on by default and changes apply to

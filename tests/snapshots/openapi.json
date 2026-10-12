@@ -15922,6 +15922,34 @@
         "title": "ChatLlmRuntime",
         "type": "object"
       },
+      "ChatModel": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seen_at": {
+            "title": "Seen At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "name",
+          "current",
+          "seen_at"
+        ],
+        "title": "ChatModel",
+        "type": "object"
+      },
       "ChatProbeResult": {
         "properties": {
           "detail": {
@@ -37587,6 +37615,20 @@
               }
             ]
           },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -37938,6 +37980,20 @@
                 "type": "null"
               }
             ]
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
           },
           "capabilities": {
             "anyOf": [
@@ -49526,6 +49582,16 @@
             },
             "title": "Attention",
             "type": "array"
+          },
+          "chat_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "restart": {
             "$ref": "#/components/schemas/RestartState"
@@ -130711,6 +130777,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only active (true) or only deactivated (false) accounts",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only active (true) or only deactivated (false) accounts",
+              "title": "Active"
             }
           },
           {

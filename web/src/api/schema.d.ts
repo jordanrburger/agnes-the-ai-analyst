@@ -34730,6 +34730,17 @@ export interface components {
             /** Status Code */
             status_code?: number | null;
         };
+        /** ChatModel */
+        ChatModel: {
+            /** Current */
+            current: boolean;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Seen At */
+            seen_at: string;
+        };
         /** ChatProbeResult */
         ChatProbeResult: {
             /**
@@ -42339,6 +42350,8 @@ export interface components {
         /** MetricCatalogRow */
         MetricCatalogRow: {
             approval?: components["schemas"]["ApprovalBlock"] | null;
+            /** Attention Reasons */
+            attention_reasons?: string[] | null;
             capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;
@@ -42424,6 +42437,8 @@ export interface components {
         /** MetricDetail */
         MetricDetail: {
             approval?: components["schemas"]["ApprovalBlock"] | null;
+            /** Attention Reasons */
+            attention_reasons?: string[] | null;
             capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;
@@ -46487,6 +46502,7 @@ export interface components {
             };
             /** Attention */
             attention: components["schemas"]["AttentionItem"][];
+            chat_model?: components["schemas"]["ChatModel"] | null;
             restart: components["schemas"]["RestartState"];
             /** Setup */
             setup: components["schemas"]["SetupStep"][];
@@ -97089,6 +97105,8 @@ export interface operations {
                 /** @description Filter to members of this group */
                 group_id?: string | null;
                 limit?: number;
+                /** @description Only active (true) or only deactivated (false) accounts */
+                active?: boolean | null;
             };
             header?: {
                 authorization?: string | null;

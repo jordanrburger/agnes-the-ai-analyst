@@ -60,4 +60,5 @@ export function definitionOf(row: MetricRow): MetricDefinition {
 export interface EditorMetric {
   id: string
   label: string
+  grain?: string | null
 }

@@ -1465,6 +1465,37 @@ clients only:
 Verify the rest against the code for your release rather than assuming the
 `ai:` block covers everything that reads it.
 
+### Pin the chat model
+
+The kai-agent turn engine reads the model it runs chat on from its own
+environment variable, `LLM_MODEL_NAME`, once at boot. When the variable is
+unset the engine's own schema default applies, and that default lags the
+current Claude generation. Neither a compose file nor `instance.yaml` sets it
+for you, so set it wherever you define the engine's environment, next to the
+`HOST_*` lines:
+
+```
+LLM_MODEL_NAME=claude-opus-5-5
+TITLE_MODEL_NAME=claude-haiku-4-5
+SUGGESTIONS_MODEL_NAME=claude-haiku-4-5
+```
+
+`LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the
+engine uses for session titles and follow-up suggestions. Agnes ships
+`claude-opus-5-5` as the chat value, the first entry of `CURRENT_CLAUDE_MODELS`
+in [`connectors/llm/factory.py`](../connectors/llm/factory.py). The Terraform
+module writes the same three lines from its `kai_agent_model` and
+`kai_agent_utility_model` variables, and an `LLM_MODEL_NAME` entry in
+`kai_agent_env` overrides them for one deployment.
+
+If you skip this, chat answers on a superseded model and only your provider's
+usage report shows it. Agnes does surface it after the fact: the
+`/admin/server-config` overview's **Chat** line names the model the most
+recent chat turn ran on and warns when that model is not a current one, and
+`GET /api/admin/server-config/overview` carries the same fact as `chat_model`.
+It is read from the LLM call ledger, so it needs Postgres app-state (the
+default install).
+
 ### Private-network-only instances
 
 An intranet-only instance is a supported posture, not a workaround. In-network

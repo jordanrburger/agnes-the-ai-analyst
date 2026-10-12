@@ -35,7 +35,7 @@ def _row(**kw):
         upstream="anthropic",
         model_requested=kw.pop("model", "claude-haiku-4-5"),
         model_response=None,
-        usage=_USAGE,
+        usage=kw.pop("usage", _USAGE),
         latency_ms=7,
         status=kw.pop("status", "ok"),
         **kw,
@@ -181,3 +181,47 @@ def test_has_error_counts_an_incomplete_stream_not_just_an_error(repo):
     assert out["s_incomplete"]["error_types"] == ["stream_incomplete"]
     assert out["s_clean"]["has_error"] is False
     assert out["s_clean"]["last_run_status"] == "ok"
+
+
+def test_latest_turn_model_is_the_token_dominant_model_of_the_newest_turn(repo):
+    base = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
+    big = {**_USAGE, "input_tokens": 50_000}
+    bigger = {**_USAGE, "input_tokens": 80_000}
+    small = {**_USAGE, "input_tokens": 200}
+    rows = [
+        {**_row(workload="chat", turn_id="t1", model="claude-opus-5-5", usage=big), "created_at": base},
+        {
+            **_row(workload="chat", turn_id="t2", model="claude-opus-4-6", usage=big),
+            "created_at": base + timedelta(minutes=1),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", model="claude-haiku-4-5", usage=small),
+            "created_at": base + timedelta(minutes=2),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", model="claude-sonnet-5", usage=big, status="error"),
+            "created_at": base + timedelta(minutes=3),
+        },
+        {
+            **_row(workload="chat", turn_id="t3", agent_id="a1", model="claude-sonnet-5", usage=big),
+            "created_at": base + timedelta(minutes=4),
+        },
+        {
+            **_row(workload="agent_api", turn_id="t4", model="claude-haiku-4-5", usage=big),
+            "created_at": base + timedelta(minutes=5),
+        },
+        {
+            **_row(workload="agent_api", turn_id="t2", model="claude-sonnet-5", usage=big),
+            "created_at": base + timedelta(minutes=6),
+        },
+        {
+            **_row(workload="chat", turn_id="t2", agent_id="a1", model="claude-sonnet-5", usage=bigger),
+            "created_at": base + timedelta(minutes=7),
+        },
+    ]
+    repo.insert_batch(rows)
+    picked = repo.latest_turn_model(workload="chat", without_agent=True)
+    assert (picked["model"], picked["calls"]) == ("claude-opus-4-6", 1)
+    assert picked["created_at"] == (base + timedelta(minutes=1)).isoformat()
+    assert repo.latest_turn_model(workload="chat")["model"] == "claude-sonnet-5"
+    assert repo.latest_turn_model(workload="extraction") is None
