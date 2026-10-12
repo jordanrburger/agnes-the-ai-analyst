@@ -1,6 +1,7 @@
 import { Alert } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Note, StateView } from '../../patterns'
+import type { ApiClient } from '../../api/client'
 import type { metricsApi } from './api'
 import { ApprovalEditor } from './ApprovalEditor'
 import { OwnerAdmin } from './OwnerAdmin'
@@ -13,6 +14,7 @@ type Client = ReturnType<typeof metricsApi>
 export const QUERY_BASE = ['metrics'] as const
 
 export interface ApprovalSectionProps {
+  api: ApiClient
   client: Client
   metric: EditorMetric
   approval: ApprovalBlock
@@ -22,6 +24,7 @@ export interface ApprovalSectionProps {
 }
 
 export function ApprovalSection({
+  api,
   client,
   metric,
   approval,
@@ -54,6 +57,7 @@ export function ApprovalSection({
 
   const owner = capabilities.can_assign_owner ? (
     <OwnerAdmin
+      api={api}
       client={client}
       metricId={metric.id}
       approval={approval}

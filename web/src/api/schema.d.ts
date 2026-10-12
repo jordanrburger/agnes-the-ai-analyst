@@ -41929,6 +41929,8 @@ export interface components {
         /** MetricCatalogRow */
         MetricCatalogRow: {
             approval?: components["schemas"]["ApprovalBlock"] | null;
+            /** Attention Reasons */
+            attention_reasons?: string[] | null;
             capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;
@@ -42014,6 +42016,8 @@ export interface components {
         /** MetricDetail */
         MetricDetail: {
             approval?: components["schemas"]["ApprovalBlock"] | null;
+            /** Attention Reasons */
+            attention_reasons?: string[] | null;
             capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;

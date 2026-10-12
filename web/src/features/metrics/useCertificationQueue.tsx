@@ -25,11 +25,34 @@ function target(row: CertificationRequestRow): string {
   return row.metric_id ?? row.certified_query_id ?? 'New metric'
 }
 
+const SHORT_ID_LENGTH = 11
+
+export function shortRequestId(id: string): string {
+  return id.slice(0, SHORT_ID_LENGTH)
+}
+
 const COLUMNS: Column<CertificationRequestRow>[] = [
+  { id: 'id', header: 'Id', cell: (row) => <code>{shortRequestId(row.id)}</code> },
   { id: 'question', header: 'Request', cell: (row) => row.question },
   { id: 'target', header: 'For', cell: (row) => target(row) },
   { id: 'votes', header: 'Votes', cell: (row) => String(row.votes) },
   { id: 'seen', header: 'Reported in', cell: (row) => String(row.occurrence_count) },
+  {
+    id: 'artifact',
+    header: 'Artifact',
+    cell: (row) => {
+      const first = row.occurrences[0]
+      if (!first) return ''
+      return (
+        <a
+          href={`/artifacts/${encodeURIComponent(first.artifact_id)}`}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {first.artifact_id}
+        </a>
+      )
+    },
+  },
   { id: 'requester', header: 'Requested by', cell: (row) => row.requester_email ?? '' },
   { id: 'filed', header: 'Filed', cell: (row) => fmtTime(row.created_at) },
 ]

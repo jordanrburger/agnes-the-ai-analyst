@@ -36431,6 +36431,20 @@
               }
             ]
           },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -36782,6 +36796,20 @@
                 "type": "null"
               }
             ]
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
           },
           "capabilities": {
             "anyOf": [
