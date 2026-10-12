@@ -877,6 +877,7 @@ class LiveSession:
     pending_approvals: dict = field(default_factory=dict)
     prompt_free_approvals: set = field(default_factory=set)
     artifact_states_told: dict = field(default_factory=dict)
+    artifact_ids_seen: list = field(default_factory=list)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
     #: answered, keyed by request_id. Same lifecycle rules as
     #: ``pending_approvals`` — outside the turn buffer, replayed to newly
@@ -7427,7 +7428,7 @@ class ChatManager:
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
-        text = await self._with_artifact_state_note(live, text)
+        text, states_to_tell = await self._with_artifact_state_note(live, text)
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7499,6 +7500,7 @@ class ChatManager:
                 write_started = True
                 stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
+                live.artifact_states_told.update(states_to_tell)
                 await self._durable.mark_delivered(live, queued_turn_id)
                 dispatched_run = live.run_for_turn.get(queued_turn_id)
                 if dispatched_run is not None:
@@ -7911,25 +7913,26 @@ class ChatManager:
         await self._deliver_local_approval(live, request_id, "allow")
         return True
 
-    async def _with_artifact_state_note(self, live: LiveSession, text: str) -> str:
+    async def _with_artifact_state_note(self, live: LiveSession, text: str) -> tuple[str, dict[str, str]]:
         engine = getattr(self._provider, "provides_own_credentials", False) is True
-        try:
-            changes = await asyncio.to_thread(
-                lambda: artifact_state_notes.state_changes(
-                    artifact_state_notes.chat_artifact_ids(
-                        self._repo.list_recent_messages(live.chat_id), engine=engine
-                    ),
-                    live.artifact_states_told,
-                )
+
+        def _changes() -> list[tuple[str, str, str]]:
+            recent = artifact_state_notes.chat_artifact_ids(
+                self._repo.list_recent_messages(live.chat_id), engine=engine
             )
+            live.artifact_ids_seen.extend(i for i in recent if i not in live.artifact_ids_seen)
+            return artifact_state_notes.state_changes(list(live.artifact_ids_seen), live.artifact_states_told)
+
+        try:
+            changes = await asyncio.to_thread(_changes)
         except Exception:
             logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
-            return text
+            return text, {}
         if not changes:
-            return text
-        for artifact_id, _title, state in changes:
-            live.artifact_states_told[artifact_id] = state
-        return artifact_state_notes.note_for(changes) + text
+            return text, {}
+        return artifact_state_notes.note_for(changes) + text, {
+            artifact_id: state for artifact_id, _title, state in changes
+        }
 
     async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
         request_id = str(frame.get("request_id") or "")

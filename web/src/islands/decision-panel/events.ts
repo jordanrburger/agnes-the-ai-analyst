@@ -2,6 +2,7 @@ export const OPEN = 'agnes:decision-open'
 export const RESOLVED = 'agnes:decision-resolved'
 export const REOPEN = 'agnes:decision-reopen'
 export const CLEAR = 'agnes:decision-clear'
+export const RECORDS_CLEAR = 'agnes:decision-records-clear'
 export const ANSWER = 'agnes:decision-answer'
 export const SESSION_OPEN = 'agnes:session-open'
 
@@ -128,9 +129,19 @@ export type ApprovalDecision = 'allow' | 'deny' | 'timeout' | 'cancelled' | 'una
 
 export type ApprovalResolvedDetail = { requestId: string; decision: ApprovalDecision }
 
-export type ApprovalAnswerDetail = { requestId: string; kind: 'approval'; decision: 'allow' | 'deny' }
+export type ApprovalAnswerDetail = {
+  requestId: string
+  kind: 'approval'
+  decision: 'allow' | 'deny'
+}
 
-const APPROVAL_DECISIONS: readonly ApprovalDecision[] = ['allow', 'deny', 'timeout', 'cancelled', 'unattended']
+const APPROVAL_DECISIONS: readonly ApprovalDecision[] = [
+  'allow',
+  'deny',
+  'timeout',
+  'cancelled',
+  'unattended',
+]
 
 function text(value: unknown): string | undefined {
   return typeof value === 'string' && value ? value : undefined
@@ -148,7 +159,8 @@ function asFacts(value: unknown): ApprovalFact[] {
 function asObject(value: unknown): ApprovalObject | undefined {
   const o = record(value)
   if (!o) return undefined
-  if ((o.type === 'page' || o.type === 'markup') && text(o.html)) return { type: o.type, html: o.html as string }
+  if ((o.type === 'page' || o.type === 'markup') && text(o.html))
+    return { type: o.type, html: o.html as string }
   if (o.type === 'code' && text(o.text)) return { type: 'code', text: o.text as string }
   if (o.type === 'facts') {
     const facts = asFacts(o.facts)
@@ -163,7 +175,12 @@ export function isApprovalDetail(detail: unknown): boolean {
 
 export function asApprovalOpen(detail: unknown): ApprovalOpenDetail | null {
   const d = record(detail)
-  if (!d || d.kind !== 'approval' || typeof d.requestId !== 'string' || !(d.recordSlot instanceof HTMLElement)) {
+  if (
+    !d ||
+    d.kind !== 'approval' ||
+    typeof d.requestId !== 'string' ||
+    !(d.recordSlot instanceof HTMLElement)
+  ) {
     return null
   }
   const question = text(d.question)
@@ -173,7 +190,9 @@ export function asApprovalOpen(detail: unknown): ApprovalOpenDetail | null {
     requestId: d.requestId,
     brand: text(d.brand) ?? 'Agnes',
     question,
-    consequences: Array.isArray(d.consequences) ? d.consequences.filter((c): c is string => typeof c === 'string' && c !== '') : [],
+    consequences: Array.isArray(d.consequences)
+      ? d.consequences.filter((c): c is string => typeof c === 'string' && c !== '')
+      : [],
     refusal: text(d.refusal),
     object: asObject(d.object),
     detailsHtml: text(d.detailsHtml),
@@ -187,6 +206,8 @@ export function asApprovalOpen(detail: unknown): ApprovalOpenDetail | null {
 export function asApprovalResolved(detail: unknown): ApprovalResolvedDetail | null {
   const d = record(detail)
   if (!d || typeof d.requestId !== 'string') return null
-  const decision = APPROVAL_DECISIONS.find((x) => x === d.decision) ?? (d.decision === 'allow_session' ? 'allow' : 'cancelled')
+  const decision =
+    APPROVAL_DECISIONS.find((x) => x === d.decision) ??
+    (d.decision === 'allow_session' ? 'allow' : 'cancelled')
   return { requestId: d.requestId, decision }
 }
