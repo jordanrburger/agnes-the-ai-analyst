@@ -171,7 +171,7 @@ and count, preview, raw, publish, chat document links (`match_filenames`; per-fi
 
 ### Task 5. Readiness on the connection page
 
-- `app/api/admin_sharepoint_access.py` `GET …/access`: each drive row gets `ready` (`delta_status='ok'` and fresh);
+- `app/api/admin_sharepoint_access.py` `GET …/access`: each drive row gets `ready` (`delta_synced_at` set and within `max_age`);
   scopes whose drive has no `sp_drives` row are listed as `not walked` (folder and drive scopes carry the drive id;
   a site scope with no walked drive shows as one `not walked` row); readiness adds
   `files_hidden_not_ready` (SharePoint files whose binding is missing, unverified, or on a drive or set that is not
