@@ -259,7 +259,9 @@ def test_rejected_saved_token_without_a_browser_fails_the_auth_step(agnes, steps
     assert r.exit_code != 0
     body = json.loads(r.stdout)
     assert any(s["step"] == "auth" and s["status"] == "failed" for s in body["steps"])
-    assert saved_token(agnes) == "stale-pat"
+    assert not (agnes.cfg / "token.json").exists()
+    status = runner.invoke(app, ["auth", "status", "--json"])
+    assert json.loads(status.stdout)["signed_in"] is False
 
 
 @pytest.mark.parametrize("probe,auth,token", [(401, "relogin", "fresh-pat"), (200, "saved", "stale-pat")])

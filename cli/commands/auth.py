@@ -432,8 +432,8 @@ def logout(as_json: bool = typer.Option(False, "--json", help="Machine-readable 
     """
     token = get_token()
     clear_token()
-    revoked = _revoke_server_token(token)
     telemetry_token_state = _drop_telemetry_token(token)
+    revoked = _revoke_server_token(token)
     if as_json:
         import json as _json
 
