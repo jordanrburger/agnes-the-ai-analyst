@@ -143,7 +143,7 @@ git commit -m "Let the service query helper cap bytes billed"
 
 **Files:**
 - Modify: `app/api/query.py` — the `did_rewrite` branch of `run_catalog_query` (around lines 2457-2500), the byte accounting (around 2512-2545), new helper `_run_service_pushdown` next to `_run_passthrough_select` (around 5385)
-- Test: extend `tests/test_bq_cost_guardrail.py` (it already fakes `get_bq_access` and the analytics handle; pick the fixture that drives a rewritten statement)
+- Test: extend `tests/source_access/test_service_bq_references.py` (its `mixed` / `with_passthrough_view` fixtures drive a rewritten statement with a fake service client)
 
 **Interfaces:**
 - Consumes: `run_bq_query_to_arrow(..., max_bytes_billed=...)` (Task 2), `_arrow_table_to_rows(table, limit)`, `_passthrough_bq_failure`'s shape for the cap error, `_default_remote_query_cap_bytes()`, `job_labels_for(user, "query")`, `_remaining_deadline`.
@@ -168,7 +168,7 @@ Third case: `total_bytes_processed = None` → `bytes_scanned is None`, and the 
 
 - [ ] **Step 2: Run to verify they fail**
 
-Run: `python -m pytest tests/test_bq_cost_guardrail.py -q -k service_pushdown`
+Run: `python -m pytest tests/source_access/test_service_bq_references.py -q -k service_path`
 Expected: FAIL — the fake client's `query` is never called with the final SQL because execution still goes through `analytics.execute`.
 
 - [ ] **Step 3: Implement the helper**
@@ -297,7 +297,7 @@ Expected: PASS; a test that asserted `analytics.execute` receives `bigquery_quer
 - [ ] **Step 6: Commit**
 
 ```bash
-git add app/api/query.py tests/test_bq_cost_guardrail.py
+git add app/api/query.py tests/source_access/test_service_bq_references.py
 git commit -m "Run the service push-down through the BigQuery jobs API"
 ```
 
