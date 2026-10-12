@@ -826,6 +826,8 @@ control. Both apps got 200 and the SAME entries: 6 on pl/brk (application read, 
 owner/read/write as `siteGroup`+`sharePointGroup`, users with `user`+`siteUser` owner/write) and 5 on
 pl/inh. Re-run: `deltalab probe selected_read_r1`. `[OBSERVED EI]`
 
+Wider check, 2026-10-12 09:58 UTC, read only: every unique-permission item in research-delta-comm whose R1 (as `research-delta-lab`) holds an Entra group grant or a sharing link, 8 items. `research-delta-lab-sel` at Selected-`read` got the identical entries on all 8, covering the kinds application, Entra group (`group`+`siteUser`), sharing link, SharePoint group and user. `[OBSERVED EI2]`
+
 So document-level access does not need `fullcontrol` for reading ACLs: Graph R1 at Selected-`read`
 gives the item ACL (users with Entra ids, Entra groups, site groups, links, and site collection admins
 as `owner`, §4.2), and SharePoint REST `sitegroups(id)/users` at Selected-`read` (E-H) gives the members
