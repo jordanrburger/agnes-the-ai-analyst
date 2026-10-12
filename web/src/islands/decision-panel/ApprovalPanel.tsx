@@ -69,33 +69,37 @@ type Props = {
 
 export function ApprovalPanel({ approval, onDecide }: Props) {
   const title = `${approval.brand} needs your OK`
+  const page = approval.object?.type === 'page' ? approval.object : null
   return (
     <section className="question-panel approval-panel" aria-label={`${title}: ${approval.question}`}>
       <header className="question-panel__head">
         <Hand className="question-panel__icon" aria-hidden />
         <span className="question-panel__title">{title}</span>
       </header>
-      <div className="question-panel__body approval-panel__body">
-        <span className="question-panel__question">{approval.question}</span>
-        {approval.refusal && (
-          <p className="approval-panel__line approval-panel__line--danger">
-            <CircleAlert aria-hidden />
-            {approval.refusal}
-          </p>
-        )}
-        {approval.consequences.map((c, i) => (
-          <p key={i} className="approval-panel__line approval-panel__line--warning">
-            {/link|without signing in|anyone/i.test(c) ? <Globe aria-hidden /> : <TriangleAlert aria-hidden />}
-            {c}
-          </p>
-        ))}
-        {approval.object && <ApprovalObjectView object={approval.object} title={approval.question} />}
-        {approval.detailsHtml && (
-          <details className="approval-panel__details">
-            <summary>Details</summary>
-            <div dangerouslySetInnerHTML={{ __html: approval.detailsHtml }} />
-          </details>
-        )}
+      <div className={`question-panel__body approval-panel__body${page ? ' approval-panel__body--split' : ''}`}>
+        <div className="approval-panel__main">
+          <span className="question-panel__question">{approval.question}</span>
+          {approval.refusal && (
+            <p className="approval-panel__line approval-panel__line--danger">
+              <CircleAlert aria-hidden />
+              {approval.refusal}
+            </p>
+          )}
+          {approval.consequences.map((c, i) => (
+            <p key={i} className="approval-panel__line approval-panel__line--warning">
+              {/link|without signing in|anyone/i.test(c) ? <Globe aria-hidden /> : <TriangleAlert aria-hidden />}
+              {c}
+            </p>
+          ))}
+          {approval.object && !page && <ApprovalObjectView object={approval.object} title={approval.question} />}
+          {approval.detailsHtml && (
+            <details className="approval-panel__details">
+              <summary>Details</summary>
+              <div dangerouslySetInnerHTML={{ __html: approval.detailsHtml }} />
+            </details>
+          )}
+        </div>
+        {page && <PagePreview html={page.html} title={approval.question} />}
       </div>
       <footer className="question-panel__actions">
         <span className="question-panel__spacer" />
