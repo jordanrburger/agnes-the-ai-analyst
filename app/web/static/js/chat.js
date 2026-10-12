@@ -13299,6 +13299,7 @@ async function _undoArtifactCreate(card, item, button) {
  *  settled turn is one line per run rather than one per call. */
 function _collapseFinishedToolCalls() {
   document.dispatchEvent(new CustomEvent("agnes:transcript-runs-settle"));
+  _scrollAfterPaint();
   const groups = new Set();
   for (const wrap of _currentTurnToolCards) {
     wrap.open = false;

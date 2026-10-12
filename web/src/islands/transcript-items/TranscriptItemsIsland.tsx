@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { createPortal, flushSync } from 'react-dom'
 import { ArtifactResult } from './ArtifactResult'
 import {
   ARTIFACT,
@@ -31,7 +31,9 @@ type Item =
   | { kind: 'run'; run: Run }
 
 function patchRun(list: Item[], id: string, change: (run: Run) => Run): Item[] {
-  return list.map((item) => (item.kind === 'run' && item.run.id === id ? { kind: 'run', run: change(item.run) } : item))
+  return list.map((item) =>
+    item.kind === 'run' && item.run.id === id ? { kind: 'run', run: change(item.run) } : item,
+  )
 }
 
 export function TranscriptItemsIsland({ mount }: { mount: HTMLElement }) {
@@ -41,47 +43,67 @@ export function TranscriptItemsIsland({ mount }: { mount: HTMLElement }) {
   useEffect(() => {
     const onNotice = (e: Event) => {
       const notice = asNotice((e as CustomEvent).detail)
-      if (notice) setItems((list) => [...list, { kind: 'notice', notice }])
+      if (notice) flushSync(() => setItems((list) => [...list, { kind: 'notice', notice }]))
     }
     const onArtifact = (e: Event) => {
       const artifact = asArtifact((e as CustomEvent).detail)
-      if (artifact) setItems((list) => [...list, { kind: 'artifact', artifact }])
+      if (artifact) flushSync(() => setItems((list) => [...list, { kind: 'artifact', artifact }]))
     }
     const onRun = (e: Event) => {
       const run = asRun((e as CustomEvent).detail)
-      if (run) setItems((list) => [...list, { kind: 'run', run: { ...run, recovered: false, steps: [] } }])
+      if (run)
+        flushSync(() =>
+          setItems((list) => [
+            ...list,
+            { kind: 'run', run: { ...run, recovered: false, steps: [] } },
+          ]),
+        )
     }
     const onStep = (e: Event) => {
       const patch = asStepPatch((e as CustomEvent).detail)
       if (!patch) return
       const { runId, stepId, ...fields } = patch
-      setItems((list) =>
-        patchRun(list, runId, (run) => {
-          const known = run.steps.some((s) => s.stepId === stepId)
-          const steps = known
-            ? run.steps.map((s) => (s.stepId === stepId ? { ...s, ...fields } : s))
-            : [...run.steps, { stepId, tool: '', present: '', past: '', state: 'unknown' as const, ...fields }]
-          return { ...run, steps }
-        }),
+      flushSync(() =>
+        setItems((list) =>
+          patchRun(list, runId, (run) => {
+            const known = run.steps.some((s) => s.stepId === stepId)
+            const steps = known
+              ? run.steps.map((s) => (s.stepId === stepId ? { ...s, ...fields } : s))
+              : [
+                  ...run.steps,
+                  { stepId, tool: '', present: '', past: '', state: 'unknown' as const, ...fields },
+                ]
+            return { ...run, steps }
+          }),
+        ),
       )
     }
     const onRunUpdate = (e: Event) => {
       const update = asRunUpdate((e as CustomEvent).detail)
-      if (update) setItems((list) => patchRun(list, update.id, (run) => ({ ...run, recovered: update.recovered })))
+      if (update)
+        flushSync(() =>
+          setItems((list) =>
+            patchRun(list, update.id, (run) => ({ ...run, recovered: update.recovered })),
+          ),
+        )
     }
     const onSettle = () => {
-      setItems((list) =>
-        list.map((item) =>
-          item.kind === 'run' && item.run.live
-            ? {
-                kind: 'run',
-                run: {
-                  ...item.run,
-                  live: false,
-                  steps: item.run.steps.map((s) => (s.state === 'running' ? { ...s, state: 'stopped' as const } : s)),
-                },
-              }
-            : item,
+      flushSync(() =>
+        setItems((list) =>
+          list.map((item) =>
+            item.kind === 'run' && item.run.live
+              ? {
+                  kind: 'run',
+                  run: {
+                    ...item.run,
+                    live: false,
+                    steps: item.run.steps.map((s) =>
+                      s.state === 'running' ? { ...s, state: 'stopped' as const } : s,
+                    ),
+                  },
+                }
+              : item,
+          ),
         ),
       )
     }
@@ -120,21 +142,28 @@ export function TranscriptItemsIsland({ mount }: { mount: HTMLElement }) {
       {items.map((item) =>
         item.kind === 'run'
           ? createPortal(
-              <RunGroup steps={item.run.steps} live={item.run.live} recovered={item.run.recovered} />,
+              <RunGroup
+                steps={item.run.steps}
+                live={item.run.live}
+                recovered={item.run.recovered}
+              />,
               item.run.slot,
               item.run.id,
             )
           : item.kind === 'notice'
-          ? createPortal(
-              <Notice notice={item.notice} retired={retired.has(item.notice.id)} />,
-              item.notice.slot,
-              item.notice.id,
-            )
-          : createPortal(
-              <ArtifactResult artifact={item.artifact.artifact} undoable={item.artifact.undoable} />,
-              item.artifact.slot,
-              item.artifact.id,
-            ),
+            ? createPortal(
+                <Notice notice={item.notice} retired={retired.has(item.notice.id)} />,
+                item.notice.slot,
+                item.notice.id,
+              )
+            : createPortal(
+                <ArtifactResult
+                  artifact={item.artifact.artifact}
+                  undoable={item.artifact.undoable}
+                />,
+                item.artifact.slot,
+                item.artifact.id,
+              ),
       )}
     </>
   )
