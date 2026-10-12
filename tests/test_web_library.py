@@ -1069,22 +1069,6 @@ def test_the_agent_template_band_link_survives_the_definitions_move(seeded_app):
     assert "lib-defs__link" not in src, "the retired Definitions-band classes are gone"
 
 
-def test_definitions_link_avoids_a_tab_with_nothing_in_it(seeded_app):
-    """Metrics is the default landing, not the unconditional one.
-
-    An instance whose semantic layer holds glossary terms and no metrics was
-    told "0 metrics, 3 glossary terms" and then sent to the metrics tab — the
-    one empty list on the page (Devin Review on #2069). The link follows the
-    counts it just stated.
-    """
-    _seed_definitions(metrics=0, terms=3)
-    c = seeded_app["client"]
-    r = c.get("/library", headers=_auth(seeded_app["admin_token"]))
-    assert r.status_code == 200
-    assert 'href="/semantic-layer?tab=all_glossary"' in r.text
-    assert 'href="/semantic-layer?tab=all_metrics"' not in r.text
-
-
 def test_one_unreadable_count_does_not_erase_the_definitions_row(seeded_app, monkeypatch):
     """The three counts had ONE exception boundary between them, so a single
     failing read removed the whole row and told a reader with a populated

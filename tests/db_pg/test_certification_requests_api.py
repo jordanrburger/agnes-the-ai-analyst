@@ -100,6 +100,48 @@ def test_occurrence_needs_a_readable_artifact(cr_env):
     assert refused.json()["detail"]["code"] == "artifact_not_found"
 
 
+def test_prefill_resolves_hints_and_a_second_report_becomes_a_vote_with_its_occurrence(cr_env):
+    client, admin_token, analyst_token = cr_env
+    from src.repositories import artifacts_repo, certification_requests_repo
+
+    report = artifacts_repo().create(
+        owner_user_id="analyst1",
+        title="Quarterly report",
+        visibility="instance",
+        instance_audience="shared",
+        reader_menu=False,
+    )
+    prefill = "/api/certification-requests/prefill"
+    resolved = client.get(
+        prefill,
+        params={"artifact": report["id"], "version": 7, "query": "nope", "result": "foreign"},
+        headers=_h(analyst_token),
+    )
+    assert resolved.status_code == 200
+    body = resolved.json()
+    assert body["artifact_title"] == "Quarterly report"
+    assert (body["version_number"], body["query_name"], body["result_id"], body["target"]) == (None, None, None, None)
+
+    stranger = client.get(prefill, params={"artifact": "art_missing"}, headers=_h(analyst_token))
+    assert stranger.status_code == 404 and stranger.json()["detail"]["code"] == "artifact_not_found"
+
+    first = _file(
+        client,
+        analyst_token,
+        proposed_metric_description="Net revenue",
+        occurrence={"artifact_id": report["id"], "query_name": "mrr"},
+    )
+    second = _file(
+        client,
+        analyst_token,
+        proposed_metric_description="net revenue",
+        occurrence={"artifact_id": report["id"], "query_name": "arr"},
+    )
+    assert (first.json()["outcome"], second.json()["outcome"]) == ("created", "voted")
+    request_id = first.json()["request"]["id"]
+    assert certification_requests_repo().get(request_id)["occurrence_count"] == 2
+
+
 def test_suggestions_return_only_accessible_metrics(cr_env):
     client, admin_token, analyst_token = cr_env
     assert _file(client, admin_token, metric_id="revenue/mrr").status_code == 201

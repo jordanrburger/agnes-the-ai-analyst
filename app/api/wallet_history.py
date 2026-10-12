@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from app.api.wallet_caller import CallerNotResolved, _mcp_bridge_session_id, resolve
 from app.api.wallet_refs import AgentRef, PersonRef, agent_ref, person_ref
 from app.auth.access import require_wallet_spending_enabled
-from app.auth.dependencies import _is_person_token_payload, get_current_user, is_local_dev_mode
+from app.auth.dependencies import is_person_token_payload, get_current_user, is_local_dev_mode
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_binding import request_chat_session_id
 from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
@@ -135,7 +135,7 @@ def resolve_history_scope(request: Request, user: Any) -> HistoryScope:
         return HistoryScope(user_id=str(user["id"]), agent_id=None)
     if not payload and is_local_dev_mode():
         return HistoryScope(user_id=str(user["id"]), agent_id=None)
-    if not _is_person_token_payload(payload):
+    if not is_person_token_payload(payload):
         raise _refuse(
             "wallet_history_not_available",
             "Purchase history is available to a signed-in person or their own personal access token, "

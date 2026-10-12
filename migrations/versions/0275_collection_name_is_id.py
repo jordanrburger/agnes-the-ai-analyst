@@ -1,7 +1,7 @@
 """collection table registrations use the physical table id as their name
 
-Revision ID: 0274_collection_name_is_id
-Revises: 0273_memory_rechecks
+Revision ID: 0275_collection_name_is_id
+Revises: 0274_agent_memory_client_session
 Create Date: 2026-10-12
 """
 
@@ -12,8 +12,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0274_collection_name_is_id"
-down_revision: str | Sequence[str] | None = "0273_memory_rechecks"
+revision: str = "0275_collection_name_is_id"
+down_revision: str | Sequence[str] | None = "0274_agent_memory_client_session"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

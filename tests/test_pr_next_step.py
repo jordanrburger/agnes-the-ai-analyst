@@ -602,6 +602,45 @@ def test_watch_outlasts_its_limit_until_the_queue_deadline_escalates():
     assert clock.now == _at(91)
 
 
+def test_a_queued_pr_reports_its_queue_position():
+    raw = json.loads((FIXTURES / "pr_3643_graphql.json").read_text())
+    raw["mergeQueueEntry"] = {
+        "enqueuedAt": "2026-10-08T11:00:00Z",
+        "position": 6,
+        "state": "AWAITING_CHECKS",
+        "mergeQueue": {"entries": {"totalCount": 19}},
+    }
+    signals = parse_signals(raw, pushed_at=datetime(2026, 10, 8, 10, 46, 51, tzinfo=UTC), bridge_last_success_at=None)
+    decision = classify(signals, now=datetime(2026, 10, 8, 11, 5, tzinfo=UTC))
+    assert decision.as_dict()["queue"] == {"position": 6, "length": 19, "state": "AWAITING_CHECKS"}
+
+
+@pytest.mark.parametrize("change", [{"queue_position": 7}, {"queue_entry_state": "UNMERGEABLE"}])
+def test_watch_in_the_queue_wakes_on_a_setback_but_not_on_moving_forward(change):
+    clock = _Clock()
+    queued = _ready(auto_merge_since=_at(25), queued_since=_at(29), queue_entry_state="AWAITING_CHECKS")
+    positions = [dataclasses.replace(queued, queue_position=n) for n in (6, 5, 4)]
+    states = iter([*positions, dataclasses.replace(positions[-1], **change)])
+    decision, signals, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up and decision.state == State.IN_QUEUE
+    assert signals == dataclasses.replace(positions[-1], **change)
+
+
+def test_watch_started_after_the_queue_escalation_keeps_waiting_for_the_queue():
+    clock = _Clock()
+    overdue = _ready(auto_merge_since=_at(-45), queued_since=_at(-40), queue_entry_state="AWAITING_CHECKS")
+    states = iter([dataclasses.replace(overdue, queue_position=n) for n in (3, 3, 2, 1)])
+    decision, _, gave_up = watch(lambda: next(states), clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up
+    assert decision.queue is not None
+    assert (decision.verdict, decision.queue.position) == (Verdict.ESCALATE, 1)
+    assert len(clock.slept) == 3
+
+    still = dataclasses.replace(overdue, queue_position=3)
+    decision, _, gave_up = watch(lambda: still, clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up and decision.verdict == Verdict.ESCALATE
+
+
 def test_watch_gives_up_after_its_limit_on_a_wait_without_a_deadline():
     clock = _Clock()
     stacked = _ready(base_ref="feature-parent", parent_pr=7)
