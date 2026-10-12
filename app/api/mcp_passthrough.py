@@ -519,7 +519,7 @@ async def invoke_passthrough_tool(
             arguments=body.arguments,
             caller_user_id=sign_in_user,
             caller_agent_id=forwarded_agent_id,
-            reader_credential_only=authority.action_mode,
+            **({"reader_credential_only": True} if authority.action_mode else {}),
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc

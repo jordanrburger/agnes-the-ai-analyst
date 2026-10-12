@@ -270,7 +270,7 @@ async def _forward_with_gates(
             arguments=call.arguments,
             caller_user_id=call.forward_user_id,
             caller_agent_id=call.caller_agent_id,
-            reader_credential_only=call.reader_credential_only,
+            **({"reader_credential_only": True} if call.reader_credential_only else {}),
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, call.source) from exc
