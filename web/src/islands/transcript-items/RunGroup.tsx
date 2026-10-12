@@ -26,7 +26,7 @@ function variantOf(step: Step) {
   return 'dismissed' as const
 }
 
-function StepRow({ step, now }: { step: Step; now: number }) {
+function StepRow({ step, now, quietErrors }: { step: Step; now: number; quietErrors: boolean }) {
   const [open, setOpen] = useState(false)
   const running = step.state === 'running'
   const label = running ? step.present : step.past
@@ -45,9 +45,15 @@ function StepRow({ step, now }: { step: Step; now: number }) {
   return (
     <div className="transcript-step" data-state={step.state}>
       <InlineStepLabel variant={variantOf(step)}>
-        <span className="transcript-step__label" title={step.tool}>
-          {label}
-        </span>
+        {step.href ? (
+          <a className="transcript-step__label transcript-step__link" href={step.href} title="Open your organization's definitions">
+            {label}
+          </a>
+        ) : (
+          <span className="transcript-step__label" title={step.tool}>
+            {label}
+          </span>
+        )}
         {elapsed && <span className="transcript-step__meta">{elapsed}</span>}
         {step.state === 'stopped' && <span className="transcript-step__meta">did not finish</span>}
         {step.approval && <span className="transcript-step__approval">{step.approval}</span>}
@@ -64,11 +70,12 @@ function StepRow({ step, now }: { step: Step; now: number }) {
             onClick={() => setOpen(!open)}
           >
             {open ? 'Hide details' : 'Details'}
+            <span aria-hidden className="transcript-step__chevron">{open ? '▾' : '▸'}</span>
           </button>
         )}
       </InlineStepLabel>
       {step.errorText && (
-        <p className="transcript-step__error">
+        <p className={`transcript-step__error${quietErrors ? ' transcript-step__error--recovered' : ''}`}>
           <strong>Error</strong> {step.errorText}
         </p>
       )}
@@ -84,11 +91,13 @@ export function RunGroup({ steps, live, recovered }: Props) {
   const failed = steps.filter((s) => s.state === 'error').length
   const now = useNow(running.length > 0)
   const [expanded, setExpanded] = useState(false)
+  const [touched, setTouched] = useState(false)
   const [wasLive, setWasLive] = useState(live)
   if (wasLive !== live) {
     setWasLive(live)
-    if (!live) setExpanded(false)
+    if (!live && !touched) setExpanded(false)
   }
+  const needsConnection = steps.find((s) => s.connect)
   const active = running[running.length - 1]
   const n = steps.length
 
@@ -100,7 +109,7 @@ export function RunGroup({ steps, live, recovered }: Props) {
     label = steps[0].past
   } else {
     label = `${n} steps`
-    if (failed > 0 && !recovered) label += ` · ${failed} failed`
+    if (failed > 0) label += recovered ? ` · ${failed} retried` : ` · ${failed} failed`
   }
   const outcomeUnknown = steps.length > 0 && steps.every((s) => s.state === 'unknown')
   const variant = active
@@ -112,18 +121,31 @@ export function RunGroup({ steps, live, recovered }: Props) {
         : 'success'
 
   return (
+    <div className="transcript-run-wrap">
     <InlineStepGroup
       label={label}
       variant={variant}
       isExpanded={expanded}
-      onToggle={() => setExpanded(!expanded)}
+      onToggle={() => {
+        setTouched(true)
+        setExpanded(!expanded)
+      }}
       surface="var(--ds-surface)"
       aria-label={live && active ? `Working: ${active.present}` : `Steps: ${label}`}
       className="transcript-run"
     >
       {steps.map((step) => (
-        <StepRow key={step.stepId} step={step} now={now} />
+        <StepRow key={step.stepId} step={step} now={now} quietErrors={recovered} />
       ))}
     </InlineStepGroup>
+    {needsConnection?.connect && !active && (
+      <p className="transcript-run__needs">
+        {needsConnection.errorText ?? 'A connection is missing.'}{' '}
+        <a href={needsConnection.connect.href} target="_blank" rel="noopener">
+          {needsConnection.connect.label}
+        </a>
+      </p>
+    )}
+    </div>
   )
 }

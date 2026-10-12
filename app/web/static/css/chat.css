@@ -7304,6 +7304,7 @@ span.cloud-chat-cite-ref.is-dead {
 .msg-image-link { overflow-wrap: anywhere; }
 .chat-page-body .vc-bar { top: 16px; bottom: auto; }
 
+.cloud-chat-tool-result th.is-number,
 .cloud-chat-tool-result td.is-number {
   text-align: right;
   font-variant-numeric: tabular-nums;

@@ -57,8 +57,8 @@ export const SAY = {
   // to a reader who just asked about revenue? Says who is busy and whose
   // fault it is not, in words that need no diagram.
   upstreamRateLimit:
-    "The AI model is busy right now — nothing is wrong on your side. " +
-    "Try again in a moment.",
+    "The AI model is busy right now. Nothing is wrong on your side, " +
+    "so try again in a moment.",
   // The sandbox's own client (or the broker's own outbound call) could not
   // reach its target AT ALL — connection refused, DNS failure, an abort
   // mid-connect, or a 502/503 a reverse proxy answers while the app

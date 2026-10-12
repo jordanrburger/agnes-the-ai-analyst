@@ -140,13 +140,14 @@
 }
 
 .transcript-step__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   padding: 0;
   border: 0;
   background: none;
   color: var(--ds-text-muted);
   font: inherit;
-  text-decoration: underline;
-  text-underline-offset: 2px;
   cursor: pointer;
 }
 
@@ -170,4 +171,25 @@
 
 .transcript-step__detail > :first-child {
   margin-top: 0;
+}
+
+.transcript-step__link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.transcript-step__error--recovered {
+  color: var(--ds-text-secondary);
+}
+
+.transcript-run__needs {
+  margin: 0.5rem 0 0;
+  color: var(--ds-text-secondary);
+  font-size: 0.875rem;
+}
+
+.transcript-run__needs a {
+  color: var(--ds-primary);
+  font-weight: 600;
 }

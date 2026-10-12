@@ -1582,7 +1582,7 @@ function _retireNoteAction() {
  *  message is drawn. The sentence stays — it is the record of what happened —
  *  and only the control goes. */
 function renderSystemNote(text, tone, { action, detail } = {}) {
-  const kind = tone === "error" ? "error" : "warn";
+  const kind = tone === "error" ? "error" : tone === "info" ? "info" : "warn";
   const item = _transcriptSlot();
   if (item) {
     if (action) {
@@ -8501,7 +8501,7 @@ function handleFrame(frame) {
       // time to report; one that stopped after keeps its mark (see `done`).
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
       _flushStreamingTail();
-      renderSystemNote("Turn cancelled.", "warn");
+      renderSystemNote("This answer was stopped.", "info");
       setTurnInFlight(false);
       onboardingNoteTurnEnded();
       _collapseFinishedToolCalls();
@@ -12169,9 +12169,31 @@ function _approvalCommandText(frame) {
   return cmdText;
 }
 
-function _approvalIslandObject({ planText, preview, described, previewApi, cmdText }) {
+function _approvalArgFacts(frame) {
+  if (typeof frame.command !== "string" || !frame.command.trim().startsWith("{")) return null;
+  let parsed;
+  try {
+    parsed = JSON.parse(frame.command);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const facts = Object.entries(_maskSecretHeaders(parsed))
+    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => ({
+      label: k.replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase()),
+      value: typeof v === "string" ? v : JSON.stringify(v),
+    }));
+  return facts.length ? facts : null;
+}
+
+function _approvalIslandObject({ planText, preview, described, previewApi, cmdText, frame }) {
   if (planText) return { type: "markup", html: renderMarkdownSafe(planText) };
-  if (!preview || !described) return cmdText ? { type: "code", text: cmdText } : null;
+  if (!preview || !described) {
+    const facts = frame ? _approvalArgFacts(frame) : null;
+    if (facts) return { type: "facts", facts };
+    return cmdText ? { type: "code", text: cmdText } : null;
+  }
   if (described.kind === "action") {
     if (preview.body_format === "html" && typeof preview.body === "string" && preview.body) {
       return { type: "page", html: preview.body };
@@ -12195,13 +12217,13 @@ function _askApprovalViaDecisionIsland(frame, { planText, preview, described, pr
   clearThinkingPlaceholder();
   _sealStreamingSegment();
   const cmdText = _approvalCommandText(frame);
-  const object = _approvalIslandObject({ planText, preview, described, previewApi, cmdText });
+  const object = _approvalIslandObject({ planText, preview, described, previewApi, cmdText, frame });
   const factsShown = object && object.type === "facts";
   const details = _approvalDetails({
     preview,
     described: described && factsShown ? Object.assign({}, described, { facts: [] }) : described,
     previewApi,
-    cmdText: object && object.type === "code" && !preview ? "" : cmdText,
+    cmdText: object && (object.type === "code" || object.type === "facts") && !preview ? "" : cmdText,
   });
   const slot = document.createElement("div");
   slot.className = "tailwindcss-preflight";
@@ -12767,6 +12789,8 @@ const _STEP_LABELS = {
 };
 
 function _stepLabels(tool, args) {
+  const definition = _definitionLookupLabel(tool);
+  if (definition) return { present: definition.text, past: definition.text, href: definition.href };
   const bare = _plainToolName(tool);
   if (Object.prototype.hasOwnProperty.call(_STEP_LABELS, bare)) {
     const [present, past] = _STEP_LABELS[bare];
@@ -13741,6 +13765,7 @@ function _buildResultTable(columns, rows) {
   for (const c of columns) {
     const th = document.createElement("th");
     th.textContent = c;
+    if (rows.length > 0 && rows.every((r) => r[c] == null || _formatResultCell(c, r[c]) !== null)) th.classList.add("is-number");
     headRow.appendChild(th);
   }
   thead.appendChild(headRow);

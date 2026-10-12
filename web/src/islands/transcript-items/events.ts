@@ -87,6 +87,7 @@ export type Step = {
   startedAt?: number
   elapsedMs?: number
   approval?: string
+  href?: string
   errorText?: string
   connect?: { label: string; href: string }
   resultNode?: Node | null
@@ -115,6 +116,7 @@ export function asStepPatch(detail: unknown): ({ runId: string; stepId: string }
   if (typeof d.startedAt === 'number') patch.startedAt = d.startedAt
   if (typeof d.elapsedMs === 'number') patch.elapsedMs = d.elapsedMs
   if (text(d.approval)) patch.approval = d.approval as string
+  if (typeof d.href === 'string' && d.href.startsWith('/') && !d.href.startsWith('//')) patch.href = d.href
   if (text(d.errorText)) patch.errorText = d.errorText as string
   const c = record(d.connect)
   if (c && text(c.label) && typeof c.href === 'string' && c.href.startsWith('/')) {
