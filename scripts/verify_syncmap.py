@@ -28,7 +28,7 @@ belongs in the edit loop instead:
 * a NEW boolean scope flag in a CLI command (command-UX standard)
 * the OpenAPI snapshot refreshed without regenerating the SPA's API types
 * ``query_mode='remote'`` in a connector without a ``_remote_attach`` row
-* a deleted or renamed ``migrations/shipped/<revision_id>`` marker (append-only)
+* a deleted or renamed ``migrations/shipped/<revision_id>`` marker or ``migrations/renumbered/`` repair
 * a new Alembic revision without a rewritten ``migrations/HEAD``
 * (WARN) a new entity-scoped endpoint carrying authn but no authz dependency
 
@@ -1085,6 +1085,7 @@ def check_new_env_reads(
 
 SHIPPED_MARKER_PREFIX = "migrations/shipped/"
 SHIPPED_MARKER_README = "README"
+RENUMBERED_REPAIR_PREFIX = "migrations/renumbered/"
 
 
 def check_shipped_markers(name_status: str) -> list[Finding]:
@@ -1094,6 +1095,21 @@ def check_shipped_markers(name_status: str) -> list[Finding]:
         if len(parts) < 2 or parts[0][:1] not in {"D", "R"}:
             continue
         old = parts[1]
+        if old.startswith(RENUMBERED_REPAIR_PREFIX) and old.endswith(".json"):
+            findings.append(
+                Finding(
+                    file=old,
+                    line=1,
+                    severity=BLOCKING,
+                    rule="renumbered-revision-repair-append-only",
+                    message=(
+                        f"boot repair {old!r} was {'deleted' if parts[0] == 'D' else 'renamed'}. A database may "
+                        "still be stamped at its key; repairs are only ever added or updated (issue #2086)."
+                    ),
+                    mirror="docs/migrations.md",
+                )
+            )
+            continue
         name = old[len(SHIPPED_MARKER_PREFIX) :]
         if not old.startswith(SHIPPED_MARKER_PREFIX) or "/" in name or name == SHIPPED_MARKER_README:
             continue

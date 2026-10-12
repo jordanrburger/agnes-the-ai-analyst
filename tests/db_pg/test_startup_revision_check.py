@@ -442,6 +442,47 @@ def test_ensure_repair_is_idempotent_against_a_half_applied_prior_attempt(pg_und
     assert stamped == head
 
 
+def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair_file(pg_under_app, tmp_path, monkeypatch):
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.operations import Operations
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    import src.db_pg as db_pg
+    from scripts.dev.renumber_migration import Move, Revision, write_repairs
+
+    stranded = "0271_memory_open_questions"
+    move = Move(
+        old=Revision(revision=stranded, parents=("0270_agent_memory_provenance",), path=""),
+        new_id="0272_memory_open_questions",
+        new_parent="0271_slack_thread_per_user",
+    )
+    write_repairs(tmp_path, [move], ["0271_slack_thread_per_user"], {stranded})
+    repairs = db_pg.load_renumbered_revision_repairs(tmp_path / "migrations" / "renumbered")
+    monkeypatch.setattr(db_pg, "RENUMBERED_REVISION_REPAIRS", {**db_pg.RENUMBERED_REVISION_REPAIRS, **repairs})
+
+    cfg = _alembic_config(str(pg_under_app.url))
+    command.upgrade(cfg, "0270_agent_memory_provenance")
+    rev = ScriptDirectory.from_config(cfg).get_revision("0272_memory_open_questions")
+    with pg_under_app.begin() as conn:
+        with Operations.context(MigrationContext.configure(conn)):
+            rev.module.upgrade()
+        conn.execute(sa.text("UPDATE alembic_version SET version_num = :v"), {"v": stranded})
+
+    db_pg.ensure_pg_at_head()
+
+    head, _prev = _head_and_prev()
+    with pg_under_app.connect() as conn:
+        stamped = conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar()
+        slack_index = conn.execute(
+            sa.text("SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_chat_sessions_slack_thread'")
+        ).scalar()
+    assert stamped == head
+    assert "user_email" in slack_index
+    assert sa.inspect(pg_under_app).has_table("memory_open_questions")
+
+
 def test_assert_pg_at_head_raises_stranded_not_ahead_on_the_legacy_state(pg_under_app):
     """The un-repaired legacy state must raise the Part-2 STRANDED message,
     never the AHEAD one — and ``assert_pg_at_head()`` is the check-only

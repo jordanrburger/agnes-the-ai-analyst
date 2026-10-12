@@ -16,6 +16,9 @@ in the merge queue with `Multiple head revisions are present`.
   changed, rewrites `migrations/HEAD`, and stages the result.
 - Never renumber a revision `main` already has: databases are stamped with it
   (issue #2086). The script refuses by construction; do not do it by hand.
+- A pushed id may already be applied to that branch's dev database, so the
+  script writes `migrations/renumbered/<old id>.json`, a repair the app runs at
+  boot. Commit it with the renumber and never delete one.
 - Resolving the conflict by keeping your own line without re-parenting leaves
   two heads; `tests/test_alembic_revision_ratchet.py` fails on it.
 
