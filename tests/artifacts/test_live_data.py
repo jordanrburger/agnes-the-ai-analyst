@@ -98,6 +98,9 @@ class FakeCache:
     def kv_get(self, key: str) -> str | None:
         return self.values.get(key)
 
+    def kv_delete(self, key: str) -> str | None:
+        return self.values.pop(key, None)
+
 
 class FakeCatalog:
     def list_all(self):
@@ -770,6 +773,26 @@ def test_a_result_is_withheld_for_a_page_rendered_from_a_held_version(svc, repos
     released._viewer_gate = lambda artifact, version: {"message": "held"} if version == 0 else None
     assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "ready"
     assert released.get_viewer_result(pub, result_id, VIEWER, rendered_version=0)["state"] == "withheld"
+
+
+def test_repeated_refreshes_keep_the_stored_records_bounded(svc, repos, released, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    ids = []
+    for _ in range(8):
+        ids.append(_viewer_result_id(released, pub))
+        _age_viewer_cache(cache, seconds=7200)
+    records = [k for k in cache.values if k.startswith("artvr-r:")]
+    assert len(records) <= 5 * 2
+    assert released.get_viewer_result(pub, ids[-1], VIEWER)["state"] == "ready"
+    with pytest.raises(ArtifactError):
+        released.get_viewer_result(pub, ids[0], VIEWER)
+
+
+def test_a_result_is_withheld_once_its_source_answers_per_person(svc, repos, released, monkeypatch):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    monkeypatch.setattr(released, "_enforcement_mode", lambda artifact: "passthrough")
+    assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "withheld"
 
 
 def test_an_expired_result_is_reported_expired_and_never_recomputed(svc, repos, released, runner, cache):

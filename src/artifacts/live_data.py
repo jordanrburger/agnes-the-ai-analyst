@@ -68,6 +68,8 @@ log = logging.getLogger(__name__)
 #: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
 REFRESH_JOB_KIND = "artifacts-refresh"
 
+_VIEWER_RESULTS_PER_QUERY = 5
+
 _LAPSE_TEXT = {
     verified_metrics.APPROVAL_REVOKED: "the approval of this metric was revoked, so no rows are shown",
     verified_metrics.DEFINITION_CHANGED: (
@@ -821,10 +823,7 @@ class LiveDataService:
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
-            index = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX)
-            for fresh in results.values():
-                if fresh.get("result_id") and not fresh.get("error") and fresh.get("binding"):
-                    index.put(fresh["result_id"], json.dumps(fresh, allow_nan=False), ttl_s)
+            self._retain_viewer_results(artifact, viewer, results, enforcement_mode, ttl_s)
         _emit_refresh(artifact, "viewer", results, actor=viewer)
         return {
             "generation": 0,
@@ -835,6 +834,39 @@ class LiveDataService:
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
+
+    def _retain_viewer_results(
+        self, artifact: dict, viewer: dict, results: dict[str, Any], enforcement_mode: str, ttl_s: int
+    ) -> None:
+        index = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX)
+        ledger_key = f"artvr-ledger:{artifact['id']}:{self._viewer_id(viewer)}"
+        try:
+            ledger = json.loads(self.cache.kv_get(ledger_key) or "{}").get("items") or []
+        except ValueError:
+            ledger = []
+        now = datetime.now(UTC)
+        for fresh in results.values():
+            if fresh.get("result_id") and not fresh.get("error") and fresh.get("binding"):
+                record = {**fresh, "enforcement_mode": enforcement_mode}
+                index.put(fresh["result_id"], json.dumps(record, allow_nan=False), ttl_s)
+                ledger.append(
+                    {
+                        "id": fresh["result_id"],
+                        "query": fresh["binding"]["query"],
+                        "expires": (now + timedelta(seconds=ttl_s)).timestamp(),
+                    }
+                )
+        kept: list[dict] = []
+        per_query: dict[str, int] = {}
+        for item in reversed(ledger):
+            seen = per_query.get(item["query"], 0)
+            if item["expires"] > now.timestamp() and seen < _VIEWER_RESULTS_PER_QUERY:
+                per_query[item["query"]] = seen + 1
+                kept.append(item)
+            else:
+                self.cache.kv_delete(f"{result_records.VIEWER_INDEX_PREFIX}:{item['id']}")
+        kept.reverse()
+        self.cache.kv_set(ledger_key, json.dumps({"items": kept}), ttl_s=ttl_s)
 
     def _read_versions(self, dependencies: dict[str, Any]) -> dict[str, Any]:
         tables = dependencies["tables"]
@@ -936,6 +968,10 @@ class LiveDataService:
         query = manifest.get(str(binding.get("query")))
         if query is None:
             return "the query this result came from is no longer part of the report"
+        if entry.get("enforcement_mode") != "passthrough" and self._enforcement_mode(artifact) == "passthrough":
+            return "the source of these rows now answers per person; refresh to see what it allows you"
+        if self._stale_viewer_results({str(binding.get("query")): entry}):
+            return "these numbers read data that can no longer be served from a stored result"
         hold = self._viewer_hold(artifact, rendered_version)
         if hold is not None:
             return str(hold.get("message") or "per-reader data is held for this report")
