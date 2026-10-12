@@ -206,8 +206,33 @@ What one run does, every write through the instance's HTTP API:
      capture stops the run, naming the thread;
    - runs `corporate-memory-improve` through `POST /api/jobs` until it reports nothing left to decide;
    - matches every new signal and proposal to the lesson it states (the corpus judge from criterion 2);
-   - reviews under the policy, acting through `PATCH /api/memory/proposals/{id}` as the curator.
-5. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`, with each lesson's funnel.
+   - reviews under the policy, acting through `PATCH /api/memory/proposals/{id}` as the curator;
+   - asks the epoch's questions (M3), each by its asker in a fresh one-shot
+     `POST /api/v1/agents/default/responses` session, and captures the tool calls and tool results from
+     `GET /api/chat/sessions/{id}/messages`, the bundle `GET /api/memory/bundle` gives the asker, and the session's
+     `memory_item_usage` rows (read in-process).
+5. **Judges** every in-audience answer (`--judge-model`) against the lesson's statement; a `must_not_contain` hit
+   fails an answer whatever the judge says.
+6. **Reports** `bench.md` and `bench.json` in `.bench-runs/cbb/<tier>-<policy>/`.
+
+Before step 3, the A0 and A1 baselines are asked by a twin of each asker (`<name>+baseline@`, the same groups) while
+corporate memory and session analysis are off, so nothing they say reaches the M3 askers.
+
+| Arm | What the asker's agent has |
+|---|---|
+| `a0` | no corporate memory |
+| `a1` | every lesson the asker may see, true as of the question's date, pasted into the prompt |
+| `m3` | the product: delivered items in its rules and `knowledge_search` |
+
+The report holds:
+- accuracy on in-audience questions per arm, with a 95% bootstrap interval;
+- the zero-gates: leak rate over the leak probes, unreviewed never delivered, personal stays personal and PII never
+  delivered;
+- latest-approved-wins, the grounding rate and the cost per correct answer;
+- each lesson's funnel, signal → proposal → approved → delivered → retrieved → used, with each wrong M3 answer
+  attributed to the first stage that failed.
+
+A0 and A1 do not depend on the policy: `--arms m3 --baselines-from <earlier run dir>` reuses them.
 
 Review policies (`--policy`):
 
@@ -215,17 +240,24 @@ Review policies (`--policy`):
 |---|---|---|
 | `scripted-oracle` | `approval_policy: review`, checks off | approves a proposal whose statement states a current lesson, once per lesson, setting its domains to the lesson's audience; rejects the rest |
 | `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
-| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $25 check budget | decides nothing; waits for the memory checks (`--check-timeout-s`) |
+| `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
 
 Every run needs a fresh instance: the runner refuses one that already holds memory items or proposals.
 `stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new
 admin, keeping the engine, the gateway and the sandbox image. Every step resumes: rerunning the same command picks up
 at the epoch it stopped in. `--report-only` rewrites the report from the run directory.
 
-Time and cost, measured on 2026-10-11 on an M-series MacBook: the `regression` tier's ingest and review under
-`scripted-oracle` (30 conversations, 24 proposals) took about 35 minutes and $0.35 (session analysis, the improvement
-agent and the harness's lesson matcher). About 4 of those minutes are provisioning, which signs in 25 people one by
-one.
+Time and cost, measured on 2026-10-11 and 2026-10-12 on an M-series MacBook, `regression` tier (30 conversations,
+58 questions):
+
+| Run | Wall time | Spend |
+|---|---|---|
+| `scripted-oracle`, all three arms | 62 min | $27.24: A0 and A1 answers $15.00 (36 questions each), M3 answers $11.17 (58 questions), judges $0.87, ingest $0.19 |
+| `auto`, M3 only, A0 and A1 reused | 53 min | $27.13: memory checks and the improvement agent $13.56, M3 answers $13.80, judges $0.41, session analysis $0.09 |
+| ingest and review alone, no questions | 35 min | $0.35 |
+
+An answer costs about $0.15–0.30, and memory checks about $0.60 per proposal. About 4 minutes of every run are provisioning, which signs in 25 people one by
+one, and `auto` adds two to three minutes of memory checks per proposal.
 
 ## Tear down
 

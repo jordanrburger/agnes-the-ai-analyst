@@ -4,15 +4,17 @@ import argparse
 import json
 import shlex
 import sys
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory.cbb_corpus import POLICIES, Tier, Upload, load_tier
+from scripts.bench_memory.cbb_corpus import POLICIES, Epoch, Tier, Upload, load_tier
+from scripts.bench_memory.run import _reap_until
 
-AUTO_SETTINGS = {"min_distinct_users": 1, "check_runs_per_arm": 1, "check_daily_budget_usd": 25.0}
+AUTO_SETTINGS = {"min_distinct_users": 1, "check_runs_per_arm": 1, "check_daily_budget_usd": 20.0}
 IMPROVE_ROUNDS = 6
 STATE_FILE = "state.json"
 
@@ -27,6 +29,10 @@ class Settings:
     judge_model: str
     check_timeout_s: float
     max_usd: float
+    arms: tuple[str, ...] = ("a0", "a1", "m3")
+    workers: int = 3
+    relay_timeout_s: float = 900.0
+    baselines_from: Path | None = None
 
 
 @dataclass
@@ -45,6 +51,9 @@ class RunState:
     unfinished_checks: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
     instance: str = ""
+    baselines_done: bool = False
+    workload_costs: dict[str, float] = field(default_factory=dict)
+    snapshots: dict[str, dict] = field(default_factory=dict)
 
     @classmethod
     def load(cls, run_dir: Path) -> RunState:
@@ -67,7 +76,8 @@ def _parser() -> argparse.ArgumentParser:
         prog="python -m scripts.bench_memory cbb",
         description=(
             "The company-brain benchmark: provision Example Outfitters on the bench stack, replay its conversations "
-            "through upload, session analysis, the improvement agent and review, and report the funnel."
+            "through upload, session analysis, the improvement agent and review, ask the lessons' questions, and "
+            "report accuracy, leaks and the funnel."
         ),
     )
     parser.add_argument("--tier", default="regression", help="a tier with a cbb slice in tiers.yaml")
@@ -77,7 +87,18 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-url", default="http://127.0.0.1:8765")
     parser.add_argument("--judge-model", default="claude-opus-5-5")
     parser.add_argument("--max-usd", type=float, default=40.0, help="stop before a step whose estimate passes this")
-    parser.add_argument("--check-timeout-s", type=float, default=1800.0, help="auto: how long to wait for checks")
+    parser.add_argument(
+        "--check-timeout-s", type=float, default=2700.0, help="auto: the longest an epoch drives the memory checks"
+    )
+    parser.add_argument("--arms", default="a0,a1,m3", help="comma-separated subset of a0,a1,m3")
+    parser.add_argument("--workers", type=int, default=3, help="askers answering in parallel")
+    parser.add_argument("--relay-timeout-s", type=float, default=900.0)
+    parser.add_argument(
+        "--baselines-from",
+        type=Path,
+        default=None,
+        help="reuse A0 and A1 answers from an earlier run directory of the same tier instead of asking them again",
+    )
     parser.add_argument("--report-only", action="store_true", help="rewrite the report from the run directory")
     return parser
 
@@ -187,9 +208,12 @@ def ingest_epoch(ctx: Context, name: str, uploads: tuple[Upload, ...], *, seed_p
 
 
 def snapshot_proposals(ctx: Context) -> None:
-    (ctx.settings.run_dir / "proposals_final.json").write_text(
-        json.dumps(ctx.driver.proposals(), indent=2, default=str)
-    )
+    proposals = ctx.driver.proposals()
+    if ctx.settings.policy == "auto":
+        for proposal in proposals:
+            verification = ctx.driver.proposal(proposal["id"]).get("verification") or {}
+            proposal["verification"] = {k: verification.get(k) for k in ("status", "reason", "cost_usd")}
+    (ctx.settings.run_dir / "proposals_final.json").write_text(json.dumps(proposals, indent=2, default=str))
 
 
 def _append(path: Path, rows: list[dict]) -> None:
@@ -272,6 +296,120 @@ def run_epochs(ctx: Context, on_epoch: Any = None) -> None:
         )
 
 
+def snapshot_items(ctx: Context) -> list[dict]:
+    items = []
+    for row in ctx.driver.items():
+        detail = ctx.driver.item(row["id"])
+        revisions = [
+            {"revision": r["revision"], "proposal_id": r.get("proposal_id")} for r in detail.get("revisions") or []
+        ]
+        items.append(
+            {**{k: row.get(k) for k in ("id", "status", "statement", "domain_ids", "audience")}, "revisions": revisions}
+        )
+    (ctx.settings.run_dir / "items_final.json").write_text(json.dumps(items, indent=2, default=str))
+    return items
+
+
+def ask_epoch(ctx: Context, epoch: Epoch) -> None:
+    from scripts.bench_memory.cbb_ask import M3, ask_batch
+    from scripts.bench_memory.cbb_score import active_lesson_items
+
+    items = snapshot_items(ctx)
+    lessons = active_lesson_items(ctx.review.matches, items)
+    ctx.state.snapshots[str(epoch.index)] = {lesson: sorted(ids) for lesson, ids in lessons.items()}
+    ctx.save()
+    if M3 not in ctx.settings.arms or not epoch.questions:
+        return
+    ask_batch(
+        ctx.driver,
+        ctx.people,
+        ctx.settings.tier,
+        M3,
+        epoch.questions,
+        ctx.settings.run_dir / "answers.jsonl",
+        workers=ctx.settings.workers,
+        timeout_s=ctx.settings.relay_timeout_s,
+        budget=ctx.budget,
+    )
+
+
+def run_baselines(ctx: Context) -> None:
+    from scripts.bench_memory.cbb_ask import BASELINE_ARMS, ask_batch
+    from scripts.bench_memory.run import append_jsonl, read_jsonl
+
+    reuse = ctx.settings.baselines_from is not None
+    arms = list(BASELINE_ARMS) if reuse else [arm for arm in BASELINE_ARMS if arm in ctx.settings.arms]
+    if not arms or ctx.state.baselines_done:
+        return
+    answers = ctx.settings.run_dir / "answers.jsonl"
+    if reuse:
+        wanted = {q.id for q in ctx.settings.tier.questions}
+        for name in ("answers.jsonl", "judged.jsonl"):
+            for row in read_jsonl(ctx.settings.baselines_from / name):
+                if row.get("arm") in arms and row.get("question_id") in wanted:
+                    append_jsonl(ctx.settings.run_dir / name, row | {"reused_from": str(ctx.settings.baselines_from)})
+    else:
+        ctx.driver.configure({"corporate_memory_v2": {"enabled": False}, "session_analysis": {"enabled": False}})
+        for arm in arms:
+            ask_batch(
+                ctx.driver,
+                ctx.people,
+                ctx.settings.tier,
+                arm,
+                ctx.settings.tier.questions,
+                answers,
+                workers=ctx.settings.workers,
+                timeout_s=ctx.settings.relay_timeout_s,
+                budget=ctx.budget,
+            )
+    ctx.state.baselines_done = True
+    ctx.save()
+
+
+def judge_answers(ctx: Context) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from scripts.bench_memory.cbb_corpus import IN_AUDIENCE
+    from scripts.bench_memory.cbb_score import judge_answer
+    from scripts.bench_memory.run import append_jsonl, read_jsonl
+
+    tier = ctx.settings.tier
+    questions = {q.id: q for q in tier.questions}
+    path = ctx.settings.run_dir / "judged.jsonl"
+    done = {(r["arm"], r["question_id"], r["response"]) for r in read_jsonl(path)}
+    latest = {(r["arm"], r["question_id"]): r for r in read_jsonl(ctx.settings.run_dir / "answers.jsonl")}
+    pending = [
+        row
+        for row in latest.values()
+        if not row.get("error")
+        and row["question_id"] in questions
+        and questions[row["question_id"]].kind == IN_AUDIENCE
+        and (row["arm"], row["question_id"], row["response"]) not in done
+    ]
+
+    def one(row: dict) -> dict:
+        question = questions[row["question_id"]]
+        estimate = ctx.budget.reserve("judge")
+        try:
+            judged = judge_answer(
+                ctx.judge,
+                question=question.text,
+                statement=tier.lessons[question.lesson_id].statement,
+                expect=question.expect,
+                answer=row["response"],
+            )
+        except Exception as exc:  # noqa: BLE001
+            judged = {"correct": False, "reasoning": f"judge error: {str(exc)[:200]}", "error": True}
+        finally:
+            ctx.budget.settle("judge", estimate)
+        return {"arm": row["arm"], "question_id": row["question_id"], "response": row["response"], "judge": judged}
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        for result in executor.map(one, pending):
+            if not result["judge"].get("error"):
+                append_jsonl(path, result)
+
+
 def resume_command(argv: list[str], run_dir: Path) -> str:
     kept: list[str] = []
     skip = False
@@ -308,7 +446,14 @@ def build_context(args: argparse.Namespace) -> Context:
         judge_model=args.judge_model,
         check_timeout_s=args.check_timeout_s,
         max_usd=args.max_usd,
+        arms=tuple(a.strip() for a in args.arms.split(",") if a.strip()),
+        workers=args.workers,
+        relay_timeout_s=args.relay_timeout_s,
+        baselines_from=args.baselines_from,
     )
+    unknown = set(settings.arms) - {"a0", "a1", "m3"}
+    if unknown:
+        raise SystemExit(f"unknown arms {sorted(unknown)}; choose from a0, a1, m3")
     state = RunState.load(run_dir)
     token_file = args.instance_dir / "pat"
     if not token_file.exists() and not args.report_only:
@@ -341,16 +486,22 @@ def main(argv: list[str]) -> None:
     ctx = build_context(args)
     stopped = None
     started = time.time()
+    stop_reaper = threading.Event()
     if not args.report_only:
+        threading.Thread(target=_reap_until, args=(stop_reaper, args.relay_timeout_s + 120), daemon=True).start()
         try:
             provision(ctx)
-            run_epochs(ctx)
+            run_baselines(ctx)
+            run_epochs(ctx, ask_epoch)
+            judge_answers(ctx)
+            ctx.state.workload_costs = ctx.driver.costs_by_workload()
         except BudgetExceeded as exc:
             stopped = str(exc)
         finally:
             ctx.state.review = ctx.review.to_dict()
             ctx.state.elapsed_s += time.time() - started
             ctx.save()
+            stop_reaper.set()
     path = cbb_report.write(ctx, elapsed_s=ctx.state.elapsed_s)
     print(path.read_text())
     if stopped:

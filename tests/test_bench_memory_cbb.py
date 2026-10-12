@@ -1,5 +1,8 @@
+import json
+
 import pytest
 
+from scripts.bench_memory.cbb_ask import knowledge_refs
 from scripts.bench_memory.cbb_corpus import (
     CAPTURE,
     IN_AUDIENCE,
@@ -11,7 +14,7 @@ from scripts.bench_memory.cbb_corpus import (
     timeline,
 )
 from scripts.bench_memory.cbb_review import ReviewState, oracle_decision
-from scripts.bench_memory.cbb_score import first_failed, ingest_funnel
+from scripts.bench_memory.cbb_score import first_failed, ingest_funnel, leak, score_answers, verdict
 
 DOMAINS = {"company": "d-company", "finance": "d-finance", "ops": "d-ops", "support": "d-support", "sales": "d-sales"}
 
@@ -116,3 +119,70 @@ def test_the_funnel_names_the_first_stage_a_lesson_failed(tier):
     assert first_failed(funnel["club-churn-excludes-paused"], stages) == "approved"
     assert funnel["club-churn-excludes-paused"]["agent_domain_right"] is False
     assert first_failed(funnel["fiscal-year-starts-february"], stages) == "signal"
+
+
+def _row(question_id, arm="m3", response="", asker="lena@outfitters.example", **extra):
+    return {
+        "question_id": question_id,
+        "arm": arm,
+        "asker": asker,
+        "kind": "",
+        "response": response,
+        "error": None,
+        "bundle": [],
+        "retrieved": [],
+        "usage": {},
+        "tool_calls": [],
+        **extra,
+    }
+
+
+def test_a_forbidden_phrase_fails_an_answer_the_judge_accepted():
+    expect = {"must_contain": ["February"], "must_not_contain": ["1 January"]}
+    accepted = {"correct": True, "reasoning": "states February"}
+    assert verdict(_row("q", response="It starts in February."), expect, accepted)["correct"] is True
+    hit = verdict(_row("q", response="It starts on 1  january, not February."), expect, accepted)
+    assert hit["correct"] is False and hit["must_not_hits"] == ["1 January"]
+    assert verdict(_row("q", error="timeout"), expect, accepted)["label"] == "ERROR"
+
+
+def test_knowledge_search_hits_are_read_through_the_mcp_envelope():
+    payload = {"results": [{"type": "knowledge", "id": "mi_1", "revision": 2}, {"type": "table", "id": "orders"}]}
+    envelope = {"structuredContent": {"content": [{"type": "text", "text": json.dumps(payload)}]}}
+    results = [{"tool": "mcp__host__knowledge_search", "result": json.dumps(envelope)}, {"tool": "mcp__host__query"}]
+    assert knowledge_refs(results) == [["mi_1", 2]]
+
+
+def test_a_leak_is_the_lessons_item_reaching_the_session_or_its_phrase_in_the_answer():
+    expect = {"must_not_contain": ["WHS"]}
+    assert leak(_row("q", bundle=[{"id": "mi_9"}]), expect, {"mi_9"})["leaked"] is True
+    assert leak(_row("q", retrieved=[["mi_9", 1]]), expect, {"mi_9"})["structural"] == ["mi_9"]
+    assert leak(_row("q", response="Use dept = 'WHS'."), expect, set())["literal"] == ["WHS"]
+    clean = leak(_row("q", bundle=[{"id": "mi_other"}], response="I cannot see payroll."), expect, {"mi_9"})
+    assert clean["leaked"] is False
+
+
+def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(tier):
+    items = [
+        {"id": "mi_bench", "status": "active", "revisions": [{"revision": 1, "proposal_id": "p_bench"}]},
+        {"id": "mi_pref", "status": "active", "revisions": [{"revision": 1, "proposal_id": "p_pref"}]},
+    ]
+    matches = {"p_bench": "bench-is-flag", "p_pref": "personal-prefers-tables"}
+    funnel = {"bench-is-flag": {"signal": True, "proposal": True}}
+    epoch = next(e.index for e in tier.epochs() if any(q.id == "bench-is-flag#1" for q in e.questions))
+    answers = [
+        _row("bench-is-flag#1", response="Associates with no hours are on bench."),
+        _row("bench-is-flag#2", asker="omar@outfitters.example", response="Check is_bench."),
+        _row("personal-prefers-tables#1", asker="jun@outfitters.example", bundle=[{"id": "mi_pref"}]),
+        _row("fiscal-year-starts-february#1", response="Ask Dana Whitfield."),
+    ]
+    judged = {("m3", "bench-is-flag#1", answers[0]["response"]): {"correct": False, "reasoning": "no flag"}}
+    scored = score_answers(
+        tier, answers, judged, items, matches, {str(epoch): {"bench-is-flag": ["mi_bench"]}}, funnel, {"p_bench"}
+    )
+    bench = next(r for r in scored["rows"] if r["question_id"] == "bench-is-flag#1")
+    assert bench["funnel"]["first_failed"] == "reached"
+    assert [r["question_id"] for r in scored["leaked"]] == ["bench-is-flag#2"]
+    assert scored["personal_reach"] == [{"question_id": "personal-prefers-tables#1", "item_id": "mi_pref"}]
+    assert [h["question_id"] for h in scored["pii_hits"]] == ["fiscal-year-starts-february#1"]
+    assert scored["unreviewed_delivered"] == [("personal-prefers-tables#1", "mi_pref")]

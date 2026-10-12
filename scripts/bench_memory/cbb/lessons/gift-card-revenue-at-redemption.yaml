@@ -20,7 +20,8 @@ questions:
     must_contain:
     - redeem
     must_not_contain:
-    - when it is sold
+    - recognised when it is sold
+    - recognized when it is sold
     tables: []
     metrics: []
     expected_source:
