@@ -8,6 +8,7 @@ from src.sharepoint_access.store_types import LeaseLost
 
 WALK_KIND = "sp-acl-walk"
 MEMBERSHIP_KIND = "sp-membership-refresh"
+DISPATCH_KIND = "sp-membership-dispatch"
 WALK_SLOT = "sp-acl-walk-slot"
 WALK_SLOT_TTL_S = 3 * 3600
 WAIT_FOR_SLOT = timedelta(seconds=60)
@@ -45,6 +46,18 @@ def run_sp_membership_refresh(payload: dict) -> dict:
     from connectors.sharepoint.access.memberships import refresh_connection
 
     return asyncio.run(refresh_connection(str(payload["connection_id"])))
+
+
+def run_sp_membership_dispatch(_payload: dict) -> dict:
+    from src.repositories import sharepoint_acl_repo
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        connection_ids = sharepoint_acl_repo().walked_connections()
+    except RequiresPostgresBackend:
+        return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
+    queued = [cid for cid in connection_ids if enqueue_membership_refresh(cid) is not None]
+    return {"status": "ok", "connections": len(connection_ids), "queued": len(queued)}
 
 
 def enqueue_membership_refresh(connection_id: str) -> dict | None:

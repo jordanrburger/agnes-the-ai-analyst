@@ -659,6 +659,18 @@ def _sharepoint_origin_classify_schedule() -> "str | None":
     return "every 10m"
 
 
+def _sharepoint_membership_dispatch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg() or not _sharepoint_webhook_feature_enabled():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no sp-membership-dispatch row")
+        return None
+    return "every 15m"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -983,6 +995,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
         "idempotency_key": "sharepoint-origin-classify",
+    },
+    "sp-membership-dispatch": {
+        "kind": "sp-membership-dispatch",
+        "idempotency_key": "sp-membership-dispatch",
     },
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
@@ -1585,6 +1601,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-origin-classify"],
+            )
+        )
+
+    membership_dispatch_sched = _sharepoint_membership_dispatch_schedule()
+    if membership_dispatch_sched is not None:
+        jobs.append(
+            (
+                "sp-membership-dispatch",
+                membership_dispatch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sp-membership-dispatch"],
             )
         )
 

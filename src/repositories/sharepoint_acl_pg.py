@@ -377,6 +377,12 @@ class SharePointAclPgRepository:
             row = conn.execute(sql, {"collections": wanted}).mappings().one()
         return {"unbound": int(row["unbound"] or 0), "unanchored": int(row["unanchored"] or 0)}
 
+    def walked_connections(self) -> list[str]:
+        d = self._drives
+        stmt = sa.select(d.c.connection_id).where(d.c.delta_status == "ok").distinct().order_by(d.c.connection_id)
+        with self._engine.connect() as conn:
+            return [str(r) for r in conn.execute(stmt).scalars()]
+
     def drive_status(self, connection_id: str) -> list[dict[str, Any]]:
         d = self._drives
         cols = [

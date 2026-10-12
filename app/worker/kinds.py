@@ -2224,6 +2224,12 @@ def _run_sp_acl_walk(payload: dict):
     return run_sp_acl_walk(payload)
 
 
+def _run_sp_membership_dispatch(payload: dict) -> dict:
+    from app.worker.kinds_sharepoint_access import run_sp_membership_dispatch
+
+    return run_sp_membership_dispatch(payload)
+
+
 def _run_sp_membership_refresh(payload: dict) -> dict:
     from app.worker.kinds_sharepoint_access import run_sp_membership_refresh
 
@@ -2675,6 +2681,15 @@ def register_all_kinds() -> None:
             handler=_run_sp_membership_refresh,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-membership-dispatch",
+            handler=_run_sp_membership_dispatch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )
