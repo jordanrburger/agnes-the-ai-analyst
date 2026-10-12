@@ -12,12 +12,17 @@ import {
 } from '../../features/me-activity/sections'
 import { DetailPage, StateView } from '../../patterns'
 
+const VIEW_ALIASES: Record<string, RecordView> = { token: 'tokens', data: 'queries', syncs: 'sync' }
+
 type ActivitySearch = { days?: number; view?: RecordView; rhythm?: RhythmMetric }
 
 export const Route = createFileRoute('/me/activity')({
   validateSearch: (raw: Record<string, unknown>): ActivitySearch => {
     const days = Number(raw.days)
-    const view = RECORD_VIEWS.find((choice) => choice === raw.view)
+    const asked = String(raw.view ?? raw.tab ?? '')
+      .trim()
+      .toLowerCase()
+    const view = RECORD_VIEWS.find((choice) => choice === (VIEW_ALIASES[asked] ?? asked))
     const rhythm = RHYTHM_METRICS.find((choice) => choice === raw.rhythm)
     return {
       ...(days === 7 || days === 30 || days === 90 ? { days } : {}),
@@ -46,6 +51,8 @@ function MeActivityRoute() {
     void navigate({ search: (prev) => ({ ...prev, ...patch }), replace: true, resetScroll: false })
   const context = {
     api,
+    days,
+    updating: query.isPlaceholderData,
     view,
     rhythm,
     onDaysChange: (next: number) => setSearch({ days: next }),

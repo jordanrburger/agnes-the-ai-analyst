@@ -38,6 +38,8 @@ export interface ActivityContext {
   api: ApiClient
   view: RecordView
   rhythm: RhythmMetric
+  days: number
+  updating: boolean
   onDaysChange: (days: number) => void
   onRhythmChange: (metric: RhythmMetric) => void
   onViewChange: (view: RecordView) => void
@@ -170,7 +172,7 @@ function milestoneText(milestone: ActivityStrip['milestones'][number]): string {
   if (milestone.state === 'reached') return 'Milestone reached'
   if (milestone.state === 'too_far') return 'Choose a longer range'
   const remaining = milestone.remaining ?? 0
-  return `${remaining} ${plural(remaining, 'day', 'days')} to go`
+  return `${plural(remaining, 'day', 'days')} to go`
 }
 
 function RhythmChart({
@@ -276,7 +278,7 @@ function emptyNote(summary: ActivitySummary): ReactNode {
     const count = strip.pending_sessions
     return (
       <Note tone="neutral" heading="Your sessions are on their way">
-        {`${count} ${plural(count, 'session', 'sessions')} from the last ${days} days ${plural(count, 'is', 'are')} uploaded and waiting to be processed — the Sessions view below already lists ${plural(count, 'it', 'them')}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
+        {`${plural(count, 'session', 'sessions')} from the last ${days} days ${count === 1 ? 'is' : 'are'} uploaded and waiting to be processed — the Sessions view below already lists ${count === 1 ? 'it' : 'them'}. Your rhythm, your favourite tools and what your sessions cost fill in once the usage processor has run.`}
       </Note>
     )
   }
@@ -298,9 +300,15 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       id: 'overview',
       title: 'Your activity',
       frame: false,
-      meta: `Your own picture for the selected period. An active day is a day with at least one session. ${strip.range_label} · UTC`,
+      meta: ctx.updating
+        ? `Updating to the last ${ctx.days} days — still showing ${strip.range_label} · UTC`
+        : `Your own picture for the selected period. An active day is a day with at least one session. ${strip.range_label} · UTC`,
       actions: (
-        <DaysSelect days={days} choices={summary.period_days_choices} onChange={ctx.onDaysChange} />
+        <DaysSelect
+          days={ctx.days}
+          choices={summary.period_days_choices}
+          onChange={ctx.onDaysChange}
+        />
       ),
       body: <KpiTiles label="Your activity" tiles={overviewTiles(summary, ctx.api)} columns={3} />,
     },
@@ -320,7 +328,6 @@ function personalSections(summary: ActivitySummary, ctx: ActivityContext): Detai
       ),
     },
   ]
-  if (strip.sessions === 0) return sections
   return [
     ...sections,
     {
@@ -584,6 +591,7 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
     placeholderData: keepPreviousData,
   })
   const total = sessions.data?.total ?? 0
+  const paging = sessions.isPlaceholderData
   return (
     <>
       <Lead>{`Every session from your Claude Code workspace in the last ${days} days.`}</Lead>
@@ -603,11 +611,11 @@ function SessionsRecord({ api, days }: { api: ApiClient; days: number }) {
           total > SESSIONS_PAGE ? (
             <Pager
               newer={{
-                disabled: offset === 0,
+                disabled: paging || offset === 0,
                 onClick: () => setOffset(Math.max(0, offset - SESSIONS_PAGE)),
               }}
               older={{
-                disabled: offset + SESSIONS_PAGE >= total,
+                disabled: paging || offset + SESSIONS_PAGE >= total,
                 onClick: () => setOffset(offset + SESSIONS_PAGE),
               }}
             />
@@ -628,7 +636,14 @@ type TopSession = SelfTokens['top_sessions'][number]
 
 const modelColumns: Column<ModelRow>[] = [
   { id: 'model', header: 'Model', cell: (row) => row.model || '—' },
-  { id: 'sessions', header: 'Sessions', cell: (row) => number.format(row.sessions ?? 0) },
+  {
+    id: 'sessions',
+    header: 'Sessions',
+    cell: (row) =>
+      row.sessions == null && row.turns != null
+        ? `${number.format(row.turns)} ${row.turns === 1 ? 'turn' : 'turns'}`
+        : number.format(row.sessions ?? 0),
+  },
   { id: 'input', header: 'Input', cell: (row) => number.format(row.input) },
   { id: 'output', header: 'Output', cell: (row) => number.format(row.output) },
   {
