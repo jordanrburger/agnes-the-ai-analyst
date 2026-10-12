@@ -77,13 +77,13 @@ export const AtDefault: Story = {
 export const ComparingWithDefault: Story = {
   play: async ({ canvasElement, args }) => {
     const canvas = within(canvasElement)
-    const compare = await canvas.findByRole('button', { name: 'Compare with default' })
-    await userEvent.click(compare)
-    await expect(canvas.getByRole('button', { name: 'Hide changes' })).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    )
+    await userEvent.click(await canvas.findByRole('button', { name: 'Compare with default' }))
+    const editor = await canvas.findByRole('textbox')
+    await userEvent.click(editor)
+    await userEvent.keyboard('{Control>}{End}{/Control}{Enter}Escalate anything unclear.')
     await userEvent.click(canvas.getByRole('button', { name: 'Preview' }))
-    await expect(args.onPreview).toHaveBeenCalledWith(EDITED_PROMPT)
+    await expect(args.onPreview).toHaveBeenCalledWith(
+      `${EDITED_PROMPT}\nEscalate anything unclear.`,
+    )
   },
 }

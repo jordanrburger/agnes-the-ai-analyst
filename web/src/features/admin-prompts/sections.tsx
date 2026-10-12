@@ -56,6 +56,12 @@ const SAVE_CONFIRM: SubmitConfirm = {
   label: 'Save',
 }
 
+const UNBIND_CONFIRM: SubmitConfirm = {
+  title: 'Switch back to the editor?',
+  body: 'Every analyst gets the editor override from now on, or the shipped default when there is none. Its text opens here for editing after the switch.',
+  label: 'Switch',
+}
+
 function bindConfirm(path: string): SubmitConfirm {
   return {
     title: 'Bind to this repo file?',
@@ -184,6 +190,7 @@ function Intro({ kind, data }: { kind: PromptKind; data: PromptsData }) {
 }
 
 function editorFields(kind: PromptKind, prompt: Prompt, deps: SectionDeps): FormField[] {
+  const bound = prompt.source_mode === 'git'
   const inEditor = (values: FormValues) => modeOf(values) === 'editor'
   const preview = (surface: 'setup' | 'llms_txt', title: string) => async (content: string) => {
     try {
@@ -207,11 +214,19 @@ function editorFields(kind: PromptKind, prompt: Prompt, deps: SectionDeps): Form
   }
   return [
     {
+      kind: 'readonly',
+      name: 'unbind_note',
+      label: 'Prompt',
+      visibleWhen: (values) => bound && inEditor(values),
+      value:
+        'Save switches this prompt back to its editor override, kept from before it was bound. Edit it after the switch.',
+    },
+    {
       kind: 'code',
       name: 'content',
       label: 'Prompt',
       required: true,
-      visibleWhen: inEditor,
+      visibleWhen: (values) => !bound && inEditor(values),
       compareTo: prompt.default,
       compareLabel: 'Compare with default',
       tools: [
@@ -296,23 +311,32 @@ export function promptSection(kind: PromptKind, data: PromptsData, deps: Section
       git_path: initialPath(kind, prompt, data),
       git_path_manual: '',
     },
-    submitConfirm: (values) =>
-      modeOf(values) === 'git' ? bindConfirm(chosenPath(values)) : SAVE_CONFIRM,
+    submitConfirm: (values) => {
+      if (modeOf(values) === 'git') return bindConfirm(chosenPath(values))
+      return prompt.source_mode === 'git' ? UNBIND_CONFIRM : SAVE_CONFIRM
+    },
     onSubmit: async (values) => {
       const mode = modeOf(values)
       try {
-        if (copy.bindable && mode !== prompt.source_mode) await deps.client.setSource(kind, mode)
         if (mode === 'git') {
           const path = chosenPath(values)
           if (!path) throw new Error('Pick a file from the IWT repo or type its path.')
           await deps.client.bindGit(kind, path)
+        } else if (prompt.source_mode === 'git') {
+          await deps.client.setSource(kind, 'editor')
         } else {
           await deps.client.save(kind, String(values.content ?? ''))
         }
       } catch (error) {
         throw new Error(failureMessage(error), { cause: error })
       }
-      await deps.saved(mode === 'git' ? 'Bound' : 'Saved')
+      await deps.saved(
+        mode === 'git'
+          ? 'Bound'
+          : prompt.source_mode === 'git'
+            ? 'Switched to the editor'
+            : 'Saved',
+      )
     },
   }
 }
