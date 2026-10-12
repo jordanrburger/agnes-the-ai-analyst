@@ -84,6 +84,7 @@ from cli.lib.upload_log import (
     session_skip_logged,
     uploaded_log_path,
 )
+from services.session_pipeline.lib import CONVERSATION_TURN_TYPES
 
 _CLAUDE = "claude-code"
 _SAFE_ID = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
@@ -276,7 +277,7 @@ def _has_conversation(path: Path) -> bool:
                     entry = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(entry, dict) and entry.get("type") in ("user", "assistant"):
+                if isinstance(entry, dict) and entry.get("type") in CONVERSATION_TURN_TYPES:
                     return True
     except OSError:
         return True

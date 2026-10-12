@@ -10,7 +10,8 @@ import uuid
 import zlib
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, UploadFile, File
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
 from app.auth.dependencies import get_current_user
@@ -21,7 +22,6 @@ from app.utils import local_md_filename as _local_md_filename
 from app.utils import uploaded_local_md_dir as _uploaded_local_md_dir
 from services.session_pipeline.runner import process_single_session
 from src.audit_helpers import client_kind_from_user, log_safe
-
 from src.repositories import (
     audit_repo,
 )
@@ -207,7 +207,7 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
-        if _holds_no_conversation(Path(tmp.name)):
+        if not target.exists() and await run_in_threadpool(_holds_no_conversation, Path(tmp.name)):
             Path(tmp.name).unlink(missing_ok=True)
             return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
         shutil.move(tmp.name, str(target))

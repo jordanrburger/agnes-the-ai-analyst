@@ -313,7 +313,9 @@ automatically when a Claude Code session starts or ends in that folder:
   something needs attention, such as a failed step or a token that's about
   to expire, Claude tells you. Otherwise it stays quiet.
 - **When a session ends,** `agnes push` uploads that session's conversation
-  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}.
+  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}. A
+  session in which nothing was said yet is not uploaded; it is sent once it
+  holds its first message.
 
 The hooks only run in your {{ brand }} workspace folder, not in your other
 projects. To keep a particular session from being uploaded, type
