@@ -25,6 +25,7 @@ function AdminAdoptionRoute() {
   const navigate = Route.useNavigate()
   const { api, bootstrap } = Route.useRouteContext()
   const [term, setTerm] = useState('')
+  const [skillTerm, setSkillTerm] = useState('')
   const query = useQuery({
     queryKey: ['admin-adoption', 'kpis', window],
     queryFn: () => adoptionApi(api).kpis(window),
@@ -50,6 +51,8 @@ function AdminAdoptionRoute() {
           onWindowChange: (value) => navigate({ search: { window: value } }),
           term,
           setTerm,
+          skillTerm,
+          setSkillTerm,
         })
       }
       wide

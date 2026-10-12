@@ -7,6 +7,7 @@ import {
   KpiTiles,
   ListSearch,
   StateView,
+  matchesAllTerms,
   type Column,
   type DetailSection,
   type KpiTile,
@@ -24,6 +25,8 @@ import {
 
 const SEARCH_DELAY_MS = 250
 const PEOPLE = { one: 'person', other: 'people' }
+const SKILLS = { one: 'skill', other: 'skills' }
+const TOP_SKILLS = 10
 const dayLabel = new Intl.DateTimeFormat('en-US', {
   month: 'short',
   day: 'numeric',
@@ -111,15 +114,24 @@ const SKILL_COLUMNS: Column<AdoptionSkillRow>[] = [
   { id: 'users', header: 'Users', cell: (row) => formatCount(row.distinct_users) },
 ]
 
-function SkillsTable({ api, window }: { api: ApiClient; window: AdoptionWindow }) {
+function SkillsTable({
+  api,
+  window,
+  term,
+}: {
+  api: ApiClient
+  window: AdoptionWindow
+  term: string
+}) {
   const query = useQuery({
     queryKey: ['admin-adoption', 'top-skills', window],
     queryFn: () => adoptionApi(api).topSkills(window),
   })
+  const rows = query.data?.filter((row) => matchesAllTerms(row.skill_name, term))
   return (
     <IndexBody<AdoptionSkillRow>
       columns={SKILL_COLUMNS}
-      rows={query.data}
+      rows={rows}
       rowKey={(row) => row.skill_name}
       state={
         query.isPending
@@ -128,12 +140,15 @@ function SkillsTable({ api, window }: { api: ApiClient; window: AdoptionWindow }
             ? 'failed'
             : query.data.length === 0
               ? 'empty'
-              : 'ready'
+              : rows?.length === 0
+                ? 'nothing_found'
+                : 'ready'
       }
       tableClassName="ds-table"
       messages={{
         loading: 'Loading skills…',
         empty: 'No skill usage in this window.',
+        nothingFound: 'No skills match.',
         failed: 'Failed to load skills.',
       }}
     />
@@ -243,10 +258,12 @@ export interface AdoptionContext {
   onWindowChange: (window: AdoptionWindow) => void
   term: string
   setTerm: (term: string) => void
+  skillTerm: string
+  setSkillTerm: (term: string) => void
 }
 
 export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): DetailSection[] {
-  const { api, window, onWindowChange, term, setTerm } = context
+  const { api, window, onWindowChange, term, setTerm, skillTerm, setSkillTerm } = context
   return [
     {
       id: 'overview',
@@ -265,7 +282,17 @@ export function adoptionSections(kpis: AdoptionKpis, context: AdoptionContext): 
     {
       id: 'skills',
       title: 'Top skills',
-      body: <SkillsTable api={api} window={window} />,
+      meta: 'Top 10',
+      actions:
+        kpis.distinct_skills > 0 || skillTerm ? (
+          <ListSearch
+            count={Math.min(kpis.distinct_skills, TOP_SKILLS)}
+            noun={SKILLS}
+            value={skillTerm}
+            onChange={setSkillTerm}
+          />
+        ) : undefined,
+      body: <SkillsTable api={api} window={window} term={skillTerm} />,
     },
     {
       id: 'users',
