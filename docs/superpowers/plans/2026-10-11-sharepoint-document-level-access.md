@@ -140,14 +140,14 @@ A size check in `scripts/verify_syncmap.py` fails a diff that adds net lines to 
 N1–N9 were decided by the product owner on 2026-10-11 (design §0.1). Their common rule: SharePoint behaves as tables
 do today; where that is wider than the data's own rules, the risk is tracked for both sources in #4063 (Security: data
 access wider than the data's own rules (owner-run triggers and bound Slack channels, admin bypass)), and no slice
-builds a SharePoint-only restriction for it. O2 was decided on 2026-10-12. O3 and O4 are still open; the plan follows the design's recommendation, and a
+builds a SharePoint-only restriction for it. O2 and O3 were decided on 2026-10-12. O4 is still open; the plan follows the design's recommendation, and a
 different answer changes only the slice named.
 
 | Decision | Built | Slice |
 |---|---|---|
 | O1 existence | (b), decided 2026-10-10 | 4 |
 | O2 consent | (c), decided 2026-10-12: read-only `Sites.Selected` (site role `read`) on Graph and SharePoint, because the customer will not grant full control; folder, library and web permission changes take the `410` path, and two cursors keep content fresh | 5 |
-| O3 store owner | (b): the source-native spec owns the generic shape; this plan builds the SharePoint tables it describes | 2 |
+| O3 store owner | decided 2026-10-12: this plan ships its own SharePoint tables (slice 2); once the source-native implementation is finished, they move onto it in a later change, not part of this plan | 2 |
 | O4 Folder Reindex | (a) with the three gaps closed as design §0.1 says | 7 |
 | N1 redeemed organization links | grant nothing; the connection page counts files with redeemed links and their redeemers; one log line per such entry (site id, drive id, item id, permission id, link scope, redeemers' ids) | 2 |
 | N2 site collection admins | readers (the `owner` entry counts as any user grant) | 2 |
