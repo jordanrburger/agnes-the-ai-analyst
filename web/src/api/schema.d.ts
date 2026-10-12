@@ -39857,8 +39857,6 @@ export interface components {
             sessions: number;
             /** Team Label */
             team_label: string;
-            /** User Id */
-            user_id: string;
         };
         /** LeaderboardTeam */
         LeaderboardTeam: {

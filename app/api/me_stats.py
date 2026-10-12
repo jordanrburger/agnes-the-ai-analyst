@@ -212,7 +212,6 @@ class ActivityStrip(BaseModel):
 
 class LeaderboardRow(BaseModel):
     rank: int
-    user_id: str
     display_name: str
     team_label: str
     active_days: int

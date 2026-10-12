@@ -30293,15 +30293,10 @@
           "team_label": {
             "title": "Team Label",
             "type": "string"
-          },
-          "user_id": {
-            "title": "User Id",
-            "type": "string"
           }
         },
         "required": [
           "rank",
-          "user_id",
           "display_name",
           "team_label",
           "active_days",
