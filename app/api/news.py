@@ -17,7 +17,8 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import _get_db
+from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import get_news_enabled
 from src.repositories import (
     audit_repo,
     news_template_repo,
@@ -32,6 +33,7 @@ from src.sanitize_news import sanitize
 
 
 router = APIRouter(prefix="/api/admin/news", tags=["news"])
+reader_router = APIRouter(prefix="/api/news", tags=["news"])
 
 
 class NewsBody(BaseModel):
@@ -203,3 +205,29 @@ def post_unpublish(
 def post_preview(body: NewsBody):
     """Sanitize candidate intro + content and return — no DB writes."""
     return {"intro": sanitize(body.intro), "content": sanitize(body.content)}
+
+
+class PublishedNews(BaseModel):
+    version: int
+    intro: str
+    content: str
+    published_at: str | None
+    published_by: str | None
+
+
+@reader_router.get("", response_model=PublishedNews)
+def get_published_news(user: dict = Depends(get_current_user)) -> PublishedNews:
+    """The latest published news, as sanitized HTML. 404 when news is off or nothing is published yet."""
+    if not get_news_enabled():
+        raise HTTPException(status_code=404, detail="news_disabled")
+    row = news_template_repo().get_current_published()
+    if row is None:
+        raise HTTPException(status_code=404, detail="news_not_published")
+    published_at = row.get("published_at")
+    return PublishedNews(
+        version=row["version"],
+        intro=row.get("intro") or "",
+        content=row.get("content") or "",
+        published_at=published_at.isoformat() if hasattr(published_at, "isoformat") else published_at,
+        published_by=row.get("published_by"),
+    )

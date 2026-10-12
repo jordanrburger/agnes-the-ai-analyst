@@ -82,7 +82,7 @@ function CertifiedQueriesRoute() {
         placeholder: 'Search by title, slug, question or metric',
         value: term,
         onChange: setTerm,
-        matches: () => true,
+        server: true,
       }}
       views={
         <ViewTabs

@@ -4,15 +4,8 @@ import { McpIcon } from './McpIcon'
 import { creatorLabel, lastCheckView, sourceStatus } from './status'
 import type { MCPSource } from './types'
 
-export function matchesFilter(s: MCPSource, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.transport ?? '').toLowerCase().includes(q) ||
-    (s.url ?? '').toLowerCase().includes(q) ||
-    (s.command ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: MCPSource): string[] {
+  return [s.name ?? '', s.transport ?? '', s.url ?? '', s.command ?? '']
 }
 
 const MUTED = { color: 'var(--ds-text-muted)' } as const
