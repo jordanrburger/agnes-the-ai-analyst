@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.bench_memory.cbb_ask import knowledge_refs, prompt, prompt_sha, questions_for, reusable_baselines
+from scripts.bench_memory.cbb_ask import answered, knowledge_refs, prompt, prompt_sha, questions_for, reusable_baselines
 from scripts.bench_memory.cbb_corpus import (
     CAPTURE,
     IN_AUDIENCE,
@@ -215,3 +215,15 @@ def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
         f"a0 {rows[0]['question_id']}: asked with a different prompt"
     ]
     assert reusable_baselines(tier, ("a0", "a1"), rows[1:])[1] == [f"a0 {rows[0]['question_id']}: no answer"]
+
+
+def test_a_question_counts_as_answered_only_when_its_latest_attempt_succeeded(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    rows = [
+        {"arm": "a0", "question_id": "q1", "error": None},
+        {"arm": "a0", "question_id": "q1", "error": "timeout"},
+        {"arm": "a0", "question_id": "q2", "error": "timeout"},
+        {"arm": "a0", "question_id": "q2", "error": None},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert answered(path) == {("a0", "q2")}

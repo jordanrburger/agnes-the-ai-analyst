@@ -183,7 +183,8 @@ def ask_one(
 
 
 def answered(path: Path) -> set[tuple[str, str]]:
-    return {(r["arm"], r["question_id"]) for r in read_jsonl(path) if not r.get("error")}
+    latest = {(r["arm"], r["question_id"]): r for r in read_jsonl(path)}
+    return {key for key, row in latest.items() if not row.get("error")}
 
 
 def ask_batch(
