@@ -109,8 +109,8 @@ who receives it:
     says how many proposals in it are waiting in Review. Memory domains are
     shared with groups on `/admin/access` and created, edited, deleted and
     restored with `agnes admin memory-domain`; there is no admin page for a
-    domain. The Library's domain page (Memory band, open a domain) shows a
-    person what they receive from it.
+    domain. Opening a domain from the Memory page (`/memory`) shows a person
+    what they receive from it.
   - Conflicts (`/admin/improvement/conflicts`): proposals that settle a
     disagreement between items.
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open
