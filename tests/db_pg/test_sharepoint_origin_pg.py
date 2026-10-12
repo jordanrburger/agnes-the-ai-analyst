@@ -153,3 +153,23 @@ def test_dependency_store_records_and_reads_states(repos):
     assert states_for(SubjectKind.AGENT_MEMORY, ["am_1"])["am_1"][0]["record_kind"] == "none"
     record(SubjectKind.DIGEST_VERSION, "d1@abc", [("cf_3", "h3")])
     assert [s["corpus_file_id"] for s in states_for(SubjectKind.DIGEST_VERSION, ["d1@abc"])["d1@abc"]] == ["cf_3"]
+
+
+def test_job_classifies_files_of_a_sharepoint_scope_collection_without_graph_id(repos):
+    repos.source_connections_repo().create(
+        id="sc_1",
+        name="site",
+        source_type="sharepoint",
+        config={"scopes": [{"collection_id": CORPUS_ID}]},
+        token_env=None,
+        is_default=False,
+        created_by="u",
+    )
+    in_scope = _upsert(repos, path="a.md", stable_id=None, sha256="s1")
+    elsewhere = _upsert(repos, path="b.md", stable_id=None, sha256="s2", corpus_id=OTHER_CORPUS_ID)
+    from src.sharepoint_access.origin import classification_pending
+
+    assert classification_pending() == 1
+    assert _run_job() == {"status": "ok", "classified": 1}
+    assert _origin(repos, in_scope) == "sharepoint"
+    assert _origin(repos, elsewhere) == "non_sharepoint"

@@ -280,12 +280,18 @@ class ReadScope:
         return origin is not None and origin != "sharepoint"
 
 
+def _sp_enforced() -> bool:
+    from src.repositories import use_pg
+
+    return read_model.current() == "document" and use_pg()
+
+
 def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
     caller = resolve_human_caller(principal)
     return ReadScope(
         principal=principal,
         reader=SharePointReader(caller) if caller is not None else None,
-        sp_enforced=read_model.current() == "document",
+        sp_enforced=_sp_enforced(),
         bypass=bypass,
         conn=conn,
     )
@@ -298,4 +304,7 @@ def read_scope_for_user(user: Any, conn: Any = None) -> ReadScope:
 def read_scope_for_request(principal: Any, conn: Any = None) -> ReadScope:
     from src.access_policy import is_admin_bypass
 
+    explicit_all = isinstance(principal, dict) and principal.get("credential_surface") == "all"
+    if not explicit_all:
+        return _build(principal, conn, bypass=False)
     return _build(principal, conn, bypass=LazyFlag(lambda: is_admin_bypass(principal)))

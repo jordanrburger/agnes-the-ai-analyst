@@ -67,3 +67,12 @@ CASES = {
 @pytest.mark.parametrize("principal,expected", list(CASES.values()), ids=list(CASES))
 def test_resolve_human_caller(principal, expected):
     assert resolve_human_caller(principal) == expected
+
+
+def test_read_scope_bypass_needs_explicit_all_surface(monkeypatch):
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    monkeypatch.setattr("src.access_policy.is_admin_bypass", lambda principal: True)
+    assert not read_scope_for_request({"id": "u1"}).bypass
+    assert not read_scope_for_request({"id": "u1", "credential_surface": "stack"}).bypass
+    assert read_scope_for_request({"id": "u1", "credential_surface": "all"}).bypass

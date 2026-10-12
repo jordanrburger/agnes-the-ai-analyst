@@ -169,6 +169,8 @@ def folder_reindex_panel(
             if link_target.path is None:
                 return None
             folder = link_target.path
+            if corpus_files_repo().count_under_folder(collection_id, folder, cap=1, scope=scope) == 0:
+                return None
         else:
             folder = reindexable_folder(collection_id, raw_folder, scope)
             if folder is None:
