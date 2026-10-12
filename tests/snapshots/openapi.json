@@ -2311,6 +2311,667 @@
         "title": "AdminTokenItem",
         "type": "object"
       },
+      "AdoptionDay": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_users": {
+            "title": "Active Users",
+            "type": "integer"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "skill_invocations": {
+            "title": "Skill Invocations",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "skill_invocations",
+          "active_users"
+        ],
+        "title": "AdoptionDay",
+        "type": "object"
+      },
+      "AdoptionKpisResponse": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "active_users": {
+            "title": "Active Users",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "distinct_skills": {
+            "title": "Distinct Skills",
+            "type": "integer"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "skill_invocations": {
+            "title": "Skill Invocations",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          },
+          "wall_seconds": {
+            "title": "Wall Seconds",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "cost_usd",
+          "active_users",
+          "active_seconds",
+          "wall_seconds",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "skill_invocations",
+          "distinct_skills",
+          "tokens",
+          "tool_calls",
+          "tool_errors"
+        ],
+        "title": "AdoptionKpisResponse",
+        "type": "object"
+      },
+      "AdoptionModelCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "count"
+        ],
+        "title": "AdoptionModelCount",
+        "type": "object"
+      },
+      "AdoptionSeriesResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "days"
+        ],
+        "title": "AdoptionSeriesResponse",
+        "type": "object"
+      },
+      "AdoptionTopSkillRow": {
+        "properties": {
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "invocations",
+          "distinct_users"
+        ],
+        "title": "AdoptionTopSkillRow",
+        "type": "object"
+      },
+      "AdoptionTopSkillsResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionTopSkillRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionTopSkillsResponse",
+        "type": "object"
+      },
+      "AdoptionTopUserRow": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "registered": {
+            "title": "Registered",
+            "type": "boolean"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "name",
+          "email",
+          "registered",
+          "active_seconds",
+          "active_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "last_active",
+          "cost_usd"
+        ],
+        "title": "AdoptionTopUserRow",
+        "type": "object"
+      },
+      "AdoptionTopUsersResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionTopUserRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionTopUsersResponse",
+        "type": "object"
+      },
+      "AdoptionUserDay": {
+        "properties": {
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "skill_invocations": {
+            "title": "Skill Invocations",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          }
+        },
+        "required": [
+          "day",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "skill_invocations",
+          "tool_calls"
+        ],
+        "title": "AdoptionUserDay",
+        "type": "object"
+      },
+      "AdoptionUserKpisResponse": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "active_hours": {
+            "title": "Active Hours",
+            "type": "number"
+          },
+          "active_seconds": {
+            "title": "Active Seconds",
+            "type": "integer"
+          },
+          "cost_unpriced_sessions": {
+            "title": "Cost Unpriced Sessions",
+            "type": "integer"
+          },
+          "cost_unpriced_tokens": {
+            "title": "Cost Unpriced Tokens",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "distinct_skills": {
+            "title": "Distinct Skills",
+            "type": "integer"
+          },
+          "distinct_tools": {
+            "title": "Distinct Tools",
+            "type": "integer"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "last_active": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Active"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionModelCount"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "title": "Tool Calls",
+            "type": "integer"
+          },
+          "tool_errors": {
+            "title": "Tool Errors",
+            "type": "integer"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "wall_hours": {
+            "title": "Wall Hours",
+            "type": "number"
+          },
+          "wall_seconds": {
+            "title": "Wall Seconds",
+            "type": "integer"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "user_id",
+          "username",
+          "email",
+          "active_seconds",
+          "wall_seconds",
+          "active_hours",
+          "wall_hours",
+          "sessions",
+          "prompts",
+          "tokens",
+          "tool_calls",
+          "tool_errors",
+          "last_active",
+          "distinct_tools",
+          "distinct_skills",
+          "active_days",
+          "models",
+          "cost_usd",
+          "cost_unpriced_sessions",
+          "cost_unpriced_tokens"
+        ],
+        "title": "AdoptionUserKpisResponse",
+        "type": "object"
+      },
+      "AdoptionUserSeriesResponse": {
+        "properties": {
+          "days": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUserDay"
+            },
+            "title": "Days",
+            "type": "array"
+          },
+          "start_date": {
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "start_date",
+          "days"
+        ],
+        "title": "AdoptionUserSeriesResponse",
+        "type": "object"
+      },
+      "AdoptionUserSkillRow": {
+        "properties": {
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "skill_name": {
+            "title": "Skill Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_name",
+          "invocations"
+        ],
+        "title": "AdoptionUserSkillRow",
+        "type": "object"
+      },
+      "AdoptionUserToolRow": {
+        "properties": {
+          "invocations": {
+            "title": "Invocations",
+            "type": "integer"
+          },
+          "tool_name": {
+            "title": "Tool Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tool_name",
+          "invocations"
+        ],
+        "title": "AdoptionUserToolRow",
+        "type": "object"
+      },
+      "AdoptionUserTopSkillsResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUserSkillRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionUserTopSkillsResponse",
+        "type": "object"
+      },
+      "AdoptionUserTopToolsResponse": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AdoptionUserToolRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "window": {
+            "enum": [
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
+          }
+        },
+        "required": [
+          "window",
+          "rows"
+        ],
+        "title": "AdoptionUserTopToolsResponse",
+        "type": "object"
+      },
       "AgentPromptBindingResponse": {
         "properties": {
           "agent_id": {
@@ -65667,7 +66328,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65721,7 +66384,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionSeriesResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65796,7 +66461,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionTopSkillsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65888,7 +66555,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionTopUsersResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -65961,7 +66630,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserKpisResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66023,7 +66694,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserSeriesResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66107,7 +66780,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserTopSkillsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -66191,7 +66866,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AdoptionUserTopToolsResponse"
+                }
               }
             },
             "description": "Successful Response"
