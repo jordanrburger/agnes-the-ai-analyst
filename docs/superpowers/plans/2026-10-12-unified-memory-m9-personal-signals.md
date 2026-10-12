@@ -1177,7 +1177,7 @@ How this routes:
 - **Every automatic note is logged** (safeguard 5). After a write, `route_personal` calls `log_safe` with action `memory.personal_capture`, carrying `{"signal_id", "note_id", "status", "turn_ids"}` and no text. Register it in `src/audit_events.py`'s `CATALOG`.
 - **The router creates a default agent.** `get_or_create_default` creates one for a person who has only uploaded sessions and never opened chat. That agent then appears in their list of agents (`GET /api/v1/agents`, `agnes agent list`), named "Default", as it would after a first chat. Say so in the PR; the user guide's sentence on uploaded sessions (Task 7) covers what they see.
 - **Temporary refusals defer.** `memory_rate_limited` or `memory_pending_full` stops the routing and leaves the remaining signals unconsumed. They are routed again the next time any of that person's conversations is captured, while they are inside the 14-day window. Any other refusal consumes the signal.
-- **Where the conversation date lives.** In M9 it is in the note's `reason`. The rule file's bracketed date is the save date, and the statement itself carries any calendar date the user gave. M11 moves the conversation date into the revision's `observed_at`, taking it from the signal linked by `capture_id`.
+- **Where the conversation date lives.** In M9 it is in the note's `reason`. The rule file's parenthesised date is the save date, and the statement itself carries any calendar date the user gave. M11 moves the conversation date into the revision's `observed_at`, taking it from the signal linked by `capture_id`.
 
 - [ ] **Step 5: Record a decline when a pending note is deleted**
 
