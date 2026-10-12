@@ -1657,8 +1657,11 @@ def _static_mcp_redirect_allowlist_is_set() -> bool:
         static_mcp = (load_static_instance_config() or {}).get("mcp")
     except FileNotFoundError:
         return False
-    except Exception:
-        logger.exception("could not read the static instance.yaml; keeping the explicit redirect allowlist")
+    except Exception as exc:
+        logger.warning(
+            "could not read the static instance.yaml (%s); keeping the explicit redirect allowlist",
+            type(exc).__name__,
+        )
         return True
     return isinstance(static_mcp, dict) and static_mcp.get("oauth_redirect_uri_allowlist") is not None
 
