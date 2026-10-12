@@ -345,10 +345,7 @@ def test_detail_linked_app_share_control_is_admin_only(web_env):
     assert 'id="dda-identity"' not in admin_resp.text
 
 
-def test_detail_page_renders_when_data_identity_absent_from_serialized_row(web_env):
-    """`_serialize()` does not (yet) return `data_identity` in this worktree
-    -- the router must default it to 'owner' rather than erroring, and the
-    toggle must reflect that default."""
+def test_detail_page_defaults_identity_toggle_when_row_lacks_the_pg_only_column(web_env):
     _create_app_row(slug="noidentity", owner_id="owner1", state="stopped")
     c = web_env["client"]
     resp = c.get("/apps/detail/noidentity", headers=_auth(web_env["owner_pat"]))
