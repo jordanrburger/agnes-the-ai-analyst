@@ -1,6 +1,6 @@
 ---
 name: agnes-backlog
-description: Turn a one-line idea or bug ("the select on the Users page loses its value, I want it fixed") into one well-formed GitHub issue, or a parent issue with sub-issues, for keboola/agnes-the-ai-analyst. Searches the backlog first, locates the defect in code, sweeps the codebase for the same defect elsewhere, drafts issues from one template and proposes type, labels, priority and effort. DRY RUN in this version - it prints the issues and the exact commands it would run, and writes nothing to GitHub. Use whenever someone asks to file, log, track, report or plan a bug, feature or task for Agnes.
+description: Turn a one-line idea or bug ("the select on the Users page loses its value, I want it fixed") into one well-formed GitHub issue, or a parent issue with sub-issues, for keboola/agnes-the-ai-analyst. Searches the backlog first (GitHub issues and PRs, and Linear team TEAG when a Linear tool is available) and shows who is already assigned, locates the defect in code, sweeps the codebase for the same defect elsewhere, drafts issues from one template and proposes type, labels, priority and effort. DRY RUN in this version - it prints the issues and the exact commands it would run, and writes nothing to GitHub. Use whenever someone asks to file, log, track, report or plan a bug, feature or task for Agnes.
 allowed-tools: Bash, Read, Grep, Glob, Write
 ---
 
@@ -89,11 +89,13 @@ git -C "$REPO" fetch origin main --quiet
 git -C "$REPO" worktree add --detach "$RUN/main" origin/main --quiet
 mkdir -p "$RUN/drafts"                         # issue and comment texts go here
 git -C "$RUN/main" rev-parse --short HEAD     # the sweep SHA for the footers
+date -u +%Y-%m-%dT%H:%M:%SZ                   # run start, for the race guard (Step 9b)
 echo "$REPO $RUN"
 ```
 
-Shell variables do not survive between tool calls. Note the two printed paths
-and use them literally (absolute paths) in every later command.
+Shell variables do not survive between tool calls. Note the printed paths and
+the run start time and use them literally (absolute paths) in every later
+command.
 
 Every search below runs in `$RUN/main`, not on the person's working branch.
 Every draft (`issue-*.md`, `comment-*.md`) is written to `$RUN/drafts`, never
@@ -114,6 +116,7 @@ Write back, in the person's language, one short block:
 - **Who:** which user role hits it (analyst, admin, agent author, operator).
 - **Where:** page / command / endpoint, as precisely as given.
 - **Type guess:** Bug, Feature or Task.
+- **Client request?** yes (which TEAG issue, if the person knows it) / no.
 
 Ask at most three questions, and only ones that block Step 2 (for example:
 "Which page exactly?"). If a screenshot or URL was given, use it before asking.
@@ -130,21 +133,38 @@ several queries.
 ```bash
 R=keboola/agnes-the-ai-analyst
 since=$(date -v-180d +%F 2>/dev/null || date -d '-180 days' +%F)
-gh search issues --repo $R "<keyword>"         --state open --limit 10 --json number,title,url
-gh search issues --repo $R "<page or feature>" --state open --limit 10 --json number,title,url
+gh search issues --repo $R "<keyword>"         --state open --limit 10 --json number,title,url,assignees
+gh search issues --repo $R "<page or feature>" --state open --limit 10 --json number,title,url,assignees
 gh search issues --repo $R "<keyword>"         --state closed --closed ">=$since" --limit 10 --json number,title,closedAt,url
-gh search prs    --repo $R "<page or feature>" --state open --limit 10 --json number,title,url
+gh search prs    --repo $R "<page or feature>" --state open --limit 10 --json number,title,url,author
 ```
+
+**Linear, team TEAG.** Client requests live in Linear (team TEAG); GitHub
+issues hold the development work, and every TEAG issue that needs code gets a
+GitHub issue that the TEAG issue links to (`CLAUDE.md`, and
+`.claude/skills/agnes-feedback-triage/SKILL.md` for the Linear side). So when
+the session has a Linear tool (any Linear MCP), search team TEAG with the same
+keywords, open and recently closed, and note each match's assignee and whether
+it already links a GitHub issue. When no Linear tool is available, or it fails
+or needs authorization, do not guess: the proposal says **"Linear not
+checked"** and why. Never write that Linear was checked when it was not.
 
 Open each plausible hit and compare **behaviour and place**, not wording:
 
 | Finding | What to do |
 |---|---|
-| An open issue describes the same behaviour in the same place | **Stop. No new issue, no sweep.** Answer with the link and one line on why it is the same. Only if the person brought something the issue lacks (another occurrence, a screenshot, an affected client) offer a comment with it; print it, never post it. |
+| An open issue describes the same behaviour in the same place, **and has an assignee** | **Stop. No new issue, no sweep.** Someone already works on it: answer with the link, the assignee (`@login`) and one line on why it is the same. Only if the person brought something the issue lacks (another occurrence, a screenshot, an affected client) offer a comment with it; print it, never post it. |
+| An open issue describes the same behaviour in the same place, **unassigned** | **Stop. No new issue, no sweep.** Answer with the link, say nobody is assigned, and offer to assign the person (`gh issue edit <n> --repo $R --add-assignee @me`, printed, not run in this version). Same comment rule as above. |
+| A TEAG issue in Linear describes it, needs code, and links no GitHub issue | **Not a duplicate.** Continue: the outcome is a GitHub issue that names `TEAG-<n>` under Related, plus a printed note to add its link to the TEAG issue. |
+| A TEAG issue describes it and already links a GitHub issue | Treat that GitHub issue as the match (rows above). |
 | An open PR is already fixing it, or removes the code | **Stop.** Show the PR and its state. |
 | Closed in the last 180 days as fixed | Check in Step 2 that the fix is on `main`. If it is, stop and report the PR; if the bug is back, continue and link the old issue as a regression. |
 | Closed as not planned / won't fix | Show it and the reason. Continue only if the person says so. |
 | Only similar (same area, different behaviour) | Continue; keep the hits for Step 5. |
+
+Show the assignees of every open match, and write "unassigned" when nobody
+is assigned. The team rule is that whoever starts on something assigns
+themselves, on GitHub and on the TEAG issue if there is one.
 
 The person can always say "file it anyway"; record that in the log. When the
 run stops here, still write the log line (Step 10) and clean up `$RUN`.
@@ -275,14 +295,18 @@ gh search prs    --repo $R "<keywords>" --state open --limit 20 --json number,ti
 ```
 
 Search with at least three phrasings: the person's words, the component or
-file name, and the mechanism. Dedupe by **mechanism**, not wording.
+file name, and the mechanism. Dedupe by **mechanism**, not wording. Repeat
+the TEAG search in Linear with the file and component names when a Linear tool
+is available (otherwise keep "Linear not checked"), and show assignees for
+every open match, as in Step 1b.
 
 An open PR that touches a swept file counts too: check `gh pr diff <n> --repo
 $R --name-only` for the anchor's file. A PR that deletes or rewrites it may
 make the issue moot.
 
-For each candidate say one of: **same** (do not file, propose a comment with the
-new evidence), **overlaps** (file, link as related, say what differs), **fixed
+For each candidate say one of: **same** (do not file; stop with the link and
+its assignee, or offer to assign the person when it is unassigned; propose a
+comment only with new evidence), **overlaps** (file, link as related, say what differs), **fixed
 by** (closed or merged; check whether the fix covers every swept site),
 **superseded by** (an open PR removes or replaces the code).
 
@@ -337,6 +361,7 @@ What must not change.
 
 ## Related
 - #<n> - <same | overlaps: what differs | fixed by>
+- TEAG-<n> - client request (only when the request came from a client)
 
 ---
 Filed via agnes-backlog for @<person> · Pattern: `<slug>` · Sweep on `origin/main` @ <short sha>
@@ -424,6 +449,12 @@ searches to avoid filing the same pattern twice. Pattern slugs are short,
 lower-case and stable (`select-value-refetch`), reused when the same pattern
 comes back. In dry-run mode `approved_by` stays `null`.
 
+**Client requests.** When the request came from a client, every issue body
+names its `TEAG-<n>` under Related, so the PR that fixes it can carry the id
+(`Fixes TEAG-<n>`, `CLAUDE.md`). If there is no TEAG issue yet, the client
+side is `agnes-feedback-triage`'s job: say so in the proposal and do not
+invent an id.
+
 Always propose a **recurrence guard** in the parent (a test, an eslint rule, a
 wrapper component): the cheapest place to stop the next sibling.
 
@@ -476,7 +507,8 @@ Show one proposal, nothing else:
 Proposal (DRY RUN) - <n> issue(s), <m> comment(s)
 
 Anchor: <path:line>   Pattern: <one line>   Sweep: <c> confirmed, <l> likely, <x> not affected
-Backlog: <#n same | overlaps | none found>
+Backlog: <#n same (assignee @x | unassigned) | overlaps | none found>
+Linear:  <TEAG-n: needs GitHub issue | TEAG-n links #m | none found | not checked: <reason>>
 Lint: <lint_issue.py | by hand against rules.yml | by hand against the templates>
 
 [P] <title>                     Bug  area:<a>  Priority Medium  Effort Low  R2
@@ -492,6 +524,21 @@ Full texts below. Reply: approve / approve with changes (say what) / reject
 Then the full Markdown of each issue. Wait. Apply requested changes and show
 the changed parts again. "Approve" in this version means Step 10 prints the
 final commands; it still writes nothing.
+
+## Step 9b - Race guard (right before Step 10, also in dry run)
+
+Someone may have filed the same thing while the person was reading the
+proposal. Immediately before Step 10, repeat the Step 1b searches limited to
+what was created since the run started, and the Linear search too if it ran:
+
+```bash
+gh search issues --repo $R "<keyword>" --created ">=<run start>" --limit 10 --json number,title,url,assignees,createdAt
+gh search prs    --repo $R "<keyword>" --created ">=<run start>" --limit 10 --json number,title,url,author,createdAt
+```
+
+If a new match appeared, **stop**: show it (with its assignee) instead of the
+write plan, and log `stopped_race`. Otherwise say "race guard: no new match
+since <run start>" and continue.
 
 ## Step 10 - Print the write plan (no writes), then report
 
@@ -526,6 +573,9 @@ gh api graphql -f query='mutation($i:ID!,$f:ID!,$o:ID!,$r:String){
   setIssueFieldValue(input:{issueId:$i,issueFields:[{fieldId:$f,singleSelectOptionId:$o,rationale:$r}]}){clientMutationId}}' \
   -f i=<issue node_id> -f f=<Priority field id> -f o=<option id> -f r="<rationale>"
 
+# assign the person who will work on it (team rule: assign yourself before starting)
+gh issue edit <new #1> --repo $R --add-assignee @me
+
 # approved comments on existing issues
 gh issue comment <n> --repo $R --body-file "$RUN/drafts/comment-1.md"
 ```
@@ -549,8 +599,8 @@ gitignored; write it to the person's checkout, not to `$RUN/main`, which is
 deleted at cleanup):
 
 ```json
-{"ts":"<iso>","mode":"dry_run","outcome":"proposed|stopped_duplicate|stopped_fixed|stopped_superseded|rejected","request":"<restated problem>","anchor":"path:line","pattern":"<slug>",
- "sweep":{"confirmed":2,"likely":1,"not_affected":9},"dupes_checked":["#3120"],"duplicate_of":null,
+{"ts":"<iso>","mode":"dry_run","outcome":"proposed|stopped_duplicate|stopped_fixed|stopped_superseded|stopped_race|rejected","linear":"checked|not_checked","request":"<restated problem>","anchor":"path:line","pattern":"<slug>",
+ "sweep":{"confirmed":2,"likely":1,"not_affected":9},"dupes_checked":["#3120"],"duplicate_of":null,"duplicate_assignees":[],"teag":null,
  "proposed":[{"title":"...","priority":"Medium","effort":"Low"}],
  "final":[],"overrides":["priority"],"approved_by":null}
 ```
