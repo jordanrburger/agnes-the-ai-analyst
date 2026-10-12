@@ -98,7 +98,9 @@ AGENT_FAREWELL = re.compile(
 )
 FAREWELL_REPLY_MAX_WORDS = 20
 SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
-SPOKEN_HANGUP_CALL = re.compile(r"[\s,]*\bend[_ ]call\s*[{(]\s*[\"']?reason[\"']?\s*[:=].*", re.IGNORECASE | re.DOTALL)
+SPOKEN_HANGUP_CALL = re.compile(
+    r"[\s,]*\bend[_ ]call\s*[{(]\s*(?:\{\s*)?[\"']?reason[\"']?\s*[:=].*", re.IGNORECASE | re.DOTALL
+)
 
 
 @dataclass
@@ -368,6 +370,8 @@ class VoiceSession:
 
     async def _on_event(self, event: ProviderEvent) -> None:
         if self._hanging_up and isinstance(event, (AudioOut, OutputTranscript)):
+            return
+        if self._done.is_set() and isinstance(event, (InputTranscript, OutputTranscript)):
             return
         if isinstance(event, AudioOut):
             mark = self._next_mark
