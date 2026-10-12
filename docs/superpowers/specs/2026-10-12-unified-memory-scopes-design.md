@@ -646,7 +646,7 @@ an MCP classification, per the `CONTRIBUTING.md` sync-map.
 |---|---|
 | Web, person | `/me/memories` becomes **What Agnes remembers** with two sections: *About you* (Waiting for you, Active, Removed; the setting) and *From your organisation* (received items, dismiss, report). `/memory/items` redirects to it (M14). React, as both pages already are. |
 | Web, admin | `/admin/improvement` (M6 PR 2) stays organisation-only. The user's admin page gains the counts and **Erase personal memory**. |
-| REST, person | `/api/me/memory/items*` (list, get, add, edit, archive, restore, delete), `/api/me/memory/proposals*` (Waiting for you: list, apply, edit-then-apply, reject, suggest), `/api/me/memory/settings` (get, put). `/api/memory/received*` (M6 PR 3) is unchanged. |
+| REST, person | `/api/me/memory/items*` (list, filterable by `status` so Waiting for you is `status=pending`; get, add, approve, edit-then-approve, edit, archive, restore, suggest, delete: a note is an item, U15), `/api/me/memory/settings` (get, put). `/api/memory/received*` (M6 PR 3) is unchanged. |
 | REST, agent | `/api/v1/agents/{agent_id}/memories*` keeps its paths and actions as a façade; owner only. |
 | REST, admin | `GET /api/admin/users/{id}/memory/summary` (counts), `DELETE /api/admin/users/{id}/memory` (erase). |
 | CLI | `agnes memory notes list\|add\|edit\|approve\|archive\|restore\|delete\|suggest` (personal); `agnes memory items …` (organisation, exists); `agnes agent memory …` (agent, exists); `agnes admin user memory summary\|erase`. |
