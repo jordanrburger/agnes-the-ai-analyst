@@ -76,4 +76,10 @@ describe('approvals in the decision panel', () => {
     expect(frame?.getAttribute('sandbox')).toBe('')
     expect(frame?.getAttribute('srcdoc')).toContain("default-src 'none'")
   })
+
+  it('announces the request to screen readers while it waits', () => {
+    render(<QuestionPanelIsland mount={mount} />)
+    openApproval()
+    expect(screen.getByRole('status').textContent).toBe('Agnes needs your OK: Permanently delete Q3 board deck?')
+  })
 })
