@@ -108,13 +108,18 @@ def test_every_label_family_the_rules_require_is_allowed() -> None:
     labels = _load("labels.yml")
     listed = {label["name"] for label in labels["labels"]}
     prefixes = [entry["prefix"] for entry in labels.get("prefixes", [])]
+    closed = [entry["family"] for entry in labels.get("closed_families", [])]
     rules_text = (BACKLOG / "rules.yml").read_text(encoding="utf-8")
     families = sorted(set(re.findall(r"\b([a-z]+:)\*(?!\*)", rules_text)))
+    assert families, "rules.yml names no label families like feature:*"
+    empty_closed = [family for family in closed if not any(name.startswith(family) for name in listed)]
+    assert not empty_closed, f"closed families with no listed label: {empty_closed}"
     blocked = [
         family
         for family in families
-        if not any(family.startswith(p) or p.startswith(family) for p in prefixes)
-        and not any(name.startswith(family) for name in listed)
+        if family not in closed and not any(family.startswith(prefix) for prefix in prefixes)
     ]
-    assert families, "rules.yml names no label families like feature:*"
-    assert not blocked, f"rules require these label families but labels.yml allows none of them: {blocked}"
+    assert not blocked, (
+        f"rules require these open label families but no prefix covers them: {blocked}; "
+        "add a prefix, or list the family under closed_families if every member is listed"
+    )
