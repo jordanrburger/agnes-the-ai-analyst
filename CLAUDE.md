@@ -892,10 +892,15 @@ never deleted: security and invariant tests, the guards named in
 migration and schema tests, `tests/remote`, `tests/e2e`, and the whole-surface
 sweeps. For those, the code or the test is fixed.
 
-**Review recommends; nothing enforces.** No CI check counts test lines.
-Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
-new test outside the exceptions or of a banned kind as a recommendation, and
-the PR description names the exception each new test uses.
+**CI refuses the kinds it can detect; review covers the rest.** No CI check
+counts test lines or caps how many tests a PR adds.
+`tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
+copies or nearly copies another test of the same file, reads one source file
+and asserts a string in it, waits with a fixed sleep, starts a process, or
+builds its own app. Existing cases are frozen per file in
+`tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
+(Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
+recommendation, and the PR description names the exception each new test uses.
 
 **TDD applies only to a test this rule allows:** write it first and watch it
 fail. This overrides the superpowers `test-driven-development` skill and the
