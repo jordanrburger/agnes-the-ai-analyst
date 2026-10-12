@@ -36954,6 +36954,20 @@
               }
             ]
           },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -37305,6 +37319,20 @@
                 "type": "null"
               }
             ]
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
           },
           "capabilities": {
             "anyOf": [
@@ -130072,6 +130100,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only active (true) or only deactivated (false) accounts",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only active (true) or only deactivated (false) accounts",
+              "title": "Active"
             }
           },
           {

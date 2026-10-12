@@ -134,11 +134,34 @@ export function parseTolerance(abs: string, rel: string): Parsed<Tolerance> {
     if (text.trim() === '') continue
     const value = Number(text)
     if (!Number.isFinite(value) || value < 0) {
-      return { ok: false, error: `Tolerance ${key} must be a number that is not negative.` }
+      return {
+        ok: false,
+        error:
+          key === 'abs'
+            ? 'The allowed absolute difference must be a number that is not negative.'
+            : 'The allowed relative difference must be a percentage that is not negative.',
+      }
     }
-    out[key] = value
+    out[key] = key === 'rel' ? value / PERCENT : value
   }
   return { ok: true, value: out }
+}
+
+const PERCENT = 100
+
+export function toleranceText(
+  tolerance: { abs?: unknown; rel?: unknown } | null | undefined,
+): string {
+  const parts: string[] = []
+  const abs = Number(tolerance?.abs ?? 0)
+  const rel = Number(tolerance?.rel ?? 0)
+  if (abs > 0) parts.push(`${abs} absolute`)
+  if (rel > 0) parts.push(`${relativeToPercent(rel)}%`)
+  return parts.length > 0 ? parts.join(' or ') : 'Exact match'
+}
+
+export function relativeToPercent(rel: number): string {
+  return String(Number((rel * PERCENT).toPrecision(12)))
 }
 
 export interface MismatchDiff {

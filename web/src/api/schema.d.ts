@@ -42119,6 +42119,8 @@ export interface components {
         /** MetricCatalogRow */
         MetricCatalogRow: {
             approval?: components["schemas"]["ApprovalBlock"] | null;
+            /** Attention Reasons */
+            attention_reasons?: string[] | null;
             capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;
@@ -42204,6 +42206,8 @@ export interface components {
         /** MetricDetail */
         MetricDetail: {
             approval?: components["schemas"]["ApprovalBlock"] | null;
+            /** Attention Reasons */
+            attention_reasons?: string[] | null;
             capabilities?: components["schemas"]["ApprovalCapabilities"] | null;
             /** Category */
             category?: string | null;
@@ -96870,6 +96874,8 @@ export interface operations {
                 /** @description Filter to members of this group */
                 group_id?: string | null;
                 limit?: number;
+                /** @description Only active (true) or only deactivated (false) accounts */
+                active?: boolean | null;
             };
             header?: {
                 authorization?: string | null;
