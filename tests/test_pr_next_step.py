@@ -636,6 +636,10 @@ def test_watch_started_after_the_queue_escalation_keeps_waiting_for_the_queue():
     assert (decision.verdict, decision.queue.position) == (Verdict.ESCALATE, 1)
     assert len(clock.slept) == 3
 
+    still = dataclasses.replace(overdue, queue_position=3)
+    decision, _, gave_up = watch(lambda: still, clock=lambda: clock.now, sleep=clock.sleep)
+    assert not gave_up and decision.verdict == Verdict.ESCALATE
+
 
 def test_watch_gives_up_after_its_limit_on_a_wait_without_a_deadline():
     clock = _Clock()

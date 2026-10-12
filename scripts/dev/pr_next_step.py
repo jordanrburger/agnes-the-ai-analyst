@@ -1038,7 +1038,7 @@ def watch(
             return decision, signals, False
         previous = signals
         if now - started >= limit and (decision.wait_until is None or now > decision.wait_until):
-            return decision, signals, True
+            return decision, signals, decision.verdict == Verdict.WAIT
         sleep(interval.total_seconds())
 
 
