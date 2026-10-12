@@ -58,5 +58,11 @@ def test_switch_to_document_is_refused_while_classification_is_pending(sp_client
     _seed_pending(pg_engine)
     r = _save(client, token, "document")
     assert r.status_code == 422
-    assert r.json()["detail"] == "sharepoint_origin_classification_pending"
+    assert r.json()["detail"]["error"] == "sharepoint_origin_classification_pending"
+    _save(client, token, "document")
+    with pg_engine.connect() as conn:
+        queued = conn.execute(
+            sa.text("SELECT count(*) FROM jobs WHERE kind = 'sharepoint-origin-classify'")
+        ).scalar_one()
+    assert queued == 1
     assert read_model.current() == "collection"

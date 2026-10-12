@@ -6,7 +6,8 @@
   memory built from it, except an admin working in a browser session or with a full-access credential. Later
   releases add the per-document check that lets the right people in again. Documents that did not come from
   SharePoint, such as uploads, stay visible to their usual readers in both modes.
-- A background job classifies every existing document by where it came from. Switching from `collection` to
-  `document` is refused (`sharepoint_origin_classification_pending`) until that job has finished, and on an
+- A background job classifies every existing document by where it came from. It starts when someone first tries to
+  switch from `collection` to `document`, and the switch is refused (`sharepoint_origin_classification_pending`)
+  until that job has finished, and on an
   instance still running the DuckDB app-state backend (`requires_postgres_backend`). Switching back is never
   refused.

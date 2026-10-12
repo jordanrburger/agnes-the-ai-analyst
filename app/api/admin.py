@@ -1901,7 +1901,18 @@ def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     from src.sharepoint_access.origin import classification_pending
 
     if classification_pending() > 0:
-        raise HTTPException(status_code=422, detail="sharepoint_origin_classification_pending")
+        from src.repositories import jobs_repo
+
+        jobs_repo().enqueue(
+            "sharepoint-origin-classify", {"requested": True}, idempotency_key="sharepoint-origin-classify"
+        )
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error": "sharepoint_origin_classification_pending",
+                "message": ("Classifying SharePoint documents by origin has started. Retry the save in a few minutes."),
+            },
+        )
 
 
 def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:

@@ -3995,7 +3995,9 @@ def _cached_collection_facts_summary(
     need not implement it, and simply never benefits from write-visible
     invalidation, which does not matter to what that test asserts."""
     version = getattr(facts_repo_, "corpus_graph_version", lambda _cid: 0)(corpus_id)
-    key = (corpus_id, user.get("id") or "", offset, version, scope.cache_key)
+    key = (corpus_id, user.get("id") or "", offset, version)
+    if scope.sp_enforced:
+        key = (*key, scope.cache_key)
     deadline = time.monotonic() + _FACTS_SUMMARY_WAIT_S
     ours: threading.Event | None = None
     while True:

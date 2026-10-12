@@ -424,8 +424,8 @@ SharePoint document is based on. It has two values.
 Before the switch to `document`, {{ brand }} has to know which existing
 documents came from SharePoint. A background job works this out for every
 document, including documents that were moved to another collection and the
-files inside an archive. The save is refused with
-`sharepoint_origin_classification_pending` while that job still has documents
+files inside an archive. The first save starts that job and is refused with
+`sharepoint_origin_classification_pending` while it still has documents
 to go through; save again a few minutes later. It is also refused on an
 instance that does not run on Postgres. Switching back to `collection` is
 never refused, and saving other settings while `document` is already on is

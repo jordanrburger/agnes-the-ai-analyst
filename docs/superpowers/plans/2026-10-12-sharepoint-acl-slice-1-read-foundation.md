@@ -141,11 +141,13 @@ Order: 1 → 2 → 3 (interface) → 3a–3d in parallel → 4 → 5 → 6 → 7
   `app/worker/kinds.py`, light lane): each run sets `sp_origin='sharepoint'` on up to 5,000 rows that are either
   (a) `non_sharepoint` with a `corpus_file_sources.source_stable_id LIKE 'graph:%'` (any collection: fail closed),
   or (b) `non_sharepoint` children whose parent is `sharepoint` (repeated per run, so nested bundles converge), and
-  returns `Deferred` while rows remain. No cursor state: a batch only touches unclassified rows. A row in
-  `services/scheduler/__main__.py` JOBS enqueues it every 10 minutes with an idempotency key; it is a no-op when
-  nothing is left.
+  returns `Deferred` while rows remain. No cursor state: a batch only touches unclassified rows. A
+  scheduler row (every 10 minutes) exists only while `read_model` is `document`, and the handler exits at once
+  unless the model is `document` or the run carries `{"requested": true}`; `_validate_sharepoint_section` enqueues
+  such a run (idempotency key) when it refuses a switch because classification is pending. It keeps deferring itself
+  until done, so a collection-only instance never runs it.
 - **Completion is a query:** `src/sharepoint_access/origin.py::classification_pending() -> int` counts rows (a) and
-  (b). It is the hard stop of task 6. A later upload with a spoofed `graph:` id is classified within 10 minutes (fail
+  (b). It is the hard stop of task 6. A later upload with a spoofed `graph:` id is classified once the job is next started (fail
   closed).
 - **Test** (data transform, security property) `tests/db_pg/test_sharepoint_origin_pg.py`: a scope collection's
   file; a file moved out of the scope collection; an upload with a fake `graph:` id (stays on write, the job

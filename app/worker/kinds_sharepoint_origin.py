@@ -13,6 +13,10 @@ RERUN_AFTER = timedelta(seconds=5)
 def run_sharepoint_origin_classify(payload: dict) -> dict | Deferred:
     from src.repositories import sp_origin_repo
 
+    from src.sharepoint_access import read_model
+
+    if not payload.get("requested") and read_model.current() != "document":
+        return {"status": "skipped", "reason": "sharepoint read model is not document"}
     try:
         repo = sp_origin_repo()
     except RequiresPostgresBackend:

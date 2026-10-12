@@ -1562,7 +1562,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             c["id"] for c in _all_cols if caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me
         ]
         try:
-            if _facts_scope.unrestricted:
+            if _facts_scope.admin_fast_path(caller_is_admin):
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:

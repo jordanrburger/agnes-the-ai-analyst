@@ -27,7 +27,6 @@ def upgrade() -> None:
         "ALTER TABLE corpus_files ADD CONSTRAINT ck_corpus_files_sp_origin "
         "CHECK (sp_origin IN ('non_sharepoint', 'sharepoint')) NOT VALID"
     )
-    op.execute("ALTER TABLE corpus_files VALIDATE CONSTRAINT ck_corpus_files_sp_origin")
 
     op.create_table(
         "sp_content_dependencies",
