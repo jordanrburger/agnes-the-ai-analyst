@@ -1545,6 +1545,7 @@ function _historyNoteNode(text) {
 }
 
 function _clearTranscriptItems() {
+  _islandRun = null;
   _transcriptNoteActions.clear();
   _liveNoteActionId = null;
   document.dispatchEvent(new CustomEvent("agnes:transcript-clear"));
@@ -9187,20 +9188,54 @@ function renderMessage(m) {
     nodes.push(article);
   } else if (!parts) {
     pushTextBubble(_interruptedReason(m) === "human_input_timeout" ? "" : m.content);
+    let legacyRun = null;
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
       // markers manager.py stores in place of a real call. Rendering those
       // unconditionally produced `tool: undefined` and an empty fence.
       if (!formatToolCall(tc)) continue;
       if (_isUserNoteTool(tc.tool)) continue;
+      if (_islandStepsReady()) {
+        if (!legacyRun) {
+          legacyRun = _islandOpenRun({ live: false });
+          if (legacyRun) nodes.push(legacyRun.slot);
+        }
+        if (legacyRun) {
+          _islandRecordStep(legacyRun.id, { tool: tc.tool, args: tc.args || {} });
+          continue;
+        }
+      }
       nodes.push(_buildToolCard({ tool: tc.tool, args: tc.args || {}, status: "replayed" }));
     }
   } else {
+    let historyRun = null;
+    const endHistoryRun = (recovered) => {
+      if (historyRun && recovered) {
+        document.dispatchEvent(new CustomEvent("agnes:transcript-run-update", { detail: { id: historyRun.id, recovered: true } }));
+      }
+      historyRun = null;
+    };
     for (const part of parts) {
       if (!part) continue;
       if (part.type === "text") {
+        endHistoryRun(true);
         pushTextBubble(part.text);
         continue;
+      }
+      if (part.type === "tool" && part.tool && !_isUserNoteTool(part.tool) && _islandStepsReady()) {
+        if (!historyRun) {
+          historyRun = _islandOpenRun({ live: false });
+          if (historyRun) nodes.push(historyRun.slot);
+        }
+        if (historyRun) {
+          _islandRecordStep(historyRun.id, part);
+          const artifact = part.is_error === true ? null : _artifactResultOf(part.tool, part.args, part.result);
+          if (artifact) {
+            endHistoryRun(false);
+            nodes.push(_buildArtifactResultCard(artifact));
+          }
+          continue;
+        }
       }
       if (part.type === "tool" && _isUserNoteTool(part.tool)) {
         _collectUserNoteFromPart(part, reloadedNotes);
@@ -12291,8 +12326,31 @@ const _TOOL_APPROVAL_LABELS = {
  *  step keeps the outcome AFTER the approval card above it is retired, so a
  *  reader — live or on reload — can still see which calls a human let
  *  through (issue #2161). */
+function _settleIslandStep(stub, frame) {
+  const result = frame.result;
+  const isError = typeof frame.is_error === "boolean" ? frame.is_error : _looksLikeToolError(result);
+  const tool = stub.dataset.tool;
+  if (_isClaimsTool(tool)) _recordFactClaimsEvidence(_asToolResultObject(result));
+  const startedAt = parseFloat(stub.dataset.startedAt || "");
+  _dispatchIslandStep(stub, {
+    state: isError ? "error" : "done",
+    elapsedMs: Number.isFinite(startedAt) ? performance.now() - startedAt : undefined,
+    ..._islandStepOutcome(tool, stub._toolArgs || {}, result, isError),
+  });
+  const artifact = isError ? null : _artifactResultOf(tool, stub._toolArgs, result);
+  if (artifact) {
+    _endToolGroup();
+    $("chat-messages").appendChild(_buildArtifactResultCard(artifact, { undoable: true }));
+  }
+  maybeScrollToBottom();
+}
+
 function _stampToolCardApproval(wrap, decision) {
   if (!wrap || !decision) return;
+  if (wrap.dataset.islandStep) {
+    if (_TOOL_APPROVAL_LABELS[decision]) _dispatchIslandStep(wrap, { approval: _TOOL_APPROVAL_LABELS[decision] });
+    return;
+  }
   const label = _TOOL_APPROVAL_LABELS[decision];
   if (!label) return;
   const head = wrap.querySelector(".cloud-chat-tool-head");
@@ -12611,6 +12669,12 @@ function _appendToolCard(wrap) {
  *  from "the turn broke": a run the agent wrote an answer after is a run it
  *  absorbed. See `_updateToolGroupSummary` for what the header does with it. */
 function _endToolGroup(reason) {
+  if (_islandRun) {
+    if (reason === "answered") {
+      document.dispatchEvent(new CustomEvent("agnes:transcript-run-update", { detail: { id: _islandRun.id, recovered: true } }));
+    }
+    _islandRun = null;
+  }
   if (reason === "answered" && _currentToolGroup) {
     _currentToolGroup.dataset.recovered = "1";
     _updateToolGroupSummary(_currentToolGroup);
@@ -12656,12 +12720,176 @@ function _groupConsecutiveToolCards(nodes) {
   return out;
 }
 
+const _STEP_PAST = {
+  Reading: "Read",
+  Running: "Ran",
+  Writing: "Wrote",
+  Editing: "Edited",
+  Listing: "Listed",
+  Proposing: "Proposed",
+  Searching: "Searched",
+  Delegating: "Delegated",
+  Fetching: "Fetched",
+  Planning: "Planned",
+  Entering: "Entered",
+  Presenting: "Presented",
+  Querying: "Queried",
+  Sampling: "Sampled",
+  Snapshotting: "Snapshotted",
+  Browsing: "Browsed",
+  Syncing: "Synced",
+  Checking: "Checked",
+  Creating: "Created",
+  Publishing: "Published",
+};
+
+const _STEP_LABELS = {
+  query: ["Querying data", "Queried data"],
+  catalog: ["Reading the data catalog", "Read the data catalog"],
+  schema: ["Reading a table schema", "Read a table schema"],
+  describe: ["Sampling table rows", "Sampled table rows"],
+  get_schema: ["Reading a table schema", "Read a table schema"],
+  artifact_create: ["Creating an artifact", "Created an artifact"],
+  artifact_update: ["Publishing a new version", "Published a new version"],
+  artifact_get: ["Reading an artifact", "Read an artifact"],
+  artifact_read: ["Reading an artifact", "Read an artifact"],
+  artifact_list: ["Listing artifacts", "Listed artifacts"],
+  glossary_search: ["Checking your glossary", "Checked your glossary"],
+  glossary_get: ["Reading a glossary term", "Read a glossary term"],
+  get_semantic_context: ["Reading metric definitions", "Read metric definitions"],
+  metrics_list: ["Listing metrics", "Listed metrics"],
+  metric_get: ["Reading a metric definition", "Read a metric definition"],
+  knowledge_search: ["Searching your knowledge", "Searched your knowledge"],
+  collections_search: ["Searching your documents", "Searched your documents"],
+  crm_search_accounts: ["Searching CRM accounts", "Searched CRM accounts"],
+  crm_search_opportunities: ["Searching CRM opportunities", "Searched CRM opportunities"],
+  crm_pipeline: ["Reading the sales pipeline", "Read the sales pipeline"],
+};
+
+function _stepLabels(tool, args) {
+  const bare = _plainToolName(tool);
+  if (Object.prototype.hasOwnProperty.call(_STEP_LABELS, bare)) {
+    const [present, past] = _STEP_LABELS[bare];
+    return { present, past };
+  }
+  if (bare === "Bash") {
+    const cmd = args && typeof args.command === "string" ? args.command : "";
+    if (/&&|\|\||;|\|/.test(cmd)) return { present: "Running a command", past: "Ran a command" };
+  }
+  const label = _toolLabel(tool, args);
+  const m = /^(\S+)(.*)$/.exec(label);
+  if (m && Object.prototype.hasOwnProperty.call(_STEP_PAST, m[1])) return { present: label, past: _STEP_PAST[m[1]] + m[2] };
+  if (Object.prototype.hasOwnProperty.call(_TOOL_LABELS, bare)) return { present: label, past: label };
+  return { present: `Using ${label}`, past: `Used ${label}` };
+}
+
+function _islandStepsReady() {
+  return !!document.querySelector(TRANSCRIPT_ISLAND);
+}
+
+let _islandRun = null;
+let _islandStepSeq = 0;
+
+function _islandOpenRun({ live }) {
+  const item = _transcriptSlot();
+  if (!item) return null;
+  document.dispatchEvent(new CustomEvent("agnes:transcript-run", { detail: { id: item.id, slot: item.slot, live } }));
+  _followTranscriptSlot(item.slot);
+  return item;
+}
+
+function _islandRunForLiveStep() {
+  const stream = $("chat-messages");
+  if (_islandRun && stream.lastElementChild === _islandRun.slot) return _islandRun;
+  _endToolGroup();
+  const run = _islandOpenRun({ live: true });
+  if (!run) return null;
+  stream.appendChild(run.slot);
+  _islandRun = run;
+  return run;
+}
+
+function _islandStepStub(runId, tool, args) {
+  const stub = document.createElement("div");
+  stub.dataset.islandStep = `step-${++_islandStepSeq}`;
+  stub.dataset.islandRun = runId;
+  stub.dataset.tool = tool || "";
+  stub.dataset.startedAt = String(performance.now());
+  stub._toolArgs = args;
+  return stub;
+}
+
+function _dispatchIslandStep(stub, detail) {
+  document.dispatchEvent(new CustomEvent("agnes:transcript-step", {
+    detail: { runId: stub.dataset.islandRun, stepId: stub.dataset.islandStep, ...detail },
+  }));
+}
+
+function _islandStepOutcome(tool, args, result, isError) {
+  const resultNode = result === undefined ? null : _renderToolResultPreview(result, tool, isError);
+  const inputNodes = args && Object.keys(args).length > 0 ? _argsPanels(args) : [];
+  const target = isError ? _notConnectedTarget(result) : null;
+  let errorText = target ? `${target.label} isn't connected for you yet.` : "";
+  if (isError && !errorText) {
+    const text = _unwrapMcpEnvelope(result);
+    errorText = typeof text === "string" ? _plainStepError(text.trim().split("\n")[0]).slice(0, 300) : "";
+  }
+  return {
+    resultNode,
+    inputNodes,
+    errorText: errorText || undefined,
+    connect: target ? { label: `Connect ${target.label}`, href: `/me/connections?source=${encodeURIComponent(target.sourceId)}` } : undefined,
+  };
+}
+
+const _STEP_ERROR_PREFIX_RE = /^(error executing tool \S+:|error:|\d{3} [a-z ]+ —|[a-z ]*error:)\s*/i;
+
+function _plainStepError(line) {
+  let text = line;
+  for (let i = 0; i < 6; i++) {
+    const next = text.replace(_STEP_ERROR_PREFIX_RE, "");
+    if (next === text) break;
+    text = next;
+  }
+  return text ? text.charAt(0).toUpperCase() + text.slice(1) : line;
+}
+
+function _islandRecordStep(runId, part) {
+  const stub = _islandStepStub(runId, part.tool, part.args || {});
+  const isError = part.is_error === true || part.state === "output-error";
+  const state = isError ? "error" : part.state === "output-available" ? "done" : "unknown";
+  const hasResult = Object.prototype.hasOwnProperty.call(part, "result");
+  _dispatchIslandStep(stub, {
+    tool: part.tool,
+    ..._stepLabels(part.tool, part.args || {}),
+    state,
+    approval: typeof part.approval === "string" ? _TOOL_APPROVAL_LABELS[part.approval] : undefined,
+    ..._islandStepOutcome(part.tool, part.args || {}, hasResult ? part.result : undefined, isError),
+  });
+}
+
 function renderToolCallStart(frame) {
   clearThinkingPlaceholder();
   // The card lands AFTER the streamed text so far and any further text
   // belongs below it — seal the streaming bubble first (#1504: the
   // transcript keeps the frame order, text → card → text).
   _sealStreamingSegment();
+  const run = _islandStepsReady() ? _islandRunForLiveStep() : null;
+  if (run) {
+    const stub = _islandStepStub(run.id, frame.tool, frame.args);
+    inFlightToolCalls.set(_toolCallId(frame), stub);
+    _currentTurnToolCards.push(stub);
+    _dispatchIslandStep(stub, {
+      tool: frame.tool,
+      ..._stepLabels(frame.tool, frame.args || {}),
+      state: "running",
+      startedAt: Date.now(),
+      approval: typeof frame.approval === "string" ? _TOOL_APPROVAL_LABELS[frame.approval] : undefined,
+    });
+    maybeScrollToBottom();
+    setTurnInFlight(true);
+    return;
+  }
   const wrap = _buildToolCard({
     tool: frame.tool,
     args: frame.args,
@@ -12699,6 +12927,10 @@ function renderToolCallEnd(frame) {
   const wrap = inFlightToolCalls.get(id);
   if (!wrap) return;
   inFlightToolCalls.delete(id);
+  if (wrap.dataset.islandStep) {
+    _settleIslandStep(wrap, frame);
+    return;
+  }
 
   // Status update — error/cancel surfaced; otherwise success.
   const result = frame.result;
@@ -13006,6 +13238,7 @@ async function _undoArtifactCreate(card, item, button) {
  *  Runs fold too: the group is the compact form of the whole trail, so a
  *  settled turn is one line per run rather than one per call. */
 function _collapseFinishedToolCalls() {
+  document.dispatchEvent(new CustomEvent("agnes:transcript-runs-settle"));
   const groups = new Set();
   for (const wrap of _currentTurnToolCards) {
     wrap.open = false;
@@ -13493,6 +13726,14 @@ function _appendSemanticValidationNotice(wrap, result) {
  */
 const _TOOL_RESULT_FULL_ROWS_MAX = 500;
 
+const _UNFORMATTED_COLUMN_RE = /(^|_)(id|year|yr|code|zip|postcode|phone)s?($|_)/i;
+const _RESULT_NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function _formatResultCell(column, value) {
+  if (typeof value !== "number" || !Number.isFinite(value) || _UNFORMATTED_COLUMN_RE.test(String(column))) return null;
+  return _RESULT_NUMBER_FORMAT.format(value);
+}
+
 function _buildResultTable(columns, rows) {
   const table = document.createElement("table");
   const thead = document.createElement("thead");
@@ -13510,7 +13751,9 @@ function _buildResultTable(columns, rows) {
     for (const c of columns) {
       const td = document.createElement("td");
       const v = r[c];
-      td.textContent = v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+      const formatted = _formatResultCell(c, v);
+      if (formatted !== null) td.classList.add("is-number");
+      td.textContent = formatted !== null ? formatted : v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
       tr.appendChild(td);
     }
     tbody.appendChild(tr);

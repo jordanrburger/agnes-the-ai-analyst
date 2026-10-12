@@ -112,7 +112,9 @@ const _openDecisionCards = () => decisionCards.filter((c) => c.classes.has("is-r
 const document = {
   querySelector: () => _openDecisionCards()[0] || null,
   querySelectorAll: () => _openDecisionCards(),
+  dispatchEvent: () => true,
 };
+class CustomEvent { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }
 
 // --- fake clock ---------------------------------------------------------
 const timers = [];
