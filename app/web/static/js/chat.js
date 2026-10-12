@@ -846,7 +846,8 @@ function _switchComposerDraft(toChatId) {
 
 function _claimComposerDraft(chatId) {
   if (!chatId || !_unsentChats.delete(chatId) || _composerDraftOwner !== null) return;
-  _moveComposerDraft(null, chatId);
+  const ta = $("chat-input");
+  if (!ta || ta.value === _readComposerDraft(null)) _moveComposerDraft(null, chatId);
   _composerDraftOwner = chatId;
 }
 
@@ -13955,10 +13956,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // has done its job. Only while it is still this message's: anything the
   // reader typed since is theirs.
   const _dropDraft = () => {
-    if (keepComposer) return;
-    for (const key of new Set([draftOwner, submitChatId])) {
-      if (_readComposerDraft(key) === draftText) _saveComposerDraft("", key);
-    }
+    if (!keepComposer && _readComposerDraft(draftOwner) === draftText) _saveComposerDraft("", draftOwner);
   };
   if (pendingAttachments.length) {
     const { ready, failed } = await ChatAttachments.settle(pendingAttachments);
