@@ -1274,7 +1274,8 @@ def _numbers_item(item: dict) -> str:
         values = '<p class="empty">Not computed yet. Open the document to run its queries, then check again.</p>'
     elif item.get("mode") == "viewer":
         stamp = html.escape(str(item.get("refreshed_at") or "unknown"))
-        origin_note = f'<p class="empty">Your latest result, computed {stamp}.</p>'
+        lead = "This result" if item.get("exact") else "Your latest result"
+        origin_note = f'<p class="empty">{lead}, computed {stamp}.</p>'
     note_html = f'<p class="empty">{html.escape(note)}</p>' if note else ""
     return (
         f'<section class="num"><h2>{html.escape(str(item["name"]))}</h2>'

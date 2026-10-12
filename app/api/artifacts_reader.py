@@ -3133,10 +3133,7 @@ def data_manifest(ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
         for entry in manifest["queries"]:
             entry["auto_refresh_due"] = False
     manifest["held"] = hold
-    ver = (ctx.claims or {}).get("ver")
-    manifest["numbers"] = verifiable_numbers_capability(
-        ctx.artifact, signed_in=ctx.user is not None, version=ver if isinstance(ver, int) else None
-    )
+    manifest["numbers"] = verifiable_numbers_capability(ctx.artifact, signed_in=ctx.user is not None)
     return _data_json(manifest)
 
 
@@ -3460,7 +3457,9 @@ def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Reque
         return unavailable
     except ArtifactError:
         item = runs.numbers_item(ctx.artifact, result_id, ctx.user)
-        return {**item, "mode": "viewer"} if item.get("verification", {}).get("result_id") else unavailable
+        return (
+            {**item, "mode": "viewer", "exact": True} if item.get("verification", {}).get("result_id") else unavailable
+        )
     query = live.manifest(ctx.artifact).get(str(found["query"]))
     item = {
         **unavailable,
@@ -3479,6 +3478,7 @@ def _viewer_result_item(live: Any, runs: Any, ctx: ReaderContext, request: Reque
         now=datetime.now(UTC),
     )
     item["error"] = None
+    item["exact"] = True
     item["refreshed_at"] = found.get("computed_at")
     if verified_metrics.withholds_rows(item["verification"]):
         item["error"] = item["verification"]["reason"]
