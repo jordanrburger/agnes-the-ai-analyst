@@ -69,6 +69,7 @@ from src.remote_engines import (
     mask_backticks,
     name_reference_re,
     qualified_path_re,
+    referenced_remote_rows,
     rewrite_bare_names,
 )
 from src.remote_query import _strip_leading_sql_comments
@@ -194,6 +195,7 @@ _BQ_REWRITE_PARSE_ERROR_PATTERNS = (
     "Syntax error: ",
     "syntax error: ",
 )
+_REMOTE_ALIAS_RE = re.compile(r"(?<![\w.])(bq|sf|dbx|kbc)\s*\.")
 
 
 def _looks_like_bq_rewrite_parse_error(exc: BaseException) -> bool:
@@ -2461,7 +2463,12 @@ def run_catalog_query(
                     else:
                         if policied_table_ids:
                             assert_policied_reads_unique(analytics, policied_table_ids, user)
-                        attach_remote_catalogs(analytics)
+                        if (
+                            dry_run_set
+                            or _REMOTE_ALIAS_RE.search(sql_lower)
+                            or referenced_remote_rows(request.sql, sql_lower)
+                        ):
+                            attach_remote_catalogs(analytics)
                         if policy_params:
                             result = analytics.execute(policy_rewritten_sql, policy_params).fetchmany(request.limit + 1)
                         else:
