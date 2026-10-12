@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import json
 import re
 import subprocess
 import sys
@@ -150,7 +151,7 @@ def _replace_down_revision(source: str, new_parent: str) -> str:
     lines = source.splitlines(keepends=True)
     start = sum(map(len, lines[: value.lineno - 1])) + value.col_offset
     end = sum(map(len, lines[: (value.end_lineno or value.lineno) - 1])) + (value.end_col_offset or 0)
-    rewritten = source[:start] + f'"{new_parent}"' + source[end:]
+    rewritten = source[:start] + json.dumps(new_parent) + source[end:]
     return re.sub(r"^(Revises:[ \t]*).*$", lambda m: m.group(1) + new_parent, rewritten, count=1, flags=re.MULTILINE)
 
 
