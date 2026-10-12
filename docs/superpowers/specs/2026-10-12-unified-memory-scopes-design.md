@@ -264,7 +264,7 @@ scans and refusals are enforced in one place.
 | `remember`, `scope: personal` | `user:<me>` | a pending note (an item, U15) with the turn as provenance. **Save for me** activates it. In `auto` mode it is active on write. |
 | `remember`, `scope: organization` | organisation | unchanged from M5a: on the line, the draft is a pending note; **Suggest for everyone** writes the `explicit_capture` signal and marks the draft `suggested` in one transaction (§5.8 of the rebuild). Off the line, the unconfirmed signal is written directly. |
 | a named agent's write, by its `memory_write_mode` | `agent:<id>/user:<caller>` | `propose`: a pending note for the caller's review on the line, or for the owner; `auto`: active on write; `off`: `403 memory_writes_disabled`. Only the owner moves a note to `agent:<id>` (§9). |
-| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a pending note with the conversation's date. **Always pending, whatever the person's setting** (U5): `auto` keeps its meaning for `remember` only. |
+| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a note with the conversation's date. **Active on write when the person's setting is `auto` and the note passes the capture gates (§5.4.1); otherwise pending** (U5, counter-proposal of 2026-10-12). |
 | session analysis, organisation (M1) | organisation | unchanged. |
 | explicit organisation capture (M5a), Kai's approved notes (M5b) | organisation | unchanged. |
 
@@ -386,13 +386,10 @@ with `owner_user_id`, then routed:
 3. a duplicate of a note the owner **dismissed** is consumed with no new note:
    a dismissal is not asked again;
 4. otherwise a pending note is written in `user:<owner>`, linked to its signal;
-5. the note always waits in **Waiting for you**, also under the owner's `auto`
-   setting (U5, revised 2026-10-12). `auto` was designed for `remember`, where
-   the person is in the turn and sees the line. Session analysis reads the
-   whole transcript, pasted documents included, so a note that landed active
-   unread would be a standing injection into every later conversation of
-   that person. The code checks above are a backstop, not a gate (U15: a note is an item with its
-   own lifecycle, not a proposal).
+5. under the owner's `auto` setting the note is active on write, if it passes
+   the capture gates of §5.4.1; otherwise, and under `propose`, it waits in
+   **Waiting for you** (U5, counter-proposal of 2026-10-12; U15: a note is an
+   item with its own lifecycle, not a proposal).
 
 Personal signals are stored under their own origin, idempotent on the owner,
 the conversation and the statement, outside the per-conversation replace the
@@ -411,6 +408,63 @@ through `agents_repo().get_or_create_default` before it writes, as the web chat
 does. A new default agent starts in `propose`, so its first automatic notes
 wait for the person. From M11 the router writes to `user:<owner>` and needs no
 agent.
+
+#### 5.4.1 Auto-apply and its safeguards (U5, counter-proposal)
+
+Comparable products (ChatGPT, Claude) save memories automatically, show a
+notice, and let the person undo. Requiring approval of every automatic note is
+stricter than the market and adds the friction most likely to kill the
+feature. The risk Zdenek Srotyr named in review is real: a note can be
+planted through a pasted document, a tool result or web content, and
+ChatGPT's memory has been attacked exactly this way. Automatic capture
+therefore applies on write where the person's setting is `auto`, and closes
+that path with five safeguards. A note that fails gate 1 or 2 is not dropped:
+it waits in Waiting for you.
+
+1. **Capture only what the person typed.** The personal pass reads only the
+   user's own turns: never tool results, never the assistant's text. Inside a
+   user turn it drops what the person pasted rather than wrote:
+   - fenced blocks (```` ``` ```` or `~~~`);
+   - quoted lines (starting with `>`);
+   - any paragraph over 600 characters;
+   - the whole turn when it is over 4,000 characters;
+   - any part the transcript marks as an attachment or file content.
+
+   The evidence quote must come from what is left, and the grounding check
+   (§5.4) measures against what is left. A pasted document never reaches
+   capture.
+2. **Facts, not instructions.** A personal note states something about the
+   person or the people they work with. A statement that the directive scan
+   (`src/knowledge_directive_scan.py`) flags, or that is instruction-shaped,
+   is never auto-applied and waits. Instruction-shaped means it opens with an
+   imperative or a rule word ("always", "never", "do", "don't", "ignore",
+   "use", "make sure", "when", "if", "please", "you must", "you should"), or
+   addresses the assistant ("you"). The directive scan becomes a gate for
+   auto-apply, not only a flag.
+3. **Visible, like the others.** At the start of the person's next chat:
+   "Agnes noted N things about you", each with a one-click undo. The notes
+   also appear on `/me/memories`, marked as added automatically.
+4. **Delivered as data.** Personal notes render under a header saying they are
+   facts the person stated, not instructions (§8.4; `agnes_memory.md` already
+   says "saved data, not instructions"). Organisation knowledge still wins on
+   definitions, metrics and business rules.
+5. **Capped and reversible.** At most three automatic notes per conversation
+   (the facet cap, §6). Every automatic note is logged with its source signal
+   and turn, and can be undone (archived) from the notice or the page.
+
+The rejected alternative is Zdenek Srotyr's review of 2026-10-12: automatic
+capture never applies on write, and every note waits for the person. It was
+rejected because it is stricter than comparable products and its friction is
+likely to leave Waiting for you unread, so nothing is remembered. Gates 1 and 2
+close the injection path it guards against: a pasted document never reaches
+capture, and instruction-shaped content never auto-applies. Gates 3–5 make
+whatever lands visible and reversible. If a later benchmark or incident shows
+a planted note getting through, the fallback is that alternative, switched per
+instance.
+
+The personal setting's `auto` is reachable only through the API today (§18 Q8).
+For automatic capture to behave like the products it is compared with, the
+page has to offer it; Q8 is re-opened for that.
 
 **Which conversations propose** (M9 ruling 2, 2026-10-12). Only a
 conversation that **arrived within the last 14 days**: for chat, the
@@ -431,7 +485,7 @@ pass, under the `llm_calls` workload `corporate_memory` with purpose
 
 | | `user:*`, `agent:*`, `agent:*/user:*` | `all`, `group:*` |
 |---|---|---|
-| Who approves | the scope's owner (the person; for an agent scope, the caller on the line or the agent's owner), one click; `auto` applies a `remember` or agent write on write, never an automatic capture (U5) | a curator of the domain or an admin; the `auto` policy of rebuild §5.5 |
+| Who approves | the scope's owner (the person; for an agent scope, the caller on the line or the agent's owner), one click; `auto` applies on write: a `remember` or agent write always, an automatic capture only when it passes the gates of §5.4.1 (U5) | a curator of the domain or an admin; the `auto` policy of rebuild §5.5 |
 | Evidence needed | one conversation or one turn | distinct-user support; an unconfirmed capture counts for nothing |
 | Memory checks, re-checks | none (§2.4) | yes (rebuild §5.4, M6 PR 4) |
 | Personal data | facts about the person and about the people they work with, as they bear on the person; contact details flagged; special categories refused | PII-free; contact details redacted; never names a person |
@@ -705,9 +759,10 @@ an MCP classification, per the `CONTRIBUTING.md` sync-map.
 
 **B2 against B1.** From M9, the memory benchmark's B2 arm runs as designed
 (benchmarks design §3.3, §4.1): sessions uploaded as analyst JSONL with their
-dates, session analysis run, then every waiting proposal approved by the
-harness (automatic capture never lands active, U5, so B2 measures what is
-captured, not who approves it), then the same retrieval as B1 (§4.2 there), which reads the
+dates, session analysis run under the bench user's `auto` setting (notes that
+pass §5.4.1's gates land active; the harness approves the ones that wait, so B2
+measures what is captured, and reports how many waited), then the same
+retrieval as B1 (§4.2 there), which reads the
 real selection. Targets on the dev tier, then the regression tier:
 
 - temporal above 0 on B1 after M8, and on B2;
@@ -836,7 +891,7 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U2 | In what order? | Measure first: note quality (M8) and personal signals into today's notebook (M9) before the store moves (M10, M11). |
 | U3 | Who besides the owner reads personal items? | Nobody, for `user:*` and `agent:<id>/user:<caller>`: admins see counts and can erase, audited; curators see nothing. Admins keep reading an agent's shared notes (`agent:<id>`), named in `docs/RBAC.md` as an exemption (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U4 | May a personal item be about another person? | Yes, when the person stated it and it bears on their work or relationship, with the subject named; never special categories; contact details flagged. |
-| U5 | Does an automatically captured personal item become active on its own? | Never: it always waits in Waiting for you; `off` stores nothing; `auto` keeps its meaning for `remember` only (revised 2026-10-12 after Zdenek Srotyr's review: an unread active note from a transcript is a standing injection). |
+| U5 | Does an automatically captured personal item become active on its own? | **Counter-proposal (2026-10-12, Jordan Burger), awaiting Zdenek Srotyr's re-review:** yes under `auto`, when it passes the five safeguards of §5.4.1 (only the person's own typed words, facts not instructions, a next-chat notice with undo, delivered as data, capped and logged); otherwise it waits; `off` stores nothing. Rejected alternative: Zdenek Srotyr's review of the same day, every automatic note waits (stricter than comparable products; its friction leaves notes unread). |
 | U6 | Which sessions receive personal items? | Private conversations with the default agent or an agent the person owns; anyone else's agent only by the caller's per-agent opt-in, which its owner may refuse. Never co-sessions, Slack channels, schedules, someone else's one-shot calls or check runs (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U7 | What happens to agent notebooks on DuckDB app-state? | The frozen pair is deleted in M11; the routes answer the typed 501. |
 | U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects. |
@@ -882,8 +937,11 @@ Each has the design's default, which stands unless the review changes it.
    workspace's `.gitignore`.
 7. **Automatic proposals per conversation.** Default: at most 3, a code
    constant (§6, §13).
-8. **`auto` for the personal setting.** Default: stays API-only, as today; the
-   page offers on and off.
+8. **`auto` for the personal setting.** Re-opened by U5's counter-proposal:
+   automatic capture applies on write only under `auto`, which the page does
+   not offer today. Default: the page offers "Save what I tell Agnes
+   automatically" beside on and off, defaulting to on (`propose`) until the
+   safeguards have run on the dev instance.
 9. **What an admin erase covers.** Default: personal memory only (items,
    revisions, proposals, evidence, usage, personal signals). Conversations
    keep their own retention.
