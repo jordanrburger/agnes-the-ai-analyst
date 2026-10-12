@@ -330,7 +330,10 @@ read, grants nobody; the ACL set stays usable, the entry is counted on the conne
 - **Unmapped grants nobody (v7, N9).** A principal we cannot map or expand, or a role we cannot interpret, is
   ignored: it grants nobody, and the other entries of the ACL set still apply. Each ignored entry is logged with
   site id, drive id, item id, permission id, entry kind, principal (group id or login claim) and reason; the
-  connection page shows how many there are. `partial` remains only for an ACL set whose `/permissions` read failed.
+  connection page shows how many there are. `partial` remains only for an ACL set whose `/permissions` read failed
+  and that has no complete earlier version. v7: a failed re-read of an ACL set that has a complete version keeps that
+  version in use (status `ok`, `fetched_at` unchanged) and records the attempt as failed on the connection page, so
+  the set hides only once it is older than the staleness limit, the same rule as membership snapshots (§3.5).
 
 ### 3.3 ACL sets and bindings
 
@@ -1095,7 +1098,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | The dependency store keeps a SharePoint name (`sp_content_dependencies`) and maps onto the source-native `provenance` at the O3 move | §4, plan §2a | Product owner, 2026-10-12: a generic name now would compete with the source-native design's own `provenance` (§3.6 there). |
 | Plan review (Gemini, structural, 2026-10-12): no switch guard or process registry; one typed `sp_enforced` field and four named mode checks; the scope emits readable relations; `sp_origin` holds only the origin; one ancestry resolver with `parent_acl_set_id`; `sp-delta` verifies `unverified` bindings; existing subscriptions recreated with `includesecuritywebhooks`; generic dependency store with `legacy` records | §3.3, §7 | The guard protected availability, not security, once `collection` mode became today's rule; Folder Reindex files would otherwise stay hidden; the other changes delete duplicated state and helpers. |
 | H2 unchanged: in a channel not bound to an agent, the whole turn is buffered | §4, H2 | Gemini review 2026-10-12 proposed streaming until the first SharePoint mark and holding only the rest; the product owner rejected it on 2026-10-12 in favour of the simpler always-buffer flow. |
-| A failed snapshot refresh attempt does not empty `effective_principals`; only a missing or too old complete snapshot does | §3.5, §3.6 | Devin review on #4162: "any input snapshot is `failed`" contradicted the 24 h staleness window (§5), since one transient Graph error would hide everything at once. |
+| A failed refresh attempt (membership snapshot or ACL set re-read) keeps the last complete version in use until the staleness limit; only a missing or too old complete version hides | §3.2, §3.5, §3.6 | Devin review on #4162: "any input snapshot is `failed`" contradicted the 24 h staleness window (§5), since one transient Graph error would hide everything at once. |
 | SharePoint-API `Sites.Selected` (site role `read`) is enough for site groups and role definitions | §6 | Research experiment E-H, 2026-10-12; the client already uses `Sites.Selected` for Graph. |
 | `collection` mode stays exactly today's rule; sensitive libraries are added after the switch is removed | §7 | Product owner, 2026-10-11: today every user may read every ingested document, so S21 is not a leak there; hiding files before the switch would only take content away. |
 
