@@ -29,7 +29,7 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
     """Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
     membership snapshots, and readiness for the `document` read model."""
-    from connectors.sharepoint.drive_paths import connection_collection_ids
+    from connectors.sharepoint.drive_paths import connection_collection_ids, scope_drives_and_sites
     from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
     from src.repositories import sharepoint_acl_repo, sharepoint_memberships_repo
     from src.sharepoint_access.origin import classification_pending
@@ -46,17 +46,25 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
     drives = [
         {
             **d,
-            "fresh": d["delta_status"] == "ok" and _fresh(d["delta_synced_at"], max_age),
+            "fresh": _fresh(d["delta_synced_at"], max_age),
             "acl_sets": acl_counts.get(d["drive_id"], {}),
             "bindings": bindings.get(d["drive_id"], {"verified": 0, "unverified": 0}),
         }
         for d in acl.drive_status(connection_id)
     ]
+    scope_drives, scope_sites = scope_drives_and_sites(config)
+    not_walked = [
+        {"kind": "drive", "id": drive_id}
+        for drive_id in scope_drives
+        if drive_id not in {d["drive_id"] for d in drives}
+    ] + [{"kind": "site", "id": site_id} for site_id in scope_sites if site_id not in {d["site_id"] for d in drives}]
     try:
         tenant_id = resolve_sharepoint_settings(row).tenant_id
     except SharePointSettingsError:
         tenant_id = str(config.get("tenant_id") or "")
-    files = acl.unbound_sharepoint_files(connection_collection_ids(config))
+    collections = connection_collection_ids(config)
+    files = acl.unbound_sharepoint_files(collections)
+    not_ready = acl.files_not_ready(collections, datetime.now(UTC) - max_age)
     pending = classification_pending()
     return {
         "connection_id": connection_id,
@@ -67,11 +75,13 @@ async def connection_access_status(connection_id: str, _user: dict = Depends(req
         "sites": members.site_policies(connection_id),
         "membership_snapshots": members.snapshot_counts(tenant_id, datetime.now(UTC) - max_age) if tenant_id else {},
         "unbound_sharepoint_files": files,
+        "not_walked_scopes": not_walked,
         "readiness": {
             "origin_classification_pending": pending,
-            "drives_walked": bool(drives) and all(d["delta_status"] == "ok" for d in drives),
+            "drives_walked": bool(drives) and not not_walked and all(d["delta_synced_at"] is not None for d in drives),
             "drives_fresh": bool(drives) and all(d["fresh"] for d in drives),
             "unbound_sharepoint_files": files["unbound"],
+            "files_not_ready": not_ready,
         },
     }
 

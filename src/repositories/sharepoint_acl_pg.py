@@ -377,6 +377,22 @@ class SharePointAclPgRepository:
             row = conn.execute(sql, {"collections": wanted}).mappings().one()
         return {"unbound": int(row["unbound"] or 0), "unanchored": int(row["unanchored"] or 0)}
 
+    def files_not_ready(self, collection_ids: Iterable[str], fresh_after: datetime) -> int:
+        wanted = sorted(set(collection_ids))
+        if not wanted:
+            return 0
+        sql = sa.text(
+            "SELECT count(*) FROM corpus_files f "
+            "WHERE f.corpus_id = ANY(:collections) AND f.sp_origin = 'sharepoint' AND NOT EXISTS ("
+            "SELECT 1 FROM sp_file_bindings b "
+            "JOIN sp_acl_sets s ON s.id = b.acl_set_id "
+            "JOIN sp_drives d ON (d.connection_id, d.drive_id) = (s.connection_id, s.drive_id) "
+            "WHERE b.corpus_file_id = f.id AND b.binding_state = 'verified' AND s.status = 'ok' "
+            "AND s.fetched_at >= :fresh_after AND d.delta_synced_at >= :fresh_after)"
+        )
+        with self._engine.connect() as conn:
+            return int(conn.execute(sql, {"collections": wanted, "fresh_after": fresh_after}).scalar_one() or 0)
+
     def drive_status(self, connection_id: str) -> list[dict[str, Any]]:
         d = self._drives
         cols = [
