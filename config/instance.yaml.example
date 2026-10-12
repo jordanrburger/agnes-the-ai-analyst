@@ -1550,6 +1550,7 @@ sharepoint:
   # access:
   #   rate_limit_ru_per_minute: 1000  # Graph resource units per minute per app registration (60-100000)
   #   refresh_interval_hours: 2       # hours between permission refreshes (1-24), below max_age_hours
+  #   reconcile_interval_hours: 3     # hours between full permission reconciliations (1-24)
   #   max_age_hours: 24               # hours after which stored permissions count as stale (1-72)
 
 

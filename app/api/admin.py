@@ -3550,7 +3550,12 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "refresh_interval_hours": {
                     "kind": "int",
                     "default": 2,
-                    "hint": "Hours between permission refreshes (1 to 24). Must be less than max_age_hours.",
+                    "hint": "Hours between permission refreshes (1 to 24). With 20% jitter it must stay below max_age_hours.",
+                },
+                "reconcile_interval_hours": {
+                    "kind": "int",
+                    "default": 3,
+                    "hint": "Hours between full SharePoint permission reconciliations (1 to 24).",
                 },
                 "max_age_hours": {
                     "kind": "int",
