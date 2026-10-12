@@ -18,6 +18,11 @@ from src.sharepoint_access.predicate import (
 )
 
 MAX_FILE_ID_ARRAY = 100_000
+SEARCH_WORK_MEM = "16MB"
+_RAISE_WORK_MEM = sa.text(
+    "SELECT set_config('work_mem', :rs_work_mem, true) "
+    "WHERE pg_size_bytes(current_setting('work_mem')) < pg_size_bytes(:rs_work_mem)"
+)
 
 
 _UNKNOWN = object()
@@ -252,6 +257,10 @@ class ReadScope:
         parts.append(self.revealed_claim_visible(alias))
         text = _and(*(p.text for p in parts))
         return Sql(text, merge_params(*parts))
+
+    def tune_search_connection(self, conn: Any) -> None:
+        if self.sp_enforced:
+            conn.execute(_RAISE_WORK_MEM, {"rs_work_mem": SEARCH_WORK_MEM})
 
     def _readable_collection_filter(self, column: str) -> Sql:
         readable = self._unwidened_collection_ids

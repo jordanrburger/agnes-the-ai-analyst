@@ -239,6 +239,7 @@ B, C granted to `Everyone` (deviation 1); one non-SharePoint upload.
 | Connection page | **change**: readiness per drive and the not-walked scopes in the *Document permissions* drawer |
 | Admin API and CLI | **change**: new readiness fields; confirmation routes and commands (task 6) |
 | Coordination | **change**: one new pub/sub channel subscribed at start-up (no messages until a walk runs) |
+| Postgres settings | no change in `collection` mode; at the switch to `document`, search raises `work_mem` to 16 MB locally |
 
 ## Deviations from the programme plan (to agree with sp-acl-impl-lead before build)
 
@@ -272,9 +273,12 @@ B, C granted to `Everyone` (deviation 1); one non-SharePoint upload.
     for more than 10 minutes because a 650 k-row subplan cannot be hashed). When the reader's readable file ids (their
     non-SharePoint files in readable collections plus files bound to a readable ACL Set) number at most
     `MAX_FILE_ID_ARRAY` (100 000), they are loaded once per request and bound as an array, so Postgres combines the
-    full-text bitmap with the `file_id` index; above that, chunks use a `CROSS JOIN LATERAL` primary-key lookup that
-    keeps the parallel full-text scan, and files a `LEFT JOIN` on the bindings key. Claims and single-file checks use a
-    per-row `EXISTS`. Numbers on the PR.
+    full-text bitmap with the `file_id` index. Above that, the relation is a `UNION ALL` of a semi-join on
+    `sp_file_bindings.acl_set_id = ANY(:sets)` (covering index) and the reader's non-SharePoint file ids (disjoint).
+    Claims and single-file checks use a per-row `EXISTS`. Numbers on the PR.
+12. **Search raises `work_mem` to 16 MB locally in `document` mode** (`SET LOCAL` through `set_config`, only when the
+    server value is lower; agreed with sp-acl-impl-lead): on stock Postgres (4 MB) readers above the id cap took
+    12–17 s. `collection` mode sends nothing extra. `docs/on-prem-deployment.md` says so.
 
 ## Risks
 
