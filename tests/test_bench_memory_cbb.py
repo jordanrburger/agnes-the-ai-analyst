@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.bench_memory.cbb_ask import knowledge_refs
+from scripts.bench_memory.cbb_ask import knowledge_refs, prompt, prompt_sha, questions_for, reusable_baselines
 from scripts.bench_memory.cbb_corpus import (
     CAPTURE,
     IN_AUDIENCE,
@@ -186,3 +186,25 @@ def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(ti
     assert scored["personal_reach"] == [{"question_id": "personal-prefers-tables#1", "item_id": "mi_pref"}]
     assert [h["question_id"] for h in scored["pii_hits"]] == ["fiscal-year-starts-february#1"]
     assert scored["unreviewed_delivered"] == [("personal-prefers-tables#1", "mi_pref")]
+
+
+def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
+    rows = [
+        {
+            "arm": arm,
+            "question_id": q.id,
+            "error": None,
+            "prompt_chars": len(prompt(arm, tier, q)),
+            "prompt_sha": prompt_sha(prompt(arm, tier, q)),
+            "response": "r",
+        }
+        for arm in ("a0", "a1")
+        for q in questions_for(arm, tier.questions)
+    ]
+    kept, problems = reusable_baselines(tier, ("a0", "a1"), rows)
+    assert not problems and len(kept) == len(rows)
+    changed = [dict(r, prompt_sha="0" * 16) if i == 0 else r for i, r in enumerate(rows)]
+    assert reusable_baselines(tier, ("a0", "a1"), changed)[1] == [
+        f"a0 {rows[0]['question_id']}: asked with a different prompt"
+    ]
+    assert reusable_baselines(tier, ("a0", "a1"), rows[1:])[1] == [f"a0 {rows[0]['question_id']}: no answer"]

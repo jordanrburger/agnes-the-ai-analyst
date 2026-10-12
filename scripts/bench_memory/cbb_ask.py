@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import threading
 import time
@@ -38,6 +39,28 @@ def prompt(arm: str, tier: Tier, question: Question) -> str:
         return asked
     facts = "\n".join(f"- {lesson.statement}" for lesson in lessons)
     return f"What our company has established, which you may rely on:\n{facts}\n\n{asked}"
+
+
+def prompt_sha(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def reusable_baselines(tier: Tier, arms: Sequence[str], rows: Iterable[Mapping]) -> tuple[list[dict], list[str]]:
+    needed = {(arm, q.id): q for arm in arms for q in questions_for(arm, tier.questions)}
+    latest = {
+        (r["arm"], r["question_id"]): dict(r)
+        for r in rows
+        if not r.get("error") and (r.get("arm"), r.get("question_id")) in needed
+    }
+    problems = []
+    for (arm, question_id), question in sorted(needed.items()):
+        text = prompt(arm, tier, question)
+        row = latest.get((arm, question_id))
+        if row is None:
+            problems.append(f"{arm} {question_id}: no answer")
+        elif row.get("prompt_chars") != len(text) or row.get("prompt_sha", prompt_sha(text)) != prompt_sha(text):
+            problems.append(f"{arm} {question_id}: asked with a different prompt")
+    return list(latest.values()), problems
 
 
 def questions_for(arm: str, questions: Iterable[Question]) -> list[Question]:
@@ -125,6 +148,7 @@ def ask_one(
         "lesson_id": question.lesson_id,
         "asked_at": question.asked_at.isoformat(),
         "prompt_chars": len(text),
+        "prompt_sha": prompt_sha(text),
         "bundle": bundle,
     }
     try:

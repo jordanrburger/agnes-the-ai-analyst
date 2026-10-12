@@ -334,7 +334,7 @@ def ask_epoch(ctx: Context, epoch: Epoch) -> None:
 
 
 def run_baselines(ctx: Context) -> None:
-    from scripts.bench_memory.cbb_ask import BASELINE_ARMS, ask_batch
+    from scripts.bench_memory.cbb_ask import BASELINE_ARMS, ask_batch, reusable_baselines
     from scripts.bench_memory.run import append_jsonl, read_jsonl
 
     reuse = ctx.settings.baselines_from is not None
@@ -343,11 +343,19 @@ def run_baselines(ctx: Context) -> None:
         return
     answers = ctx.settings.run_dir / "answers.jsonl"
     if reuse:
-        wanted = {q.id for q in ctx.settings.tier.questions}
-        for name in ("answers.jsonl", "judged.jsonl"):
-            for row in read_jsonl(ctx.settings.baselines_from / name):
-                if row.get("arm") in arms and row.get("question_id") in wanted:
-                    append_jsonl(ctx.settings.run_dir / name, row | {"reused_from": str(ctx.settings.baselines_from)})
+        source = ctx.settings.baselines_from
+        rows, problems = reusable_baselines(ctx.settings.tier, arms, read_jsonl(source / "answers.jsonl"))
+        if problems:
+            raise SystemExit(
+                f"--baselines-from {source} cannot stand in for this tier's A0 and A1 ({len(problems)} problems): "
+                + "; ".join(problems[:10])
+            )
+        kept = {(r["arm"], r["question_id"], r["response"]) for r in rows}
+        for row in rows:
+            append_jsonl(answers, row | {"reused_from": str(source)})
+        for row in read_jsonl(source / "judged.jsonl"):
+            if (row.get("arm"), row.get("question_id"), row.get("response")) in kept:
+                append_jsonl(ctx.settings.run_dir / "judged.jsonl", row | {"reused_from": str(source)})
     else:
         ctx.driver.configure({"corporate_memory_v2": {"enabled": False}, "session_analysis": {"enabled": False}})
         for arm in arms:
