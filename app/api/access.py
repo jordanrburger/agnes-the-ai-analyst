@@ -225,7 +225,7 @@ def _search_corpus_files(q: str, limit: int, scope: ReadScope) -> list[dict]:
     from app.resource_types import _file_meta_line, _owner_emails
     from src.repositories import corpus_files_repo, file_corpora_repo
 
-    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope)
+    files = corpus_files_repo().search_across_corpora(q, limit=limit, scope=scope if scope.sp_active else None)
     if not files:
         return []
     corpora_repo = file_corpora_repo()
@@ -284,12 +284,12 @@ async def search_grantable_resources(
     if rtype == ResourceType.CORPUS_FILE:
         return _search_corpus_files(q_norm, limit, scope)
 
-    from app.resource_types import RESOURCE_TYPES
+    from app.resource_types import RESOURCE_TYPES, list_blocks_for
 
     spec = RESOURCE_TYPES[rtype]
     q_low = q_norm.lower()
     out: list[dict] = []
-    for block in spec.list_blocks():
+    for block in list_blocks_for(spec, scope):
         for item in block.get("items", []):
             hay = " ".join(
                 str(item.get(k) or "") for k in ("name", "slug", "resource_id", "description", "owner_email")

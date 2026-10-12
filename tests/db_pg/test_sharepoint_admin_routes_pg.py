@@ -68,6 +68,19 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         corpus_chunks_repo().add_many([{"corpus_id": corpus, "file_id": file_id, "ordinal": 0, "text": text}])
         return file_id
 
+    sp_corpus = file_corpora_repo().create(
+        name="Spcanary Library", slug="spcanary-lib", description=None, created_by="uploader1"
+    )
+    files.add(
+        corpus_id=sp_corpus,
+        filename="only.md",
+        sha256="sha-only",
+        file_type="md",
+        size_bytes=1,
+        storage_path=None,
+        parent_file_id=None,
+        sp_origin="sharepoint",
+    )
     sp_file = add_file("spcanary-report.md", True, "SPCANARY text")
     up_file = add_file("upcanary-report.md", False, "UPCANARY text")
 
@@ -85,7 +98,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         graph.upsert_correction(
             subject_kind="fact",
             subject_id=subject,
-            natural_keys={"aliases": []},
+            natural_keys={"aliases": ["spcanary-alias"]},
             verdict="wrong",
             reason="t",
             decided_by="admin1",
@@ -101,6 +114,17 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         subjects_deleted=0,
         review_items=[],
     )
+    graph_ingest_runs_repo().create(
+        corpus_ids=[],
+        caller="t",
+        documents_seen=1,
+        claims_written=0,
+        claims_rejected=[{"row": "r", "reason": "x", "doc_id": "emptyrun-doc"}],
+        deferred=[],
+        subjects_created=0,
+        subjects_deleted=0,
+        review_items=[],
+    )
 
     tokens = {
         "stack_admin": _stack_pat("admin1", "admin@test.com"),
@@ -111,6 +135,7 @@ def world(state_backend, seeded_app_both, monkeypatch, tmp_path):
         tmp_path=tmp_path,
         tokens=tokens,
         corpus=corpus,
+        sp_corpus=sp_corpus,
         sp_file=sp_file,
         up_file=up_file,
         sp_subject=sp_subject,
@@ -146,6 +171,13 @@ def test_admin_content_routes_filter_sharepoint_for_a_stack_admin(world, reader)
     status, runs = _get(world, reader, "/api/graph/ingest-runs")
     assert status == 200
     assert ("spcanary-doc" in runs) is sees_sharepoint
+    assert ("emptyrun-doc" in runs) is sees_sharepoint
+    assert ("spcanary-alias" in corrections) is sees_sharepoint
+
+    status, collection_search = _get(world, reader, "/api/admin/access/resources/collection/search?q=spcanary")
+    assert status == 200
+    assert ("spcanary library" in collection_search) is sees_sharepoint
+    assert ("spcanary library" in overview) is sees_sharepoint
 
     dry_run = {"collection_id": world.corpus, "file_id": world.sp_file}
     status, _ = _get(world, reader, "/api/admin/ontology/dry-run", "POST", dry_run)
@@ -154,5 +186,43 @@ def test_admin_content_routes_filter_sharepoint_for_a_stack_admin(world, reader)
     correction = {"verdict": "wrong", "reason": "again"}
     status, _ = _get(world, reader, f"/api/graph/corrections/fact/{world.sp_subject}", "PUT", correction)
     assert (status == 200) is sees_sharepoint
-    status, _ = _get(world, reader, f"/api/graph/corrections/fact/{world.up_subject}", "PUT", correction)
+    status, put_body = _get(world, reader, f"/api/graph/corrections/fact/{world.up_subject}", "PUT", correction)
     assert status == 200
+    assert ("upcanary-client" in put_body) is sees_sharepoint
+
+
+def test_collection_mode_answers_are_unchanged(world):
+    from app.auth.jwt import create_access_token
+    from app.resource_types import ResourceType
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    group = user_groups_repo().create(name="readers", description="t", created_by="test")["id"]
+    user_group_members_repo().add_member("analyst1", group, source="admin")
+    resource_grants_repo().ensure_grant(group, ResourceType.COLLECTION.value, world.sp_corpus, assigned_by="admin1")
+    world.tokens["analyst"] = create_access_token("analyst1", "analyst@test.com")
+
+    for reader in ("stack_admin", "session_admin"):
+        status, corrections = _get(world, reader, "/api/graph/corrections")
+        assert status == 200
+        assert world.sp_subject.lower() in corrections
+        assert "spcanary-alias" in corrections
+        status, runs = _get(world, reader, "/api/graph/ingest-runs")
+        assert "spcanary-doc" in runs and "emptyrun-doc" in runs
+        status, overview = _get(world, reader, "/api/admin/access-overview")
+        assert "spcanary library" in overview and "spcanary-report.md" in overview
+        status, search = _get(world, reader, "/api/admin/access/resources/collection/search?q=spcanary")
+        assert "spcanary library" in search
+
+    status, mine = _get(world, "analyst", "/api/me/effective-access")
+    assert status == 200
+    assert "spcanary library" in mine
+
+    status, put_body = _get(
+        world,
+        "stack_admin",
+        f"/api/graph/corrections/fact/{world.sp_subject}",
+        "PUT",
+        {"verdict": "wrong", "reason": "r"},
+    )
+    assert status == 200
+    assert "spcanary-client" in put_body

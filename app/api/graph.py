@@ -953,7 +953,7 @@ def upsert_correction(
         "subject_id": subject_id,
         "verdict": body.verdict,
         "reason": body.reason,
-        "natural_keys": natural_keys,
+        "natural_keys": natural_keys if not scope.sp_active else None,
     }
 
 
