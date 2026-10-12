@@ -18,8 +18,10 @@ def run_sharepoint_origin_classify(payload: dict) -> dict | Deferred:
     except RequiresPostgresBackend:
         return {"status": "skipped", "reason": "requires the Postgres app-state backend"}
     anchored = repo.classify_graph_anchored(BATCH_SIZE)
-    children = repo.classify_sharepoint_children(BATCH_SIZE - anchored) if anchored < BATCH_SIZE else 0
-    classified = anchored + children
+    in_scope = repo.classify_scope_collection_files(BATCH_SIZE - anchored) if anchored < BATCH_SIZE else 0
+    room = BATCH_SIZE - anchored - in_scope
+    children = repo.classify_sharepoint_children(room) if room > 0 else 0
+    classified = anchored + in_scope + children
     if classified >= BATCH_SIZE or (classified and repo.pending_count()):
         return Deferred(run_after=datetime.now(UTC) + RERUN_AFTER)
     return {"status": "ok", "classified": classified}

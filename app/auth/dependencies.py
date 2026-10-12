@@ -329,6 +329,7 @@ def get_current_user(
             # returns None unless the ticket is in force for this exact
             # caller, so nothing changes when no ticket is active.
             user = _maybe_view_as(user, conn) or user
+            user.setdefault("credential_surface", "all")
             _attach_admin_flag(user, conn)
             return _stash_user(request, user)
         # Fall through to normal auth if seed missing — surfaces the bug

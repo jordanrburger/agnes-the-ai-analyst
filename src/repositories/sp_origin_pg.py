@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+from typing import Any
+
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+from src.collection_sources import scope_index
+from src.repositories.source_connections_pg import SourceConnectionsPgRepository
 
 _GRAPH_ANCHORED = (
     "SELECT cf.id FROM corpus_files cf "
@@ -13,6 +18,9 @@ _SHAREPOINT_CHILDREN = (
     "JOIN corpus_files p ON p.id = c.parent_file_id "
     "WHERE c.sp_origin = 'non_sharepoint' AND p.sp_origin = 'sharepoint'"
 )
+_SCOPE_COLLECTION_FILES = (
+    "SELECT cf.id FROM corpus_files cf WHERE cf.sp_origin = 'non_sharepoint' AND cf.corpus_id = ANY(:scope_collections)"
+)
 
 
 class SpOriginPgRepository:
@@ -22,15 +30,25 @@ class SpOriginPgRepository:
     def classify_graph_anchored(self, limit: int) -> int:
         return self._classify(_GRAPH_ANCHORED, limit)
 
+    def classify_scope_collection_files(self, limit: int) -> int:
+        return self._classify(_SCOPE_COLLECTION_FILES, limit, {"scope_collections": self._scope_collection_ids()})
+
     def classify_sharepoint_children(self, limit: int) -> int:
         return self._classify(_SHAREPOINT_CHILDREN, limit)
 
     def pending_count(self) -> int:
-        sql = sa.text(f"SELECT count(*) FROM (({_GRAPH_ANCHORED}) UNION ({_SHAREPOINT_CHILDREN})) AS pending")
+        sql = sa.text(
+            f"SELECT count(*) FROM (({_GRAPH_ANCHORED}) UNION ({_SCOPE_COLLECTION_FILES})"
+            f" UNION ({_SHAREPOINT_CHILDREN})) AS pending"
+        )
         with self._engine.connect() as conn:
-            return int(conn.execute(sql).scalar_one())
+            return int(conn.execute(sql, {"scope_collections": self._scope_collection_ids()}).scalar_one())
 
-    def _classify(self, selection: str, limit: int) -> int:
+    def _scope_collection_ids(self) -> list[str]:
+        connections = SourceConnectionsPgRepository(self._engine).list("sharepoint")
+        return sorted(scope_index(connections))
+
+    def _classify(self, selection: str, limit: int, params: dict[str, Any] | None = None) -> int:
         sql = sa.text(f"UPDATE corpus_files SET sp_origin = 'sharepoint' WHERE id IN ({selection} LIMIT :limit)")
         with self._engine.begin() as conn:
-            return int(conn.execute(sql, {"limit": limit}).rowcount)
+            return int(conn.execute(sql, {**(params or {}), "limit": limit}).rowcount)
