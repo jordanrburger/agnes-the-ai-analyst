@@ -1,7 +1,7 @@
 {
   "path": "/me/activity",
   "status": {
-    "state": "staged"
+    "state": "flipped"
   },
   "route": {
     "spa": true,
@@ -13,7 +13,9 @@
     "maxDiffRatio": 0.001,
     "masks": []
   },
-  "staged": {
+  "mirror": {
+    "legacy_route": "/_legacy/me/activity",
+    "flipped": "2026-10-12",
     "heads": {
       "jinja": [
         "app/web/templates/me_activity.html",
