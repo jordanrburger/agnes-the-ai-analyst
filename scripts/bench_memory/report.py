@@ -17,6 +17,7 @@ from scripts.bench_memory.run import (
     NOTEBOOK_ARMS,
     Settings,
     _item_dir,
+    _segment,
     current_for,
     latest,
     read_jsonl,
@@ -108,7 +109,12 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
 
 def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
     by_id = {item.item_id: item for item in items}
-    rows = [r for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl")) for r in read_jsonl(path)]
+    rows = [
+        r
+        for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl"))
+        if path.parent.name in {_segment(item_id) for item_id in by_id}
+        for r in read_jsonl(path)
+    ]
     rows += [
         r
         for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
