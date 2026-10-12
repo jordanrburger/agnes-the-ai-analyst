@@ -254,7 +254,13 @@ remote branch (`refs/remotes/*` as of your last fetch), the script also writes
 `migrations/renumbered/<old id>.json`. So does an old id that your branch's own
 remote copy (the same branch name on a remote, or its upstream) still carries,
 which covers a pushed commit you have since rebased or amended. Another branch
-that happens to use the same id for its own migration does not count. A new id
+that happens to use the same id for its own migration does not count. The
+repair is computed from the pushed copy, not your current file: `apply` starts
+after the `main` revision the pushed copy descends from, so a revision you have
+since re-parented by hand still gets every revision its dev database skipped.
+When the pushed `upgrade()` differs from yours, no repair can be right, so none
+is written and the script prints a warning: that dev database refuses to boot
+as stranded and needs a reset. A new id
 also never reuses the key of an existing repair file:
 
 ```json

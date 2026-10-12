@@ -40,6 +40,7 @@ class Revision:
     revision: str
     parents: tuple[str, ...]
     path: str
+    upgrade: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,7 +73,15 @@ def parse_revision(source: str, path: str) -> Revision | None:
         return None
     down = ast.literal_eval(values["down_revision"]) if "down_revision" in values else None
     parents = () if down is None else (down,) if isinstance(down, str) else tuple(down)
-    return Revision(revision=ast.literal_eval(values["revision"]), parents=parents, path=path)
+    upgrade = next(
+        (
+            ast.get_source_segment(source, node) or ""
+            for node in ast.parse(source).body
+            if isinstance(node, ast.FunctionDef) and node.name == "upgrade"
+        ),
+        "",
+    )
+    return Revision(revision=ast.literal_eval(values["revision"]), parents=parents, path=path, upgrade=upgrade)
 
 
 def _is_revision_file(path: str) -> bool:
@@ -204,20 +213,48 @@ def _carries(repo: Path, ref: str, path: str) -> bool:
     return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
 
 
-def pushed_ids(repo: Path, moves: list[Move]) -> set[str]:
+def _remote_refs_carrying(repo: Path, move: Move, own_refs: list[str]) -> list[str]:
+    refs = [ref for ref in own_refs if _carries(repo, ref, f"{SHIPPED_DIR}/{move.old.revision}")]
+    log = _git(
+        repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
+    ).split()
+    if log:
+        refs += _git(repo, "for-each-ref", "--contains", log[0], "--format=%(refname)", "refs/remotes").split()
+    return refs
+
+
+def pushed_repairs(
+    repo: Path, base: dict[str, Revision], base_head: str, moves: list[Move]
+) -> tuple[dict[str, list[str]], list[str]]:
     own_refs = _own_remote_refs(repo)
-    pushed = set()
+    remote_trees: dict[str, dict[str, Revision]] = {}
+    repairs: dict[str, list[str]] = {}
+    warnings: list[str] = []
     for move in moves:
-        if move.old.revision == move.new_id:
+        old = move.old.revision
+        if old == move.new_id:
             continue
-        log = _git(
-            repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
-        ).split()
-        on_remote = bool(log) and bool(_git(repo, "for-each-ref", "--contains", log[0], "refs/remotes").strip())
-        on_own_remote = any(_carries(repo, ref, f"{SHIPPED_DIR}/{move.old.revision}") for ref in own_refs)
-        if on_remote or on_own_remote:
-            pushed.add(move.old.revision)
-    return pushed
+        refs = _remote_refs_carrying(repo, move, own_refs)
+        if not refs:
+            continue
+        remote = remote_trees.setdefault(refs[0], base_revisions(repo, refs[0]))
+        pushed = remote.get(old)
+        if pushed is None:
+            continue
+        if pushed.upgrade != move.old.upgrade:
+            warnings.append(
+                f"{old} on {refs[0]} has a different upgrade() than this branch, so no boot repair is written; "
+                "a dev database that applied it will refuse to boot and needs a reset"
+            )
+            continue
+        parent = pushed.parents[0] if pushed.parents else None
+        while parent is not None and parent not in base:
+            parent = remote[parent].parents[0] if parent in remote and remote[parent].parents else None
+        if parent is None:
+            warnings.append(f"{old} on {refs[0]} does not descend from the base branch, so no boot repair is written")
+            continue
+        repairs[old] = skipped_base_revisions(base, parent, base_head)
+    return repairs, warnings
 
 
 def _replace_down_revision(source: str, new_parent: str) -> str:
@@ -266,7 +303,7 @@ def _write_repair(repo: Path, key: str, apply_ids: list[str], stamp: str) -> str
     return path
 
 
-def write_repairs(repo: Path, moves: list[Move], skipped: list[str], pushed: set[str]) -> list[str]:
+def write_repairs(repo: Path, moves: list[Move], skipped: list[str], pushed: dict[str, list[str]]) -> list[str]:
     renames = {m.old.revision: m.new_id for m in moves if m.old.revision != m.new_id}
     touched = []
     for path in sorted((repo / REPAIRS_DIR).glob("*.json")):
@@ -276,11 +313,11 @@ def write_repairs(repo: Path, moves: list[Move], skipped: list[str], pushed: set
             touched.append(_write_repair(repo, path.stem, apply_ids, renames[repair["stamp"]]))
     for move in moves:
         if move.old.revision in renames and move.old.revision in pushed:
-            touched.append(_write_repair(repo, move.old.revision, skipped, move.new_id))
+            touched.append(_write_repair(repo, move.old.revision, pushed[move.old.revision], move.new_id))
     return touched
 
 
-def apply(repo: Path, base: str, moves: list[Move], skipped: list[str], pushed: set[str]) -> list[str]:
+def apply(repo: Path, base: str, moves: list[Move], skipped: list[str], pushed: dict[str, list[str]]) -> list[str]:
     renames = {m.old.revision: m.new_id for m in moves if m.old.revision != m.new_id}
     touched = write_repairs(repo, moves, skipped, pushed)
     for move in moves:
@@ -348,7 +385,9 @@ def run(repo: Path, base: str, dry_run: bool) -> int:
             _git(repo, "add", "--", HEAD_FILE)
         return 0
     skipped = skipped_base_revisions(base_revs, moves[0].old.parents[0], base_head)
-    pushed = pushed_ids(repo, moves)
+    pushed, warnings = pushed_repairs(repo, base_revs, base_head, moves)
+    for warning in warnings:
+        print(f"warning: {warning}")
     for move in moves:
         repair = f" (on a remote branch: {REPAIRS_DIR}/{move.old.revision}.json)" if move.old.revision in pushed else ""
         print(f"{move.old.revision} on {', '.join(move.old.parents)} -> {move.new_id} on {move.new_parent}{repair}")

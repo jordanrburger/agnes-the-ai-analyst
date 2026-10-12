@@ -458,7 +458,7 @@ def test_ensure_repairs_a_dev_database_stranded_by_a_renumber_through_its_repair
         new_id="0272_memory_open_questions",
         new_parent="0271_slack_thread_per_user",
     )
-    write_repairs(tmp_path, [move], ["0271_slack_thread_per_user"], {stranded})
+    write_repairs(tmp_path, [move], ["0271_slack_thread_per_user"], {stranded: ["0271_slack_thread_per_user"]})
     repairs = db_pg.load_renumbered_revision_repairs(tmp_path / "migrations" / "renumbered")
     monkeypatch.setattr(db_pg, "RENUMBERED_REVISION_REPAIRS", {**db_pg.RENUMBERED_REVISION_REPAIRS, **repairs})
 
