@@ -67,7 +67,8 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from app.auth.mcp_redirect_policy import is_loopback_host as _is_loopback_host
-from app.auth.mcp_redirect_policy import mcp_redirect_uri_allowed
+from app.auth.mcp_redirect_policy import mcp_redirect_uri_allowed, mcp_redirect_uri_allowed_by_allowlist
+from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
 
 # ---------------------------------------------------------------------------
 # RFC 8252 §7.3 — loopback redirect URI helpers
@@ -282,8 +283,9 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
         from app.secrets import encrypt_client_secret
         from src.repositories import oauth_clients_repo
 
+        allowlist = get_mcp_oauth_redirect_uri_allowlist()
         for uri in client_info.redirect_uris or []:
-            if not mcp_redirect_uri_allowed(str(uri)):
+            if not mcp_redirect_uri_allowed_by_allowlist(str(uri), allowlist):
                 raise RegistrationError(
                     error="invalid_redirect_uri", error_description=f"Redirect URI not allowed: {uri}"
                 )

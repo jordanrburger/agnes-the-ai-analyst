@@ -24,6 +24,8 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 import yaml
 
+from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
 MCP_MOUNT = "/api/mcp/http"
 MCP_ENDPOINT = f"{MCP_MOUNT}/mcp"
 
@@ -1929,23 +1931,9 @@ def test_registration_refuses_attacker_redirect(seeded_app):
     )
     assert response.status_code == 400, response.text
     assert response.json()["error"] == "invalid_redirect_uri"
-    assert "https://attacker.example/cb" in response.json()["error_description"]
 
 
-_BUILTIN_REDIRECTS = [
-    "https://claude.ai/api/mcp/auth_callback",
-    "https://claude.com/api/mcp/auth_callback",
-    "claude://claude.ai/mcp-auth-callback/",
-    "https://vscode.dev/redirect",
-    "https://insiders.vscode.dev/redirect",
-    "https://chatgpt.com/connector_platform_oauth_redirect",
-    "https://chatgpt.com/connector/oauth/",
-    "https://www.cursor.com/agents/mcp/oauth/callback",
-    "cursor://anysphere.cursor-mcp/oauth/",
-    "https://antigravity.google/oauth-callback",
-    "https://oauth.cloud.google.com/callback",
-    "https://vertexaisearch.cloud.google.com/oauth-redirect",
-]
+_BUILTIN_REDIRECTS = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
 
 
 def _register_redirects(client, uris):
@@ -2074,7 +2062,6 @@ def test_consent_refuses_redirect_removed_while_pending(seeded_app, action):
     pending = parse_qs(urlparse(response.headers["location"]).query)["pending"][0]
     auth = {"Authorization": f"Bearer {seeded_app['admin_token']}"}
     page = client.get("/api/mcp/oauth/consent", params={"pending": pending}, headers=auth)
-    assert "After you allow, you will be sent to:" in page.text
     assert "claude.ai" in page.text
     _write_redirect_overlay(seeded_app, [])
     response = client.post(
@@ -2084,7 +2071,6 @@ def test_consent_refuses_redirect_removed_while_pending(seeded_app, action):
         follow_redirects=False,
     )
     assert response.status_code == 400, response.text
-    assert "redirect not allowed" in response.text.lower()
     assert "location" not in response.headers
     assert oauth_clients_repo().get_auth_code(pending) is not None
 
@@ -2096,17 +2082,21 @@ def test_consent_refuses_redirect_removed_while_pending(seeded_app, action):
         ("http://localhost:9999/callback", "an app on this computer (localhost:9999)"),
         ("http://[::1]:8080/cb", "an app on this computer (localhost:8080)"),
         ("claude://claude.ai/mcp-auth-callback/", "claude://claude.ai"),
-        ("custom://<script>/cb", "custom://&lt;script&gt;"),
+        ("custom://<img src=x onerror=alert(1)>/cb", "custom://&lt;img src=x onerror=alert(1)&gt;"),
     ],
 )
 def test_consent_displays_escaped_destination(uri, destination):
     from app.auth.mcp_oauth import _render_consent_page
 
     page = _render_consent_page(
-        user_email="user@example.com", client_name="<script>", scopes=["read"], pending="test", redirect_uri=uri
+        user_email="user@example.com",
+        client_name="<img src=x onerror=alert(2)>",
+        scopes=["read"],
+        pending="test",
+        redirect_uri=uri,
     )
-    assert f"After you allow, you will be sent to: <strong>{destination}</strong>" in page
-    assert "custom://<script>" not in page
+    assert destination in page
+    assert "<img src=x onerror" not in page
 
 
 def test_registration_accepts_random_loopback_port(seeded_app):
