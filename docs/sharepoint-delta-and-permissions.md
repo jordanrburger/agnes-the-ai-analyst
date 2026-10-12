@@ -564,6 +564,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
+- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation.
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
@@ -780,6 +781,116 @@ Creating `research-delta-spmanage` (SharePoint-API Sites.Manage.All) to find the
 7. Paging: FetchLimit (string) + last-row ChangeToken. A too-old start silently begins at the oldest entry; detectable as a tick gap, not provable.
 8. R2 role assignments are 403 at this permission; HasUniqueRoleAssignments, site groups, members and role definitions are readable.
 9. Verdict: getchanges can be the primary feed for item, folder, library and web ACL changes with plain Graph delta and no full control, PLUS /groups/delta for Entra and an SP-group membership poll (sitegroups/users diff), because the app-only log is blind to SP group membership. Main-session caveat: that poll cannot read groups set to "only members can view membership" (403, §10.6), and site admins are invisible app-only at this permission (§10.6).
+
+## 12. Addendum, round 4 (E-H): SharePoint-API Sites.Selected, app-only, 2026-10-12 07:3x-07:43 UTC
+
+Question (#3787, SharePoint document-level access): is app-only SharePoint REST with the SharePoint-API
+`Sites.Selected` permission and a per-site grant enough to read what document-level access needs?
+App `research-delta-spsel` has ONE application permission, Sites.Selected on Office 365 SharePoint
+Online (00000003-0000-0ff1-ce00-000000000000), admin-consented, certificate credential. Site grants on
+`research-delta-comm` were created and changed through Graph `POST/PATCH /sites/{id}/permissions` by
+research-delta-lab, and removed at the end of each run. Re-run: `deltalab probe selected_sp_roles` in keboola/agnes-sharepoint-corpus. `[OBSERVED EH]`
+
+| Call (research-delta-comm) | no grant | read | write | manage | fullcontrol |
+|---|---|---|---|---|---|
+| `_api/web` | 403 | 200 | 200 | 200 | 200 |
+| `_api/web/sitegroups` | 403 | 200 | 200 | 200 | 200 |
+| `sitegroups(id)/users`, membership visible (Owners/Members/Visitors) | — | 200 | 200 | 200 | 200 |
+| `sitegroups(id)/users`, `OnlyAllowMembersViewMembership = true` | — | 403 | 403 | 403 | 200 |
+| `_api/web/roledefinitions` | 403 | 200 | 200 | 200 | 200 |
+| `_api/web/siteusers?$filter=IsSiteAdmin eq true` | 403 | 200, **empty** | 200, **empty** | 200, **empty** | 200, 1 admin |
+| `_api/web/roleassignments?$expand=Member,RoleDefinitionBindings` | 403 | 403 | 403 | 403 | 200 (20) |
+| item `ListItemAllFields?$select=HasUniqueRoleAssignments` | 403 | 200 | 200 | 200 | 200 |
+| item `ListItemAllFields/roleassignments?$expand=…` | 403 | 403 | 403 | 403 | 200 (6) |
+| `_api/site?$select=RestrictedAccessControl,RestrictedAccessControlGroups` | 403 | 200 `{}` | 200 `{}` | 200 `{}` | 200 `{}` |
+
+Control: `/sites/agnes-test` with no grant answers 403 on every call. Group members returned by any
+role carry `AadObjectId.NameId` (all of them: 2/2, 1/1). The restricted-access select returns an empty
+object for every role, so this call says nothing about restricted site access; reading it app-only was
+not established.
+
+- SharePoint-API Sites.Selected works for SharePoint REST once the site is granted; with no grant
+  every call is 403. `[OBSERVED EH]`
+- `read`, `write` and `manage` are NOT enough for document-level access: role assignments (web and
+  item) are 403, the members of a group with hidden membership are 403, and site collection admins come
+  back as an EMPTY list with 200, a silent failure like Sites.Read.All in E-F (§10.6). `[OBSERVED EH]`
+- `fullcontrol` is the minimum site role that reads all of it. `[OBSERVED EH]`
+- Caveat: the manage run was a fresh grant 23 s after the fullcontrol grant was deleted; its results
+  match read/write, so no cached fullcontrol was in effect. `[INFERRED]`
+
+### 12.1 E-I: Graph R1 with Graph Sites.Selected at site role `read`, 2026-10-12 07:47 UTC
+
+Read-only. `research-delta-lab-sel` (Graph Sites.Selected, site role `read` on research-delta-comm since
+E-A) read R1 of `pl/brk` (unique) and `pl/inh`; `research-delta-lab` (Sites.FullControl.All) was the
+control. Both apps got 200 and the SAME entries: 6 on pl/brk (application read, three site groups
+owner/read/write as `siteGroup`+`sharePointGroup`, users with `user`+`siteUser` owner/write) and 5 on
+pl/inh. Re-run: `deltalab probe selected_read_r1`. `[OBSERVED EI]`
+
+So document-level access does not need `fullcontrol` for reading ACLs: Graph R1 at Selected-`read`
+gives the item ACL (users with Entra ids, Entra groups, site groups, links, and site collection admins
+as `owner`, §4.2), and SharePoint REST `sitegroups(id)/users` at Selected-`read` (E-H) gives the members
+of site groups with visible membership. What `read` still cannot do: members of a group set to "only
+members can view membership" (403), the site-admin list over SharePoint REST (empty), and 410-free
+delta for folder/library/web permission changes (E-A). Not tested: one app holding BOTH Graph and
+SharePoint Sites.Selected with a single site grant (E-H suggests one grant serves both resources,
+because a grant made through Graph opened SharePoint REST for an app with only the SharePoint
+permission). `[INFERRED]`
+
+### 12.2 E-J and E-K: one site grant for both Graph and SharePoint REST, 2026-10-12 07:51-08:29 UTC
+
+Question (#3787): with Sites.Selected on BOTH Microsoft Graph and the SharePoint API, does ONE site grant
+made through Graph `POST /sites/{id}/permissions` serve both APIs? This is the client's target setup:
+they have a Graph Sites.Selected app with a per-site read grant and would add SharePoint Sites.Selected.
+
+**E-K, existing app (the client's case).** `research-delta-lab-sel` had Graph Sites.Selected (+ the three
+SelectedOperations permissions) and a site grant `read` on research-delta-comm; Graph R1 worked (E-I).
+At 08:15:28 UTC the SharePoint-API Sites.Selected was added with admin consent, no new grant. Polled every
+minute with fresh tokens (roles: Graph [Sites.Selected, 3x SelectedOperations], SharePoint
+[Sites.Selected]). From the first poll 30 s later: Graph R1 on pl/brk 200, Graph delta 200, SharePoint
+`sitegroups` 200, `sitegroups(id)/users` 200. Re-run: `deltalab probe selected_add_sp`. `[OBSERVED EK]`
+
+**E-J, new app.** `research-delta-spboth`, created 07:51 UTC with Sites.Selected on both resources at once,
+admin-consented; tokens carried roles=[Sites.Selected] for both audiences. Three runs (07:51, 08:02,
+08:16), each: no grant, one grant `read` through Graph, control site, PATCH to `fullcontrol`, grant deleted.
+Re-run: `deltalab probe selected_both`.
+
+| Call | no grant | read | fullcontrol | grant deleted |
+|---|---|---|---|---|
+| SP REST `sitegroups` | 403 | 200 | 200 | 403 (within 30 s) |
+| SP REST group users, visible membership | – | 200, AadObjectId.NameId on all | 200 | – |
+| SP REST group users, hidden membership | – | 403 | 200 | – |
+| SP REST `roledefinitions` | 403 | 200 | 200 | – |
+| Graph `/sites/{id}`, drive delta, R1 | 401 | 401 | 401 | 401 |
+| control site (no grant), both APIs | Graph 401, SP 403 | | | |
+
+Graph answered 401 `generalException` / innerError `spException` on `/sites/{id}`, drives and items for the
+whole 37 minutes, with and without a grant, while `/sites/{host}:{path}` already answered 403 at 08:16.
+SharePoint REST honoured the grant at once. At 08:29:10 (38 min after the app was created) Graph answered
+403 instead of 401 with no grant and the fourth run was clean:
+
+| Call (run 4, 08:29-08:31) | no grant | read | fullcontrol | grant deleted |
+|---|---|---|---|---|
+| Graph `/sites/{id}`, drive delta, item | 403 | 200 | 200 | – |
+| Graph R1 on pl/brk | 403 | 200 | 200 | 403 |
+| Graph file download | – | 200 | 200 | – |
+| Graph old deltaLink (taken at read) | – | – | – | 403 |
+| SP REST `sitegroups`, `roledefinitions` | 403 | 200 | 200 | 403 |
+| SP REST group users, visible / hidden membership | – | 200 / 403 | 200 / 200 | – |
+| control site, both APIs | 403 | | | |
+
+So the 401 was slow first-time propagation of a new app on the Graph-to-SharePoint path (about 38 min),
+not a property of an app that has both permissions. `[OBSERVED EJ]`
+
+- One site grant made through Graph covers both APIs for an existing Graph Sites.Selected app that gets
+  SharePoint Sites.Selected added; it takes effect within 30 s and Graph keeps working. `[OBSERVED EK]`
+- A brand-new app with one grant also covers both APIs, but only after Graph has caught up: Graph
+  answered 401 `spException` for about 38 minutes after the app was created, while SharePoint REST worked
+  at once. Plan onboarding with that delay and test Graph explicitly. `[OBSERVED EJ]`
+- Documentation check (2026-10-12, learn.microsoft.com): one grant for both APIs is
+  confirmed only by implication; the new-app delay is undocumented; Graph R1 returning the full ACL to a
+  `read` app goes AGAINST the Graph docs ("only the owner sees all sharing permissions"), so it may change
+  without notice; the fullcontrol requirement for role assignments matches the documented base permission
+  (Enumerate Permissions is only in Full Control and Manage Hierarchy).
 
 ## Appendix: independent validation (main session)
 
