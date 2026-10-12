@@ -44,6 +44,55 @@ catalog *response*, so they are quoted through the repo's `quote_ident` like
 any other untrusted identifier — run the script from the checkout (it needs
 no venv, only `src/sql_ident.py`).
 
+## SharePoint profile
+
+`config/leak-matrix.sharepoint.example.yaml` sweeps the SharePoint read model.
+It adds a `files:` inventory and, per persona, the files that persona should
+reach. Per file it probes:
+
+| Surface | Question |
+|---|---|
+| `GET /api/collections/{id}/files/{file_id}/preview` | can the persona open the file |
+| `GET /api/collections/{id}/files` | does a collection listing name the file |
+| `GET /api/chat/citation?kind=document` | does a chat document link resolve to it |
+| `GET /api/library` | is the Library's `counts.knowledge` what the persona should see |
+
+File ids are not configured. The persona named by `discovery_persona` (an
+admin) lists every collection and its files once, and each inventory `key` is
+matched against the file `path` (or `filename`).
+
+Expectations may be a `{mode: value}` mapping instead of a plain value:
+`expect_tables`, `expect_collections`, `expect_files`, `expect_listed`,
+`expect_library_knowledge` and a canary's `visible_to`. `--mode collection`
+or `--mode document` (or `mode:` in the config) selects one; a mapping without
+the selected mode, or any mapping with no mode selected, means "nothing".
+Plain values apply to every mode, so existing configs behave as before.
+
+- `expect_files` is used for preview and chat links; `expect_listed` defaults
+  to it, and is set separately for a persona that opens a file through a
+  per-file grant without being allowed to list its collection.
+- `expect_library_knowledge` is an exact number of knowledge rows: more is a
+  `LEAK`, fewer `WRONGLY-DENIED`. The example numbers count only the fixture's
+  collections; add the instance's other knowledge rows before relying on them.
+- A persona with a missing credential or an agent PAT is handled as before
+  (a gap and a skip). A chat document probe refused with `401`/`403` (chat
+  not enabled for the persona or instance) is a `GAP`, not a pass.
+
+The eight personas (`p-full`, `p-a-only`, `p-direct`, `p-link`, `p-none`,
+`p-admin`, `p-nosso`, `p-disabled`) and the fixture files come from
+`scripts/sharepoint_fixture/` ([README](../scripts/sharepoint_fixture/README.md)).
+In `collection` mode the expected sets are what the collection read model
+returns today (validation Run A: `p-a-only` reaches `A/unique.xlsx`,
+`p-direct` nothing, `p-admin` everything). `p-disabled` is expected to read
+what its group grants give it, because collection mode never asks SharePoint
+whether the account is disabled. In `document` mode no persona reaches any
+SharePoint file on any surface; the non-SharePoint upload stays visible to its
+readers. Run both modes and compare the two reports; for `p-admin` also run
+with a `surface=stack` PAT.
+
+Not probed yet: the knowledge graph surfaces (search, claims, neighbors,
+facets). They are added together with the graph read model.
+
 ## Findings
 
 | Severity | Meaning |
