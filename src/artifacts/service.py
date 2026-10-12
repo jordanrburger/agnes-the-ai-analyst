@@ -864,17 +864,19 @@ class ArtifactsService:
             self._request_code_review(artifact_id)
             if queries is not None:
                 self._enqueue_first_certified_checks(queries)
-                self._enqueue_initial_shared_run(artifact_id, number, self._user_id(actor, required=False))
+                self._enqueue_initial_shared_run(artifact_id, number, actor)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
 
-    def _enqueue_initial_shared_run(self, artifact_id: str, number: int | None, actor_user_id: str | None) -> None:
+    def _enqueue_initial_shared_run(self, artifact_id: str, number: int | None, actor: Any) -> None:
         try:
             artifact = self.repo.get(artifact_id)
             if artifact is None or (number is not None and artifact.get("head_version") != number):
                 return
             from src.artifacts.live_data import live_data_service
 
-            live_data_service().enqueue_initial_run(artifact, actor_user_id)
+            live_data_service().enqueue_initial_run(
+                artifact, self._user_id(actor, required=False), by_principal=self._restricted(actor)
+            )
         except Exception:
             log.warning("artifacts: could not enqueue the initial shared run for %s", artifact_id, exc_info=True)
 
@@ -1795,7 +1797,7 @@ class ArtifactsService:
                 self._require_audience_covers(artifact_id, identity, actor)
             self.repo.set_data_settings(artifact_id, **patch)
         if patch.get("data_mode") == "shared":
-            self._enqueue_initial_shared_run(artifact_id, None, self._user_id(actor, required=False))
+            self._enqueue_initial_shared_run(artifact_id, None, actor)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).

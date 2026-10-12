@@ -413,6 +413,7 @@ def test_a_superseded_refresh_writes_nothing(svc, repos, live, monkeypatch):
     stale["head_version"] = (pub["head_version"] or 1) + 5  # the head moved on
     out = live.refresh_shared(stale, actor_user_id="u1")
     assert out["refreshed"] is False and out.get("superseded") is True
+    assert out["head_moved_to"] == pub["head_version"]
     assert repos["data"].latest_generation(pub["id"]) == 1
 
 
@@ -1585,7 +1586,8 @@ def test_initial_shared_run_is_enqueued_once_and_only_when_nothing_is_current(sv
 
     live._jobs = _Jobs()
     pub = _artifact(svc, repos, mode="shared")
-    assert live.enqueue_initial_run(pub, "u1") == "job1"
+    assert live.enqueue_initial_run(pub, "u1", by_principal=True) == "job1"
+    assert jobs[0]["requested_by_principal"] is True
     audience.ok = False
     assert live.enqueue_initial_run(pub, "u1") is None
     audience.ok = True

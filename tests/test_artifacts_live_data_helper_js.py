@@ -281,6 +281,26 @@ Object.assign(scenarios, {
     return {first, seen, released: seen[seen.length - 1] === null};
   },
 
+  async hold_polling_stops_at_the_cap() {
+    const held = {state: 'pending', error: 'code_review_pending', message: 'wait'};
+    routes = {'GET /': [[200, {mode: 'viewer', held, queries: [{name: 'a'}]}]],
+              'GET /a': [[409, {error: 'code_review_pending'}]],
+              'POST /token': [[200, {token: 'tok1', expires_in: 900}]]};
+    const Agnes = load();
+    await settle();
+    let announced = 0;
+    Agnes.onData(() => { announced++; });
+    const baseline = announced;
+    try { await Agnes.data('a'); } catch (e) {}
+    let guard = 0;
+    while (guard++ < 200 && await runNext()) {}
+    const polls = count('GET /');
+    try { await Agnes.data('a'); } catch (e) {}
+    guard = 0;
+    while (guard++ < 200 && await runNext()) {}
+    return {polls_after_second_read: count('GET /') - polls, announced: announced - baseline};
+  },
+
   // A job still pending after the 60 s wait is followed until it lands.
   async pending_job_is_followed() {
     let jobPolls = 0;
@@ -513,3 +533,9 @@ def test_a_page_held_for_review_loads_its_data_once_released():
     result = _run("held_page_reloads_data_when_released")
     assert result["first"] == "code_review_pending"
     assert result["released"] is True
+
+
+def test_hold_polling_is_bounded_and_does_not_restart_after_the_cap():
+    result = _run("hold_polling_stops_at_the_cap")
+    assert result["polls_after_second_read"] == 0
+    assert result["announced"] == 0
