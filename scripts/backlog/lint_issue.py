@@ -44,8 +44,9 @@ RULE_SECTIONS = {
     "T1-done-when": "Done when",
     "P1-sweep-table": "Sweep result",
     "P2-children": "Sweep result",
-    "S3-area-consistent": "Code pointers",
 }
+PATTERN_SECTION = "Pattern"
+FROM_ISSUE_TYPE = "from-issue-type"
 RULE_FIELDS = {"C5-priority": "Priority", "C6-effort": "Effort"}
 R0_RULE_IDS = ("C1-title-format", "C3-type", "C4-area", "C8-header-line")
 EFFORT_RULE_ID = "C6-effort"
@@ -66,8 +67,7 @@ NO_OPEN_QUESTION_TEXTS = ("none",)
 ISSUE_REFERENCE_PATTERN = re.compile(r"#\d+")
 COMMIT_PATTERN = re.compile(r"\b[0-9a-f]{7,40}\b")
 TABLE_SEPARATOR_PATTERN = re.compile(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
-CODE_SPAN_PATTERN = re.compile(r"`([^`\s]+)`")
-LINE_SUFFIX_PATTERN = re.compile(r":\d+(?:-\d+)?$")
+GLOB_TOKEN_PATTERN = re.compile(r"\*\*/|\*\*|\*")
 REPO_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 FIELD_ARG_PATTERN = re.compile(r"^(?P<name>[^=]+)=(?P<value>.+)$")
 
@@ -83,6 +83,7 @@ query($owner: String!, $name: String!, $number: Int!) {
       subIssuesSummary { total }
       assignees(first: 50) { nodes { login } }
       labels(first: 100) { nodes { name } }
+      closedByPullRequestsReferences(first: 20) { nodes { number files(first: 100) { nodes { path } } } }
       issueFieldValues(first: 50) {
         nodes {
           __typename
@@ -136,12 +137,23 @@ class RuleSet:
     common: tuple[Rule, ...]
     kinds: Mapping[str, KindSpec]
     readiness: tuple[str, ...]
+    kind_resolution: tuple[str, ...]
+    section_aliases: Mapping[str, tuple[str, ...]]
 
 
 @dataclass(frozen=True)
 class LabelEntry:
     name: str
     paths: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Allowlist:
+    labels: Mapping[str, LabelEntry]
+    prefixes: tuple[str, ...]
+
+    def allows(self, label: str) -> bool:
+        return label in self.labels or label.startswith(self.prefixes)
 
 
 @dataclass(frozen=True)
@@ -163,6 +175,7 @@ class Issue:
     sub_issue_count: int
     assignees: tuple[str, ...]
     number: int | None = None
+    changed_files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -170,7 +183,8 @@ class Context:
     issue: Issue
     kind: str | None
     sections: Mapping[str, str]
-    allowlist: Mapping[str, LabelEntry] | None
+    own_sections: frozenset[str]
+    allowlist: Allowlist | None
     features: tuple[Feature, ...] | None
     rules: RuleSet
 
@@ -234,8 +248,24 @@ def _split_row(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
+def find_section(
+    sections: Mapping[str, str],
+    name: str,
+    aliases: Mapping[str, tuple[str, ...]],
+    own_sections: frozenset[str] = frozenset(),
+) -> str | None:
+    key = name.strip().casefold()
+    if key in sections:
+        return sections[key]
+    for alias in aliases.get(key, ()):
+        alias_key = alias.strip().casefold()
+        if alias_key not in own_sections and alias_key in sections:
+            return sections[alias_key]
+    return None
+
+
 def _section(ctx: Context, name: str) -> str | None:
-    return ctx.sections.get(name.casefold())
+    return find_section(ctx.sections, name, ctx.rules.section_aliases, ctx.own_sections)
 
 
 def _section_name(rule: Rule) -> str:
@@ -290,7 +320,7 @@ def check_area(rule: Rule, ctx: Context) -> Verdict:
         return FAIL, f"expected exactly one {AREA_PREFIX}* label, found {len(areas)}: {found}"
     if ctx.allowlist is None:
         return NOT_APPLICABLE, f"one area label ({areas[0]}), but no labels.yml was given (--allowed-labels)"
-    if areas[0] not in ctx.allowlist:
+    if areas[0] not in ctx.allowlist.labels:
         return FAIL, f"{areas[0]} is not in labels.yml"
     return PASS, f"area label is {areas[0]}"
 
@@ -324,10 +354,10 @@ def check_section_present(rule: Rule, ctx: Context) -> Verdict:
 def check_labels_allowlist(rule: Rule, ctx: Context) -> Verdict:
     if ctx.allowlist is None:
         return NOT_APPLICABLE, "no labels.yml was given (--allowed-labels)"
-    unknown = [label for label in ctx.issue.labels if label not in ctx.allowlist]
+    unknown = [label for label in ctx.issue.labels if not ctx.allowlist.allows(label)]
     if unknown:
-        return FAIL, "labels not in labels.yml: " + ", ".join(unknown)
-    return PASS, "every label is in labels.yml"
+        return FAIL, "labels neither listed in labels.yml nor under one of its prefixes: " + ", ".join(unknown)
+    return PASS, "every label is allowed by labels.yml"
 
 
 def check_agent_footer(rule: Rule, ctx: Context) -> Verdict:
@@ -476,26 +506,53 @@ def check_parent(rule: Rule, ctx: Context) -> Verdict:
     return PASS, f"parent is #{ctx.issue.parent}"
 
 
+def glob_to_regex(glob: str) -> re.Pattern[str]:
+    replacements = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}
+    parts: list[str] = []
+    position = 0
+    for token in GLOB_TOKEN_PATTERN.finditer(glob):
+        parts.append(re.escape(glob[position : token.start()]))
+        parts.append(replacements[token.group()])
+        position = token.end()
+    parts.append(re.escape(glob[position:]))
+    return re.compile("".join(parts) + r"\Z")
+
+
+def _literal_characters(glob: str) -> int:
+    return len(GLOB_TOKEN_PATTERN.sub("", glob))
+
+
+def areas_of_file(path: str, labels: Mapping[str, LabelEntry]) -> set[str]:
+    best = -1
+    areas: set[str] = set()
+    for entry in labels.values():
+        for glob in entry.paths:
+            if not glob_to_regex(glob).match(path):
+                continue
+            score = _literal_characters(glob)
+            if score > best:
+                best, areas = score, {entry.name}
+            elif score == best:
+                areas.add(entry.name)
+    return areas
+
+
 def check_area_consistent(rule: Rule, ctx: Context) -> Verdict:
     if ctx.allowlist is None:
         return NOT_APPLICABLE, "no labels.yml was given (--allowed-labels)"
     areas = _labels_with_prefix(ctx.issue, AREA_PREFIX)
-    if len(areas) != 1 or areas[0] not in ctx.allowlist:
+    if len(areas) != 1 or areas[0] not in ctx.allowlist.labels:
         return NOT_APPLICABLE, "needs exactly one known area label (see C4-area)"
-    area_paths = ctx.allowlist[areas[0]].paths
-    if not area_paths:
-        return NOT_APPLICABLE, f"labels.yml defines no paths for {areas[0]}"
-    name = _section_name(rule)
-    pointers = [
-        LINE_SUFFIX_PATTERN.sub("", span)
-        for span in CODE_SPAN_PATTERN.findall(_section(ctx, name) or "")
-        if "/" in span or "." in span
-    ]
-    if not pointers:
-        return NOT_APPLICABLE, f"no code paths in '## {name}'"
-    if any(pointer.startswith(path) for pointer in pointers for path in area_paths):
-        return PASS, f"code pointers fall under {areas[0]}"
-    return FAIL, f"no code pointer falls under the paths of {areas[0]}: " + ", ".join(area_paths)
+    if not ctx.issue.changed_files:
+        return NOT_APPLICABLE, "no changed files known (no linked pull request, or none given with --changed-files)"
+    code_areas: set[str] = set()
+    for path in ctx.issue.changed_files:
+        code_areas |= areas_of_file(path, ctx.allowlist.labels)
+    if not code_areas:
+        return NOT_APPLICABLE, "no changed file falls under an area path in labels.yml"
+    if areas[0] in code_areas:
+        return PASS, f"changed files fall under {areas[0]}"
+    return FAIL, f"changed files fall under {', '.join(sorted(code_areas))}, not {areas[0]}"
 
 
 def check_readiness(rule: Rule, ctx: Context, results: Mapping[str, Result]) -> Verdict:
@@ -682,11 +739,43 @@ def load_rules(path: Path) -> RuleSet:
     readiness = data.get("readiness")
     if not isinstance(readiness, dict) or tuple(readiness) != READINESS_LEVELS:
         raise LintConfigError(f"readiness must define exactly {', '.join(READINESS_LEVELS)} in that order")
+    definitions = data.get("definitions") or {}
+    if not isinstance(definitions, dict):
+        raise LintConfigError("definitions must be a mapping")
+    kind_resolution = _parse_kind_resolution(definitions.get("kind_resolution"), kinds)
+    section_aliases = _parse_section_aliases(definitions.get("section_aliases"))
     ids = [rule.id for rule in common] + [rule.id for spec in kinds.values() for rule in spec.rules]
     duplicates = sorted({rule_id for rule_id in ids if ids.count(rule_id) > 1})
     if duplicates:
         raise LintConfigError("duplicate rule ids: " + ", ".join(duplicates))
-    return RuleSet(common, kinds, READINESS_LEVELS)
+    return RuleSet(common, kinds, READINESS_LEVELS, kind_resolution, section_aliases)
+
+
+def _parse_kind_resolution(raw: Any, kinds: Mapping[str, KindSpec]) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise LintConfigError("definitions.kind_resolution must be a non-empty list of {kind, when} entries")
+    order: list[str] = []
+    for entry in raw:
+        kind = entry.get("kind") if isinstance(entry, dict) else None
+        if kind not in KIND_PREDICATES:
+            raise LintConfigError(f"definitions.kind_resolution: no resolver for kind {kind!r}")
+        if kind != FROM_ISSUE_TYPE and kind not in kinds:
+            raise LintConfigError(f"definitions.kind_resolution names kind {kind!r}, which kinds does not define")
+        order.append(kind)
+    return tuple(order)
+
+
+def _parse_section_aliases(raw: Any) -> dict[str, tuple[str, ...]]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise LintConfigError("definitions.section_aliases must map a section name to a list of aliases")
+    aliases: dict[str, tuple[str, ...]] = {}
+    for name, values in raw.items():
+        if not isinstance(name, str) or not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            raise LintConfigError(f"definitions.section_aliases.{name} must be a list of heading names")
+        aliases[name.strip().casefold()] = tuple(values)
+    return aliases
 
 
 def _load_yaml_entries(path: Path, key: str) -> list[Any]:
@@ -702,7 +791,7 @@ def _load_yaml_entries(path: Path, key: str) -> list[Any]:
     return entries
 
 
-def load_labels(path: Path) -> dict[str, LabelEntry]:
+def load_labels(path: Path) -> Allowlist:
     labels: dict[str, LabelEntry] = {}
     for entry in _load_yaml_entries(path, "labels"):
         if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
@@ -711,7 +800,21 @@ def load_labels(path: Path) -> dict[str, LabelEntry]:
         if not isinstance(paths, list) or not all(isinstance(item, str) for item in paths):
             raise LintConfigError(f"{path}: paths of {entry['name']} must be a list of strings")
         labels[entry["name"]] = LabelEntry(entry["name"], tuple(paths))
-    return labels
+    return Allowlist(labels, _load_prefixes(path))
+
+
+def _load_prefixes(path: Path) -> tuple[str, ...]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw = data.get("prefixes", []) if isinstance(data, dict) else []
+    if not isinstance(raw, list):
+        raise LintConfigError(f"{path}: prefixes must be a list")
+    prefixes = []
+    for entry in raw:
+        prefix = entry.get("prefix") if isinstance(entry, dict) else None
+        if not isinstance(prefix, str) or not prefix:
+            raise LintConfigError(f"{path}: every prefixes entry needs a non-empty prefix")
+        prefixes.append(prefix)
+    return tuple(prefixes)
 
 
 def _parse_epic(value: Any, path: Path, slug: str) -> int | None:
@@ -741,15 +844,43 @@ def load_features(path: Path) -> tuple[Feature, ...]:
     return tuple(features)
 
 
-def derive_kind(issue: Issue, features: tuple[Feature, ...] | None) -> str | None:
-    if features is not None and issue.number is not None and any(f.epic == issue.number for f in features):
-        return "initiative"
-    if issue.parent is not None:
-        return "sub-issue"
-    if issue.sub_issue_count > 0 and "pattern" in parse_sections(issue.body):
-        return "pattern-parent"
+def _has_pattern_section(issue: Issue, rules: RuleSet) -> bool:
+    return find_section(parse_sections(issue.body), PATTERN_SECTION, rules.section_aliases) is not None
+
+
+def _resolve_initiative(issue: Issue, rules: RuleSet, features: tuple[Feature, ...] | None) -> str | None:
+    is_epic = features is not None and issue.number is not None and any(f.epic == issue.number for f in features)
+    umbrella = issue.sub_issue_count > 0 and not _has_pattern_section(issue, rules)
+    return "initiative" if is_epic or umbrella else None
+
+
+def _resolve_pattern_parent(issue: Issue, rules: RuleSet, features: tuple[Feature, ...] | None) -> str | None:
+    return "pattern-parent" if issue.sub_issue_count > 0 and _has_pattern_section(issue, rules) else None
+
+
+def _resolve_sub_issue(issue: Issue, rules: RuleSet, features: tuple[Feature, ...] | None) -> str | None:
+    return "sub-issue" if issue.parent is not None else None
+
+
+def _resolve_issue_type(issue: Issue, rules: RuleSet, features: tuple[Feature, ...] | None) -> str | None:
     issue_type = (issue.issue_type or "").casefold()
-    return issue_type if issue_type in TYPED_KINDS else None
+    return issue_type if issue_type in TYPED_KINDS and issue_type in rules.kinds else None
+
+
+KIND_PREDICATES: dict[str, Callable[[Issue, RuleSet, tuple[Feature, ...] | None], str | None]] = {
+    "initiative": _resolve_initiative,
+    "pattern-parent": _resolve_pattern_parent,
+    "sub-issue": _resolve_sub_issue,
+    FROM_ISSUE_TYPE: _resolve_issue_type,
+}
+
+
+def derive_kind(issue: Issue, rules: RuleSet, features: tuple[Feature, ...] | None) -> str | None:
+    for entry in rules.kind_resolution:
+        kind = KIND_PREDICATES[entry](issue, rules, features)
+        if kind is not None:
+            return kind
+    return None
 
 
 def _base_kind(spec: KindSpec, issue: Issue, rules: RuleSet) -> str | None:
@@ -765,12 +896,11 @@ def lint(
     issue: Issue,
     kind: str | None,
     rules: RuleSet,
-    allowlist: Mapping[str, LabelEntry] | None = None,
+    allowlist: Allowlist | None = None,
     features: tuple[Feature, ...] | None = None,
 ) -> dict[str, Any]:
     if kind is not None and kind not in rules.kinds:
         raise LintConfigError(f"kind {kind!r} is not defined in the rules file")
-    ctx = Context(issue, kind, parse_sections(issue.body), allowlist, features, rules)
     kind_rules: list[Rule] = []
     section_names: list[str] = []
     if kind is not None:
@@ -781,6 +911,8 @@ def lint(
             section_names.extend(rules.kinds[base].required_sections)
         kind_rules.extend(spec.rules)
         section_names.extend(spec.required_sections)
+    own_sections = frozenset(name.strip().casefold() for name in section_names)
+    ctx = Context(issue, kind, parse_sections(issue.body), own_sections, allowlist, features, rules)
 
     results: dict[str, Result] = {}
     deferred: list[Rule] = []
@@ -822,7 +954,7 @@ def _required_sections_result(ctx: Context, names: tuple[str, ...]) -> Result:
             NOT_APPLICABLE,
             "kind could not be derived (no Bug/Feature/Task type, parent or sub-issues); kind rules were not run",
         )
-    missing = [name for name in names if name.casefold() not in ctx.sections]
+    missing = [name for name in names if _section(ctx, name) is None]
     if missing:
         return Result(REQUIRED_SECTIONS_ID, "error", FAIL, f"{ctx.kind} is missing: " + ", ".join(missing))
     return Result(REQUIRED_SECTIONS_ID, "error", PASS, f"every {ctx.kind} section is present")
@@ -889,7 +1021,15 @@ def issue_from_graphql(node: Mapping[str, Any]) -> Issue:
         sub_issue_count=int((node.get("subIssuesSummary") or {}).get("total") or 0),
         assignees=tuple(user["login"] for user in (node.get("assignees") or {}).get("nodes") or []),
         number=node.get("number"),
+        changed_files=_linked_pull_request_files(node),
     )
+
+
+def _linked_pull_request_files(node: Mapping[str, Any]) -> tuple[str, ...]:
+    paths: list[str] = []
+    for pull_request in (node.get("closedByPullRequestsReferences") or {}).get("nodes") or []:
+        paths.extend(item["path"] for item in (pull_request.get("files") or {}).get("nodes") or [])
+    return _unique(paths)
 
 
 def _split_list(value: str | None) -> tuple[str, ...]:
@@ -920,6 +1060,7 @@ def issue_from_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -
         parent=args.parent,
         sub_issue_count=args.sub_issues,
         assignees=tuple(login.lstrip("@") for login in _split_list(args.assignees)),
+        changed_files=_split_list(args.changed_files),
     )
 
 
@@ -945,10 +1086,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--parent", type=int, help="Parent issue number (file input).")
     parser.add_argument("--sub-issues", type=int, default=0, help="Number of sub-issues (file input).")
     parser.add_argument("--assignees", help="Comma-separated assignee logins (file input).")
+    parser.add_argument(
+        "--changed-files", help="Comma-separated repository paths the work changes, for S3 (file input)."
+    )
     return parser
 
 
-FILE_ONLY_OPTIONS = ("body_file", "kind", "type", "labels", "parent", "assignees")
+FILE_ONLY_OPTIONS = ("body_file", "kind", "type", "labels", "parent", "assignees", "changed_files")
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -974,7 +1118,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         features = load_features(args.features) if args.features else None
         if args.issue is not None:
             issue = fetch_issue(args.repo or current_repo(), args.issue)
-            kind = derive_kind(issue, features)
+            kind = derive_kind(issue, rules, features)
         else:
             issue = issue_from_args(parser, args)
             kind = args.kind

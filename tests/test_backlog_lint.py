@@ -7,15 +7,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from scripts.backlog import lint_issue
 from scripts.backlog.lint_issue import (
+    Allowlist,
     Feature,
     Issue,
-    LabelEntry,
     LintConfigError,
     derive_kind,
+    find_section,
     lint,
+    load_features,
     load_labels,
     load_rules,
     main,
@@ -26,6 +29,7 @@ RULES_PATH = FIXTURES / "rules.yml"
 LABELS_PATH = FIXTURES / "labels.yml"
 RULES = load_rules(RULES_PATH)
 ALLOWLIST = load_labels(LABELS_PATH)
+CHANGED_FILES = ("scripts/backlog/lint_issue.py", "tests/test_backlog_lint.py")
 
 FOOTER = "---\nFiled via agnes-backlog for @jhvlk-keb · Pattern: `backlog-foundation`"
 HEADER = "**Where:** `scripts/backlog/`  **In short:** Lint issues against the rules."
@@ -138,10 +142,7 @@ BODIES = {
 }
 TYPES = {"pattern-parent": "Bug", "sub-issue": "Feature", "initiative": "Feature"}
 
-PATHED_ALLOWLIST = {
-    "area:infra": LabelEntry("area:infra", ("scripts/",)),
-    "area:data": LabelEntry("area:data", ("src/",)),
-}
+PREFIX_FREE_ALLOWLIST = Allowlist(ALLOWLIST.labels, ())
 FEATURES = (
     Feature("memory-rebuild", "@owner-login", "active", 3258),
     Feature("old-thing", "someone", "done", 1000),
@@ -237,10 +238,36 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     ("P2-children", "pattern-parent", {"body": _body("pattern-parent", "covered by #102", "todo")}, "fail"),
     ("S1-parent", "sub-issue", {}, "pass"),
     ("S1-parent", "sub-issue", {"parent": None}, "fail"),
-    ("S3-area-consistent", "sub-issue", {"allowlist": PATHED_ALLOWLIST}, "pass"),
-    ("S3-area-consistent", "sub-issue", {"allowlist": PATHED_ALLOWLIST, "labels": ("area:data",)}, "fail"),
+    ("S3-area-consistent", "sub-issue", {"allowlist": ALLOWLIST, "changed_files": CHANGED_FILES}, "pass"),
+    (
+        "S3-area-consistent",
+        "sub-issue",
+        {"allowlist": ALLOWLIST, "changed_files": ("connectors/keboola/client.py", "src/sync_state.py")},
+        "fail",
+    ),
     ("S3-area-consistent", "sub-issue", {"allowlist": ALLOWLIST}, "n/a"),
-    ("S3-area-consistent", "sub-issue", {}, "n/a"),
+    (
+        "S3-area-consistent",
+        "sub-issue",
+        {"allowlist": ALLOWLIST, "changed_files": ("vendor-notes/unknown.txt",)},
+        "n/a",
+    ),
+    ("S3-area-consistent", "sub-issue", {"changed_files": CHANGED_FILES}, "n/a"),
+    ("C1-title-format", "feature", {"title": "[hackathon retro] Backlog: lint checks bodies"}, "pass"),
+    ("C1-title-format", "feature", {"title": "[retro] Backlog: one two three four five six seven eight"}, "fail"),
+    ("C1-title-format", "feature", {"title": "[retro]Backlog: lint checks bodies"}, "fail"),
+    ("C12-labels-allowlist", "feature", {"allowlist": ALLOWLIST, "labels": ("area:infra", "feedback-oct26")}, "pass"),
+    (
+        "C12-labels-allowlist",
+        "feature",
+        {"allowlist": PREFIX_FREE_ALLOWLIST, "labels": ("area:infra", "feedback-oct26")},
+        "fail",
+    ),
+    ("B2-cause", "bug", {"body": _body("bug", "## Cause", "##  root CAUSE ")}, "pass"),
+    ("T1-done-when", "task", {"body": _body("task", "## Done when", "## Definition of done")}, "pass"),
+    ("required-sections", "task", {"body": _body("task", "## Done when", "## Acceptance criteria")}, "pass"),
+    ("required-sections", "task", {"body": _body("task", "## Done when", "## Exit criteria")}, "fail"),
+    ("C9-related", "feature", {"body": _body("feature", "## Related", "## Related issues")}, "pass"),
     ("I1-registry", "initiative", {"features": FEATURES}, "pass"),
     ("I1-registry", "initiative", {"features": FEATURES, "labels": ("area:infra",)}, "fail"),
     ("I1-registry", "initiative", {}, "n/a"),
@@ -283,9 +310,23 @@ def test_sub_issue_inherits_the_rules_of_its_issue_type() -> None:
 
 
 def test_sub_issue_of_a_type_outside_inherits_gets_no_inherited_rules() -> None:
-    report = lint(_issue("sub-issue", issue_type="Task", body=TASK_BODY), "sub-issue", RULES)
+    report = lint(_issue("sub-issue", issue_type=None, body=TASK_BODY), "sub-issue", RULES)
     ids = {result["id"] for result in report["results"]}
     assert "S1-parent" in ids and not ids & {"B2-cause", "F2-ears", "T1-done-when"}
+
+
+def test_task_sub_issue_inherits_task_rules() -> None:
+    report = lint(_issue("sub-issue", issue_type="Task", body=TASK_BODY), "sub-issue", RULES)
+    by_id = {result["id"]: result["verdict"] for result in report["results"]}
+    assert (by_id["T1-done-when"], by_id["required-sections"], by_id["S1-parent"]) == ("pass", "pass", "pass")
+
+
+@pytest.mark.parametrize(
+    ("own", "expected"), [(frozenset(), "the checklist"), (frozenset({"acceptance criteria"}), None)]
+)
+def test_own_required_section_wins_over_alias(own: frozenset[str], expected: str | None) -> None:
+    sections = {"acceptance criteria": "the checklist"}
+    assert find_section(sections, "Done when", RULES.section_aliases, own) == expected
 
 
 @pytest.mark.parametrize(
@@ -295,13 +336,39 @@ def test_sub_issue_of_a_type_outside_inherits_gets_no_inherited_rules() -> None:
         ({"issue_type": None}, None, None),
         ({"parent": 4145}, None, "sub-issue"),
         ({"sub_issue_count": 3, "body": PATTERN_BODY}, None, "pattern-parent"),
-        ({"sub_issue_count": 3}, None, "feature"),
+        ({"sub_issue_count": 3}, None, "initiative"),
+        ({"sub_issue_count": 3, "parent": 4145}, None, "initiative"),
+        ({"sub_issue_count": 3, "body": PATTERN_BODY, "parent": 4145}, None, "pattern-parent"),
         ({"number": 3258}, FEATURES, "initiative"),
         ({"number": 3258}, None, "feature"),
     ],
 )
 def test_derive_kind(overrides: dict[str, Any], features: Any, expected: str | None) -> None:
-    assert derive_kind(_issue("feature", **overrides), features) == expected
+    assert derive_kind(_issue("feature", **overrides), RULES, features) == expected
+
+
+def test_kind_resolution_order_comes_from_the_rules_file(tmp_path: Path) -> None:
+    data = yaml.safe_load(RULES_PATH.read_text(encoding="utf-8"))
+    resolution = data["definitions"]["kind_resolution"]
+    resolution.insert(0, resolution.pop(next(i for i, entry in enumerate(resolution) if entry["kind"] == "sub-issue")))
+    reordered = load_rules(_write(tmp_path, "rules.yml", yaml.safe_dump(data)))
+    issue = _issue("feature", parent=4145, sub_issue_count=3)
+    assert (derive_kind(issue, RULES, None), derive_kind(issue, reordered, None)) == ("initiative", "sub-issue")
+
+
+def test_features_file_format_of_the_registry(tmp_path: Path) -> None:
+    features = load_features(
+        _write(
+            tmp_path,
+            "features.yml",
+            "features:\n  - slug: memory-rebuild\n    title: Rebuild memory\n    area: memory\n    epic: 3258\n"
+            + "    owner: null\n    status: active\n    goal: Memory items are delivered.\n"
+            + "  - slug: x402\n    title: Wallet\n    area: agents\n    epic: null\n    owner: someone\n"
+            + "    status: active\n    goal: A paid purchase works.\n",
+        )
+    )
+    assert features == (Feature("memory-rebuild", None, "active", 3258), Feature("x402", "someone", "active", None))
+    assert _verdict("I1-registry", "initiative", features=features) == "fail"
 
 
 def test_unknown_kind_runs_common_rules_only() -> None:
@@ -361,15 +428,17 @@ def test_cli_failing_warning_only_exits_zero(tmp_path: Path, capsys: pytest.Capt
     assert (code, report["errors"], report["warnings"]) == (0, 0, 1)
 
 
-MINIMAL_TAIL = "kinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n"
+RESOLUTION = "definitions: {kind_resolution: [{kind: from-issue-type}]}\n"
+MINIMAL_TAIL = "kinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n" + RESOLUTION
 
 
 def test_load_rules_ignores_unknown_top_level_keys_and_accepts_single_inherits(tmp_path: Path) -> None:
     rules = _write(
         tmp_path,
         "rules.yml",
-        "definitions: {note: free text}\ncommon: []\nkinds:\n  bug: {rules: []}\n  sub-issue: {inherits: bug, rules: []}\n"
-        + "readiness: {r0: a, r1: b, r2: c, r3: d}\n",
+        "extra: {note: free text}\ncommon: []\nkinds:\n  bug: {rules: []}\n  sub-issue: {inherits: bug, rules: []}\n"
+        + "readiness: {r0: a, r1: b, r2: c, r3: d}\n"
+        + RESOLUTION,
     )
     assert load_rules(rules).kinds["sub-issue"].inherits == ("bug",)
 
@@ -402,6 +471,17 @@ def test_load_rules_ignores_unknown_top_level_keys_and_accepts_single_inherits(t
         (
             "common: []\nkinds: {sub-issue: {inherits: [bug], rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n",
             "unknown kind",
+        ),
+        ("common: []\nkinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n", "kind_resolution"),
+        (
+            "common: []\nkinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n"
+            + "definitions: {kind_resolution: [{kind: epic}]}\n",
+            "no resolver for kind 'epic'",
+        ),
+        (
+            "common: []\nkinds: {bug: {rules: []}}\nreadiness: {r0: a, r1: b, r2: c, r3: d}\n"
+            + "definitions: {kind_resolution: [{kind: from-issue-type}], section_aliases: {Cause: Root cause}}\n",
+            "section_aliases",
         ),
     ],
 )
@@ -447,6 +527,9 @@ def _graphql_node() -> dict[str, Any]:
         "subIssuesSummary": {"total": 0},
         "assignees": {"nodes": []},
         "labels": {"nodes": [{"name": "area:infra"}, {"name": "ready:r1"}]},
+        "closedByPullRequestsReferences": {
+            "nodes": [{"number": 4157, "files": {"nodes": [{"path": path} for path in CHANGED_FILES]}}]
+        },
         "issueFieldValues": {
             "nodes": [
                 {"__typename": "IssueFieldSingleSelectValue", "name": "High", "field": {"name": "Priority"}},
@@ -467,10 +550,23 @@ def test_cli_issue_fetches_with_gh_and_derives_kind(
         return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(payload), stderr="")
 
     monkeypatch.setattr(lint_issue.subprocess, "run", fake_run)
-    code = main(["--rules", str(RULES_PATH), "--issue", "4149", "--repo", "keboola/agnes-the-ai-analyst"])
+    code = main(
+        [
+            "--rules",
+            str(RULES_PATH),
+            "--allowed-labels",
+            str(LABELS_PATH),
+            "--issue",
+            "4149",
+            "--repo",
+            "keboola/agnes-the-ai-analyst",
+        ]
+    )
     report = json.loads(capsys.readouterr().out)
+    by_id = {result["id"]: result["verdict"] for result in report["results"]}
     assert code == 0
     assert report["kind"] == "sub-issue"
+    assert by_id["S3-area-consistent"] == "pass"
     assert calls[0][:3] == ["gh", "api", "graphql"]
     assert "owner=keboola" in calls[0] and "number=4149" in calls[0]
 
