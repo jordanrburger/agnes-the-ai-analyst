@@ -961,7 +961,7 @@ def test_resolve_conflict_losers_are_never_regression_checks(world):
 def test_a_group_proposal_ends_unverified_without_spending(world):
     from src.repositories import memory_checks_repo
 
-    proposal, _ = _update_proposal(world, audience="group:Finance")
+    proposal, _ = _update_proposal(world, audience="group:g_finance")
     executor = _executor()
     extractor = DraftingExtractor()
     _run(executor, extractor=extractor)
