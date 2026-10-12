@@ -96,7 +96,10 @@ describe('DataAppDetailPage', () => {
     mount()
     await screen.findByText('My App')
     expect(screen.getByText('Data app')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /All apps/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /All apps/ })).toHaveAttribute(
+      'href',
+      '/library?section=data_app',
+    )
     expect(screen.getByText('a hosted app')).toBeInTheDocument()
     expect(screen.getByText('Running')).toBeInTheDocument()
     const band = screen.getByLabelText('At a glance')
@@ -111,7 +114,7 @@ describe('DataAppDetailPage', () => {
     expect(screen.getByText('abcdef012345')).toBeInTheDocument()
     expect(screen.getByText('my-app')).toBeInTheDocument()
     expect(screen.queryByText('Actions')).not.toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: 'Open in your local AI' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Open in your local AI' })).toHaveLength(1)
   })
 
   it('omits the subtitle when the app has no description', async () => {
