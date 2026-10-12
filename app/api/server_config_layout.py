@@ -1497,6 +1497,15 @@ FIELDS: dict[str, _Field] = {
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
     },
+    "mcp.oauth_redirect_uri_allowlist": {
+        "label": "Allowed MCP sign-in callbacks",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Where an AI tool may send people back after signing in to Agnes. Leave it "
+        "empty to use the built-in list of supported tools; a list you set replaces it. "
+        "Callbacks to an app on the person's own computer are always allowed.",
+    },
     "mcp.allow_query_param_token": {
         "label": "Accept MCP token in URL",
         "area": "integrations",
