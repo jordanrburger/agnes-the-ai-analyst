@@ -12,16 +12,20 @@ const meta = {
   },
   decorators: [
     (Story) => (
-      <table className="index-table">
-        <Table.Body>
-          <Table.Row>
-            <Table.Cell style={{ width: 420 }}>
-              <Story />
-            </Table.Cell>
-            <Table.Cell>Other columns</Table.Cell>
-          </Table.Row>
-        </Table.Body>
-      </table>
+      <div className="data-table-wrap" style={{ width: 560 }}>
+        <table className="index-table">
+          <Table.Body>
+            <Table.Row>
+              <Table.Cell>
+                <Story />
+              </Table.Cell>
+              <Table.Cell>Corrected by 3 people in 4 conversations</Table.Cell>
+              <Table.Cell>Data readers</Table.Cell>
+              <Table.Cell>12 Oct 2026</Table.Cell>
+            </Table.Row>
+          </Table.Body>
+        </table>
+      </div>
     ),
   ],
 } satisfies Meta<typeof TitleCell>
