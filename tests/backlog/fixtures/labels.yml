@@ -21,6 +21,8 @@ prefixes:
     description: "Coding-agent pipeline states"
   - prefix: "agent-"
     description: "Agent profile pipeline labels (#2762)"
+  - prefix: "feature:"
+    description: "One label per feature in features.yml, feature:<slug>; required by F4 and I1"
 
 labels:
   - name: "area:data"

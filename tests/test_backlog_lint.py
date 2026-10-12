@@ -260,6 +260,12 @@ CASES: list[tuple[str, str, dict[str, Any], str]] = [
     (
         "C12-labels-allowlist",
         "feature",
+        {"allowlist": ALLOWLIST, "labels": ("area:infra", "feature:agnes-backlog")},
+        "pass",
+    ),
+    (
+        "C12-labels-allowlist",
+        "feature",
         {"allowlist": PREFIX_FREE_ALLOWLIST, "labels": ("area:infra", "feedback-oct26")},
         "fail",
     ),
