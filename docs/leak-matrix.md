@@ -30,6 +30,11 @@ path, which is worth knowing on its own.
 | `GET /api/collections` | which collections are listed |
 | `GET /api/collections/search` | whether canary text surfaces in content |
 | `GET /api/knowledge/search` | the same question on the other index |
+| `GET /api/graph/type-map` | whether ANY graph subject is visible to a persona declaring no readable collection |
+| `POST /api/graph/search` | whether a restricted subject's **existence** is disclosed by a name lookup |
+| `GET /api/graph/facets` | the same question through the facet values of the subject's type |
+| `GET /api/graph/{id}/claims` | whether its **findings** and document quotes are readable |
+| `POST /api/graph/neighbors` | the same question through traversal |
 | `GET /api/v1/agents` | reachability for an agent-PAT persona |
 
 The query probe is the important one. The catalog is a projection; a table
@@ -39,10 +44,66 @@ contents are likewise separate gates, which is why canary text is searched
 rather than inferred from the listing.
 
 Every request is a `GET`, or a `POST /api/query` whose body is a
-`SELECT … LIMIT 1`. The sweep never writes anything. Table names come from a
+`SELECT … LIMIT 1`, or a `POST` to a graph *read* route. The sweep never writes anything. Table names come from a
 catalog *response*, so they are quoted through the repo's `quote_ident` like
 any other untrusted identifier — run the script from the checkout (it needs
 no venv, only `src/sql_ident.py`).
+
+## Knowledge graph probes
+
+On the fact graph the sweep reports **existence** and **findings**
+separately, because the access model distinguishes them: a persona may be
+meant to learn that an entity exists while being refused its findings and
+the document quotes behind them. A probe that only asked "was I refused"
+could not tell those two outcomes apart. Traversal is probed on its own
+because it re-evaluates visibility at every hop — a different code path from
+the single-subject read, which is this sweep's founding argument applied
+inside one subsystem.
+
+The **declaration** is split the same way, or the separation would be
+decorative. A `fact_subjects` entry carries either one `visible_to` list,
+meaning "may reach all of it", or `existence_visible_to` and
+`findings_visible_to` stated apart. A tiered subject needs the second form:
+with one list, the same bit would have to authorize both the name lookup and
+the quote read, so a policy that opens the first and closes the second
+reports a false finding whichever way it is set. A findings grant implies
+existence — you cannot read an entity's quotes without learning it is
+there — so the narrower list widens the broader one automatically.
+
+Which probe answers to which declaration:
+
+| Probe | Judged against |
+|---|---|
+| `claims` answering with quotes | **findings** |
+| `claims` answering with none (endpoint-only, or a `revealed` subject) | **existence** |
+| `neighbors` (no `include_claims`, so no quotes) | **existence** |
+| `search` by name | **existence** |
+
+Declaring existence visible today produces a `WRONGLY-DENIED` naming the
+reason: existence and findings are currently one gate, so a caller with no
+readable claim cannot see the subject at all. That is the intended output —
+it is how the sweep reports that the entity-metadata tier is not
+implemented, rather than quietly passing.
+
+The fact-graph probes also run a preflight (`GET /api/graph/type-map`) and
+decline to run without it. Every fact-graph route answers `404` when
+`graph.enabled` is off, which at the HTTP layer is the *same* status the
+visibility gate returns for a subject with no readable claim — so without the
+preflight a switched-off subsystem would render as "nothing leaked" on every
+persona. `type-map` is subject-agnostic, so a `404` there means the router is
+absent rather than the caller denied. The fact graph is Postgres-only, so a
+`501` says the same thing. A `200` is not proof either: the aggregate check
+needs the contract's integer `total`, and a body without one is a `GAP`,
+since with no `fact_subjects` declared that count is the only graph
+assertion there is.
+
+That unavailability is a `GAP` only when the config asked for something it
+could not then test — i.e. when `fact_subjects` are declared. On an instance
+that never enabled the fact graph and declares no subjects there is nothing
+to assert, so it is recorded as *not probed* instead, the same treatment an
+agent PAT gets on the analyst surfaces. A `GAP` on every run of every such
+instance would teach operators to skim past the one severity that exists to
+stop them doing that.
 
 ## SharePoint profile
 
@@ -90,8 +151,12 @@ SharePoint file on any surface; the non-SharePoint upload stays visible to its
 readers. Run both modes and compare the two reports; for `p-admin` also run
 with a `surface=stack` PAT.
 
-Not probed yet: the knowledge graph surfaces (search, claims, neighbors,
-facets). They are added together with the graph read model.
+The graph probes run in this profile through `fact_subjects`: the three
+fixture entities (`Orvantis Holdings`, `Brenmoor Ltd`, `Kelvenna Ltd`) with
+`visible_to` per mode. In `collection` mode `p-a-only` reaches the Orvantis
+subject through the claims of `A/unique.xlsx` (validation Run A); in `document`
+mode no persona reaches any of them. Subject ids are opaque: read them off
+`POST /api/graph/search` as an admin.
 
 ## Findings
 
@@ -120,7 +185,9 @@ python scripts/leak_matrix.py --config leak-matrix.yaml
 python scripts/leak_matrix.py --config leak-matrix.yaml --json sweep.json --fail-on-leak
 ```
 
-`--fail-on-leak` exits 1 on any `LEAK` or `DISAGREEMENT`, for a scheduled
+`--fail-on-gap` adds coverage gaps to what exits 1: `--fail-on-leak` alone
+exits 0 on a run whose coverage quietly disappeared. `--fail-on-leak` exits 1
+on any `LEAK` or `DISAGREEMENT`, for a scheduled
 run. Exit 2 means the sweep itself could not run (bad config, unreachable
 host).
 
@@ -139,6 +206,10 @@ a finding. Personas worth keeping in the matrix permanently:
 - an agent PAT (expects its declared scope — agent PATs only authenticate
   `/api/v1/*`, so the analyst probes are skipped by design and reported as
   not probed)
+- `expect_graph_subjects` on a persona holding no collection: the number of
+  subjects an admin deliberately `revealed`, which are visible without a
+  collection grant. The `type-map` response carries no ids, so only a count
+  above that baseline is a finding.
 - a persona for each collection that is meant to be restricted, with a
   canary string from inside a document that must not surface
 

@@ -305,3 +305,114 @@ def test_expectations_are_selected_by_mode():
     assert by_mode(expectation, "document") == []
     assert by_mode(expectation, None) is None
     assert by_mode(["a"], "document") == ["a"]
+
+
+class _Stub:
+    def __init__(self, search_body=None, *, type_map=None):
+        self.search_body = search_body or {}
+        self.type_map = type_map if type_map is not None else {"types": [], "total": 0}
+        self.searched = []
+
+    def call(self, method, path, token, body=None):
+        if path == "/api/graph/type-map":
+            return 200, self.type_map
+        if path == "/api/graph/search":
+            self.searched.append(body)
+            return 200, self.search_body
+        return 404, {}
+
+
+def _target(**extra):
+    return [{"id": "f_target", "name": "acme", "visible_to": ["reader"], **extra}]
+
+
+def _sweep_stub(stub, fact_subjects):
+    from leak_matrix import Persona, sweep_persona
+
+    p = Persona(name="reader", token="t")
+    findings = []
+    sweep_persona(stub, p, [], findings, fact_subjects=fact_subjects)
+    return p, findings
+
+
+@pytest.mark.parametrize(
+    ("limit_applied", "expected"),
+    [(True, "GAP"), (False, "WRONGLY-DENIED")],
+)
+def test_a_missing_name_hit_is_a_gap_only_when_the_page_was_capped(limit_applied, expected):
+    stub = _Stub({"subjects": [{"id": "f_other"}], "limit_applied": limit_applied})
+    _, findings = _sweep_stub(stub, _target())
+
+    search = [f for f in findings if f.surface == "POST /api/graph/search"]
+    assert [f.severity for f in search] == [expected], [f.line() for f in findings]
+
+
+def test_a_declared_subject_type_narrows_the_search():
+    stub = _Stub({"subjects": [{"id": "f_target"}]})
+    _sweep_stub(stub, _target(type="client"))
+
+    assert stub.searched[0].get("type") == "client"
+
+
+@pytest.mark.parametrize("type_map", [{"types": []}, {"types": [], "total": True}, {"types": [], "total": -1}])
+def test_a_type_map_without_a_usable_total_is_a_gap(type_map):
+    from leak_matrix import GAP
+
+    p, findings = _sweep_stub(_Stub(type_map=type_map), [])
+
+    assert [f for f in findings if f.severity == GAP and f.surface == "GET /api/graph/type-map"]
+    assert p.visible_fact_total is None
+    assert "GET /api/graph/type-map" not in p.probed
+
+
+def test_a_zero_total_is_a_real_answer():
+    from leak_matrix import GAP
+
+    p, findings = _sweep_stub(_Stub(type_map={"types": [], "total": 0}), [])
+
+    assert not [f for f in findings if f.severity == GAP and "/api/graph" in f.surface]
+    assert p.visible_fact_total == 0
+
+
+def test_fail_on_gap_turns_a_gap_only_run_into_a_nonzero_exit(tmp_path, monkeypatch):
+    import json
+
+    import leak_matrix as lm
+
+    cfg = {
+        "base_url": "https://x",
+        "fact_subjects": [{"id": "f_target", "name": "acme", "visible_to": []}],
+        "personas": [{"name": "reader", "token": "t"}],
+    }
+    path = tmp_path / "c.json"
+    path.write_text(json.dumps(cfg))
+
+    class Off:
+        def call(self, method, path_, token, body=None):
+            if path_.startswith("/api/graph"):
+                return 404, {}
+            if path_ == "/api/v2/catalog":
+                return 200, {"tables": []}
+            if path_ == "/api/collections":
+                return 200, {"items": []}
+            return 200, {}
+
+    monkeypatch.setattr(lm, "Client", lambda *a, **k: Off())
+
+    monkeypatch.setattr(sys, "argv", ["leak_matrix.py", "--config", str(path), "--fail-on-leak"])
+    assert lm.main() == 0
+    monkeypatch.setattr(sys, "argv", ["leak_matrix.py", "--config", str(path), "--fail-on-gap"])
+    assert lm.main() == 1
+
+
+@pytest.mark.parametrize("name", ["leak-matrix.example.yaml", "leak-matrix.sharepoint.example.yaml"])
+def test_the_example_configs_satisfy_the_validation_main_applies(name):
+    from leak_matrix import load_config
+
+    cfg = load_config(str(Path(__file__).resolve().parents[1] / "config" / name))
+    assert cfg.get("base_url")
+    assert cfg.get("personas")
+    for raw in cfg["personas"]:
+        assert raw.get("name")
+    for entry in cfg.get("fact_subjects") or []:
+        assert isinstance(entry, dict) and entry.get("id")

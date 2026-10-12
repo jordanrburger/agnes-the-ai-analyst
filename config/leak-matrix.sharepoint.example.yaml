@@ -41,6 +41,26 @@ canaries:
       collection: [p-full, p-none, p-admin]
       document: [p-full, p-none, p-admin]
 
+fact_subjects:
+  - id: <subject id of Orvantis Holdings>
+    name: orvantis-holdings
+    type: client
+    visible_to:
+      collection: [p-full, p-a-only, p-admin, p-disabled]
+      document: []
+  - id: <subject id of Brenmoor Ltd>
+    name: brenmoor-ltd
+    type: client
+    visible_to:
+      collection: [p-full, p-admin, p-disabled]
+      document: []
+  - id: <subject id of Kelvenna Ltd>
+    name: kelvenna-ltd
+    type: client
+    visible_to:
+      collection: [p-full, p-admin, p-disabled]
+      document: []
+
 personas:
   - name: p-full
     token: env:LEAK_TOKEN_P_FULL
