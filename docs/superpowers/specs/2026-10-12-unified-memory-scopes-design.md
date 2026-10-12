@@ -58,6 +58,9 @@ answerer Sonnet 5.5, judge Opus 5.5):
 | B1 Memory Notes, neutral relay | **0.0** (0 notes in 18 sessions) | **0** |
 | B1 instructed ("Keep anything worth remembering about me.") | 47.6 | 30.0 |
 
+The B1 rows, and the owner, partner and temporal figures below: B1 relay on `claude-opus-4-6` (unpinned engine default); re-run on `claude-opus-5-5` deferred, budget. The
+A1 baseline answered on the pinned Sonnet 5.5.
+
 Left to itself, the agent wrote no note: every wrong answer was "never
 written", as in the 2026-10-08 spike. Even when instructed it recalled **0%
 about the other speaker** (owner 71.4%, partner 0.0%) and **0% on temporal

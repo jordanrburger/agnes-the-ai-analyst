@@ -914,7 +914,7 @@ agent's rows in `agent_memories`, the same table as every named agent's
 notebook. The 2026-10-11 memory benchmark scored it at 0% when the agent was
 left to itself (no note written), 48% (LoCoMo) and 30% (LongMemEval) when told
 to remember, with 0% about other people and 0% on dates, and its automatic arm
-could not run because nothing routes a personal signal anywhere.
+could not run because nothing routes a personal signal anywhere. (Label: B1 relay on `claude-opus-4-6` (unpinned engine default); re-run on `claude-opus-5-5` deferred, budget.)
 
 What changes:
 

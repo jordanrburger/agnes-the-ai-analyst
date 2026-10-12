@@ -18,7 +18,7 @@ Why: two stores meant two access rules (the shared-agent notebook leak fixed in
 no allocator, two erase paths, no retrieval for notes beyond the budget, and
 no route at all for the personal signals session analysis already
 finds (in the 2026-10-11 memory benchmark the agent wrote no note on its own,
-and the automatic-capture arm could not run because `capture.py` drops them). What still differs by scope is policy,
+and the automatic-capture arm could not run because `capture.py` drops them; B1 relay on `claude-opus-4-6` (unpinned engine default); re-run on `claude-opus-5-5` deferred, budget). What still differs by scope is policy,
 written down once: the owner approves personal and agent items with no memory
 check and may hard-delete them; organisation items are reviewed, checked and
 retired with history.
