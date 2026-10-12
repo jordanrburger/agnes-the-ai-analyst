@@ -14,11 +14,15 @@ import { IMPACT_PATH, improvementTabs } from '../../../features/improvement/path
 import type { Impact } from '../../../features/improvement/types'
 
 const DEFAULT_DAYS = 14
+
+function termSearch(raw: Record<string, unknown>): { q?: string } {
+  return typeof raw.q === 'string' && raw.q !== '' ? { q: raw.q } : {}
+}
 const SUBTITLE =
   'What the improvement loop changed: proposals made and approved, how many memory checks verified, items delivered, and how chat conversations that used an item went beside comparable ones that did not.'
 
 export const Route = createFileRoute('/admin/improvement/impact')({
-  validateSearch: (raw: Record<string, unknown>) => windowSearch(raw),
+  validateSearch: (raw: Record<string, unknown>) => ({ ...windowSearch(raw), ...termSearch(raw) }),
   component: ImpactRoute,
 })
 
@@ -35,7 +39,9 @@ function ImpactRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => improvementApi(api), [api])
   const navigate = Route.useNavigate()
-  const days = Route.useSearch().days ?? DEFAULT_DAYS
+  const search = Route.useSearch()
+  const days = search.days ?? DEFAULT_DAYS
+  const term = search.q ?? ''
   const impact = useQuery({
     queryKey: ['improvement', 'impact', days],
     queryFn: () => client.impact(days),
@@ -52,7 +58,10 @@ function ImpactRoute() {
           activeId={String(days)}
           onSelect={(id) =>
             void navigate({
-              search: { days: Number(id) === DEFAULT_DAYS ? undefined : Number(id) },
+              search: (prev) => ({
+                ...prev,
+                days: Number(id) === DEFAULT_DAYS ? undefined : Number(id),
+              }),
             })
           }
         />
@@ -79,11 +88,23 @@ function ImpactRoute() {
         <IndexSection
           title="Success by topic"
           query={slice(impact, (d) => d.topics)}
+          search={{
+            label: 'Search topics',
+            placeholder: 'Search topics',
+            value: term,
+            onChange: (next) =>
+              void navigate({
+                search: (prev) => ({ ...prev, q: next === '' ? undefined : next }),
+                replace: true,
+              }),
+            searchText: (row) => row.name,
+          }}
           body={{
             columns: TOPIC_COLUMNS,
             rowKey: (row) => String(row.topic_id),
             messages: {
               loading: 'Loading topics',
+              nothingFound: 'No topic matches your search.',
               empty:
                 data?.comparison.basis === 'same_topics'
                   ? 'No conversation that used an item has a topic yet.'
