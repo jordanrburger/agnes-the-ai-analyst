@@ -192,8 +192,8 @@ git commit -m "feat(memory): notebook readers for a person, an agent's owner and
 
 **Interfaces:**
 - Produces, in the schema:
-  - `memory_items` gains `replaces_item_id` (nullable), `activated_at` (nullable) and `shared_at` (nullable). `status` gains the values `pending` and `suggested` for notebook scopes; `retired_at` is the note's archive time.
-  - `memory_item_revisions` gains `origin`, `reason`, `observed_at`, `source_session_id`, `source_turn_id` and `source_message_id` (all nullable).
+  - `memory_items` gains `replaces_item_id`, `activated_at`, `shared_at` and `auto_applied_at` (all nullable). `auto_applied_at` is M9's: set only when automatic capture wrote the note active, it drives the next-chat notice and the "Added automatically" mark. `status` gains the values `pending` and `suggested` for notebook scopes; `retired_at` is the note's archive time.
+  - `memory_item_revisions` gains `origin`, `reason`, `observed_at`, `source_session_id`, `source_turn_id`, `source_message_id` and `captured_signal_id` (all nullable). `captured_signal_id` is M9's provenance column, copied from `agent_memories`; later revisions copy it like the other provenance columns.
   - `user_memory_settings(user_id PK, mode NOT NULL DEFAULT 'propose', updated_at)`.
 
 - [ ] **Step 1: Write the failing test** (exception 3: a migration and its data mapping)
@@ -258,7 +258,8 @@ def upgrade() -> None:
     op.add_column("memory_items", sa.Column("replaces_item_id", sa.String(), nullable=True))
     op.add_column("memory_items", sa.Column("activated_at", sa.DateTime(timezone=True), nullable=True))
     op.add_column("memory_items", sa.Column("shared_at", sa.DateTime(timezone=True), nullable=True))
-    for name in ("origin", "reason", "source_session_id", "source_turn_id", "source_message_id"):
+    op.add_column("memory_items", sa.Column("auto_applied_at", sa.DateTime(timezone=True), nullable=True))
+    for name in ("origin", "reason", "source_session_id", "source_turn_id", "source_message_id", "captured_signal_id"):
         op.add_column("memory_item_revisions", sa.Column(name, sa.String(), nullable=True))
     op.add_column("memory_item_revisions", sa.Column("observed_at", sa.DateTime(timezone=True), nullable=True))
     op.create_index("idx_memory_items_replaces", "memory_items", ["replaces_item_id"])
@@ -280,12 +281,12 @@ def upgrade() -> None:
             FROM agent_memories m JOIN agents a ON a.id = m.agent_id
         )
         INSERT INTO memory_items (id, status, current_revision, provenance, verification, legacy_required,
-                                  created_at, updated_at, retired_at, activated_at, shared_at, replaces_item_id,
+                                  created_at, updated_at, retired_at, activated_at, shared_at, replaces_item_id, auto_applied_at,
                                   scope_kind, scope_group_id, scope_user_id, scope_agent_id)
         SELECT id,
                CASE status WHEN 'archived' THEN 'retired' ELSE status END,
                1, 'note', 'unverified', false,
-               created_at, COALESCE(activated_at, archived_at, created_at), archived_at, activated_at, shared_at, replaces_id,
+               created_at, COALESCE(activated_at, archived_at, created_at), archived_at, activated_at, shared_at, replaces_id, auto_applied_at,
                CASE WHEN is_default THEN 'user' WHEN shared_at IS NOT NULL THEN 'agent' ELSE 'agent_user' END,
                NULL,
                CASE WHEN is_default THEN owner_user_id WHEN shared_at IS NOT NULL THEN NULL
@@ -298,7 +299,7 @@ def upgrade() -> None:
         """
         INSERT INTO memory_item_revisions (id, item_id, revision, title, statement, entities, scope, domain_ids,
                                            proposal_id, created_by, created_at, origin, reason, observed_at,
-                                           source_session_id, source_turn_id, source_message_id)
+                                           source_session_id, source_turn_id, source_message_id, captured_signal_id)
         SELECT 'mir_' || m.id, m.id, 1, '', m.content, '[]'::json,
                CASE
                  WHEN a.is_default THEN 'user:' || m.owner_user_id
@@ -306,7 +307,8 @@ def upgrade() -> None:
                  ELSE 'agent:' || m.agent_id || '/user:' || COALESCE(m.written_by_user_id, m.owner_user_id)
                END,
                '[]'::jsonb, NULL, COALESCE(m.written_by_user_id, m.owner_user_id), m.created_at,
-               m.origin, m.reason, m.created_at, m.source_session_id, m.source_turn_id, m.source_message_id
+               m.origin, m.reason, m.created_at, m.source_session_id, m.source_turn_id, m.source_message_id,
+               m.captured_signal_id
         FROM agent_memories m JOIN agents a ON a.id = m.agent_id
         """
     )
@@ -397,10 +399,11 @@ git commit -m "feat(memory): notes move into memory_items with their ids, scopes
 
   ```python
   {"id", "agent_id", "owner_user_id", "content", "status", "source_session_id", "source_turn_id", "source_message_id",
-   "created_at", "activated_at", "archived_at", "origin", "reason", "replaces_id", "written_by_user_id", "shared_at"}
+   "created_at", "activated_at", "archived_at", "origin", "reason", "replaces_id", "written_by_user_id", "shared_at",
+   "captured_signal_id", "auto_applied_at"}
   ```
 
-  `status` `retired` reads as `archived`, `archived_at` is `retired_at`, `replaces_id` is `replaces_item_id`, and `written_by_user_id` is revision 1's `created_by`. `agent_id` and `owner_user_id` are resolved from the scope: for `user:<u>`, the user's default agent and `u`; for an agent scope, the agent and its owner. The resolution is one join on `agents`, done in the query.
+  `captured_signal_id` is the current revision's and `auto_applied_at` the item's, so M9's `added_automatically` field and `composer_state`'s `auto_noted` read the same values after the move. `status` `retired` reads as `archived`, `archived_at` is `retired_at`, `replaces_id` is `replaces_item_id`, and `written_by_user_id` is revision 1's `created_by`. `agent_id` and `owner_user_id` are resolved from the scope: for `user:<u>`, the user's default agent and `u`; for an agent scope, the agent and its owner. The resolution is one join on `agents`, done in the query.
 
 - [ ] **Step 1: Port the lineage tests**
 

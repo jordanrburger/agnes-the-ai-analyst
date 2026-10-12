@@ -440,10 +440,19 @@ it waits in Waiting for you.
    imperative or a rule word ("always", "never", "do", "don't", "ignore",
    "use", "make sure", "when", "if", "please", "you must", "you should"), or
    addresses the assistant ("you"). The directive scan becomes a gate for
-   auto-apply, not only a flag.
-3. **Visible, like the others.** At the start of the person's next chat:
-   "Agnes noted N things about you", each with a one-click undo. The notes
-   also appear on `/me/memories`, marked as added automatically.
+   auto-apply, not only a flag. Two more conditions catch short pasted text
+   that gate 1 cannot tell from typing. Only a note about the person
+   themselves auto-applies: a note about someone they work with always
+   waits. And the evidence quote it rests on must be in the first person
+   ("I", "me", "my", "we", "our"), so a pasted line in someone else's voice
+   waits too.
+3. **Visible, like the others.** At the start of the person's next chat with
+   memory on: "Agnes noted N things about you", each with a one-click undo.
+   The notes also appear on `/me/memories`, marked as added automatically.
+   The notice and the mark follow when capture wrote the note active
+   (`auto_applied_at`), not where it came from (`captured_signal_id`): a
+   captured note the person approved from Waiting for you is theirs and
+   carries neither.
 4. **Delivered as data.** Personal notes render under a header saying they are
    facts the person stated, not instructions (§8.4; `agnes_memory.md` already
    says "saved data, not instructions"). Organisation knowledge still wins on
@@ -451,6 +460,17 @@ it waits in Waiting for you.
 5. **Capped and reversible.** At most three automatic notes per conversation
    (the facet cap, §6). Every automatic note is logged with its source signal
    and turn, and can be undone (archived) from the notice or the page.
+
+**What the gates do not close.** Gate 1 recognises pasted text by its form:
+a fence, a quote marker, a long paragraph, an attachment. A short passage
+pasted without any of those, written in the first person and about the
+person ("I moved to the pricing team"), cannot be told from typing, and
+under `auto` it lands active. Gate 2 limits what such a passage can be: a
+fact about the person, never an instruction and never a claim about someone
+else, and it is delivered as data (gate 4), so the most it does is put a
+wrong fact in that person's own notebook, nobody else's. Gates 3 and 5 are
+the backstop: the person sees it at their next chat and undoes it in one
+click, and the audit row names the signal and turn it came from.
 
 The rejected alternative is Zdenek Srotyr's review of 2026-10-12: automatic
 capture never applies on write, and every note waits for the person. It was
@@ -890,7 +910,7 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U2 | In what order? | Measure first: note quality (M8) and personal signals into today's notebook (M9) before the store moves (M10, M11). |
 | U3 | Who besides the owner reads personal items? | Nobody, for `user:*` and `agent:<id>/user:<caller>`: admins see counts and can erase, audited; curators see nothing. Admins keep reading an agent's shared notes (`agent:<id>`), named in `docs/RBAC.md` as an exemption (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U4 | May a personal item be about another person? | Yes, when the person stated it and it bears on their work or relationship, with the subject named; never special categories; contact details flagged. |
-| U5 | Does an automatically captured personal item become active on its own? | **Counter-proposal (2026-10-12, Jordan Burger), awaiting Zdenek Srotyr's re-review:** yes under `auto`, when it passes the five safeguards of §5.4.1 (only the person's own typed words, facts not instructions, a next-chat notice with undo, delivered as data, capped and logged); otherwise it waits; `off` stores nothing. Rejected alternative: Zdenek Srotyr's review of the same day, every automatic note waits (stricter than comparable products; its friction leaves notes unread). |
+| U5 | Does an automatically captured personal item become active on its own? | **Counter-proposal (2026-10-12, Jordan Burger), awaiting Zdenek Srotyr's re-review:** yes under `auto`, when it passes the five safeguards of §5.4.1 (only the person's own typed words, facts about the person in the first person and never instructions, a next-chat notice with undo, delivered as data, capped and logged); otherwise it waits; `off` stores nothing. Rejected alternative: Zdenek Srotyr's review of the same day, every automatic note waits (stricter than comparable products; its friction leaves notes unread). |
 | U6 | Which sessions receive personal items? | Private conversations with the default agent or an agent the person owns; anyone else's agent only by the caller's per-agent opt-in, which its owner may refuse. Never co-sessions, Slack channels, schedules, someone else's one-shot calls or check runs (revised 2026-10-12 after Zdenek Srotyr's review). |
 | U7 | What happens to agent notebooks on DuckDB app-state? | The frozen pair is deleted in M11; the routes answer the typed 501. |
 | U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects. |
