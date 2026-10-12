@@ -90,6 +90,17 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Markdown inside another archetype            | `ProseBlock` from `patterns/ProseView`                |
 | Example prompts that open chat               | `PromptList`                                          |
 
+### Numbers and charts
+
+Decision D13: charts come from `@keboola/design/charts`, never a hand-drawn
+SVG or a second chart library.
+
+| Need                                               | Use                                              |
+| -------------------------------------------------- | ------------------------------------------------ |
+| Two to four headline numbers (KPI tiles)           | `KpiTiles`                                       |
+| A chart inside a section that already has a title  | `Chart` (bar, line or area, with an empty state) |
+| A chart standing on its own with title and toolbar | `ChartTile`                                      |
+
 ### Actions, menus and dialogs
 
 | Need                                                  | Use                                                                                                                      |
@@ -156,6 +167,5 @@ Patterns above already pick the style; these rules are for a `Button` you place 
 ## Not covered yet
 
 These have no pattern today. Ask before building, and build the pattern, not
-the page: pagination, a
-dashboard or KPI page, a list beside a detail pane (inbox style), page-level
+the page: pagination, a list beside a detail pane (inbox style), page-level
 promo or onboarding banners, tabs inside a dialog. The tracking issue is #3131.

@@ -1,0 +1,93 @@
+import { ChartPanel, StatCard, StatCardGrid } from '@keboola/design'
+import {
+  AreaChart,
+  BarChart,
+  LineChart,
+  type ChartDatum,
+  type ChartSeries,
+} from '@keboola/design/charts'
+import type { ReactNode } from 'react'
+import { StateView } from './StateView'
+
+export interface KpiTile {
+  label: string
+  value: ReactNode
+  footnote?: ReactNode
+  trend?: { direction: 'up' | 'down' | 'flat'; text: ReactNode }
+}
+
+export interface KpiTilesProps {
+  label: string
+  tiles: KpiTile[]
+  columns?: 2 | 3 | 4
+}
+
+export function KpiTiles({ label, tiles, columns }: KpiTilesProps) {
+  if (tiles.length === 0) return null
+  const perRow = columns ?? (Math.min(Math.max(tiles.length, 2), 4) as 2 | 3 | 4)
+  return (
+    <StatCardGrid role="group" aria-label={label} columns={perRow}>
+      {tiles.map((tile) => (
+        <StatCard key={tile.label}>
+          <StatCard.Label>{tile.label}</StatCard.Label>
+          <StatCard.Value>{tile.value}</StatCard.Value>
+          {tile.trend ? (
+            <StatCard.Trend direction={tile.trend.direction}>{tile.trend.text}</StatCard.Trend>
+          ) : null}
+          {tile.footnote ? <StatCard.Footnote>{tile.footnote}</StatCard.Footnote> : null}
+        </StatCard>
+      ))}
+    </StatCardGrid>
+  )
+}
+
+export type ChartKind = 'bar' | 'line' | 'area'
+
+export interface ChartProps {
+  kind: ChartKind
+  data: ChartDatum[]
+  xKey: string
+  series: ChartSeries[]
+  stacked?: boolean
+  height?: number
+  valueFormatter?: (value: number) => string
+  empty: ReactNode
+}
+
+export function Chart({
+  kind,
+  data,
+  xKey,
+  series,
+  stacked,
+  height = 240,
+  valueFormatter,
+  empty,
+}: ChartProps) {
+  if (data.length === 0) return <StateView state="empty" message={empty} />
+  const chrome = { data, xKey, series, height, valueFormatter, showLegend: series.length > 1 }
+  if (kind === 'bar') return <BarChart {...chrome} stacked={stacked} />
+  if (kind === 'area') return <AreaChart {...chrome} stacked={stacked} />
+  return <LineChart {...chrome} />
+}
+
+export interface ChartTileProps extends ChartProps {
+  title: ReactNode
+  description?: ReactNode
+  toolbar?: ReactNode
+  footer?: ReactNode
+}
+
+export function ChartTile({ title, description, toolbar, footer, ...chart }: ChartTileProps) {
+  return (
+    <ChartPanel
+      title={title}
+      titleAs="h2"
+      description={description}
+      toolbar={toolbar}
+      footer={footer}
+    >
+      <Chart {...chart} />
+    </ChartPanel>
+  )
+}
