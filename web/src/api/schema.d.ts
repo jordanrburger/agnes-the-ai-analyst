@@ -89444,7 +89444,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Period in days; one of 7, 30 or 90, anything else falls back to 30 */
-                days?: number;
+                days?: string | null;
             };
             header?: {
                 authorization?: string | null;

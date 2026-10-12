@@ -119166,10 +119166,16 @@
             "name": "days",
             "required": false,
             "schema": {
-              "default": 30,
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
               "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
-              "title": "Days",
-              "type": "integer"
+              "title": "Days"
             }
           },
           {
