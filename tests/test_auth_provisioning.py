@@ -170,7 +170,6 @@ class TestEnsureUser:
         assert any(a.get("is_default") for a in agents_repo().list_for_user(user_id))
 
 
-
 def test_a_user_an_admin_adds_has_the_default_agent(seeded_app):
     from src.repositories import agents_repo
 

@@ -296,6 +296,22 @@ class AgentsPgRepository:
         on first touch instead of by a migration step.
         """
         with self._engine.connect() as conn:
+            live = conn.execute(
+                sa.text("SELECT 1 FROM agents WHERE owner_user_id = :owner AND is_default AND deleted_at IS NULL"),
+                {"owner": owner_user_id},
+            ).first()
+        if live:
+            return self._get_or_create_default_unlocked(owner_user_id)
+        key = {"key": f"agents.default:{owner_user_id}"}
+        with self._engine.connect() as lock_conn:
+            lock_conn.execute(sa.text("SELECT pg_advisory_lock(hashtext(:key))"), key)
+            try:
+                return self._get_or_create_default_unlocked(owner_user_id)
+            finally:
+                lock_conn.execute(sa.text("SELECT pg_advisory_unlock(hashtext(:key))"), key)
+
+    def _get_or_create_default_unlocked(self, owner_user_id: str) -> Dict[str, Any]:
+        with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
