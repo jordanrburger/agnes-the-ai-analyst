@@ -155,8 +155,7 @@ In `collection` mode the expected sets are what the collection read model
 returns today (validation Run A: `p-a-only` reaches `A/unique.xlsx`,
 `p-direct` nothing, `p-admin` everything). `p-disabled` is expected to read
 what its group grants give it, because collection mode never asks SharePoint
-whether the account is disabled. In `document` mode no persona reaches any
-SharePoint file on any surface; the non-SharePoint upload stays visible to its
+whether the account is disabled. In `document` mode only an admin with an unrestricted (`surface=all`) PAT reads SharePoint files, since admins read everything as with tables; every other persona, including an admin with a `surface=stack` PAT, reaches none, and the SharePoint collections themselves are still listed and counted (a known exception, slice 3), with their files hidden; the non-SharePoint upload stays visible to its
 readers. Run both modes and compare the two reports; for `p-admin` also run
 with a `surface=stack` PAT.
 
