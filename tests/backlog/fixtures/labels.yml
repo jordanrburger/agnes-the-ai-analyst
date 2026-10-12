@@ -10,7 +10,12 @@ definitions:
     existing: "Already in GitHub; color and description copied from it, a description added only where GitHub had none."
   note: "Optional. Context a reviewer needs, such as a workflow that already reads a new label."
   allowed: "A label is allowed when it is listed under labels or its name starts with one of the prefixes. Rule C12 rejects any other label."
+  closed_families: "Label families whose every member is listed under labels, so they need no prefix. Any other family that rules.yml requires (such as feature:*) must be covered by a prefix."
   paths: "area:* labels only. Repository path globs: '*' matches within one path segment, '**' across segments. A changed file belongs to the area whose matching glob is the most specific (the most literal characters); rule S3 compares that area with the issue's area label."
+
+closed_families:
+  - family: "area:"
+    description: "A fixed set; every area:* label is listed under labels with its paths"
 
 prefixes:
   - prefix: "feedback-"
