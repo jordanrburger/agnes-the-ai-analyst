@@ -27,7 +27,9 @@ from app.chat import (
     agent_profile,
     agent_run_cancel,
     approval_actions,
+    approval_policy,
     approval_preview,
+    artifact_state_notes,
     inbound,
     routing,
     runner,
@@ -873,6 +875,8 @@ class LiveSession:
     #: made a reconnect skip everything said since (review on #1145).
     #: Cleared on respawn: the request_id belongs to the dead runner.
     pending_approvals: dict = field(default_factory=dict)
+    prompt_free_approvals: set = field(default_factory=set)
+    artifact_states_told: dict = field(default_factory=dict)
     #: Question cards (AskUserQuestion round-trip) raised but not yet
     #: answered, keyed by request_id. Same lifecycle rules as
     #: ``pending_approvals`` — outside the turn buffer, replayed to newly
@@ -5908,6 +5912,12 @@ class ChatManager:
                 # before the fan-out, so the pending registry a reconnect
                 # replays carries it too.
                 frame["allow_session"] = False
+            if frame.get("type") == "approval_request" and await self._allow_without_prompt(live, frame):
+                continue
+            if frame.get("type") == "approval_resolved" and frame.get("request_id") in live.prompt_free_approvals:
+                live.prompt_free_approvals.discard(frame.get("request_id"))
+                if frame.get("decision") in ("allow", "allow_session"):
+                    continue
             if frame.get("type") == "approval_request":
                 # A readable card for an artifact write (#2983): the ONE seam
                 # both providers pass through, so the native runner and the
@@ -7403,6 +7413,7 @@ class ChatManager:
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
+        text = await self._with_artifact_state_note(live, text)
         queued_turn_id: str | None = None
         new_turn_id: str | None = None
         opened_own_turn = False
@@ -7724,6 +7735,7 @@ class ChatManager:
         live.run_bindings.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
+        live.prompt_free_approvals.clear()
         for request_id in retired:
             await self._broadcast(
                 live,
@@ -7882,6 +7894,65 @@ class ChatManager:
             },
         )
         await self._deliver_local_approval(live, request_id, "allow")
+        return True
+
+    async def _with_artifact_state_note(self, live: LiveSession, text: str) -> str:
+        engine = getattr(self._provider, "provides_own_credentials", False) is True
+        try:
+            changes = await asyncio.to_thread(
+                lambda: artifact_state_notes.state_changes(
+                    artifact_state_notes.chat_artifact_ids(
+                        self._repo.list_recent_messages(live.chat_id), engine=engine
+                    ),
+                    live.artifact_states_told,
+                )
+            )
+        except Exception:
+            logger.warning("artifact state note failed for session %s", live.chat_id, exc_info=True)
+            return text
+        if not changes:
+            return text
+        for artifact_id, _title, state in changes:
+            live.artifact_states_told[artifact_id] = state
+        return artifact_state_notes.note_for(changes) + text
+
+    async def _allow_without_prompt(self, live: LiveSession, frame: dict) -> bool:
+        request_id = str(frame.get("request_id") or "")
+        if not request_id or live.handle is None or frame.get("plan"):
+            return False
+        if live.surface == Surface.API.value or is_artifact_profile(live.profile):
+            return False
+        engine = getattr(self._provider, "provides_own_credentials", False) is True
+        tool = approval_preview.bare_tool_name(frame.get("tool"), engine=engine)
+        if tool not in approval_policy.PROMPT_FREE_TOOLS:
+            return False
+        arguments = approval_preview.arguments_of(frame)
+        try:
+            if await asyncio.to_thread(approval_preview.artifact_write_kind, frame.get("tool"), engine=engine) is None:
+                return False
+            principal = await asyncio.to_thread(
+                lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+            )
+            allowed = await asyncio.to_thread(approval_policy.skips_prompt, tool, arguments, principal)
+        except Exception:
+            logger.warning("approval policy check failed for session %s", live.chat_id, exc_info=True)
+            return False
+        if not allowed:
+            return False
+        live.prompt_free_approvals.add(request_id)
+        if not await self._deliver_local_approval(live, request_id, "allow"):
+            live.prompt_free_approvals.discard(request_id)
+            return False
+        write_audit(
+            user_email=live.user_email,
+            action="chat.approval_auto_allowed",
+            details={
+                "session_id": live.chat_id,
+                "request_id": request_id,
+                "tool": tool,
+                "grant_key": "private_artifact",
+            },
+        )
         return True
 
     async def _deliver_local_approval(self, live: LiveSession, request_id: str, decision: str) -> bool:
