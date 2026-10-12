@@ -922,25 +922,26 @@ class LiveDataService:
             return None
         return str(hold.get("message") or "per-reader data is held for this report")
 
-    def owned_viewer_result_query(self, artifact: dict, result_id: str, user: dict | None) -> str | None:
-        if (artifact.get("data_mode") or "none") != "viewer" or not isinstance(user, dict):
-            return None
-        raw = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX).get(result_id)
+    def viewer_inspection_hold(self, artifact: dict, user: dict | None, http_request: Any = None) -> bool:
+        from src.source_access.refusals import SourceAccessRefusal
+
         try:
-            entry = json.loads(raw) if raw else None
-        except ValueError:
+            return self.viewer_inspection_gate(artifact, user, http_request) is not None
+        except (ArtifactError, SourceAccessRefusal):
+            return True
+
+    def owned_viewer_result_query(
+        self, artifact: dict, result_id: str, user: dict | None, http_request: Any = None
+    ) -> str | None:
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
+            found = self.get_viewer_result(artifact, result_id, user, http_request=http_request)
+        except (ArtifactError, SourceAccessRefusal):
             return None
-        binding = entry.get("binding") if isinstance(entry, dict) else None
-        if (
-            not isinstance(binding, dict)
-            or entry.get("result_id") != result_id
-            or binding.get("artifact_id") != artifact["id"]
-            or binding.get("mode") != "viewer"
-            or binding.get("reader") != self._viewer_id(user)
-            or binding.get("credential") != result_records.credential_scope(user)
-        ):
+        if found.get("state") != "ready":
             return None
-        return str(binding.get("query") or "") or None
+        return str(found.get("query") or "") or None
 
     def get_viewer_result(
         self,

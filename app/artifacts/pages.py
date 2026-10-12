@@ -1218,6 +1218,25 @@ _NUMBERS_CAUSES: dict[str, tuple[str, bool]] = {
         "The result was cut at the row limit, so it cannot be verified. Ask the author to narrow the query.",
         False,
     ),
+    "check_missing": (
+        "The daily check of this certified query has not run yet. Its owner is notified when a check fails.",
+        False,
+    ),
+    "check_mismatch": (
+        "The daily check of this certified query no longer matches its reference answer. The query's owner"
+        " has to fix or recertify it; contact them, requesting certification again does not help.",
+        False,
+    ),
+    "check_error": (
+        "The daily check of this certified query failed to run. The query's owner has to fix or recertify it;"
+        " contact them, requesting certification again does not help.",
+        False,
+    ),
+    "check_overdue": (
+        "The daily check of this certified query is overdue. The query's owner has to get it running again;"
+        " contact them, requesting certification again does not help.",
+        False,
+    ),
     "feature_disabled": ("Verified numbers are turned off on this instance.", False),
     "approval_revoked": ("The approval this number relied on was withdrawn.", True),
     "definition_changed": ("The definition changed after it was approved.", True),

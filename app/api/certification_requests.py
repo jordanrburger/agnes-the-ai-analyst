@@ -274,9 +274,7 @@ def certification_request_suggestions(
     requests = []
     for row in repo.list(status="open"):
         target = queries_repo.get(row["certified_query_id"]) if row.get("certified_query_id") else None
-        target_fields = (
-            (target["id"], target["slug"], target["title"], target["question"]) if target else ()
-        )
+        target_fields = (target["id"], target["slug"], target["title"], target["question"]) if target else ()
         if not _contains(
             needle,
             row["question"],
@@ -297,6 +295,7 @@ def certification_request_suggestions(
 
 @router.get("/api/certification-requests/prefill", response_model=CertificationRequestPrefill)
 def certification_request_prefill(
+    request: Request,
     artifact: str = Query(min_length=1, max_length=200),
     version: int | None = Query(default=None, ge=1),
     query: str | None = Query(default=None, max_length=200),
@@ -313,7 +312,12 @@ def certification_request_prefill(
     """
     _require_readable_artifact(user, artifact)
     resolved = certification_prefill.resolve(
-        artifacts_repo().get(artifact), user, version=version, query_name=query, result_id=result
+        artifacts_repo().get(artifact),
+        user,
+        version=version,
+        query_name=query,
+        result_id=result,
+        http_request=request,
     )
     entry = resolved.pop("query")
     resolved["target"] = _prefill_target(entry, user, conn)

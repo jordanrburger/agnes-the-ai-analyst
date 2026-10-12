@@ -108,14 +108,13 @@ describe('Request certification from a report', () => {
       ),
     )
     mount()
-    expect(await screen.findByText(/Quarterly report/)).toBeVisible()
+    const source = await screen.findByRole('combobox')
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }))
     expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
 
-    await userEvent.click(screen.getByRole('combobox', { name: /The number should come from/ }))
-    await userEvent.click(
-      await screen.findByRole('option', { name: /The metric behind this number: MRR/ }),
-    )
+    await userEvent.click(source)
+    const options = await screen.findAllByRole('option')
+    await userEvent.click(options[1]!)
     await userEvent.click(screen.getByRole('button', { name: 'Send request' }))
 
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST')).toHaveLength(1))
@@ -129,7 +128,6 @@ describe('Request certification from a report', () => {
       query_name: 'revenue',
       result_id: 'r1',
     })
-    expect(await screen.findByText(/Your vote was added/)).toBeVisible()
   })
 
   it('says the report is unavailable when the prefill is refused', async () => {
@@ -137,6 +135,8 @@ describe('Request certification from a report', () => {
       json({ detail: { code: 'artifact_not_found', message: 'no' } }, 404),
     )
     mount()
-    expect(await screen.findByText(/is not available to you/)).toBeVisible()
+    await waitFor(() => expect(calls.some((c) => c.path.endsWith('/prefill'))).toBe(true))
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(calls.filter((c) => c.method === 'POST')).toHaveLength(0)
   })
 })

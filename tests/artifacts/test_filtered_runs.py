@@ -317,6 +317,7 @@ def test_prefill_keeps_a_result_id_only_for_the_reader_who_owns_it(svc, repos, m
     pub = _filterable_artifact(svc, repos, metrics, mode="viewer")
     _status, body, _plan = runs.admit(pub, NAME, {"country": ["CZ"]}, None, viewer=VIEWER, requested_by="u2")
     result_id = body["verification"]["result_id"]
+    runs.live._viewer_gate = lambda artifact, version: None
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: runs.live)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"])
     from src.artifacts import certification_prefill
@@ -337,6 +338,10 @@ def test_prefill_keeps_a_result_id_only_for_the_reader_who_owns_it(svc, repos, m
         None,
         None,
     )
+    runs.live._viewer_gate = lambda artifact, version: {"message": "held"}
+    held = resolve(VIEWER, query=NAME, result=result_id)
+    assert (held["result_id"], held["query_name"]) == (None, NAME)
+    runs.live._viewer_gate = lambda artifact, version: None
     forged = resolve(VIEWER, query=NAME, result="r-not-mine")
     assert (forged["result_id"], forged["query_name"]) == (None, NAME)
 

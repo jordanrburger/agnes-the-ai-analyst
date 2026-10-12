@@ -10,6 +10,7 @@ def resolve(
     version: int | None,
     query_name: str | None,
     result_id: str | None,
+    http_request: Any = None,
 ) -> dict[str, Any]:
     from src.artifacts.filtered_runs import FilteredRuns
     from src.artifacts.live_data import live_data_service
@@ -31,9 +32,12 @@ def resolve(
         if query_name:
             query = manifest.get(query_name)
         if result_id:
-            owned_name = FilteredRuns(live).owned_query_name(
-                artifact, result_id, user
-            ) or live.owned_viewer_result_query(artifact, result_id, user)
+            held = artifact.get("data_mode") == "viewer" and live.viewer_inspection_hold(artifact, user, http_request)
+            owned_name = None
+            if not held:
+                owned_name = FilteredRuns(live).owned_query_name(
+                    artifact, result_id, user
+                ) or live.owned_viewer_result_query(artifact, result_id, user, http_request)
             found = manifest.get(owned_name) if owned_name else None
             if found is None or (query is not None and found.name != query.name):
                 owned_name = None
