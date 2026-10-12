@@ -66,4 +66,5 @@ async def main(code: str) -> None:
             print(result)
 
 
-asyncio.run(main(sys.stdin.read()))
+if __name__ == "__main__":
+    asyncio.run(main(sys.stdin.read()))
