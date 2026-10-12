@@ -668,6 +668,12 @@ class TestNextDueAtPendingSlot:
         first_missed = (NOW - timedelta(days=2)).replace(hour=7, minute=0, second=0, microsecond=0)
         assert next_due_at("daily 07:00", last, now=NOW, report_missed=True) == first_missed
 
+    def test_a_daily_slot_missed_yesterday_is_late_before_todays_slot(self) -> None:
+        early = NOW.replace(hour=6)
+        last = (early - timedelta(days=3)).replace(hour=8, minute=0, second=30).isoformat()
+        first_missed = (early - timedelta(days=2)).replace(hour=8, minute=0, second=0, microsecond=0)
+        assert next_due_at("daily 08:00", last, now=early, report_missed=True) == first_missed
+
     def test_a_schedule_that_never_ran_is_still_due_now(self) -> None:
         assert next_due_at("daily 07:00", None, now=NOW, report_missed=True) == NOW
 

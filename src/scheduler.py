@@ -652,9 +652,12 @@ def next_due_at(
     match = DAILY_PATTERN.match(schedule)
     if match:
         target_times = _parse_daily_times(match.group(1))
+        last_run = _last_run()
+        missed = _next_daily_occurrence(last_run, target_times) if last_run else None
+        if missed is not None and missed <= now:
+            return missed
         if _pending():
-            last_run = _last_run()
-            return _next_daily_occurrence(last_run, target_times) if last_run else now
+            return now
         return _next_daily_occurrence(now, target_times)
 
     cron_match = CRON_PATTERN.match(schedule)
@@ -662,9 +665,12 @@ def next_due_at(
         fields = _parse_cron_fields(cron_match.group(1))
         if fields is None:
             return None
+        last_run = _last_run()
+        missed = _next_cron_occurrence(last_run, fields) if last_run else None
+        if missed is not None and missed <= now:
+            return missed
         if _pending():
-            last_run = _last_run()
-            return (_next_cron_occurrence(last_run, fields) or now) if last_run else now
+            return now
         return _next_cron_occurrence(now, fields)
 
     return None
