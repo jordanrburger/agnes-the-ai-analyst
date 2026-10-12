@@ -176,8 +176,8 @@ does.
 | Table | Change |
 |---|---|
 | `memory_item_revisions` | `audience` is renamed `scope` and widened to the five encodings of §3; existing `group:<name>` values are rewritten to `group:<id>` (M10). Gains `observed_at` (the date the fact was stated or observed, §10) and `origin` (`stated` / `observed`, carried from notes). |
-| `memory_items` | Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_group_id`, `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
-| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope`, for a scope change within one agent (§9). A proposal whose scope is personal or agent skips evaluation: `drafted → applied / rejected`. |
+| `memory_items` | Gains `replaces_item_id`, `activated_at` and `shared_at` for notes (U15), and `status` gains `pending` and `suggested` for notebook scopes. Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_group_id`, `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
+| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope`, for a scope change within one agent (§9). Proposals are the organisation's review object: a personal or agent note is not a proposal but an item with its own lifecycle (U15). |
 | `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. Gains `evidence_kind = promotion` (§9): the user and the statement they submitted, never the personal item's text or id. |
 | `memory_item_links` | New (M13): `(id, personal_item_id, signal_id, status, target_kind, target_ref, created_at, decided_at)`, readable only by the personal item's owner. Records a promotion from submission to outcome (§9). |
 | `memory_signals` | Gains `owner_user_id`, set on every personal signal. The organisation pipeline's reads filter `owner_user_id IS NULL` through the reader (§7.1). |
@@ -202,10 +202,10 @@ One Alembic revision in M11, idempotent, run once:
 | named agent's note without `shared_at` | an item in `agent:<agent_id>/user:<written_by_user_id>` |
 | … with `written_by_user_id` NULL | an item in `agent:<agent_id>/user:<owner_user_id>` (the 0270 backfill's fail-closed default) |
 | `status = active` | an active item, revision 1, `observed_at = activated_at` |
-| `status = pending` | a `drafted` proposal in the same scope, evidence `capture` from `source_session_id` / `source_turn_id` |
+| `status = pending` | a pending item in the same scope, with `source_session_id` / `source_turn_id` on its revision (U15) |
 | `status = archived` | a retired item |
 | `status = suggested` | a retired item, linked to the signal whose `capture_id` is the note's id |
-| a `replaces_id` chain | the chain's notes become revisions of one item, oldest first, the active one current |
+| a `replaces_id` chain | each note stays its own item under its own id, linked by `replaces_item_id`; the lineage rules (approve retires, revert un-retires, restore refuses over an active descendant) are kept as they are (U15) |
 
 `origin`, `reason`, `created_at`, `activated_at` and `archived_at` are carried.
 `written_by_user_id` becomes the revision's `created_by`.
@@ -237,10 +237,10 @@ scans and refusals are enforced in one place.
 
 | Origin | Scope | Writes |
 |---|---|---|
-| `remember`, `scope: personal` | `user:<me>` | a `drafted` proposal, evidence `capture`. **Save for me** applies it. In `auto` mode it is applied on write. |
-| `remember`, `scope: organization` | organisation | unchanged from M5a: on the line, the draft is a `drafted` proposal; **Suggest for everyone** writes the `explicit_capture` signal and rejects the draft as `suggested` in one transaction (§5.8 of the rebuild). Off the line, the unconfirmed signal is written directly. |
-| a named agent's write, by its `memory_write_mode` | `agent:<id>/user:<caller>` | `propose`: a `drafted` proposal for the caller's review on the line, or for the owner; `auto`: applied on write; `off`: `403 memory_writes_disabled`. Only the owner moves a note to `agent:<id>` (§9). |
-| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a `drafted` proposal with the conversation as evidence; applied on write in `auto` mode. |
+| `remember`, `scope: personal` | `user:<me>` | a pending note (an item, U15) with the turn as provenance. **Save for me** activates it. In `auto` mode it is active on write. |
+| `remember`, `scope: organization` | organisation | unchanged from M5a: on the line, the draft is a pending note; **Suggest for everyone** writes the `explicit_capture` signal and marks the draft `suggested` in one transaction (§5.8 of the rebuild). Off the line, the unconfirmed signal is written directly. |
+| a named agent's write, by its `memory_write_mode` | `agent:<id>/user:<caller>` | `propose`: a pending note for the caller's review on the line, or for the owner; `auto`: active on write; `off`: `403 memory_writes_disabled`. Only the owner moves a note to `agent:<id>` (§9). |
+| session analysis, personal (new, §5.4) | `user:<owner>` | a personal signal, then a pending note with the conversation's date; active on write in `auto` mode. |
 | session analysis, organisation (M1) | organisation | unchanged. |
 | explicit organisation capture (M5a), Kai's approved notes (M5b) | organisation | unchanged. |
 
@@ -251,7 +251,7 @@ The tool keeps its name, arguments and line (#3113). What changes:
 - its description, for note quality (§10): name the subject; resolve relative
   dates; facts about the people the person works with are allowed as they bear
   on the person;
-- from M11, the draft on the line is a `drafted` proposal whose scope the click
+- from M11, the draft on the line is a pending note whose fate the click
   decides, and the personal `off` setting no longer hides the tool. Two guards
   move together: `caller_may_remember` advertises `remember` while personal
   memory is not `off` **or** organisation capture is available, and
@@ -356,16 +356,15 @@ with `owner_user_id`, then routed:
 1. an exact or near duplicate (normalised text, or similarity above a fixed
    threshold) of an **active item** in the owner's scope is consumed with no
    proposal;
-2. a duplicate of an **open `drafted` proposal** in the owner's scope is added
-   to that proposal as evidence (from M11; in M9 it is consumed with no new
-   note), so a fact repeated across conversations waits once instead of
+2. a duplicate of a **pending note** in the owner's scope is consumed with no
+   new note, so a fact repeated across conversations waits once instead of
    filling Waiting for you with copies;
-3. a duplicate of a proposal the owner **rejected** is consumed with no
-   proposal: a rejection is not asked again;
-4. otherwise a `drafted` `create` proposal is written in `user:<owner>` with
-   the signal as evidence;
-5. under the owner's `auto` setting the proposal is applied on write; under
-   `propose` it waits in **Waiting for you**.
+3. a duplicate of a note the owner **dismissed** is consumed with no new note:
+   a dismissal is not asked again;
+4. otherwise a pending note is written in `user:<owner>`, linked to its signal;
+5. under the owner's `auto` setting the note is active on write; under
+   `propose` it waits in **Waiting for you** (U15: a note is an item with its
+   own lifecycle, not a proposal).
 
 Personal signals are stored under their own origin, idempotent on the owner,
 the conversation and the statement, outside the per-conversation replace the
@@ -789,6 +788,7 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U12 | What does M9's facet prompt depend on? | Personal capture requires corporate memory; prompt version 4 runs wherever corporate memory runs, and personal entries are discarded unless `personal_memory_capture` is on (M9 ruling 1, 2026-10-12, Jordan Burger). Replaces the `signal_consumers` design, which the analyst runner's per-version bookkeeping defeats. |
 | U13 | Which conversations propose personal notes? | Those that arrived within the last 14 days (a chat's end, an upload's time); no "turned on at" state (M9 ruling 2, 2026-10-12, Jordan Burger; the arrival measure settled in review the same day). |
 | U14 | What does the personal pass see, and what may it change? | Only the excerpt: no existing notes, and automatic capture never replaces a note. Only the `user_stated_self` kind is personal; an organisation draft with a personal hint is dropped, not re-run (revised in review on 2026-10-12, to keep the person's notes and organisation facts out of reach of an injected instruction). |
+| U15 | How do notes live in the shared store? | Each note is one `memory_items` row with its own id and a notebook lifecycle (`pending`, `active`, `retired`, `suggested`); an edit is a revision, a replacement is a new item that retires the old one (`replaces_item_id`). Notebook scopes do not use `improvement_proposals`. Note ids must stay stable through every transition, because the chat line and stored transcripts reuse them (decided by Jordan Burger, 2026-10-12, while planning M11). |
 
 Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
 U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.
