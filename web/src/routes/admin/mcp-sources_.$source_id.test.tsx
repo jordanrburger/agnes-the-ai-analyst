@@ -130,7 +130,7 @@ describe('McpSourceDetailRoute', () => {
     expect(within(band).getByText('Shared')).toBeInTheDocument()
     const config = screen.getByText('Configuration').closest('section') as HTMLElement
     expect(within(config).getByText('Transport')).toBeInTheDocument()
-    expect(within(config).queryByText('Enabled')).not.toBeInTheDocument()
+    expect(within(config).getByText('Enabled')).toBeInTheDocument()
     expect(within(config).queryByText('Name')).not.toBeInTheDocument()
     expect(screen.getByText('Vault secret')).toBeInTheDocument()
     const toggle = screen.getByRole('button', { name: 'Advanced settings' })

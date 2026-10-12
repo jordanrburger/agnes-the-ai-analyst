@@ -11,6 +11,7 @@
     "redirect": "data_apps_library"
   },
   "gate": {
+    "skip": "/apps redirects to /library?section=data_app whenever the viewer can see a data app, and the gate seeds one (web/gates/seed/data-app.ts) for /apps/detail/{slug}, so neither head renders here; its empty state was compared before the gate server enabled data apps, and the apps list is gated as the data-app section of /library.",
     "maxDiffRatio": 0.001,
     "masks": [
       "thead"

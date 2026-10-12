@@ -4,6 +4,7 @@ import { useMemo, useState, type ReactNode } from 'react'
 import type { ApiClient } from '../../api/client'
 import { useAppToast } from '../../components/Toaster'
 import { ConfirmAction, type OverflowMenuItem } from '../../patterns'
+import { ShareDialog } from '../share-dialog/ShareDialog'
 import { dataAppDetailApi } from './api'
 import { handoffPrompt } from './handoff'
 import { DETAIL_QUERY_KEY, LOGS_QUERY_KEY } from './keys'
@@ -30,6 +31,7 @@ export function useDataAppHeaderActions(
   const queryClient = useQueryClient()
   const toast = useAppToast()
   const [confirmingStop, setConfirmingStop] = useState(false)
+  const [sharing, setSharing] = useState(false)
   const invalidate = () =>
     Promise.all([
       queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(slug) }),
@@ -65,10 +67,25 @@ export function useDataAppHeaderActions(
       tooltip="Copied — paste into Claude Code"
       variant="secondary"
     >
-      Copy local AI command
+      Open in your local AI
     </ClipboardButton>
   )
-  if (!canManage || app.kind !== 'hosted') return { secondaryAction, dialog: null }
+  if (!canManage) return { secondaryAction, dialog: null }
+
+  const shareItem: OverflowMenuItem = { label: 'Share…', onSelect: () => setSharing(true) }
+  const shareDialog = sharing ? (
+    <ShareDialog
+      api={api}
+      request={{ resourceType: 'data_app', resourceId: app.slug, title: app.name }}
+      onClose={() => setSharing(false)}
+      onDeclinesSeen={() => undefined}
+      onSaved={() => {
+        setSharing(false)
+        void invalidate()
+      }}
+    />
+  ) : null
+  if (app.kind !== 'hosted') return { secondaryAction, menu: [shareItem], dialog: shareDialog }
 
   const primaryAction = (
     <Button
@@ -81,24 +98,27 @@ export function useDataAppHeaderActions(
     </Button>
   )
   const dialog = (
-    <ConfirmAction
-      open={confirmingStop}
-      title={`Stop ${app.name}?`}
-      body={`${app.name} stops serving at ${app.url} until you deploy it again. Nobody can open it in the meantime.`}
-      confirmLabel="Stop app"
-      busy={stop.isPending}
-      tone="danger"
-      onCancel={() => setConfirmingStop(false)}
-      onConfirm={() => stop.mutate()}
-    />
+    <>
+      <ConfirmAction
+        open={confirmingStop}
+        title={`Stop ${app.name}?`}
+        body={`${app.name} stops serving at ${app.url} until you deploy it again. Nobody can open it in the meantime.`}
+        confirmLabel="Stop app"
+        busy={stop.isPending}
+        tone="danger"
+        onCancel={() => setConfirmingStop(false)}
+        onConfirm={() => stop.mutate()}
+      />
+      {shareDialog}
+    </>
   )
   return {
     primaryAction,
     secondaryAction,
     menu:
       app.state === 'stopped'
-        ? []
-        : [{ label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }],
+        ? [shareItem]
+        : [shareItem, { label: 'Stop app', danger: true, onSelect: () => setConfirmingStop(true) }],
     dialog,
   }
 }
