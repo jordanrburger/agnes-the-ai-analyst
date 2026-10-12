@@ -139,14 +139,11 @@ def _relay(base_url: str, person: Person, text: str, timeout_s: float) -> dict:
     raise RuntimeError("unreachable")
 
 
-def ask_one(
-    driver: Driver, person: Person, arm: str, tier: Tier, question: Question, *, timeout_s: float, budget: Any
-) -> dict:
+def ask_one(driver: Driver, person: Person, arm: str, tier: Tier, question: Question, *, timeout_s: float) -> dict:
     from src.tool_call_capture import extract_tool_calls, extract_tool_results
 
     text = prompt(arm, tier, question)
     bundle = driver.bundle_items(person) if arm == M3 else []
-    estimate = budget.reserve("relay")
     row: dict[str, Any] = {
         "question_id": question.id,
         "arm": arm,
@@ -164,7 +161,6 @@ def ask_one(
         row |= {"session_id": result.get("session_id"), "seconds": result.get("seconds")}
     except Exception as exc:  # noqa: BLE001
         row |= {"response": "", "error": str(exc)[:500], "session_id": None}
-    budget.settle("relay", estimate)
     calls: list[dict] = []
     results: list[dict] = []
     if row["session_id"]:
@@ -215,43 +211,60 @@ def ask_batch(
 
     def work(email: str) -> None:
         for question in by_asker[email]:
-            row = ask_one(driver, people[email], arm, tier, question, timeout_s=timeout_s, budget=budget)
+            estimate = budget.reserve("relay")
+            row = ask_one(driver, people[email], arm, tier, question, timeout_s=timeout_s)
             with lock:
                 append_jsonl(path, row)
                 rows.append(row)
+                reserved[(arm, question.id)] = estimate
                 finished[0] = time.monotonic()
 
     finished = [time.monotonic()]
+    reserved: dict[tuple[str, str], float] = {}
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         list(executor.map(work, sorted(by_asker)))
-    return verify_models(driver, rows, answer_model, path, finished_at=finished[0], budget=budget)
+    return verify_models(driver, rows, answer_model, path, finished_at=finished[0], budget=budget, reserved=reserved)
 
 
 def verify_models(
-    driver: Driver, rows: Sequence[dict], answer_model: str, path: Path, *, finished_at: float, budget: Any
+    driver: Driver,
+    rows: Sequence[dict],
+    answer_model: str,
+    path: Path,
+    *,
+    finished_at: float,
+    budget: Any,
+    reserved: Mapping[tuple[str, str], float],
 ) -> list[dict]:
-    pending = [r for r in rows if r.get("session_id") and not r.get("error")]
-    if pending:
+    with_session = [r for r in rows if r.get("session_id")]
+    if with_session:
         time.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (time.monotonic() - finished_at)))
-    verified = [r for r in rows if r not in pending]
-    for row in pending:
+    verified = []
+    for row in rows:
+        estimate = reserved.get((row["arm"], row["question_id"]), 0.0)
+        if not row.get("session_id"):
+            budget.settle("relay", estimate)
+            verified.append(row)
+            continue
         session = driver.admin.session_rows(row["session_id"])
-        calls = [c for c in session if c.get("workload") not in agnes.SIDE_WORKLOADS]
         spent = round(sum(float(c.get("cost_usd") or 0) for c in session), 6)
-        budget.settle("relay", 0.0, spent)
-        models = agnes.turn_models(calls)
-        failure = agnes.turn_failure(calls)
-        wrong = [m for m in models if not agnes.is_model(m, answer_model)]
-        if wrong:
-            raise WrongModel(
-                f"{row['question_id']} ({row['arm']}) was answered by {', '.join(wrong)}, not {answer_model}; "
-                "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
-            )
-        checked = row | {"models": models, "cost": {"cost_usd": spent, "calls": len(session)}}
-        if failure:
-            checked["error"] = f"the session's last model call did not complete ({failure})"
-        elif not models:
-            checked["error"] = "no llm_calls rows for the session after the ledger's flush window; model unknown"
+        budget.settle("relay", estimate, spent)
+        checked = row | {"cost": {"cost_usd": spent, "calls": len(session)}}
+        if not row.get("error"):
+            calls = [c for c in session if c.get("workload") not in agnes.SIDE_WORKLOADS]
+            models = agnes.turn_models(calls)
+            wrong = [m for m in models if not agnes.is_model(m, answer_model)]
+            if wrong:
+                raise WrongModel(
+                    f"{row['question_id']} ({row['arm']}) was answered by {', '.join(wrong)}, not {answer_model}; "
+                    "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
+                )
+            checked["models"] = models
+            failure = agnes.turn_failure(calls)
+            if failure:
+                checked["error"] = f"the session's last model call did not complete ({failure})"
+            elif not models:
+                checked["error"] = "no llm_calls rows for the session after the ledger's flush window; model unknown"
         append_jsonl(path, checked)
         verified.append(checked)
     return verified

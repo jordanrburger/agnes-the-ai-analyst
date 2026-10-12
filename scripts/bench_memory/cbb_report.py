@@ -146,7 +146,10 @@ def _answers(ctx: Any, funnel: dict, matches: dict, decisions: list[dict]) -> di
     if not answers:
         return None
     judge_model = ctx.settings.judge_model
-    rows_judged = [r for r in read_jsonl(run_dir / "judged.jsonl") if r.get("judge_model") in (judge_model, None)]
+    legacy_judge = ctx.state.judge_model
+    rows_judged = [
+        r for r in read_jsonl(run_dir / "judged.jsonl") if (r.get("judge_model") or legacy_judge) == judge_model
+    ]
     rows_judged.sort(key=lambda r: r.get("judge_model") == judge_model)
     judged = {(r["arm"], r["question_id"], r["response"]): r["judge"] for r in rows_judged}
     approvals = None

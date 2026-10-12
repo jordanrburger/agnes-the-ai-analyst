@@ -57,6 +57,7 @@ class RunState:
     workload_costs: dict[str, float] = field(default_factory=dict)
     snapshots: dict[str, dict] = field(default_factory=dict)
     answer_model: str = ""
+    judge_model: str = ""
 
     @classmethod
     def load(cls, run_dir: Path) -> RunState:
@@ -523,6 +524,8 @@ def build_context(args: argparse.Namespace) -> Context:
     state = RunState.load(run_dir)
     settings.answer_model = engine_model(args.instance_dir, args.answer_model, state, args.report_only, run_dir)
     state.answer_model = settings.answer_model
+    if not state.judge_model and not args.report_only:
+        state.judge_model = args.judge_model
     token_file = args.instance_dir / "pat"
     if not token_file.exists() and not args.report_only:
         raise SystemExit("no admin token; run scripts/bench_memory/stack.sh up first")
