@@ -1141,6 +1141,20 @@ FIELDS: dict[str, _Field] = {
         "help": "When a graph node is visible: if any of its supporting documents is "
         "readable (default), or only if all of them are, which hides more.",
     },
+    "sharepoint.read_model": {
+        "label": "How SharePoint access is decided",
+        "area": "privacy",
+        "group": "Document permissions",
+        "tier": "advanced",
+        "help": "Whether SharePoint content is shown through the collection it was added to, or by each "
+        "document's own SharePoint permissions. Switching to per-document is refused until every "
+        "ingested item has been classified.",
+        "control": "radio",
+        "option_labels": {
+            "collection": ["By collection", "The current behavior. Recommended until the per-document model is ready"],
+            "document": ["By document", "Each document follows its own SharePoint permissions"],
+        },
+    },
     "acl_sync.guarantee_mode": {
         "label": "Document permission safety",
         "area": "privacy",
