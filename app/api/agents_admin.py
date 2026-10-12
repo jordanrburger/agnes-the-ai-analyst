@@ -689,7 +689,7 @@ def _validated_action_policy(
     for tool_id, constraints in policy.items():
         schema = tools[tool_id].get("input_schema")
         properties = schema.get("properties") if isinstance(schema, dict) else None
-        if not isinstance(properties, dict) or not properties:
+        if not isinstance(properties, dict):
             if constraints and warnings is not None:
                 warnings.append(f"{tool_id}: the tool publishes no argument schema, so its constraints were not checked")
             continue

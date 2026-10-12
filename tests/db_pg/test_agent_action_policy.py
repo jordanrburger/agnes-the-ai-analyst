@@ -199,6 +199,16 @@ class TestPolicyApi:
             description="tool",
             input_schema={"type": "object", "properties": {"channel_id": {"type": "string"}}},
         )
+        no_args = _tool(uuid.uuid4().hex[:6], "ping")
+        tool_registry_repo().upsert(
+            tool_id=no_args["tool_id"],
+            source_id=no_args["source_id"],
+            original_name="ping",
+            exposed_name="ping_x",
+            mode="passthrough",
+            description="tool",
+            input_schema={"type": "object", "properties": {}},
+        )
         agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
         bad = client.put(
             f"/api/v1/agents/{agent_id}",
@@ -213,6 +223,12 @@ class TestPolicyApi:
             headers=_auth(token),
         )
         assert good.status_code == 200, good.text
+        empty = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {no_args["tool_id"]: {"channel_id": {"fixed": "C1"}}}},
+            headers=_auth(token),
+        )
+        assert empty.status_code == 422, empty.text
 
     def test_duckdb_answers_the_typed_501(self, tmp_path, monkeypatch, pg_engine):
         client, token = _client("duckdb", tmp_path, monkeypatch, pg_engine)
@@ -431,6 +447,10 @@ class TestBrokerAndWorkspace:
         (directory / "work" / "note.txt").write_text("kept")
         assert manager.existing_action_session_dir("chat_1") == directory
         assert (directory / "work" / "note.txt").read_text() == "kept"
+        outside = tmp_path / "outside.txt"
+        outside.write_text("x")
+        (directory / "work" / "link").symlink_to(outside)
+        assert manager.existing_action_session_dir("chat_1") is None
         assert directory.parent.name == "action_sessions"
 
 
@@ -440,5 +460,8 @@ class TestCliValues:
         from src.agent_action_policy import argument_violation
 
         assert [_scalar(v) for v in ("1", "true", "C1", '"7"')] == [1, True, "C1", "7"]
+        for bad in ("NaN", "Infinity", "1e309"):
+            with pytest.raises(Exception):
+                _scalar(bad)
         assert argument_violation({"count": {"fixed": _scalar("1")}}, {"count": 1}) is None
         assert argument_violation({"count": {"fixed": _scalar("1")}}, {"count": "1"}) is not None

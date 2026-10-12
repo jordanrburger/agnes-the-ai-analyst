@@ -549,10 +549,14 @@ def agent_sign_ins(
 def _scalar(raw: str):
     import json
 
+    import math
+
     try:
         parsed = json.loads(raw)
     except ValueError:
         return raw
+    if isinstance(parsed, float) and not math.isfinite(parsed):
+        raise typer.BadParameter(f"{raw!r} is not a finite number")
     return parsed if isinstance(parsed, (str, int, float, bool)) else raw
 
 

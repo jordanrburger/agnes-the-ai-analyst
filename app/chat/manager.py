@@ -5836,7 +5836,7 @@ class ChatManager:
             return
         main = ticket_repo().mint(live.chat_id, "main")
         mcp = ticket_repo().mint(live.chat_id, "mcp")
-        if is_action_mode_session(await asyncio.to_thread(self._repo.get_session, live.chat_id)):
+        if is_action_mode_session(live):
             payload = json.dumps({"type": "ticket_push", "main": main, "mcp": mcp}) + "\n"
             async with live._stdin_lock:
                 live.handle.stdin.write(payload.encode("utf-8"))
