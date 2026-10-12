@@ -102,3 +102,19 @@ def test_labels_are_well_formed() -> None:
             problems.append(f"{name}: an area label needs a non-empty list of paths")
 
     assert not problems, "labels.yml:\n" + "\n".join(problems)
+
+
+def test_every_label_family_the_rules_require_is_allowed() -> None:
+    labels = _load("labels.yml")
+    listed = {label["name"] for label in labels["labels"]}
+    prefixes = [entry["prefix"] for entry in labels.get("prefixes", [])]
+    rules_text = (BACKLOG / "rules.yml").read_text(encoding="utf-8")
+    families = sorted(set(re.findall(r"\b([a-z]+:)\*(?!\*)", rules_text)))
+    blocked = [
+        family
+        for family in families
+        if not any(family.startswith(p) or p.startswith(family) for p in prefixes)
+        and not any(name.startswith(family) for name in listed)
+    ]
+    assert families, "rules.yml names no label families like feature:*"
+    assert not blocked, f"rules require these label families but labels.yml allows none of them: {blocked}"
