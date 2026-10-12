@@ -8452,6 +8452,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/sharepoint/connections/{connection_id}/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Connection Access Status
+         * @description Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets
+         *     by status, file bindings, ignored permission entries, redeemed organization links, site groups,
+         *     membership snapshots, and readiness for the `document` read model.
+         */
+        get: operations["connection_access_status_api_admin_sharepoint_connections__connection_id__access_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Consent
+         * @description Live, read-only probes of the permissions the document model needs: Graph content read and
+         *     `/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.
+         *     Nothing is stored.
+         */
+        post: operations["check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Memberships Now
+         * @description Refresh the connection's site-group snapshots and every due user's membership snapshot now,
+         *     once, without waiting for the next run of the refresh chain.
+         */
+        post: operations["refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Permission Walk
+         * @description Start a permission walk of every drive the connection's scopes cover (one `sp-acl-walk` job per
+         *     drive). Walks run one at a time; a drive already queued or walking is reported as deduped.
+         */
+        post: operations["start_permission_walk_api_admin_sharepoint_connections__connection_id__access_walk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sharepoint/connections/{connection_id}/acl-site-group-map": {
         parameters: {
             query?: never;
@@ -9508,30 +9594,16 @@ export interface paths {
          *     than computed as part of ``/admin/data-sources`` itself (perf
          *     follow-up, 2026-09-03 live finding).
          *
-         *     Production incident, same day, immediately after the fix above shipped:
          *     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
-         *     edges_for_collections`` are correct and deliberately per-collection —
-         *     each is one query PER corpus_id, because the caller's own readable set
-         *     is resolved once but the count itself is a genuinely separate,
-         *     security-scoped read every time (see their own docstrings). Scoping the
-         *     call to one connection (this endpoint's whole reason to exist) was not
-         *     enough on an instance with ~390 collections: a `pg_stat_activity`
-         *     sample during the outage showed ONE of these CTEs running 250-316s —
-         *     long enough to starve the shared Postgres connection pool for minutes,
-         *     which is what actually took the whole app down (every other request
-         *     needing a connection queued behind it), not an event-loop-blocking bug
-         *     in this handler's own dispatch (proved by
-         *     `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
-         *     EventLoop`, which keeps a slow repo call from delaying a concurrent
-         *     `/healthz` — that dispatch was always correct; the query cost itself
-         *     was not survivable). Replaced with ``graph_repo().approximate_counts_
-         *     for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
-         *     per-caller visibility resolution, capped at a 5s `statement_timeout` so
-         *     a pathological corpus_id list fails fast instead of repeating the
-         *     incident (see that method's own docstring for exactly what it does not
-         *     account for). ``graph_counts_kind: "approximate"`` names the tradeoff
-         *     in the response rather than silently passing off a cheaper number as
-         *     the old row-visibility-filtered one.
+         *     edges_for_collections`` are one query PER corpus_id; on an instance with
+         *     ~390 collections one of them ran 250-316s and starved the shared
+         *     Postgres pool (production incident, 2026-09-03). An unrestricted caller
+         *     therefore reads ``graph_repo().approximate_counts_for_collections`` — one
+         *     flat, indexed `GROUP BY` over `claims`, capped at a 5s
+         *     `statement_timeout` (see that method's own docstring for what it does
+         *     not account for). A caller the read scope restricts (``document`` read
+         *     mode, no full-access credential) gets null counts and
+         *     ``graph_counts_kind: "unavailable"``: the exact count is the incident.
          *
          *     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
          *     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -23944,6 +24016,29 @@ export interface paths {
         put?: never;
         /** Deactivate User */
         post: operations["deactivate_user_api_users__user_id__deactivate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/identity-relink": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Relink User Identity
+         * @description Remove the user's linked SSO identity and their SharePoint membership snapshot.
+         *
+         *     The next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or
+         *     when a sign-in is refused with `sso_identity_conflict`.
+         */
+        post: operations["relink_user_identity_api_users__user_id__identity_relink_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -38776,6 +38871,15 @@ export interface components {
             total: number;
             /** Unassigned */
             unassigned: number;
+        };
+        /** IdentityRelinkResponse */
+        IdentityRelinkResponse: {
+            /** Identity Removed */
+            identity_removed: boolean;
+            /** Snapshot Dropped */
+            snapshot_dropped: boolean;
+            /** User Id */
+            user_id: string;
         };
         /** ImportBody */
         ImportBody: {
@@ -67979,6 +68083,202 @@ export interface operations {
             };
         };
     };
+    connection_access_status_api_admin_sharepoint_connections__connection_id__access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_permission_walk_api_admin_sharepoint_connections__connection_id__access_walk_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     set_acl_site_group_map_api_admin_sharepoint_connections__connection_id__acl_site_group_map_patch: {
         parameters: {
             query?: never;
@@ -96815,6 +97115,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    relink_user_identity_api_users__user_id__identity_relink_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IdentityRelinkResponse"];
                 };
             };
             /** @description Not authenticated */

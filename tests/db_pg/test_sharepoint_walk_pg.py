@@ -215,7 +215,7 @@ def test_membership_refresh_snapshots_users_and_site_groups(graph, pg_env):  # n
                     "INSERT INTO user_external_identities (user_id, provider_type, subject, tenant_id, email_at_link) "
                     "VALUES (:u, :pt, :s, :t, :e)"
                 ),
-                {"u": user_id, "pt": memberships._entra_provider_type(), "s": oid, "t": TENANT, "e": f"{user_id}@x"},
+                {"u": user_id, "pt": memberships.entra_provider_type(), "s": oid, "t": TENANT, "e": f"{user_id}@x"},
             )
     summary = asyncio.run(memberships.refresh_connection("conn1"))
     assert summary["users_ok"] == 2 and summary["forbidden_groups"] == 1

@@ -2028,6 +2028,10 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/changes
 - /api/admin/sharepoint/connections/{connection_id}/acl-snapshot
 - /api/admin/sharepoint/connections/{connection_id}/acl-sync
+- /api/admin/sharepoint/connections/{connection_id}/access
+- /api/admin/sharepoint/connections/{connection_id}/access/walk
+- /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
+- /api/admin/sharepoint/connections/{connection_id}/access/consent-check
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
 - /api/admin/sharepoint/connections/{connection_id}/facts/reset-no-claims
@@ -2420,6 +2424,24 @@ sharepoint acl-snapshot <id> [--scopes] [--json]`. PG-only (A3 ratchet —
 `sharepoint_connection_state`) — `501 requires_postgres_backend` on a
 DuckDB-backed instance; see [`sharepoint-extraction.md`](sharepoint-
 extraction.md) → "SharePoint permissions as metadata vs. mirrored access".
+
+`GET …/access` is the connection's document-permission status: per drive the
+last permission walk (`delta_status`, `delta_synced_at`, `walk_stats`,
+`walk_error`, `fresh` against `sharepoint.access.max_age_hours`), ACL Sets by
+status, file bindings `verified`/`unverified`; `entries` (ignored permission
+entries by reason and kind, hidden-membership site groups, files with redeemed
+organization links and their distinct redeemers); site-group snapshot statuses;
+per-site role-definition flags; membership snapshot counts; and `readiness`
+(origin classification pending, every drive walked and fresh, SharePoint files
+with no binding). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
+the scopes cover (walks run one at a time) and names sites whose drives the app
+cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
+and user membership snapshots now. `POST …/access/consent-check` runs live,
+read-only probes (Graph content read, Graph `/permissions`, Graph directory read
+of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
+admin sharepoint access status|walk|membership-refresh|consent-check`. PG-only —
+`501 requires_postgres_backend` on a DuckDB-backed instance. Reads do not use
+this data yet.
 
 `POST …/acl-sync` is the admin "sync now" trigger for the
 `sharepoint-acl-sync` job (spec §5.1) — enqueues

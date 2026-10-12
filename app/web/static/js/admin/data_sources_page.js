@@ -1293,7 +1293,9 @@ function _spAccessPanelHtml(row) {
     <button type="button" class="btn btn-secondary" onclick="openSpWizardForConnection('${row.id}')">Edit sharing&hellip;</button>
     <button type="button" class="btn btn-secondary" onclick="spAclSyncNow('${row.id}')">Sync now</button>
     <button type="button" class="btn btn-secondary" onclick="spSubtreeSweep('${row.id}')">Re-check folder permissions</button>
-    <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${row.id}')">Map site groups&hellip;</button>`;
+    <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${row.id}')">Map site groups&hellip;</button>
+    <button type="button" class="btn btn-secondary" onclick="spAccessWalk('${row.id}')">Read permissions now</button>
+    <button type="button" class="btn btn-secondary" onclick="spConsentCheck('${row.id}')">Check consent</button>`;
   const body = `
   <div class="ds-src__fact" id="ds-sp-acl-${row.id}">
     <span class="ds-src__fact-k" title="Who can see this content in SharePoint itself — informational metadata, independent of Agnes access (the grants below). Only a scope confirmed with access mode 'mirrored' actually derives Agnes access from this; see docs/sharepoint-extraction.md.">SharePoint says</span>
@@ -1301,6 +1303,12 @@ function _spAccessPanelHtml(row) {
     <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpAclSnapshotDrawer('${row.id}')">View</button></span>
   </div>
   <div class="ds-sp-scopes-drawer" id="ds-sp-acl-drawer-${row.id}" hidden></div>
+  <div class="ds-src__fact">
+    <span class="ds-src__fact-k" title="Per-document permissions read from SharePoint (ACL Sets, file bindings, membership snapshots). Reads do not use them yet.">Document permissions</span>
+    <span class="ds-src__fact-v" style="color:var(--ds-text-muted)">Permission walks, ignored entries, membership snapshots and readiness.</span>
+    <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleSpDocPermissionsDrawer('${row.id}')">View</button></span>
+  </div>
+  <div class="ds-sp-scopes-drawer" id="ds-sp-docperm-drawer-${row.id}" hidden></div>
   <div id="sp-access-body-${row.id}"><div class="ds-empty">Expand the card to load access details.</div></div>
   <div class="sp-popover" id="sp-mapgroups-form-${row.id}" hidden></div>
   <div class="ds-conn-test-result" id="sp-access-result-${row.id}"></div>`;
@@ -1361,6 +1369,88 @@ async function _spSimplePost(connId, path, queuedMsg) {
 
 function spAclSyncNow(connId) {
   return _spSimplePost(connId, "/acl-sync", "Access sync queued.");
+}
+
+function spAccessWalk(connId) {
+  return _spSimplePost(connId, "/access/walk", "Permission walk queued.");
+}
+
+function _spCountsText(obj) {
+  const parts = Object.entries(obj || {}).map(([k, v]) => `${_esc(k)} ${_esc(typeof v === "object" ? JSON.stringify(v) : v)}`);
+  return parts.length ? parts.join(", ") : "none";
+}
+
+function _spDocPermissionsHtml(body) {
+  const drives = (body.drives || [])
+    .map((d) => {
+      const sets = d.acl_sets || {};
+      const b = d.bindings || {};
+      const stats = d.walk_stats || {};
+      const err = d.walk_error ? `<br><span style="color:var(--ds-accent-danger-ink)">${_esc(d.walk_error)}</span>` : "";
+      return `<li><b>${_esc(d.drive_id)}</b>: walk ${_esc(d.delta_status)}${d.delta_synced_at ? `, last ${_esc(d.delta_synced_at)}` : ""}${d.fresh ? "" : " (not fresh)"} · ACL Sets ok ${_esc(sets.ok || 0)}, partial ${_esc(sets.partial || 0)}, last read failed ${_esc(sets.last_read_failed || 0)} · files bound ${_esc(b.verified || 0)}, unverified ${_esc(b.unverified || 0)}${stats.seconds ? ` · ${_esc(stats.seconds)} s` : ""}${err}</li>`;
+    })
+    .join("");
+  const e = body.entries || {};
+  const r = body.readiness || {};
+  const files = body.unbound_sharepoint_files || {};
+  const levels = (body.sites || []).filter((s) => (s.levels_without_open_items || []).length);
+  return `<ul class="ds-sp-scopes">
+    ${drives || "<li>No permission walk yet — use “Read permissions now”.</li>"}
+    <li><b>Ignored permission entries</b>: ${_esc(e.ignored_total || 0)} (${_spCountsText(e.ignored_entries)}; hidden-membership groups ${_esc(e.hidden_membership_entries || 0)})</li>
+    <li><b>Redeemed organization links</b>: ${_esc(e.redeemed_link_files || 0)} file(s), ${_esc(e.redeemed_link_redeemers || 0)} redeemer(s) — they grant nothing in Agnes</li>
+    <li><b>Site groups</b>: ${_spCountsText(body.site_groups)}</li>
+    <li><b>Custom levels without “Open Items”</b>: ${levels.length ? levels.map((s) => `${_esc(s.web_url)}: ${_esc((s.levels_without_open_items || []).join(", "))}`).join("; ") : "none"}</li>
+    <li><b>Membership snapshots</b>: ${_spCountsText(body.membership_snapshots)}</li>
+    <li><b>SharePoint files with no binding</b>: ${_esc(files.unbound || 0)} (without a source anchor: ${_esc(files.unanchored || 0)})</li>
+    <li><b>Ready for the document read model</b>: classification pending ${_esc(r.origin_classification_pending || 0)} · every drive walked ${r.drives_walked ? "yes" : "no"} · every drive fresh ${r.drives_fresh ? "yes" : "no"}</li>
+  </ul>`;
+}
+
+async function toggleSpDocPermissionsDrawer(connId) {
+  const el = document.getElementById(`ds-sp-docperm-drawer-${connId}`);
+  if (!el) return;
+  if (!el.hidden) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  el.innerHTML = `<div class="ds-empty">Loading…</div>`;
+  try {
+    const r = await fetch(`/api/admin/sharepoint/connections/${encodeURIComponent(connId)}/access`, { credentials: "include" });
+    if (r.status === 501) {
+      el.innerHTML = `<div class="ds-empty">Document permissions need a Postgres backend.</div>`;
+      return;
+    }
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    el.innerHTML = _spDocPermissionsHtml(await r.json());
+  } catch (e) {
+    el.innerHTML = `<div class="ds-empty">Couldn't load document permissions — ${_esc(e && e.message)}.</div>`;
+  }
+}
+
+async function spConsentCheck(connId) {
+  const resultEl = document.getElementById(`sp-access-result-${connId}`);
+  if (resultEl) { resultEl.className = "ds-conn-test-result show"; resultEl.textContent = "Checking…"; }
+  try {
+    const r = await fetch(`/api/admin/sharepoint/connections/${encodeURIComponent(connId)}/access/consent-check`, {
+      method: "POST",
+      credentials: "include",
+    });
+    const body = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      const msg = detailMessage(body, "consent check failed");
+      if (resultEl) { resultEl.className = "ds-conn-test-result show fail"; resultEl.textContent = "✗ " + msg; }
+      return;
+    }
+    const checks = body.checks || [];
+    const allOk = checks.every((c) => c.ok !== false);
+    const text = checks
+      .map((c) => `${c.ok === true ? "✓" : c.ok === false ? "✗" : "–"} ${c.check}${c.ok === false && c.status ? ` (HTTP ${c.status})` : ""}`)
+      .join("   ");
+    if (resultEl) { resultEl.className = `ds-conn-test-result show ${allOk ? "ok" : "fail"}`; resultEl.textContent = text; }
+  } catch (e) {
+    if (resultEl) { resultEl.className = "ds-conn-test-result show fail"; resultEl.textContent = "✗ Request failed"; }
+  }
 }
 
 function spSubtreeSweep(connId) {

@@ -127,6 +127,15 @@ class SharePointMembershipsPgRepository:
                 for r in conn.execute(sql, {"pt": provider_type, "tid": tenant_id, "older": older_than}).mappings()
             ]
 
+    def a_linked_object_id(self, tenant_id: str, *, provider_type: str) -> str | None:
+        sql = sa.text(
+            "SELECT lower(subject) FROM user_external_identities "
+            "WHERE provider_type = :pt AND lower(tenant_id) = lower(:tid) ORDER BY linked_at LIMIT 1"
+        )
+        with self._engine.connect() as conn:
+            value = conn.execute(sql, {"pt": provider_type, "tid": tenant_id}).scalar_one_or_none()
+        return str(value) if value else None
+
     def user_snapshot(self, user_id: str) -> dict[str, Any] | None:
         s, m = self._snapshots, self._members
         with self._engine.connect() as conn:

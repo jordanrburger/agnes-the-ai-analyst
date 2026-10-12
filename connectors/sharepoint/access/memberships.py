@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 MEMBER_USER_TYPE = "Member"
 
 
-def _entra_provider_type() -> str:
+def entra_provider_type() -> str:
     from app.auth import sso_presets
 
     return sso_presets.provider_type_of(sso_presets.ENTRA)
@@ -136,7 +136,7 @@ async def refresh_connection(connection_id: str) -> dict[str, Any]:
             summary["groups"] += counts["groups"]
             summary["forbidden_groups"] += counts["forbidden"]
         older = datetime.now(UTC) - timedelta(hours=access_settings().refresh_interval_hours)
-        for user in repo.users_due(tenant_id, older, provider_type=_entra_provider_type()):
+        for user in repo.users_due(tenant_id, older, provider_type=entra_provider_type()):
             outcome = await refresh_user(http, repo, user, tenant_id)
             summary["users_ok" if outcome == "ok" else "users_failed"] += 1
     return summary

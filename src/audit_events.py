@@ -1343,6 +1343,21 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "sso.client_secret_clear": AuditEvent("sso.client_secret_clear", "mutation", "The SSO client secret was cleared."),
     "sso.config_delete": AuditEvent("sso.config_delete", "mutation", "The SSO configuration was deleted."),
+    "sharepoint.access_walk_requested": AuditEvent(
+        "sharepoint.access_walk_requested",
+        "mutation",
+        "An admin started a permission walk of a SharePoint connection's drives.",
+    ),
+    "sharepoint.membership_refresh_requested": AuditEvent(
+        "sharepoint.membership_refresh_requested",
+        "mutation",
+        "An admin asked for a one-off refresh of a SharePoint connection's membership snapshots.",
+    ),
+    "sharepoint.consent_checked": AuditEvent(
+        "sharepoint.consent_checked",
+        "read",
+        "An admin ran the read-only consent check of a SharePoint connection's Graph and SharePoint REST access.",
+    ),
     "user.identity_relink": AuditEvent(
         "user.identity_relink",
         "mutation",
@@ -2035,6 +2050,12 @@ CATALOG: dict[str, AuditEvent] = {
         "memory_check.evaluation_requested",
         "mutation",
         "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
+    ),
+    "sharepoint.access_status_read": AuditEvent(
+        "sharepoint.access_status_read",
+        "read",
+        "An admin read a SharePoint connection's document-permission status (permission walks, ACL Sets, "
+        "ignored entries, membership snapshots, readiness).",
     ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",

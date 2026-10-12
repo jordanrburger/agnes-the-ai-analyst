@@ -2900,6 +2900,23 @@ _EXEMPT: dict[str, str] = {
     # ACL-permissions snapshot (TCRD-296 gap #79) — reads ALREADY-CAPTURED
     # Graph permissions (no live Graph call of its own), same admin/ops
     # display-primitive class as shard-plan above.
+    "/api/admin/sharepoint/connections/{connection_id}/access": (
+        "document-permission status of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "status), never MCP-exposed under the standing operator security-posture diagnostics exemption in "
+        "CONTRIBUTING.md: it enumerates who can read what and where consent is missing"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": (
+        "read-only consent probe of a SharePoint connection — CLI-reachable (agnes admin sharepoint access "
+        "consent-check), never MCP-exposed under the standing operator security-posture diagnostics exemption"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": (
+        "admin trigger for the sp-acl-walk job — CLI-reachable (agnes admin sharepoint access walk), not "
+        "MCP-exposed, same reasoning as the acl-sync trigger: an operator job trigger, not an analyst surface"
+    ),
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
+        "admin trigger for one sp-membership-refresh run — CLI-reachable (agnes admin sharepoint access "
+        "membership-refresh), not MCP-exposed, same reasoning as the acl-sync trigger"
+    ),
     "/api/admin/sharepoint/connections/{connection_id}/acl-snapshot": (
         "who SharePoint itself says can see each scope, already captured by the "
         "sharepoint-acl-sync job — CLI-reachable (agnes admin sharepoint acl-snapshot) but "

@@ -27283,6 +27283,29 @@
         "title": "IdentityCounts",
         "type": "object"
       },
+      "IdentityRelinkResponse": {
+        "properties": {
+          "identity_removed": {
+            "title": "Identity Removed",
+            "type": "boolean"
+          },
+          "snapshot_dropped": {
+            "title": "Snapshot Dropped",
+            "type": "boolean"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "identity_removed",
+          "snapshot_dropped"
+        ],
+        "title": "IdentityRelinkResponse",
+        "type": "object"
+      },
       "ImportBody": {
         "properties": {
           "project_ids": {
@@ -87088,6 +87111,274 @@
         ]
       }
     },
+    "/api/admin/sharepoint/connections/{connection_id}/access": {
+      "get": {
+        "description": "Document-permission status of one SharePoint connection: per drive the permission walk, ACL Sets\nby status, file bindings, ignored permission entries, redeemed organization links, site groups,\nmembership snapshots, and readiness for the `document` read model.",
+        "operationId": "connection_access_status_api_admin_sharepoint_connections__connection_id__access_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Connection Access Status Api Admin Sharepoint Connections  Connection Id  Access Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connection Access Status",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/consent-check": {
+      "post": {
+        "description": "Live, read-only probes of the permissions the document model needs: Graph content read and\n`/permissions` on one drive, Graph directory read of one linked user, and SharePoint REST site groups.\nNothing is stored.",
+        "operationId": "check_consent_api_admin_sharepoint_connections__connection_id__access_consent_check_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Consent Api Admin Sharepoint Connections  Connection Id  Access Consent Check Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Check Consent",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": {
+      "post": {
+        "description": "Refresh the connection's site-group snapshots and every due user's membership snapshot now,\nonce, without waiting for the next run of the refresh chain.",
+        "operationId": "refresh_memberships_now_api_admin_sharepoint_connections__connection_id__access_membership_refresh_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Refresh Memberships Now Api Admin Sharepoint Connections  Connection Id  Access Membership Refresh Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refresh Memberships Now",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/sharepoint/connections/{connection_id}/access/walk": {
+      "post": {
+        "description": "Start a permission walk of every drive the connection's scopes cover (one `sp-acl-walk` job per\ndrive). Walks run one at a time; a drive already queued or walking is reported as deduped.",
+        "operationId": "start_permission_walk_api_admin_sharepoint_connections__connection_id__access_walk_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Permission Walk Api Admin Sharepoint Connections  Connection Id  Access Walk Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Permission Walk",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/sharepoint/connections/{connection_id}/acl-site-group-map": {
       "patch": {
         "description": "Replace this connection's whole SharePoint site-group -> Agnes-group\nmapping (2026-09 fix \u2014 see\n``connectors.sharepoint.acl_sync.classify_permissions``'\n``site_group_map`` parameter).\n\nSharePoint site groups (Owners/Members/Visitors, or a custom one) are\nNOT enumerable through the app-only Graph surface this connector uses,\nso ACL mirroring cannot resolve them to Agnes accounts the way it\nresolves a direct user or an Entra security group \u2014 they classify\n``unhonored:site_group`` and grant nobody UNLESS an admin explicitly\nmaps the site group's exact ``displayName`` to one or more EXISTING\nAgnes groups here. A mapped site group's OWN membership is never read\nfrom Graph \u2014 every principal already in ``mapping``'s Agnes group(s) is\ngranted directly, same as any other ordinary grant; keeping that\ngroup's membership in sync with the real SharePoint site group stays\nthe admin's job (an Entra-security-group site membership is the\nhonored-without-mapping path, above).\n\nEvery group id in ``mapping`` must already exist (``400\ninvalid_group_id``, naming the unknown ids). Wholesale replace, not a\nmerge \u2014 pass the complete map every time; an admin removing the last\nmapping for a site group passes ``{}`` for that key or omits it\nentirely (both mean \"unmapped\").",
@@ -88534,7 +88825,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/facts-graph-counts": {
       "get": {
-        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\nProduction incident, same day, immediately after the fix above shipped:\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are correct and deliberately per-collection \u2014\neach is one query PER corpus_id, because the caller's own readable set\nis resolved once but the count itself is a genuinely separate,\nsecurity-scoped read every time (see their own docstrings). Scoping the\ncall to one connection (this endpoint's whole reason to exist) was not\nenough on an instance with ~390 collections: a `pg_stat_activity`\nsample during the outage showed ONE of these CTEs running 250-316s \u2014\nlong enough to starve the shared Postgres connection pool for minutes,\nwhich is what actually took the whole app down (every other request\nneeding a connection queued behind it), not an event-loop-blocking bug\nin this handler's own dispatch (proved by\n`tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe\nEventLoop`, which keeps a slow repo call from delaying a concurrent\n`/healthz` \u2014 that dispatch was always correct; the query cost itself\nwas not survivable). Replaced with ``graph_repo().approximate_counts_\nfor_collections`` \u2014 one flat, indexed `GROUP BY` over `claims`, no\nper-caller visibility resolution, capped at a 5s `statement_timeout` so\na pathological corpus_id list fails fast instead of repeating the\nincident (see that method's own docstring for exactly what it does not\naccount for). ``graph_counts_kind: \"approximate\"`` names the tradeoff\nin the response rather than silently passing off a cheaper number as\nthe old row-visibility-filtered one.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
+        "description": "Node/edge counts across this connection's OWN confirmed scopes (spec\n\u00a713.2's \"Facts \u2192 graph\" pipeline-strip cell) \u2014 a LAZY sibling of\n``GET .../scopes``, fetched by the source card after it paints rather\nthan computed as part of ``/admin/data-sources`` itself (perf\nfollow-up, 2026-09-03 live finding).\n\n``graph_repo().count_visible_nodes_for_collections``/``count_visible_\nedges_for_collections`` are one query PER corpus_id; on an instance with\n~390 collections one of them ran 250-316s and starved the shared\nPostgres pool (production incident, 2026-09-03). An unrestricted caller\ntherefore reads ``graph_repo().approximate_counts_for_collections`` \u2014 one\nflat, indexed `GROUP BY` over `claims`, capped at a 5s\n`statement_timeout` (see that method's own docstring for what it does\nnot account for). A caller the read scope restricts (``document`` read\nmode, no full-access credential) gets null counts and\n``graph_counts_kind: \"unavailable\"``: the exact count is the incident.\n\nPlain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O\n(Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) \u2014 a\nDuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via\nthe app-wide handler in ``app/main.py``, same as every other route that\nreaches an A3-ratchet PG-only repo.",
         "operationId": "facts_graph_counts_api_admin_sharepoint_connections__connection_id__facts_graph_counts_get",
         "parameters": [
           {
@@ -129321,6 +129612,71 @@
           }
         },
         "summary": "Deactivate User",
+        "tags": [
+          "users"
+        ]
+      }
+    },
+    "/api/users/{user_id}/identity-relink": {
+      "post": {
+        "description": "Remove the user's linked SSO identity and their SharePoint membership snapshot.\n\nThe next SSO sign-in links the identity it asserts. Use it after the SSO tenant changed or\nwhen a sign-in is refused with `sso_identity_conflict`.",
+        "operationId": "relink_user_identity_api_users__user_id__identity_relink_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityRelinkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Relink User Identity",
         "tags": [
           "users"
         ]
