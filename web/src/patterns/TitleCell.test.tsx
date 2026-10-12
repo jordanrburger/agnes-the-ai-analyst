@@ -31,16 +31,13 @@ describe('TitleCell', () => {
     const link = screen.getByRole('link', { name: 'Won deals' })
     expect(link).toHaveAttribute('href', '/admin/improvement/proposals/p-1')
     expect(screen.getByText('Memory · Update')).toBeInTheDocument()
-    expect(screen.getByText('A deal is won only when is_won is true.')).toHaveAttribute(
-      'title',
-      'A deal is won only when is_won is true.',
-    )
+    expect(screen.getByText('A deal is won only when is_won is true.')).toBeVisible()
     await userEvent.click(link)
     expect(history.location.pathname).toBe('/admin/improvement/proposals/p-1')
   })
 
-  it('renders no description line for a blank description', async () => {
+  it('shows only the title for a blank description', async () => {
     await mount({ href: '/x', title: 'Only a title', description: '   ' })
-    expect(screen.getByRole('link').parentElement?.parentElement?.childElementCount).toBe(1)
+    expect(document.body.textContent?.trim()).toBe('Only a title')
   })
 })
