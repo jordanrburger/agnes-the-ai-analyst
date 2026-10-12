@@ -284,6 +284,7 @@ def run_bq_query_to_arrow(
     labels: dict[str, str] | None = None,
     query_parameters: list | None = None,
     timeout_s: float | None = None,
+    max_bytes_billed: int | None = None,
 ) -> tuple[pa.Table, dict]:
     """Run a billable BigQuery query via ``google-cloud-bigquery``
     ``client.query(labels=...)`` and return ``(arrow_table, job_info)``.
@@ -322,6 +323,8 @@ def run_bq_query_to_arrow(
 
     client = bq.client()  # raises BqAccessError(bq_lib_missing/auth_failed) — propagates
     job_config = bigquery.QueryJobConfig(labels=labels or {}, query_parameters=query_parameters or [])
+    if max_bytes_billed is not None:
+        job_config.maximum_bytes_billed = int(max_bytes_billed)
     if timeout_s:
         job_config.job_timeout_ms = max(1, int(timeout_s * 1000))
     try:
@@ -909,14 +912,19 @@ class BqAccess:
         self._projects = projects
         self._client_factory = client_factory or _default_client_factory
         self._duckdb_session_factory = duckdb_session_factory or _default_duckdb_session_factory
+        self._client: object | None = None
+        self._client_lock = threading.Lock()
 
     @property
     def projects(self) -> BqProjects:
         return self._projects
 
     def client(self):
-        """Construct (or retrieve from injected factory) a BigQuery client."""
-        return self._client_factory(self._projects)
+        """Return this access object's BigQuery client, built on first use."""
+        with self._client_lock:
+            if self._client is None:
+                self._client = self._client_factory(self._projects)
+            return self._client
 
     @contextmanager
     def duckdb_session(self) -> Iterator[object]:
