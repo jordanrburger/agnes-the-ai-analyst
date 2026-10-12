@@ -49,12 +49,41 @@ def test_rules_are_well_formed() -> None:
             except re.error as exc:
                 problems.append(f"{rid}: pattern does not compile: {exc}")
 
+    kinds = rules["kinds"]
+    sections = {s.casefold() for kind in kinds.values() for s in kind.get("required_sections", [])}
+    for canonical, aliases in rules["definitions"]["section_aliases"].items():
+        if canonical.casefold() not in sections:
+            problems.append(f"section alias target {canonical!r} is no kind's required section")
+        if not aliases or not all(isinstance(a, str) and a.strip() for a in aliases):
+            problems.append(f"section {canonical!r}: aliases must be a non-empty list of names")
+
+    resolution = rules["definitions"].get("kind_resolution") or []
+    if not resolution:
+        problems.append("definitions.kind_resolution is missing or empty")
+    for step in resolution:
+        if step.get("kind") not in {*kinds, "from-issue-type"} or not step.get("when"):
+            problems.append(f"kind_resolution step {step!r} needs a known kind and a 'when'")
+
+    for kind_name, kind in kinds.items():
+        unknown = [k for k in kind.get("inherits", []) if k not in kinds]
+        if unknown:
+            problems.append(f"{kind_name}: inherits unknown kinds {unknown}")
+
     assert not problems, "rules.yml:\n" + "\n".join(problems)
 
 
 def test_labels_are_well_formed() -> None:
-    labels = _load("labels.yml")["labels"]
+    data = _load("labels.yml")
+    labels = data["labels"]
     problems: list[str] = []
+
+    prefixes = [p.get("prefix") for p in data.get("prefixes", [])]
+    for entry in data.get("prefixes", []):
+        if not entry.get("prefix") or not entry.get("description"):
+            problems.append(f"prefix {entry!r} needs a prefix and a description")
+    duplicate_prefixes = [p for p, c in Counter(prefixes).items() if c > 1]
+    if duplicate_prefixes:
+        problems.append(f"duplicate prefixes: {duplicate_prefixes}")
 
     duplicates = [n for n, c in Counter(lb.get("name") for lb in labels).items() if c > 1]
     if duplicates:
@@ -68,5 +97,8 @@ def test_labels_are_well_formed() -> None:
             problems.append(f"{name}: no description")
         if not COLOR.fullmatch(str(label.get("color", ""))):
             problems.append(f"{name}: color {label.get('color')!r} is not six hex digits without '#'")
+        paths = label.get("paths")
+        if name.startswith("area:") and not (paths and all(isinstance(p, str) and p for p in paths)):
+            problems.append(f"{name}: an area label needs a non-empty list of paths")
 
     assert not problems, "labels.yml:\n" + "\n".join(problems)

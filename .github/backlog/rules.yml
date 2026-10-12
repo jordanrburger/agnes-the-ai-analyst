@@ -9,21 +9,31 @@ definitions:
     lint: "Deterministic, done by the issue lint (scripts/backlog/lint_issue.py)."
     review: "Judgement, done by the checker agent; never auto-fixed."
   pattern: "A Python re expression, searched with re.MULTILINE. Title rules match the title; body rules match the section the rule names (Cause, Acceptance criteria, Done when) or, when it names none, the whole body."
-  kinds:
-    bug: "Issue type Bug, with no parent and no children of the same pattern."
-    feature: "Issue type Feature, with no parent and no children of the same pattern."
-    task: "Issue type Task, with no parent and no children of the same pattern."
-    pattern-parent: "Has sub-issues and a '## Pattern' section."
-    sub-issue: "Has a parent issue; also meets the kind its own issue type names (bug or feature)."
-    initiative: "The epic of a feature:* in features.yml."
+  kind_resolution:
+    - kind: initiative
+      when: "The issue is an epic in features.yml, or it has sub-issues and no '## Pattern' section."
+    - kind: pattern-parent
+      when: "It has sub-issues and a '## Pattern' section."
+    - kind: sub-issue
+      when: "It has a parent issue. It also meets the kind of its own issue type, see inherits."
+    - kind: from-issue-type
+      when: "Otherwise from the issue type: Bug is bug, Feature is feature, Task is task. With no issue type the issue has no kind and only the common rules apply."
+  kind_resolution_order: "The first entry of kind_resolution that matches decides the kind."
+  section_matching: "A '## ' heading counts as a canonical section when it equals the section name or one of its section_aliases, compared case-insensitively and ignoring surrounding whitespace. A heading that equals one of the kind's own required section names counts as that section before any alias is tried."
+  section_aliases:
+    Cause: [Root cause]
+    Problem: [What happened, What happens, Summary]
+    Done when: [Acceptance criteria, Acceptance, Definition of done]
+    Related: [Related issues, Prior decisions and related tickets]
+  title: "An optional batch tag in square brackets and a space ('[hackathon retro] ') may precede '<Area>: '. Words are counted after the first ': '. max_length counts the whole title, tag included."
   readiness: "The checker downgrades the label proposal, never the label itself, when an issue does not meet its level."
 
 common:
   - id: C1-title-format
     severity: error
     check: lint
-    rule: "Title is '<Area>: <outcome>', 2-7 words after the colon, at most 72 characters."
-    pattern: '^[A-Z][A-Za-z0-9 /&.-]{1,30}: .{3,}$'
+    rule: "Title is '<Area>: <outcome>', optionally after one '[batch] ' tag, 2-7 words after the first ': ', at most 72 characters."
+    pattern: '^(\[[^\]]+\] )?[A-Z][A-Za-z0-9 /&.-]{1,30}: .{3,}$'
     max_length: 72
     min_words: 2
     max_words: 7
@@ -72,7 +82,7 @@ common:
   - id: C12-labels-allowlist
     severity: error
     check: lint
-    rule: "Every label is in labels.yml."
+    rule: "Every label is listed in labels.yml or starts with one of its prefixes."
   - id: C13-agent-footer
     severity: error
     check: lint
@@ -150,7 +160,7 @@ kinds:
         check: review
         rule: "Not affected sites stay in the table with a reason."
   sub-issue:
-    inherits: [bug, feature]
+    inherits: [bug, feature, task]
     rules:
       - id: S1-parent
         severity: error
@@ -163,7 +173,7 @@ kinds:
       - id: S3-area-consistent
         severity: warning
         check: lint
-        rule: "Area matches the code it changes (may differ from the parent)."
+        rule: "Area matches the code it changes, mapped by the area paths in labels.yml (may differ from the parent)."
   initiative:
     required_sections: [Goal, Success metric, Scope, Out of scope]
     rules:
