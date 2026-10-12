@@ -5,7 +5,12 @@ import type { CertifiedQueryDetail } from './types'
 
 function checkOutcome(check: NonNullable<CertifiedQueryDetail['check']>): string {
   if (!check.last_check_at) return 'Not checked yet'
-  const outcome = check.status === 'ok' ? 'Passed' : check.status === 'mismatch' ? 'Result differs' : 'Failed to run'
+  const outcome =
+    check.status === 'ok'
+      ? 'Passed'
+      : check.status === 'mismatch'
+        ? 'Result differs'
+        : 'Failed to run'
   return `${outcome} at ${fmtTime(check.last_check_at)}`
 }
 
