@@ -242,3 +242,14 @@ that matches.
 **Answer:** Four `@keboola/design` `Button` variants, each with one job. `primary` is the one main action (page header, dialog, row); `secondary` is every other visible action (header secondary, ⋯ trigger, row actions, selection bar, forms, settings cards, empty states); `invisible` is a quiet control (list toolbar via `ToolbarButton`, panel close, icon buttons) and the button that backs out of a dialog without doing anything (Cancel, Keep editing, a Close beside a main action); `danger` is a button that deletes or revokes something (a row's Delete, a danger zone, the Confirm in a destructive dialog), and `inline`/`ButtonInline` is a text-like action. `outline` is retired. Classic pages map the same way: `ds.button` variant `primary`, `secondary` (now the same primary-tinted fill), `ghost` for invisible and for Cancel, `danger`. The `agnes/button-variant` lint rule refuses `variant="outline"` and a Cancel/Keep editing `Button` that is not `invisible`. Live reference: `Foundations/Buttons` in Storybook.
 **Why:** Outline drew a border plus a grey fill on every secondary action, so screens with many buttons looked busy and broke the "tinted surfaces have no border" rule; secondary was used in 14 places with no defined job, and each dialog picked its own Cancel.
 **Source:** button system PR (`Foundations/Buttons` story)
+
+### D24: How does a page edit code, a template or a prompt?
+
+**Answer:** Through a `code` field in `FormPage` (`CodeField`, the design
+system's `CodeEditorField`, loaded lazily). `compareTo` turns on a diff against
+a reference text (the shipped default), `tools` adds actions that read the
+current text (Preview, Copy rendered), and `submitConfirm` can depend on the
+form values. Never a `Textarea` for code and never a second editor.
+**Why:** D14 picked the design system's editor; one field kind keeps every
+prompt, template and YAML editor alike.
+**Source:** `web/src/patterns/CodeField.tsx`, keboola/agnes-the-ai-analyst#3131 (item 4)

@@ -36,5 +36,6 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
     include: ['src/**/*.test.{ts,tsx}', 'gates/lib/*.test.ts'],
+    server: { deps: { inline: [/@keboola\/design/, '@keboola/tailwind-config'] } },
   },
 })
