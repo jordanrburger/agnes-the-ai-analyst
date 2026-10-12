@@ -3,7 +3,7 @@ features:
     title: Rebuild corporate memory on session analysis
     area: memory
     epic: 3258
-    owner: jordanrburger
+    owner: null
     status: active
     goal: Approved memory items are delivered and proven by memory checks, with all sub-issues of #3258 (M2-M7, 6 of 11 closed on 2026-10-12) closed and legacy corporate memory removed.
 
@@ -11,7 +11,7 @@ features:
     title: Security review 2026-08 findings
     area: infra
     epic: 3554
-    owner: padak
+    owner: null
     status: active
     goal: Every SR-* finding tracked in #3554 is fixed, documented for later or accepted as a risk, with 0 open sub-issues (6 of 38 open on 2026-10-12).
 
@@ -19,7 +19,7 @@ features:
     title: Agent Wallet and x402 purchases
     area: agents
     epic: null
-    owner: padak
+    owner: null
     status: active
     goal: A buyer agent completes a paid x402 purchase end to end without organizer help, with every open x402 issue (9 on 2026-10-12, indexed in #3664) closed.
 
@@ -27,7 +27,7 @@ features:
     title: Autonomous coding agents
     area: agents
     epic: 2762
-    owner: ZdenekSrotyr
+    owner: null
     status: active
     goal: A signed webhook starts an agent that clones a repo through the git broker and opens a draft PR under its own identity on any Agnes instance, with the remaining engine work (#2767) closed.
 
@@ -35,6 +35,6 @@ features:
     title: agnes-backlog foundation
     area: infra
     epic: 4145
-    owner: jhvlk-keb
+    owner: null
     status: active
     goal: New issues are filed through the agnes-backlog skill and pass the issue lint, with every wave 0 sub-issue of #4145 closed and 5 real issues filed by the skill.
