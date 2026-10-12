@@ -56,7 +56,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import certified_entries, provenance, verified_metrics
+from src.artifacts import certified_entries, provenance, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
 from src.semantic.metric_compiler import CompileError
@@ -129,6 +129,7 @@ class LiveDataService:
         table_access: Callable[[dict, str], bool] | None = None,
         dependency_resolver: Callable[[str], list[str]] | None = None,
         policy_fingerprint: Callable[[str, dict], str | None] | None = None,
+        viewer_gate: Callable[[dict], dict | None] | None = None,
     ) -> None:
         self.repo = repo
         self.data_repo = data_repo
@@ -154,6 +155,7 @@ class LiveDataService:
         #: viewer's rows of that table were filtered under; defaults to
         #: :func:`src.access_policy.policy_fingerprint`.
         self._policy_fingerprint = policy_fingerprint
+        self._viewer_gate = viewer_gate
 
     # -- collaborators resolved lazily so the service is constructible in a
     # test with no repository factory wired up -------------------------------
@@ -333,6 +335,7 @@ class LiveDataService:
                 "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
                 "generation": 0,
                 "last_error": result.get("error"),
+                "result_id": result.get("result_id"),
                 "verification": verified_metrics.evaluate(
                     manifest.get(name), mode="viewer", row=None, has_object=True, now=now
                 ),
@@ -574,12 +577,13 @@ class LiveDataService:
                 if resolution is not None and tables is not None:
                     after = provenance.read_versions(tables, registry_rows)
                     dependencies = provenance.pinned_through_run(before, after)
-                    if isinstance(resolution, certified_entries.Resolution):
-                        evidence = certified_entries.build_evidence(
-                            resolution, dependencies, clock, artifact.get("data_identity_user_id")
-                        )
-                    else:
-                        evidence = verified_metrics.build_evidence(resolution, dependencies, clock)
+                    evidence = result_records.run_evidence(
+                        resolution,
+                        dependencies,
+                        clock,
+                        artifact.get("data_identity_user_id"),
+                        result_records.execution_scope(result.row_scope),
+                    )
             except Exception as exc:  # one failing query never fails the rest
                 message = self._error_text(exc)
                 log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)
@@ -725,7 +729,7 @@ class LiveDataService:
         results: dict[str, Any] = {}
         for query in manifest.queries:
             try:
-                sql = self._executable_sql(query)
+                sql, resolution = self._resolve_executable(query)
             except ArtifactError as exc:
                 results[query.name] = _viewer_carry_forward(None, None, exc.message, attempt)
                 continue
@@ -744,6 +748,7 @@ class LiveDataService:
                 )
                 continue
             try:
+                versions_before = self._read_versions(resolution, dependencies)
                 with bq_references.collect_source_bases() as bases:
                     result = self._run(query, viewer, http_request=http_request, sql=sql)
                 entry = {
@@ -762,9 +767,14 @@ class LiveDataService:
                 # those are bookkeeping, and the cap must mean the same result
                 # size in both modes whatever tables a query happens to read.
                 self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
+                scope = result_records.execution_scope(result.row_scope)
                 entry.update(
                     expires_at=expires_at,
                     source_bases=self._result_record(bases, sql, tables=dependencies.get("tables")),
+                    result_id=result_records.new_result_id(),
+                    execution_scope=scope,
+                    evidence=self._viewer_evidence(resolution, dependencies, versions_before, viewer, scope),
+                    binding=self._result_binding(artifact, manifest, query.name, viewer),
                     **dependencies,
                 )
             except Exception as exc:
@@ -821,6 +831,122 @@ class LiveDataService:
             "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
             "refreshed": True,
         }
+
+    def _read_versions(self, resolution: Any, dependencies: dict[str, Any]) -> Any:
+        if resolution is None:
+            return None
+        try:
+            return provenance.read_versions(dependencies["tables"], self.catalog.list_all())
+        except Exception:
+            log.warning("artifacts: could not read the data versions of a viewer run", exc_info=True)
+            return None
+
+    def _viewer_evidence(
+        self, resolution: Any, dependencies: dict[str, Any], before: Any, viewer: dict, scope: dict
+    ) -> dict | None:
+        if resolution is None or before is None:
+            return None
+        try:
+            clock = datetime.now(UTC)
+            after = provenance.read_versions(dependencies["tables"], self.catalog.list_all())
+            return result_records.run_evidence(
+                resolution,
+                provenance.pinned_through_run(before, after),
+                clock,
+                self._viewer_id(viewer),
+                scope,
+            )
+        except Exception:
+            log.warning("artifacts: could not build the evidence of a viewer run", exc_info=True)
+            return None
+
+    def _viewer_principal(self, artifact: dict, viewer: dict) -> str:
+        return f"viewer:{self._viewer_id(viewer)}:g{int(artifact.get('share_generation') or 0)}"
+
+    def _result_binding(self, artifact: dict, manifest: Manifest, name: str, viewer: dict) -> dict[str, Any]:
+        return {
+            "artifact_id": artifact["id"],
+            "query": name,
+            "manifest_hash": manifest.hash,
+            "principal": self._viewer_principal(artifact, viewer),
+            "credential": result_records.credential_scope(viewer),
+            "mode": "viewer",
+            "data_generation": int(artifact.get("data_generation") or 0),
+            "share_generation": int(artifact.get("share_generation") or 0),
+        }
+
+    def get_viewer_result(
+        self, artifact: dict, result_id: str, user: dict | None, *, http_request: Any = None
+    ) -> dict[str, Any]:
+        if (artifact.get("data_mode") or "none") != "viewer" or not isinstance(user, dict):
+            raise _result_unavailable()
+        cached = self._viewer_cached(artifact, user)
+        entry, name = None, None
+        for candidate_name, candidate in ((cached or {}).get("results") or {}).items():
+            if isinstance(candidate, dict) and candidate.get("result_id") == result_id:
+                entry, name = candidate, candidate_name
+                break
+        binding = (entry or {}).get("binding")
+        if (
+            entry is None
+            or not isinstance(binding, dict)
+            or binding.get("artifact_id") != artifact["id"]
+            or binding.get("query") != name
+            or binding.get("mode") != "viewer"
+            or binding.get("principal") != self._viewer_principal(artifact, user)
+            or binding.get("credential") != result_records.credential_scope(user)
+        ):
+            raise _result_unavailable()
+        self.refuse_view_as_passthrough(artifact, user)
+        self.require_person_session(artifact, user, http_request)
+        manifest = self.manifest(artifact)
+        base = {"result_id": result_id, "query": name}
+        withheld = self._result_withheld(artifact, manifest, binding, entry, user)
+        if withheld is not None:
+            return {**base, "state": "withheld", "reason": withheld}
+        expires = _aware_iso(entry.get("expires_at"))
+        if expires is None or expires <= datetime.now(UTC):
+            return {**base, "state": "expired", "reason": "this result expired and is not recomputed"}
+        return {
+            **base,
+            "state": "ready",
+            "columns": entry.get("columns") or [],
+            "rows": entry.get("rows") or [],
+            "row_count": entry.get("row_count") or 0,
+            "truncated": bool(entry.get("truncated")),
+            "computed_at": entry.get("refreshed_at"),
+            "expires_at": entry.get("expires_at"),
+            "evidence": entry.get("evidence"),
+            "execution_scope": entry.get("execution_scope"),
+        }
+
+    def _result_withheld(
+        self, artifact: dict, manifest: Manifest, binding: dict, entry: dict, user: dict
+    ) -> str | None:
+        if binding.get("manifest_hash") != manifest.hash or binding.get("data_generation") != int(
+            artifact.get("data_generation") or 0
+        ):
+            return "the report or its data settings changed after this result was computed"
+        query = manifest.get(str(binding.get("query")))
+        if query is None:
+            return "the query this result came from is no longer part of the report"
+        hold = self._viewer_hold(artifact)
+        if hold is not None:
+            return str(hold.get("message") or "per-reader data is held for this report")
+        try:
+            denial = self._denial(query, user, entry, check_expiry=False)
+        except Exception:
+            log.warning("artifacts: could not re-check a viewer result", exc_info=True)
+            return "your access to this query's tables could not be verified"
+        return denial
+
+    def _viewer_hold(self, artifact: dict) -> dict | None:
+        gate = self._viewer_gate
+        if gate is not None:
+            return gate(artifact)
+        from src.artifacts.code_review import viewer_hold
+
+        return viewer_hold(artifact, artifact.get("head_version"), schedule=False)
 
     def refuse_view_as_passthrough(self, artifact: dict, viewer: Any) -> None:
         from src.source_access.principal import is_view_as, refuse_view_as
@@ -944,8 +1070,11 @@ class LiveDataService:
             return None
 
     def _executable_sql(self, query: Any) -> str:
+        return self._resolve_executable(query)[0]
+
+    def _resolve_executable(self, query: Any) -> tuple[str, Any]:
         if query.metric is None and query.certified is None:
-            return query.sql
+            return query.sql, None
         try:
             resolution = self._resolve_entry(query, datetime.now(UTC))
         except CompileError as exc:
@@ -956,7 +1085,7 @@ class LiveDataService:
         assert resolution.sql is not None
         sql = resolution.sql
         self._assert_executable_sql(sql)
-        return sql
+        return sql, resolution
 
     @staticmethod
     def _assert_executable_sql(sql: str) -> None:
@@ -1012,9 +1141,7 @@ class LiveDataService:
             checked.append(self._lapsed_write(query, reason, message))
         return checked
 
-    def verification_detail(
-        self, artifact: dict, name: str, user: dict | None, result_id: str | None
-    ) -> dict | None:
+    def verification_detail(self, artifact: dict, name: str, user: dict | None, result_id: str | None) -> dict | None:
         manifest = self.manifest(artifact)
         query = manifest.get(name)
         if query is None or (query.metric is None and query.certified is None) or user is None:
@@ -1050,6 +1177,7 @@ class LiveDataService:
             columns=list(result.columns),
             rows=[[_json_cell(v) for v in row] for row in result.rows],
             truncated=bool(result.truncated),
+            row_scope=getattr(result, "row_scope", None),
         )
 
     def _payload(self, name: str, result: Any, generation: int, result_id: str | None = None) -> bytes:
@@ -1197,7 +1325,7 @@ class LiveDataService:
         tables = self._query_tables(sql)
         return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
 
-    def _denial(self, query: Any, viewer: dict, result: dict) -> str | None:
+    def _denial(self, query: Any, viewer: dict, result: dict, *, check_expiry: bool = True) -> str | None:
         """Why ``result`` (cached for ``viewer``) may not be served now, or
         ``None`` when it may.
 
@@ -1208,9 +1336,10 @@ class LiveDataService:
         entry with no stored dependencies, a statement whose tables cannot be
         resolved, or a check that raises, all deny.
         """
-        expires = _aware_iso(result.get("expires_at"))
-        if expires is None or expires <= datetime.now(UTC):
-            return "these rows expired before a refresh could replace them"
+        if check_expiry:
+            expires = _aware_iso(result.get("expires_at"))
+            if expires is None or expires <= datetime.now(UTC):
+                return "these rows expired before a refresh could replace them"
         stored = result.get("tables")
         if not isinstance(stored, list):
             return "your access to this query's tables could not be verified"
@@ -1254,7 +1383,7 @@ class LiveDataService:
                 log.warning("artifacts: could not re-check table access for query %s", name, exc_info=True)
                 denied = "your access to this query's tables could not be verified"
             if denied is None:
-                checked[name] = result
+                checked[name] = result_records.public_entry(result)
             else:
                 checked[name] = _viewer_carry_forward(None, None, denied, result.get("last_attempt_at"))
         return checked
@@ -1641,6 +1770,10 @@ def _viewer_refreshed_at(cached: dict, result: dict) -> str | None:
     return cached.get("refreshed_at")
 
 
+def _result_unavailable() -> ArtifactError:
+    return ArtifactError("result_unavailable", 404, "no such result, or it is not available to you")
+
+
 def _json_cell(value: Any) -> Any:
     """One result cell as ``POST /api/query`` returns it: JSON-safe.
 
@@ -1697,6 +1830,10 @@ def _viewer_carry_forward(
         "tables": prior.get("tables"),
         "policies": prior.get("policies"),
         "source_bases": prior.get("source_bases"),
+        "result_id": prior.get("result_id"),
+        "evidence": prior.get("evidence"),
+        "execution_scope": prior.get("execution_scope"),
+        "binding": prior.get("binding"),
     }
 
 

@@ -833,6 +833,41 @@ evidence bound to its effective filters and its own `result_id`;
 cached and says so once it expired, never substituting the unfiltered
 snapshot.
 
+**Viewer evidence.** Every successful `viewer` query is kept as one result
+record in that reader's cache entry, the same record the data response is cut
+from, so rows are stored once. The record has a random `result_id` (also
+returned in the data response and the snapshot), the bounded rows under the
+usual `max_rows_per_query` and `max_result_bytes` limits, the evidence a
+`shared` run builds for a metric or certified entry (compiled SQL and
+consumed table versions; never sent in the data response), the execution
+scope, and the bindings it was produced under: artifact, query and manifest
+hash, effective principal (reader and `share_generation`), credential scope,
+data generation and the access-policy revision of each table. Its retention
+(`expires_at`, two refresh cadences) is not verification freshness, which
+stays in the evidence (`data_as_of`, `expires_at`).
+
+The **execution scope** says whether Agnes narrowed what the run could see:
+`{"scoped": true, "tables": [...]}` when an access policy filtered or masked a
+table it read (a full-surface admin bypass applies none) or an internal table
+was read through its per-user row filter. It is conservative: an applied
+policy counts as scoped whether or not it removed a row, and an empty scope
+says nothing about restrictions upstream of Agnes, such as a per-person
+BigQuery grant. `POST /api/query` and the internal-table path return the same
+`row_scope` envelope this is derived from. Shared runs record the scope in
+their evidence; a shared result stored before this field existed has none,
+which means unknown, not unscoped.
+
+`LiveDataService.get_viewer_result(artifact, result_id, user)` re-authorizes
+every read: the principal and credential binding, the manifest and data
+generation, the reader's current table grants and access-policy revisions,
+and the viewer-release gates (approved author, passed security check). A
+result id that belongs to another reader or credential, or that does not
+exist, raises the same `result_unavailable` (404), so ids cannot be probed.
+For the rightful reader the answer is `state: "ready"` with the record,
+`"withheld"` with a reason when access, policy or release changed, or
+`"expired"` once past retention. An expired or withheld result is never
+recomputed; a new number needs a new refresh.
+
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
 [Limits and usage](#limits-and-usage) for where they are set):
 

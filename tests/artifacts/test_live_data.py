@@ -48,6 +48,7 @@ class FakeResult:
     rows: list = field(default_factory=lambda: [[1]])
     truncated: bool = False
     bytes_scanned: int | None = None
+    row_scope: dict | None = None
 
 
 class FakeRunner:
@@ -645,7 +646,7 @@ def test_one_viewers_cache_is_not_another_viewers(svc, repos, live, cache):
     assert live.snapshot(pub, "revenue", viewer=other) is None
     assert live.can_refresh(pub, other) is True
     assert live.can_refresh(pub, VIEWER) is False
-    assert len(cache.values) == 1
+    assert len([k for k in cache.values if k.startswith("artdata:")]) == 1
 
 
 def test_a_data_settings_change_retires_every_viewers_cached_result(svc, repos, live, runner, cache):
@@ -687,6 +688,94 @@ def test_a_failing_viewer_query_reports_per_query_and_keeps_the_rest(svc, repos,
     assert out["results"]["revenue"]["error"] == "policy blew up"
     assert out["results"]["revenue"]["rows"] == []
     assert out["results"]["regions"]["rows"] == [[1]]
+
+
+POLICIED = {"policied_tables": ["orders"], "note": "filtered by an access policy"}
+
+
+@pytest.fixture
+def released(live):
+    live._viewer_gate = lambda artifact: None
+    return live
+
+
+def _viewer_result_id(live, pub, viewer=VIEWER, name="revenue") -> str:
+    return live.refresh_viewer(pub, viewer=viewer)["results"][name]["result_id"]
+
+
+def test_a_viewer_result_is_inspectable_by_its_reader_and_the_data_response_hides_the_record(
+    svc, repos, released, runner
+):
+    pub = _artifact(svc, repos, mode="viewer")
+    out = released.refresh_viewer(pub, viewer=VIEWER)
+    entry = out["results"]["revenue"]
+    assert not {"evidence", "binding", "execution_scope"} & set(entry)
+
+    found = released.get_viewer_result(pub, entry["result_id"], VIEWER)
+    assert found["state"] == "ready"
+    assert found["rows"] == entry["rows"] == [[1]]
+    assert found["execution_scope"] == {"scoped": False, "tables": []}
+    assert released.snapshot(pub, "revenue", viewer=VIEWER)["result_id"] == entry["result_id"]
+
+
+def test_the_execution_scope_is_recorded_when_a_policy_applied(svc, repos, released, runner):
+    pub = _artifact(svc, repos, mode="viewer")
+    runner.results["SELECT 1 AS n FROM orders"] = FakeResult(row_scope=POLICIED)
+    out = released.refresh_viewer(pub, viewer=VIEWER)
+    scoped = released.get_viewer_result(pub, out["results"]["revenue"]["result_id"], VIEWER)
+    plain = released.get_viewer_result(pub, out["results"]["regions"]["result_id"], VIEWER)
+    assert scoped["execution_scope"] == {"scoped": True, "tables": ["orders"]}
+    assert plain["execution_scope"]["scoped"] is False
+
+
+def test_another_readers_result_id_is_refused_exactly_like_an_unknown_one(svc, repos, released):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    other = {"id": "u1", "email": "a@example.com"}
+
+    with pytest.raises(ArtifactError) as foreign:
+        released.get_viewer_result(pub, result_id, other)
+    with pytest.raises(ArtifactError) as unknown:
+        released.get_viewer_result(pub, "0" * 32, other)
+    assert (foreign.value.code, foreign.value.status, foreign.value.message) == (
+        unknown.value.code,
+        unknown.value.status,
+        unknown.value.message,
+    )
+
+    narrower = {**VIEWER, "pat_scope": "read-only"}
+    with pytest.raises(ArtifactError) as credential:
+        released.get_viewer_result(pub, result_id, narrower)
+    assert credential.value.code == unknown.value.code
+
+
+def test_a_policy_change_withholds_the_result(svc, repos, released):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    released._policy_fingerprint = lambda table_id, user: "narrower"
+    found = released.get_viewer_result(pub, result_id, VIEWER)
+    assert found["state"] == "withheld" and "rows" not in found
+
+
+def test_a_held_viewer_release_withholds_the_result(svc, repos, released):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    released._viewer_gate = lambda artifact: {"state": "pending", "message": "under review"}
+    assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "withheld"
+
+
+def test_an_expired_result_is_reported_expired_and_never_recomputed(svc, repos, released, runner, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+    key = next(k for k in cache.values if k.startswith("artdata:"))
+    payload = json.loads(cache.values[key])
+    payload["results"]["revenue"]["expires_at"] = "2000-01-01T00:00:00+00:00"
+    cache.values[key] = json.dumps(payload)
+    ran = len(runner.calls)
+
+    found = released.get_viewer_result(pub, result_id, VIEWER)
+    assert found["state"] == "expired" and "rows" not in found
+    assert len(runner.calls) == ran
 
 
 def _age_viewer_cache(cache, *, seconds: int) -> None:
@@ -893,7 +982,9 @@ def test_overlapping_runs_write_distinct_objects(svc, repos, live, store, monkey
     assert published and not (published & loser_keys)
 
 
-def test_a_failed_retry_keeps_the_last_successful_time_and_the_cadence_counts_from_the_attempt(svc, repos, live, runner):
+def test_a_failed_retry_keeps_the_last_successful_time_and_the_cadence_counts_from_the_attempt(
+    svc, repos, live, runner
+):
     pub = _artifact(svc, repos, mode="shared", refresh_min_interval_s=3600)
     live.refresh_shared(pub, actor_user_id="u1")
     _age_snapshots(repos, pub["id"], seconds=7200)
@@ -946,7 +1037,7 @@ def test_a_viewer_result_over_the_byte_cap_is_refused_per_query(svc, repos, live
     assert out["results"]["revenue"]["rows"] == []
     assert out["results"]["regions"]["rows"] == [[1]]
     # The oversized rows never reached the cache either.
-    assert all(len(v) < 1000 for v in cache.values.values())
+    assert all(len(v) < 3000 for v in cache.values.values())
 
 
 def test_a_failing_entry_does_not_keep_manual_refresh_always_available(svc, repos, live, runner):
