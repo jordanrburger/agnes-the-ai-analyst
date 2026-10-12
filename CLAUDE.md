@@ -109,7 +109,7 @@ Read the linked file before changing the area.
 
 | You are changing | Read |
 |---|---|
-| `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. |
+| `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. A SharePoint test tenant: [`sharepoint-test-tenant`](.claude/skills/sharepoint-test-tenant/SKILL.md) (explicit only). |
 | `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator), [`_remote_attach` gate](docs/architecture.md#_remote_attach-table-optional), [`remote-table-support.md`](.claude/rules/remote-table-support.md) |
 | Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
 | `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |

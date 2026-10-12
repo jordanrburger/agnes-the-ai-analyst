@@ -21122,6 +21122,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Published News
+         * @description The latest published news, as sanitized HTML. 404 when news is off or nothing is published yet.
+         */
+        get: operations["get_published_news_api_news_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/notifications": {
         parameters: {
             query?: never;
@@ -30550,6 +30570,20 @@ export interface components {
             /** Url */
             url?: string | null;
         };
+        /** AdminInitialWorkspaceSyncResponse */
+        AdminInitialWorkspaceSyncResponse: {
+            /** Action */
+            action: string;
+            /** Commit Sha */
+            commit_sha?: string | null;
+            /** File Count */
+            file_count: number;
+            /** Path */
+            path: string;
+            render_dry_run: components["schemas"]["RenderDryRun"];
+            /** Synced At */
+            synced_at: string;
+        };
         /**
          * AdminTokenItem
          * @description Admin list row: adds owner identity + last IP for incident response.
@@ -33254,6 +33288,15 @@ export interface components {
         BindGitRequest: {
             /** Git Path */
             git_path: string;
+        };
+        /** BindGitResponse */
+        BindGitResponse: {
+            /** Git Path */
+            git_path: string;
+            /** Source Mode */
+            source_mode: string;
+            /** Status */
+            status: string;
         };
         /** BindResult */
         BindResult: {
@@ -43687,27 +43730,6 @@ export interface components {
              */
             surface: "setup" | "llms_txt";
         };
-        /** PreviewResponse */
-        PreviewResponse: {
-            /**
-             * Components
-             * @default []
-             */
-            components: components["schemas"]["PreviewComponent"][];
-            /** Description */
-            description?: string | null;
-            /**
-             * Field Issues
-             * @default []
-             */
-            field_issues: components["schemas"]["PreviewFieldIssue"][];
-            /** Name */
-            name?: string | null;
-            /** Title */
-            title?: string | null;
-            /** Type */
-            type: string;
-        };
         /**
          * PreviewSkill
          * @description A draft skill to make invokable for one session. Both fields are
@@ -43830,6 +43852,19 @@ export interface components {
             visibility?: string | null;
             /** Writing Style */
             writing_style?: string | null;
+        };
+        /** PublishedNews */
+        PublishedNews: {
+            /** Content */
+            content: string;
+            /** Intro */
+            intro: string;
+            /** Published At */
+            published_at: string | null;
+            /** Published By */
+            published_by: string | null;
+            /** Version */
+            version: number;
         };
         /** PublisherUpdateRequest */
         PublisherUpdateRequest: {
@@ -44553,6 +44588,21 @@ export interface components {
         RenameSessionBody: {
             /** Title */
             title: string;
+        };
+        /** RenderDryRun */
+        RenderDryRun: {
+            /** Connectors */
+            connectors: string[];
+            /** Connectors Found */
+            connectors_found: number;
+            /** Errors */
+            errors: string[];
+            /** Ok */
+            ok: boolean;
+            /** Scaffolding Source */
+            scaffolding_source: string;
+            /** Warnings */
+            warnings: string[];
         };
         /** ReplyCreate */
         ReplyCreate: {
@@ -46791,6 +46841,13 @@ export interface components {
             /** Mode */
             mode: string;
         };
+        /** SourceResponse */
+        SourceResponse: {
+            /** Source Mode */
+            source_mode: string;
+            /** Status */
+            status: string;
+        };
         /** SourceRowOut */
         SourceRowOut: {
             /** Code */
@@ -47146,6 +47203,11 @@ export interface components {
         StatsRebuildRequest: {
             /** Corpus Ids */
             corpus_ids?: string[] | null;
+        };
+        /** StatusResponse */
+        StatusResponse: {
+            /** Status */
+            status: string;
         };
         /** StoreCredentialsBody */
         StoreCredentialsBody: {
@@ -50157,6 +50219,32 @@ export interface components {
             attachment_count: number;
             /** Body */
             body: string;
+        };
+        /** PreviewResponse */
+        app__api__prompts__PreviewResponse: {
+            /** Content */
+            content: string;
+        };
+        /** PreviewResponse */
+        app__api__store__PreviewResponse: {
+            /**
+             * Components
+             * @default []
+             */
+            components: components["schemas"]["PreviewComponent"][];
+            /** Description */
+            description?: string | null;
+            /**
+             * Field Issues
+             * @default []
+             */
+            field_issues: components["schemas"]["PreviewFieldIssue"][];
+            /** Name */
+            name?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Type */
+            type: string;
         };
         /** RevocationBody */
         app__api__wallet_access_models__RevocationBody: {
@@ -57833,7 +57921,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdminInitialWorkspaceSyncResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62570,7 +62658,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["StatusResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62666,7 +62754,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["BindGitResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62717,7 +62805,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["app__api__prompts__PreviewResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -62768,7 +62856,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["SourceResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -90992,6 +91080,51 @@ export interface operations {
             };
         };
     };
+    get_published_news_api_news_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedNews"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_notifications_api_notifications_get: {
         parameters: {
             query?: {
@@ -94082,7 +94215,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PreviewResponse"];
+                    "application/json": components["schemas"]["app__api__store__PreviewResponse"];
                 };
             };
             /** @description Not authenticated */

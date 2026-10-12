@@ -38,9 +38,11 @@ class Admin:
         self.base_url = base_url.rstrip("/")
         self.token = token
 
-    def request(self, method: str, path: str, *, token: str | None = None, **kwargs: Any) -> httpx.Response:
+    def request(
+        self, method: str, path: str, *, token: str | None = None, timeout: float = 60.0, **kwargs: Any
+    ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {token or self.token}"}
-        response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=60.0, **kwargs)
+        response = httpx.request(method, f"{self.base_url}{path}", headers=headers, timeout=timeout, **kwargs)
         response.raise_for_status()
         return response
 
@@ -48,14 +50,15 @@ class Admin:
         body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}).json()
         return {str(g.get("key")): {k: float(g.get(k) or 0) for k in TOKEN_KINDS} for g in body.get("groups", [])}
 
-    def _create_user(self, email: str) -> str:
+    def _create_user(self, email: str, name: str | None = None) -> str:
         existing = [u for u in self.request("GET", "/api/users").json() if u.get("email") == email]
         if existing:
             return str(existing[0]["id"])
-        return str(self.request("POST", "/api/users", json={"email": email, "name": email.split("@")[0]}).json()["id"])
+        body = {"email": email, "name": name or email.split("@")[0]}
+        return str(self.request("POST", "/api/users", json=body).json()["id"])
 
-    def provision(self, email: str) -> BenchUser:
-        user_id = self._create_user(email)
+    def person(self, email: str, name: str | None = None) -> tuple[str, str]:
+        user_id = self._create_user(email, name)
         password = secrets.token_hex(16)
         reset_url = self.request("POST", f"/api/users/{user_id}/reset-password").json()["reset_url"]
         token = parse_qs(urlparse(reset_url).query)["token"][0]
@@ -64,9 +67,16 @@ class Admin:
         login = self.request("POST", "/auth/password/login", json={"email": email, "password": password}).json()
         jwt = login["access_token"]
         pat = self.request("POST", "/auth/tokens", token=jwt, json={"name": "memory-bench"}).json()["token"]
+        return user_id, pat
+
+    def default_agent(self, pat: str) -> str:
         self.request("POST", "/api/chat/sessions", token=pat, json={})
         agents = self.request("GET", "/api/v1/agents", token=pat, params={"include_default": "true"}).json()
-        agent_id = next(str(a["id"]) for a in agents.get("data") or [] if a.get("is_default"))
+        return next(str(a["id"]) for a in agents.get("data") or [] if a.get("is_default"))
+
+    def provision(self, email: str) -> BenchUser:
+        user_id, pat = self.person(email)
+        agent_id = self.default_agent(pat)
         self.request("PUT", f"/api/v1/agents/{agent_id}", token=pat, json={"memory_write_mode": "auto"})
         return BenchUser(email=email, user_id=user_id, agent_id=agent_id, pat=pat)
 

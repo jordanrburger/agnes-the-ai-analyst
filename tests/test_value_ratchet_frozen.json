@@ -818,7 +818,7 @@
     "tests/test_chat_session_status_ui.py": 7,
     "tests/test_chat_session_token_budget.py": 1,
     "tests/test_chat_session_url_sync.py": 9,
-    "tests/test_chat_shared_agents.py": 40,
+    "tests/test_chat_shared_agents.py": 37,
     "tests/test_chat_sources_ui.py": 6,
     "tests/test_chat_sources_verdict.py": 1,
     "tests/test_chat_starter_click.py": 9,

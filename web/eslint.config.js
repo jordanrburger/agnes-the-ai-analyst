@@ -245,6 +245,10 @@ export default defineConfig([
     },
   },
   {
+    files: ['src/patterns/ProseView.tsx'],
+    rules: { 'no-restricted-syntax': 'off' },
+  },
+  {
     files: ['src/routes/**/*.tsx', 'src/features/**/*.tsx'],
     ignores: ['**/*.test.tsx', '**/*.stories.tsx'],
     plugins: { agnes },

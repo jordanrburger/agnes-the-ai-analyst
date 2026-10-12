@@ -27,3 +27,15 @@ questions:
     metrics: []
     expected_source:
       memory_item_for: active-customer-12-months
+- asker: cleo@outfitters.example
+  asked_at: '2026-03-26'
+  question: Does a club member with no orders in the past year count as an active customer?
+  expect:
+    must_contain:
+    - 12 months
+    must_not_contain: []
+    tables:
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: active-customer-12-months

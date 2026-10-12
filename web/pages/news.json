@@ -1,7 +1,26 @@
 {
   "path": "/news",
   "status": {
-    "state": "jinja"
+    "state": "staged"
+  },
+  "route": {
+    "spa": false,
+    "title": "News",
+    "chrome": "app",
+    "guard": "news",
+    "admin": false
+  },
+  "staged": {
+    "heads": {
+      "jinja": [
+        "app/web/templates/news.html"
+      ],
+      "react": [
+        "web/src/routes/news.tsx",
+        "web/src/features/news/"
+      ]
+    },
+    "shared": []
   },
   "gate": {
     "maxDiffRatio": 0.001,
