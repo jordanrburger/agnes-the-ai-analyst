@@ -10,7 +10,7 @@ import {
 } from '../../../features/improvement/paths'
 import {
   inView,
-  matchesProposal,
+  proposalSearchText,
   proposalColumns,
   proposalFacets,
   PROPOSAL_VIEWS,
@@ -100,7 +100,7 @@ function ReviewRoute() {
         placeholder: 'Search proposals',
         value: term,
         onChange: setTerm,
-        matches: matchesProposal,
+        searchText: proposalSearchText,
       }}
       facets={{
         label: 'Filter proposals',

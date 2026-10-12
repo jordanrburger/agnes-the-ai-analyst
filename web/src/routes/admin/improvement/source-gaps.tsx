@@ -1,6 +1,6 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { IndexPage, IndexSection, SectionTabs, StateView } from '../../../patterns'
 import { improvementApi } from '../../../features/improvement/api'
 import {
@@ -35,6 +35,8 @@ function SourceGapsRoute() {
     queryKey: ['improvement', 'annotations'],
     queryFn: client.annotations,
   })
+  const [gapFilter, setGapFilter] = useState('')
+  const [annotationFilter, setAnnotationFilter] = useState('')
   const annotationsOff = annotations.data === null
   const open = (row: ProposalSummary) => void navigate({ to: proposalPath(row.id) })
 
@@ -48,6 +50,17 @@ function SourceGapsRoute() {
             title="Open gaps"
             query={{ ...gaps, data: openGaps(gaps.data) }}
             count={{ noun: 'gap' }}
+            search={{
+              label: 'Filter source gaps',
+              value: gapFilter,
+              onChange: setGapFilter,
+              searchText: (row) => [
+                row.semantic?.address || row.title,
+                row.semantic?.model_id ?? '',
+                row.statement,
+              ],
+            }}
+            nothingFound={<p>No source gap matches the filter.</p>}
             empty={<StateView state="empty" message="No source gap is waiting." />}
             body={{
               columns: GAP_COLUMNS,
@@ -64,6 +77,13 @@ function SourceGapsRoute() {
             title="Annotations"
             query={{ ...annotations, data: annotations.data ?? (annotationsOff ? [] : undefined) }}
             count={{ noun: 'annotation' }}
+            search={{
+              label: 'Filter annotations',
+              value: annotationFilter,
+              onChange: setAnnotationFilter,
+              searchText: (row) => [row.address, row.model_id, row.status_reason ?? ''],
+            }}
+            nothingFound={<p>No annotation matches the filter.</p>}
             empty={
               <StateView
                 state="empty"

@@ -13,9 +13,8 @@ export const QUESTION_VIEWS: readonly { id: QuestionView; label: string }[] = [
   { id: 'dismissed', label: 'Dismissed' },
 ]
 
-export function matchesQuestion(row: OpenQuestion, term: string): boolean {
-  const needle = term.trim().toLowerCase()
-  return !needle || row.subject.toLowerCase().includes(needle)
+export function questionSearchText(row: OpenQuestion): string {
+  return row.subject
 }
 
 export const QUESTION_COLUMNS: Column<OpenQuestion>[] = [
