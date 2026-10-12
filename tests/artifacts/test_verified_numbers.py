@@ -7,8 +7,6 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from tests.metric_governance_helpers import enable_metric_governance
 import sqlalchemy as sa
 
 import app.api.metric_approvals  # noqa: F401
@@ -17,6 +15,7 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import InvalidQueries
 from tests.artifacts import reader_fixtures as _fx
 from tests.artifacts.test_live_data import (  # noqa: F401
+    VIEWER,
     FakeAccess,
     FakeAudience,
     FakeCache,
@@ -34,6 +33,7 @@ from tests.artifacts.test_live_data import (  # noqa: F401
     store,
     svc,
 )
+from tests.metric_governance_helpers import enable_metric_governance
 
 artifact = _fx.artifact
 artifacts_on = _fx.artifacts_on
@@ -259,6 +259,20 @@ def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_tab
 
     access.denied.add(("u2", "subs_tbl"))
     assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}, verification["result_id"]) is None
+
+
+def test_a_viewer_run_of_a_metric_entry_records_the_same_evidence_as_shared_mode(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    live._viewer_gate = lambda artifact, version: None
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+
+    found = live.get_viewer_result(pub, result_id, VIEWER)
+    assert found["state"] == "ready"
+    assert found["evidence"]["kind"] == "metric"
+    assert found["evidence"]["metric_id"] == METRIC_ID
+    assert found["evidence"]["compiled_sql"].startswith("SELECT")
+    assert found["evidence"]["execution_scope"] == {"scoped": False, "tables": []}
 
 
 def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos, metrics, live):

@@ -3182,6 +3182,8 @@ class TestPrivacyPageSmoke:
     def test_answers_without_credentials(self, seeded_app_both):
         r = seeded_app_both["client"].get("/privacy", follow_redirects=False)
         assert r.status_code == 200
+        r = seeded_app_both["client"].get("/_legacy/privacy", follow_redirects=False)
+        assert r.status_code == 200
         assert "Where your data goes" in r.text
 
 

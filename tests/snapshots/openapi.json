@@ -1018,6 +1018,306 @@
         "title": "AclSiteGroupMapBody",
         "type": "object"
       },
+      "ActivityCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "count"
+        ],
+        "title": "ActivityCount",
+        "type": "object"
+      },
+      "ActivityDay": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "label",
+          "sessions",
+          "prompts"
+        ],
+        "title": "ActivityDay",
+        "type": "object"
+      },
+      "ActivityLeaderboard": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "unavailable",
+              "empty",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "top_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Count"
+          }
+        },
+        "required": [
+          "state",
+          "rows",
+          "teams"
+        ],
+        "title": "ActivityLeaderboard",
+        "type": "object"
+      },
+      "ActivityMilestone": {
+        "properties": {
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
+          },
+          "state": {
+            "enum": [
+              "reached",
+              "remaining",
+              "too_far"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threshold",
+          "state"
+        ],
+        "title": "ActivityMilestone",
+        "type": "object"
+      },
+      "ActivityPrompts": {
+        "properties": {
+          "per_session": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Session"
+          },
+          "prompted_sessions": {
+            "title": "Prompted Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "prompted_sessions"
+        ],
+        "title": "ActivityPrompts",
+        "type": "object"
+      },
+      "ActivityStrip": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "daily_available": {
+            "title": "Daily Available",
+            "type": "boolean"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "distinct_resources": {
+            "title": "Distinct Resources",
+            "type": "integer"
+          },
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityMilestone"
+            },
+            "title": "Milestones",
+            "type": "array"
+          },
+          "pending_sessions": {
+            "title": "Pending Sessions",
+            "type": "integer"
+          },
+          "prompts": {
+            "$ref": "#/components/schemas/ActivityPrompts"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "resources_sampled": {
+            "title": "Resources Sampled",
+            "type": "boolean"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tools_explored": {
+            "title": "Tools Explored",
+            "type": "integer"
+          },
+          "tools_per_session": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Per Session"
+          },
+          "top_resources": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityCount"
+            },
+            "title": "Top Resources",
+            "type": "array"
+          },
+          "top_tools": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityCount"
+            },
+            "title": "Top Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "range_label",
+          "active_days",
+          "sessions",
+          "pending_sessions",
+          "daily",
+          "daily_available",
+          "tools_explored",
+          "top_tools",
+          "top_resources",
+          "distinct_resources",
+          "resources_sampled",
+          "milestones",
+          "prompts"
+        ],
+        "title": "ActivityStrip",
+        "type": "object"
+      },
+      "ActivitySummaryResponse": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "last_session_upload_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Session Upload At"
+          },
+          "leaderboard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLeaderboard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "period_days_choices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Period Days Choices",
+            "type": "array"
+          },
+          "strip": {
+            "$ref": "#/components/schemas/ActivityStrip"
+          }
+        },
+        "required": [
+          "days",
+          "period_days_choices",
+          "strip"
+        ],
+        "title": "ActivitySummaryResponse",
+        "type": "object"
+      },
       "AddGrantRequest": {
         "properties": {
           "allow_mutating": {
@@ -11595,6 +11895,34 @@
         "title": "AudienceClassIn",
         "type": "object"
       },
+      "AuditCursor": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "title": "AuditCursor",
+        "type": "object"
+      },
       "AuditEventIn": {
         "properties": {
           "action": {
@@ -11616,6 +11944,92 @@
           "observed_at"
         ],
         "title": "AuditEventIn",
+        "type": "object"
+      },
+      "AuditEventRow": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "client_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Kind"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "params": {
+            "title": "Params"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "title": "AuditEventRow",
         "type": "object"
       },
       "AuditEventsUploadRequest": {
@@ -14856,6 +15270,34 @@
           "reason"
         ],
         "title": "ChatLlmRuntime",
+        "type": "object"
+      },
+      "ChatModel": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seen_at": {
+            "title": "Seen At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "name",
+          "current",
+          "seen_at"
+        ],
+        "title": "ChatModel",
         "type": "object"
       },
       "ChatProbeResult": {
@@ -29931,6 +30373,87 @@
         "title": "LastDeposit",
         "type": "object"
       },
+      "LeaderboardRow": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_me": {
+            "title": "Is Me",
+            "type": "boolean"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "team_label": {
+            "title": "Team Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rank",
+          "display_name",
+          "team_label",
+          "active_days",
+          "sessions",
+          "is_me"
+        ],
+        "title": "LeaderboardRow",
+        "type": "object"
+      },
+      "LeaderboardTeam": {
+        "properties": {
+          "active_members": {
+            "title": "Active Members",
+            "type": "integer"
+          },
+          "avg_active_days": {
+            "title": "Avg Active Days",
+            "type": "number"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "participation_pct": {
+            "title": "Participation Pct",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "display_name",
+          "initials",
+          "members",
+          "active_members",
+          "avg_active_days",
+          "participation_pct"
+        ],
+        "title": "LeaderboardTeam",
+        "type": "object"
+      },
       "LedgerEntryView": {
         "properties": {
           "amount_usd": {
@@ -36442,6 +36965,20 @@
               }
             ]
           },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -36793,6 +37330,20 @@
                 "type": "null"
               }
             ]
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
           },
           "capabilities": {
             "anyOf": [
@@ -45628,6 +46179,371 @@
         "title": "SecretsRequest",
         "type": "object"
       },
+      "SelfAuditResponse": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "rows"
+        ],
+        "title": "SelfAuditResponse",
+        "type": "object"
+      },
+      "SelfSessionRow": {
+        "properties": {
+          "active_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Seconds"
+          },
+          "cache_creation_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Creation Tokens"
+          },
+          "cache_read_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Read Tokens"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "items_extracted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Extracted"
+          },
+          "mcp_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Calls"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "pipeline_status": {
+            "enum": [
+              "pending",
+              "processed",
+              "extracted"
+            ],
+            "title": "Pipeline Status",
+            "type": "string"
+          },
+          "primary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "boolean"
+          },
+          "session_file": {
+            "title": "Session File",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "subagent_dispatches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagent Dispatches"
+          },
+          "tokens_total": {
+            "title": "Tokens Total",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "tool_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Errors"
+          },
+          "user_messages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Messages"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Seconds"
+          }
+        },
+        "required": [
+          "session_file",
+          "tokens_total",
+          "processed",
+          "pipeline_status"
+        ],
+        "title": "SelfSessionRow",
+        "type": "object"
+      },
+      "SelfSessionsResponse": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SelfSessionRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "rows"
+        ],
+        "title": "SelfSessionsResponse",
+        "type": "object"
+      },
+      "SelfSyncResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "rows"
+        ],
+        "title": "SelfSyncResponse",
+        "type": "object"
+      },
+      "SelfTokensResponse": {
+        "properties": {
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/TokenModelRow"
+            },
+            "title": "By Model",
+            "type": "array"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/TokenDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "top_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/TokenTopSession"
+            },
+            "title": "Top Sessions",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TokenTotals"
+          }
+        },
+        "required": [
+          "days",
+          "daily",
+          "by_model",
+          "top_sessions",
+          "totals"
+        ],
+        "title": "SelfTokensResponse",
+        "type": "object"
+      },
       "SemanticAiContext": {
         "properties": {
           "anti_keywords": {
@@ -48016,6 +48932,16 @@
             },
             "title": "Attention",
             "type": "array"
+          },
+          "chat_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "restart": {
             "$ref": "#/components/schemas/RestartState"
@@ -54243,6 +55169,49 @@
         "title": "ToggleRequest",
         "type": "object"
       },
+      "TokenDay": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "sessions",
+          "total"
+        ],
+        "title": "TokenDay",
+        "type": "object"
+      },
       "TokenListItem": {
         "properties": {
           "created_at": {
@@ -54319,6 +55288,109 @@
         "title": "TokenListItem",
         "type": "object"
       },
+      "TokenModelRow": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cost_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Label"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "enum": [
+                  "session",
+                  "turn"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turns"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "TokenModelRow",
+        "type": "object"
+      },
       "TokenRequest": {
         "properties": {
           "email": {
@@ -54368,6 +55440,148 @@
           "role"
         ],
         "title": "TokenResponse",
+        "type": "object"
+      },
+      "TokenTopSession": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "primary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model"
+          },
+          "session_file": {
+            "title": "Session File",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_file",
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "TokenTopSession",
+        "type": "object"
+      },
+      "TokenTotals": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Complete"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total",
+          "sessions"
+        ],
+        "title": "TokenTotals",
         "type": "object"
       },
       "ToolApprovalAvailable": {
@@ -88959,7 +90173,7 @@
         ]
       },
       "post": {
-        "description": "Confirm one selected site/library/folder as a scope.\n\nCreates its collection on first confirmation \u2014 unless the same\n``source_scope_id`` was unticked earlier on this connection, in which\ncase its previous collection is re-adopted via :func:`remove_scope`'s\ntombstone (see :func:`_readopted_scope_collection_id`) rather than a\nduplicate minted. Re-confirming a LIVE scope (same\n``source_scope_id``) reuses that same collection (idempotent) and updates\n``display_path``/``anonymize``/``access_mode``/``drive_id`` in place \u2014 a\nrename or move in the source does not fork a second collection (\u00a76\napplied to the wizard's own bookkeeping). ``group_ids``, **if the field\nis present**, is the complete set of groups for this collection (step\n3): listed groups are granted, and any other group's grant on this\ncollection is revoked \u2014 EXCEPT a mirrored (sentinel-owned) grant, which\nthis checkbox can never touch (see the revoke loop below); \"stop\nmirroring\" is ``access_mode``, not a checkbox. The wizard's checkboxes\nare pre-checked from the grants that exist and its row warns the moment\nthe last one is unticked, so the screen already promises that unticking\nremoves access \u2014 making the handler additive-only meant the admin was\nshown a revocation that never happened. Omitting the field touches no\ngrant at all, which is what keeps a rename or an anonymize toggle from\nstripping access as a side effect.\n\n``access_mode='mirrored'`` (spec \u00a72.5) opts this scope into the\n``sharepoint-acl-sync`` job's reconciliation and REQUIRES ``drive_id``\n(``400 missing_drive_id`` otherwise \u2014 the sync needs both a drive id and\nan item id to address the scope root on Graph). Switching an already-\nmirrored scope back to ``manual`` deletes the sync's own sentinel-owned\ngrants for this collection and converts nothing \u2014 the admin re-grants\nmanually, same as any other scope that was never mirrored.\n\n``include_excluded_subtrees=true`` (2026-08-30 plan, Task 7) asks to\n\"include anyway\" a broken-inheritance subtree the\n``sharepoint-subtree-sweep`` job detected on this scope and excluded from\nthe crawl by default (spec \u00a73(b)). Refused with ``409\nmust_not_forbids_subtree_override`` under the ``must_not`` guarantee mode\n(the fail-closed default \u2014 \u00a71.2 disqualifies this override outright);\naccepted and audited (``sharepoint_acl.subtree_override``) under\n``should_not``. This handler writes that ONE audit row INSTEAD of\nrelying on the route's declared fallback action\n(``sharepoint_connection.scope_confirm``) for a request that turns the\noverride on \u2014 see the audit playbook's \"never write both for the same\nevent\" rule; every other confirm (no override transition) is still\ncovered by the fallback, unchanged.\n\n``min_modified`` (TCRD-296 gap #80) sets THIS scope's own \"modified\nsince\" crawl filter \u2014 ``None`` (the default) has it inherit the\nconnection-wide ``PATCH \u2026/extraction/crawl-config`` default, same as\nevery scope before this field existed. ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.",
+        "description": "Confirm one selected site/library/folder as a scope.\n\nCreates its collection on first confirmation \u2014 unless the same\n``source_scope_id`` was unticked earlier on this connection, in which\ncase its previous collection is re-adopted via :func:`remove_scope`'s\ntombstone (see :func:`_readopted_scope_collection_id`) rather than a\nduplicate minted. Re-confirming a LIVE scope (same\n``source_scope_id``) reuses that same collection (idempotent) and updates\n``display_path``/``anonymize``/``access_mode``/``drive_id`` in place \u2014 a\nrename or move in the source does not fork a second collection (\u00a76\napplied to the wizard's own bookkeeping). ``group_ids``, **if the field\nis present**, is the complete set of groups for this collection (step\n3): listed groups are granted, and any other group's grant on this\ncollection is revoked \u2014 EXCEPT a mirrored (sentinel-owned) grant, which\nthis checkbox can never touch (see the revoke loop below); \"stop\nmirroring\" is ``access_mode``, not a checkbox. The wizard's checkboxes\nare pre-checked from the grants that exist and its row warns the moment\nthe last one is unticked, so the screen already promises that unticking\nremoves access \u2014 making the handler additive-only meant the admin was\nshown a revocation that never happened. Omitting the field touches no\ngrant at all, which is what keeps a rename or an anonymize toggle from\nstripping access as a side effect.\n\n``access_mode='mirrored'`` is retired: it answers ``409\nmirrored_mode_retired`` unless this scope is already mirrored, in which\ncase re-confirming it keeps it in the\n``sharepoint-acl-sync`` job's reconciliation and REQUIRES ``drive_id``\n(``400 missing_drive_id`` otherwise \u2014 the sync needs both a drive id and\nan item id to address the scope root on Graph). Switching an already-\nmirrored scope back to ``manual`` deletes the sync's own sentinel-owned\ngrants for this collection and converts nothing \u2014 the admin re-grants\nmanually, same as any other scope that was never mirrored.\n\n``include_excluded_subtrees=true`` (2026-08-30 plan, Task 7) asks to\n\"include anyway\" a broken-inheritance subtree the\n``sharepoint-subtree-sweep`` job detected on this scope and excluded from\nthe crawl by default (spec \u00a73(b)). Refused with ``409\nmust_not_forbids_subtree_override`` under the ``must_not`` guarantee mode\n(the fail-closed default \u2014 \u00a71.2 disqualifies this override outright);\naccepted and audited (``sharepoint_acl.subtree_override``) under\n``should_not``. This handler writes that ONE audit row INSTEAD of\nrelying on the route's declared fallback action\n(``sharepoint_connection.scope_confirm``) for a request that turns the\noverride on \u2014 see the audit playbook's \"never write both for the same\nevent\" rule; every other confirm (no override transition) is still\ncovered by the fallback, unchanged.\n\n``min_modified`` (TCRD-296 gap #80) sets THIS scope's own \"modified\nsince\" crawl filter \u2014 ``None`` (the default) has it inherit the\nconnection-wide ``PATCH \u2026/extraction/crawl-config`` default, same as\nevery scope before this field existed. ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.",
         "operationId": "confirm_scope_api_admin_sharepoint_connections__connection_id__scopes_post",
         "parameters": [
           {
@@ -89032,7 +90246,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/scopes/bulk": {
       "patch": {
-        "description": "Flip ``access_mode`` on many of this connection's EXISTING scopes in\none call \u2014 the fast path for turning ACL mirroring on (or off) across a\nsite split across hundreds of bulk-added scopes, without a\n``POST \u2026/scopes`` round trip per scope (2026-09 fix).\n\nSelection: ``source_scope_ids`` (a specific list) XOR ``all: true``\n(every scope on the connection) \u2014 ``400 both_source_scope_ids_and_all``\n/ ``400 source_scope_ids_or_all_required`` otherwise. An id in\n``source_scope_ids`` that does not match any of this connection's\nscopes is reported ``{\"source_scope_id\", \"reason\": \"not_found\"}`` in\n``failed``, never a whole-request error.\n\nSwitching TO ``mirrored`` requires the scope to already carry a\n``drive_id`` (set at confirm time) \u2014 a scope confirmed before\n``drive_id`` existed, or a manual scope that never set one, is reported\n``{\"source_scope_id\", \"reason\": \"missing_drive_id\"}`` and left\nuntouched, same fail-closed posture as :func:`confirm_scope`'s own\n``400 missing_drive_id`` (batched here instead of aborting the whole\ncall). Switching mirrored -> manual deletes the sync's own\nsentinel-owned grants for that scope's collection (spec \u00a72.5, same as\n:func:`confirm_scope`) and converts nothing \u2014 the admin re-grants\nmanually.\n\nNever all-or-nothing: every targeted scope is updated or reported\nfailed independently \u2014 ``{\"updated\": [source_scope_id, ...], \"failed\":\n[{\"source_scope_id\", \"reason\"}, ...]}``.",
+        "description": "Flip ``access_mode`` on many of this connection's EXISTING scopes in\none call \u2014 the fast path for turning ACL mirroring off across a\nsite split across hundreds of bulk-added scopes, without a\n``POST \u2026/scopes`` round trip per scope (2026-09 fix). Mirrored mode is\nretired: asking for ``mirrored`` answers ``409 mirrored_mode_retired``\nand touches nothing when any selected scope is not already mirrored.\n\nSelection: ``source_scope_ids`` (a specific list) XOR ``all: true``\n(every scope on the connection) \u2014 ``400 both_source_scope_ids_and_all``\n/ ``400 source_scope_ids_or_all_required`` otherwise. An id in\n``source_scope_ids`` that does not match any of this connection's\nscopes is reported ``{\"source_scope_id\", \"reason\": \"not_found\"}`` in\n``failed``, never a whole-request error.\n\nSwitching TO ``mirrored`` requires the scope to already carry a\n``drive_id`` (set at confirm time) \u2014 a scope confirmed before\n``drive_id`` existed, or a manual scope that never set one, is reported\n``{\"source_scope_id\", \"reason\": \"missing_drive_id\"}`` and left\nuntouched, same fail-closed posture as :func:`confirm_scope`'s own\n``400 missing_drive_id`` (batched here instead of aborting the whole\ncall). Switching mirrored -> manual deletes the sync's own\nsentinel-owned grants for that scope's collection (spec \u00a72.5, same as\n:func:`confirm_scope`) and converts nothing \u2014 the admin re-grants\nmanually.\n\nNever all-or-nothing: every targeted scope is updated or reported\nfailed independently \u2014 ``{\"updated\": [source_scope_id, ...], \"failed\":\n[{\"source_scope_id\", \"reason\"}, ...]}``.",
         "operationId": "set_scopes_mode_api_admin_sharepoint_connections__connection_id__scopes_bulk_patch",
         "parameters": [
           {
@@ -89103,7 +90317,7 @@
         ]
       },
       "post": {
-        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"`` (2026-09 fix; every scope this call creates gets\nthe SAME mode, never a per-path choice) \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has at least\none scope with one set (reused from the first match) \u2014 a brand-new\nconnection with zero scopes (:func:`clone_connection`'s own starting\npoint) must supply it explicitly (``400 drive_id_required``\notherwise); a malformed one is a typed ``422`` (see\n:func:`_validate_graph_id`), same as ``POST \u2026/scopes``'s own\n``drive_id``.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
+        "description": "Confirm many site/library/folder paths as scopes in one call \u2014 the\nfast path for splitting one large SharePoint site across several\nconnections (each with its own crawl and facts jobs, so they run in\nparallel): resolve each admin-typed ``paths`` entry to a Graph drive\nitem (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and\nwrite a scope row for it, same shape :func:`confirm_scope` writes\n(``access_mode=body.access_mode`` \u2014 ``\"manual\"`` unless the caller\npasses ``\"mirrored\"``, which is retired and answers ``409\nmirrored_mode_retired`` before anything is created \u2014 and\n``include_excluded_subtrees=False``, the same default a single manual\nconfirm gets; #2032 made these round-trip through list/confirm and this\nendpoint honours the same contract) \u2014 minus the wizard's own\ngroup-grant step (``group_ids``), which stays a separate, deliberate\naction on each created scope. ``drive_id`` is always resolved before\nany scope is created (see below), so ``access_mode=\"mirrored\"`` never\nhits the ``400 missing_drive_id`` a single :func:`confirm_scope` call\ncan.\n\n``min_modified`` (TCRD-296 gap #80), when given, is stored as every\nscope THIS call creates' OWN \"modified since\" filter \u2014 a bulk default,\nnot a per-path choice (same one-shape-for-the-whole-batch rule\n``access_mode`` already applies). ``400 invalid_min_modified`` for\nanything that is not a parseable ISO ``YYYY-MM-DD`` date.\n\nNever all-or-nothing: every path is resolved and reported independently\nin the response, ``{\"created\": [...], \"skipped\": [...], \"failed\":\n[{\"path\", \"reason\"}]}`` \u2014\n\n* **created** \u2014 a fresh scope, collection minted (or re-adopted from a\n  matching untick tombstone, same as :func:`confirm_scope`) \u2014 UNLESS\n  ``body.collection_id``/``body.collection`` names a shared target, in\n  which case every scope this call creates routes there instead (no\n  per-path mint, no tombstone re-adoption); each entry is `{\"path\",\n  **scope}` (the same projection ``GET \u2026/scopes`` returns).\n* **skipped** \u2014 the path resolved to a ``source_scope_id`` ALREADY\n  present among this connection's scopes (the idempotency key\n  :func:`confirm_scope` itself uses) \u2014 ``{\"path\", \"source_scope_id\",\n  \"reason\": \"already_present\"}``.\n* **failed** \u2014 Graph could not resolve the path: ``{\"path\", \"reason\"}``\n  with ``reason`` one of ``\"not_found\"`` (404) or ``\"forbidden\"``\n  (403) \u2014 the same routine-permissions-fact classification\n  :func:`connectors.sharepoint.graph_client.search_folders` already\n  uses, never surfaced as a whole-request failure.\n\nAny OTHER Graph failure (401/429/5xx, a network fault) is not a\nper-path fact \u2014 it means the whole call is broken, same rule\n:func:`connectors.sharepoint.graph_client.search_folders` documents \u2014\nand aborts the remaining, unprocessed paths with a typed ``502\nsharepoint_graph_error``; whatever was already resolved and created\nbefore that point is still persisted (already-report paths are not\nrolled back by a later path's outage).\n\n``drive_id`` is required unless this connection already has at least\none scope with one set (reused from the first match) \u2014 a brand-new\nconnection with zero scopes (:func:`clone_connection`'s own starting\npoint) must supply it explicitly (``400 drive_id_required``\notherwise); a malformed one is a typed ``422`` (see\n:func:`_validate_graph_id`), same as ``POST \u2026/scopes``'s own\n``drive_id``.\n\n``collection_id``/``collection`` (mutually exclusive \u2014 ``400\nboth_collection_id_and_collection``) route every scope THIS call\ncreates to ONE shared collection instead of minting one per path \u2014 the\nfix for a large site otherwise forking across as many collections as\nthere are confirmed scopes across the split's several connections.\n``collection_id`` must name an existing, live collection\n(``404 collection_not_found`` otherwise); ``collection`` mints a new\none, by name. A path already ``skipped`` (already present) keeps\nwhatever collection it already owns \u2014 the shared target never moves an\nexisting scope.",
         "operationId": "bulk_add_scopes_api_admin_sharepoint_connections__connection_id__scopes_bulk_post",
         "parameters": [
           {
@@ -89677,7 +90891,7 @@
     },
     "/api/admin/sharepoint/connections/{connection_id}/subtree-sweep": {
       "post": {
-        "description": "Admin-triggered one-off run of the ``sharepoint-subtree-sweep`` job\nfor this connection (2026-08-31 plan, Task 8's \"re-check subtrees now\")\n\u2014 enqueues ``connectors.sharepoint.acl_sync.run_subtree_sweep`` (via\n``app/worker/kinds.py::_run_sharepoint_subtree_sweep``) with\n``{\"connection_id\": connection_id}``, the SAME mechanics as\n:func:`trigger_acl_sync`. The explicit-connection payload also bypasses\nthe job's own per-connection ``acl_sync.sweep_interval_days`` due-guard\n(:func:`connectors.sharepoint.acl_sync._sweep_due`), so this always\ntriggers a real sweep, never a same-day no-op.\n\n404 on an unknown/non-sharepoint connection BEFORE any other work. The\nrouter-level ``sharepoint.enabled`` gate (``_require_sharepoint_enabled``\nabove) already refuses the whole surface with ``409 feature_disabled``\nwhen the connector is off, so there is no separate per-route check here.\n\nDeduped on a STABLE per-connection idempotency key\n(:func:`_sweep_idempotency_key`) \u2014 a second trigger while one is already\nqueued/running for this connection gets ``409 sweep_already_running``\ninstead of a second job.",
+        "description": "Retired: always ``409 subtree_sweep_retired``. The subtree sweep\nremoved documents whose permissions it could not classify, so it no\nlonger runs on demand or on a schedule. Exclusions it already recorded\nstay on their scopes. ``404`` on an unknown or non-SharePoint\nconnection first.",
         "operationId": "trigger_subtree_sweep_api_admin_sharepoint_connections__connection_id__subtree_sweep_post",
         "parameters": [
           {
@@ -118104,9 +119318,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Self Queries Api Me Stats Queries Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfAuditResponse"
                 }
               }
             },
@@ -118205,9 +119417,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Self Sessions Api Me Stats Sessions Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfSessionsResponse"
                 }
               }
             },
@@ -118231,6 +119441,80 @@
           }
         },
         "summary": "List Self Sessions",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/stats/summary": {
+      "get": {
+        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nand the time of the caller's last ``agnes push`` session upload. A\nleaderboard that names other people is audited as\n``usage.leaderboard_view``.",
+        "operationId": "get_activity_summary_api_me_stats_summary_get",
+        "parameters": [
+          {
+            "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Activity Summary",
         "tags": [
           "me"
         ]
@@ -118328,9 +119612,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Self Sync Activity Api Me Stats Sync Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfSyncResponse"
                 }
               }
             },
@@ -118398,9 +119680,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Tokens Api Me Stats Tokens Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfTokensResponse"
                 }
               }
             },
@@ -128848,6 +130128,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only active (true) or only deactivated (false) accounts",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only active (true) or only deactivated (false) accounts",
+              "title": "Active"
             }
           },
           {

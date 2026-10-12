@@ -775,6 +775,13 @@ FIELDS: dict[str, _Field] = {
         "tier": "advanced",
         "help": "How many filtered runs one backing account or viewer may start per hour across all reports. 0 means no cap.",
     },
+    "artifacts.limits.viewer_results_per_query": {
+        "label": "Per-reader results kept per query",
+        "area": "server",
+        "group": "Integrations",
+        "tier": "advanced",
+        "help": "How many recent per-reader results of each query stay inspectable by id, 1 to 50.",
+    },
     "artifacts.limits.max_filtered_cache_bytes_per_artifact": {
         "label": "Filtered result cache per report",
         "area": "server",

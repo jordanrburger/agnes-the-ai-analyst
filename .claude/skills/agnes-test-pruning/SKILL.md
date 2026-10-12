@@ -56,6 +56,9 @@ it only removes copies.
 
 ## 5. Bookkeeping
 
+- **Ratchet counts.** If the deleted or fixed test was one of the frozen cases in
+  `tests/test_value_ratchet_frozen.json`, `tests/test_test_value_ratchet.py::test_frozen_counts_match_the_suite`
+  fails until you lower that file's count. Lower it; never raise it to make room for a new case.
 - **Helpers.** Delete a fixture or helper your deletions left unused, and nothing else.
 - **References.** `git grep` the deleted test's name across the repo: docs, runbooks and other tests
   sometimes cite it.

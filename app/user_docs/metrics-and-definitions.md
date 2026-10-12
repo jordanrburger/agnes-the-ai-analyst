@@ -43,15 +43,15 @@ An approval also records a maximum age for a number, and whether an admin approv
 
 #### Approving a metric
 
-Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner.
+Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym, id (a part of it is enough) or domain, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. While it is active the page says what the view means, and each row shows why it is there: **No owner**, **Approval lapsed** or **Your approval needed**. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner by searching for a person by name or email. Admins reach the request queue from the **Certification requests** link beside the search box.
 
 Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
 
 - the registered table and the aggregate, which you cannot change
-- the time column, the grains (day, week, month) and the breakdown dimensions
+- the time column (the date column that says when each row happened), the grains (day, week, month) and the breakdown dimensions; when the metric declares a daily, weekly or monthly grain, that grain is preselected
 - **Convert text to date**, for a time column that is stored as text
 - the required predicates, which are combined with AND and apply to every number
-- the maximum age of a number: 1 hour, 6 hours, 24 hours or 7 days
+- the maximum age of a number: 1 hour, 6 hours, 24 hours (the default) or 7 days
 
 The time column must be a date or timestamp column; a text column is refused as not temporal. If the table's time column is text, choose **Convert text to date** (or **Convert text to timestamp**, or `--time-column-cast DATE|TIMESTAMP` in `agnes admin metrics approval-preview` and `"time_column_cast"` in the contract file of `agnes admin metrics approve`). Every number from such a metric then also counts the rows whose time value cannot be converted: while any remain, the number is shown as unverified (`invalid_time_values`) rather than silently leaving those rows out, and the approval preview and the certified query coupling report the count to the owner or an admin. If the preview says the column metadata is not available, refresh the table's profile and preview again.
 
@@ -83,7 +83,7 @@ Placeholders are written `$name` and are declared with a type (`string`, `int`, 
 
 Open [Certified queries](/certified-queries) to see every query you can read with its linked metric, owner, state and certification time. Search by title, slug, question or metric, narrow the list by **Owner** (All, Mine) and **State** (All, Certified, Stale, Not certified), and use **Load more** to see further queries. Click a query to open it: the **Definition** section shows the question, the SQL, the parameters and a link to its metric, and the **Certification** section shows the state and, for the owner or an admin, the saved reference run. A metric's own page lists the certified queries linked to it.
 
-The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an absolute or relative tolerance, tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
+The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an allowed difference, either absolute or as a percentage (1 means 1%; when both are set the larger allowance applies), tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
 
 ### Requesting certification
 
@@ -91,7 +91,7 @@ If a metric has no approval, or you need a number that no metric or certified qu
 
 You can attach the number you expect (at most 500 characters), and a request filed from an artifact remembers which artifact and query prompted it. Never put real result values in the request. If an open request already covers the same metric or description, your request is added to it as a vote instead of creating a second one, and `agnes certification-request vote <id>` does the same on its own.
 
-An admin works the queue under **Requests** in the metric catalog or with `agnes certification-request list`, and resolves each request as an approved metric, a certified query, a duplicate of another request or declined. You are notified when a request you filed or voted for is resolved.
+An admin works the queue under **Certification requests** in the metric catalog, where each request shows a short id and a link to the artifact that reported it, or with `agnes certification-request list`, and resolves each request as an approved metric, a certified query, a duplicate of another request or declined. You are notified when a request you filed or voted for is resolved.
 
 ### Glossary terms
 

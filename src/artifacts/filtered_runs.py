@@ -4,11 +4,11 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from src.artifacts import provenance, reader_filters, verified_metrics
+from src.artifacts import provenance, reader_filters, result_records, verified_metrics
 from src.artifacts.errors import ArtifactError
 from src.artifacts.live_data import _LAPSE_TEXT, LiveDataService, _is_authorization_failure
 from src.artifacts.queries import Query
@@ -42,10 +42,6 @@ def _entry_key(run_key: str) -> str:
     return f"artfr:{run_key}"
 
 
-def _result_key(result_id: str) -> str:
-    return f"artfr-r:{result_id}"
-
-
 def _lease_name(run_key: str) -> str:
     return f"artfr-lock:{run_key}"
 
@@ -68,6 +64,10 @@ class FilteredRuns:
     @property
     def cache(self) -> Any:
         return self.live.cache
+
+    @property
+    def index(self) -> result_records.ResultIndex:
+        return result_records.ResultIndex(self.cache, result_records.FILTERED_INDEX_PREFIX)
 
     def _limit(self, name: str, default: int) -> int:
         return int(self.live.limits.get(name, default) or 0)
@@ -433,7 +433,7 @@ class FilteredRuns:
                 stored = self._load(key)
                 if stored is not None and stored.get("result_id") == value[2]:
                     self.cache.kv_delete(_entry_key(key))
-                self.cache.kv_delete(_result_key(str(value[2])))
+                self.cache.kv_delete(f"{result_records.FILTERED_INDEX_PREFIX}:{value[2]}")
         return live
 
     def _full_error(self) -> ArtifactError:
@@ -444,7 +444,9 @@ class FilteredRuns:
             hint="try again in a few minutes, or raise artifacts.limits.max_filtered_cache_bytes_per_artifact",
         )
 
-    def _reserve_bytes(self, artifact_id: str, run_key: str, size: int, ttl_s: int, result_id: str | None = None) -> None:
+    def _reserve_bytes(
+        self, artifact_id: str, run_key: str, size: int, ttl_s: int, result_id: str | None = None
+    ) -> None:
         cap = self._limit("max_filtered_cache_bytes_per_artifact", 33554432)
         if not cap:
             return
@@ -493,7 +495,7 @@ class FilteredRuns:
             self.live._assert_result_size(raw.encode("utf-8"))
             self._reserve_bytes(artifact["id"], plan.run_key, len(raw), plan.ttl_s, entry["result_id"])
             self._save(plan.run_key, entry, plan.ttl_s)
-            self.cache.kv_set(_result_key(entry["result_id"]), plan.run_key, ttl_s=plan.ttl_s)
+            self.index.put(entry["result_id"], plan.run_key, plan.ttl_s)
             return entry
         except Exception as exc:  # noqa: BLE001
             message = self.live._error_text(exc)
@@ -528,7 +530,7 @@ class FilteredRuns:
         before = provenance.read_versions(tables, registry_rows)
         with bq_references.collect_source_bases() as bases:
             result = live._run(query, user, shared_identity=shared, http_request=http_request, sql=sql)
-        result_id = uuid4().hex
+        scope = result_records.execution_scope(getattr(result, "row_scope", None))
         evidence = None
         if shared:
             invalid_time = verified_metrics.invalid_time_value_count(
@@ -538,9 +540,10 @@ class FilteredRuns:
                 ),
             )
             after = provenance.read_versions(tables, registry_rows)
-            evidence = verified_metrics.build_evidence(
-                resolution, provenance.pinned_through_run(before, after), clock, invalid_time
+            evidence = result_records.run_evidence(
+                resolution, provenance.pinned_through_run(before, after), clock, None, scope, invalid_time
             )
+        core = result_records.result_core(result, clock=clock, ttl_s=plan.ttl_s, evidence=evidence, scope=scope)
         echo = resolution.compiled.params_echo
         return {
             "status": "ready",
@@ -552,14 +555,7 @@ class FilteredRuns:
             "approval_id": plan.approval_id,
             "filter_keys": list(plan.filter_keys),
             "used_range": plan.used_range,
-            "columns": list(result.columns),
-            "rows": [list(row) for row in result.rows],
-            "row_count": len(result.rows),
-            "truncated": bool(result.truncated),
-            "computed_at": clock.isoformat(),
-            "expires_at": (clock + timedelta(seconds=plan.ttl_s)).isoformat(),
-            "result_id": result_id,
-            "evidence": evidence,
+            **core,
             "echo": {"filters": echo.get("filters"), "time_range": echo.get("time_range")},
             "tables": tables,
             "policies": dependencies["policies"],
@@ -610,7 +606,7 @@ class FilteredRuns:
 
     def numbers_item(self, artifact: dict, result_id: str, reader: dict | None) -> dict:
         now = _now()
-        run_key = self.cache.kv_get(_result_key(result_id))
+        run_key = self.index.get(result_id)
         entry = self._load(run_key) if run_key else None
         if (
             entry is None

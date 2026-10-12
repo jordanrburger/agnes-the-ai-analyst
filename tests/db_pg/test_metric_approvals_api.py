@@ -301,6 +301,10 @@ def test_catalog_summary_filters_and_attention_preset(approvals_env):
     assert _ids(_catalog(client, admin_token, owner="mine")) == {METRIC_ID}
     assert _ids(_catalog(client, admin_token, owner="unassigned")) == {"ops/tickets"}
     assert _ids(_catalog(client, admin_token, q="mrr")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, q="revenue/m")) == {METRIC_ID}
+    assert _ids(_catalog(client, admin_token, q="OPS")) == {"ops/tickets"}
+    reasons = {r["id"]: r["attention_reasons"] for r in payload["metrics"]}
+    assert reasons == {METRIC_ID: ["your_approval_needed"], "ops/tickets": ["no_owner"]}
     assert payload["facets"]["model"] == {}
     assert payload["facets"]["no_model"] == {"count": 2}
     assert _ids(_catalog(client, admin_token, no_model="true")) == {METRIC_ID, "ops/tickets"}

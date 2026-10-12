@@ -84,6 +84,7 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
         "max_filtered_runs_per_hour",
         "max_filtered_runs_per_identity_per_hour",
         "max_filtered_cache_bytes_per_artifact",
+        "viewer_results_per_query",
     }
     assert set(fields["chat"]["fields"]) == {"enabled", "selection_images"}
     assert fields["chat"]["fields"]["enabled"]["default"] is False

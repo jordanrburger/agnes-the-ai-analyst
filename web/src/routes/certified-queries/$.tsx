@@ -39,6 +39,7 @@ function CertifiedQueryDetailRoute() {
       badges: <StateBadge state={row.certification.state} />,
       body: (
         <CertificationSection
+          api={api}
           client={client}
           row={row}
           isAdmin={bootstrap.user.is_admin}

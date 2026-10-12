@@ -22,6 +22,7 @@ JOB_TERMINAL = ("done", "failed", "dead", "cancelled")
 OPEN_PROPOSALS = ("drafted", "evaluating", "unverified", "verified")
 CHECKING = ("drafted", "evaluating")
 SIGNAL_PAGE = 200
+CHECK_JOB = "corporate-memory-check"
 
 
 class IngestFailed(RuntimeError):
@@ -245,19 +246,53 @@ class Driver:
     def decide(self, proposal_id: str, body: dict, *, token: str | None = None) -> dict:
         return dict(self.admin.request("PATCH", f"/api/memory/proposals/{proposal_id}", token=token, json=body).json())
 
+    def bundle_items(self, person: Person) -> list[dict]:
+        body = self.admin.request("GET", "/api/memory/bundle", token=person.pat).json()
+        return [{"id": i["id"], "revision": i.get("revision")} for i in body.get("approved") or []]
+
+    def messages(self, person: Person, session_id: str) -> list[dict]:
+        return list(self.admin.request("GET", f"/api/chat/sessions/{session_id}/messages", token=person.pat).json())
+
+    def item(self, item_id: str) -> dict:
+        return dict(self.call("GET", f"/api/memory/items/{item_id}"))
+
     def items(self, status: str | None = None) -> list[dict]:
         params: dict[str, Any] = {"limit": 200}
         if status:
             params["status"] = status
         return list(self.call("GET", "/api/memory/items", params=params)["items"])
 
-    def wait_for_checks(self, *, timeout_s: float) -> list[str]:
+    def _checking(self) -> dict[str, str]:
+        return {p["id"]: str(p.get("status")) for status in CHECKING for p in self.proposals(status=status)}
+
+    def _active_check_jobs(self) -> list[str]:
+        return [
+            job["id"]
+            for status in ("queued", "running")
+            for job in self.call("GET", "/api/jobs", params={"kind": CHECK_JOB, "status": status})["jobs"]
+        ]
+
+    def _wait_job(self, job_id: str, deadline: float) -> None:
+        while time.monotonic() < deadline:
+            if self.call("GET", f"/api/jobs/{job_id}")["job"]["status"] in JOB_TERMINAL:
+                return
+            time.sleep(10)
+
+    def wait_for_checks(self, *, timeout_s: float, stall_ticks: int = 2) -> list[str]:
         deadline = time.monotonic() + timeout_s
-        while True:
-            waiting = [p["id"] for status in CHECKING for p in self.proposals(status=status)]
-            if not waiting or time.monotonic() > deadline:
-                return waiting
-            time.sleep(20)
+        stalled = 0
+        waiting = self._checking()
+        while waiting and time.monotonic() < deadline and stalled < stall_ticks:
+            active = self._active_check_jobs()
+            if active:
+                for job_id in active:
+                    self._wait_job(job_id, deadline)
+            else:
+                self.run_job(CHECK_JOB, timeout_s=max(60.0, deadline - time.monotonic()))
+            after = self._checking()
+            stalled = stalled + 1 if after == waiting and not active else 0
+            waiting = after
+        return sorted(waiting)
 
     def signals(self) -> dict[str, list[dict]]:
         from src.session_analysis.signals import SIGNAL_KINDS

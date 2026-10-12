@@ -927,7 +927,17 @@ def _run_internal_query(
         rows=serializable,
         row_count=len(serializable),
         truncated=truncated,
+        row_scope=None if is_admin else _internal_row_scope(internal_refs),
     )
+
+
+def _internal_row_scope(internal_refs: list[str]) -> dict:
+    ids = list(dict.fromkeys(internal_refs))
+    names = ", ".join(f"'{i}'" for i in ids)
+    return {
+        "policied_tables": ids,
+        "note": f"rows in {names} are limited to your own rows — this is your slice, not the whole table",
+    }
 
 
 # Functions that take `FROM` as an *argument separator* rather than a clause
