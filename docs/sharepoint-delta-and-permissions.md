@@ -564,7 +564,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
-- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M).
+- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L), User.Read.All alone for a user-side snapshot (E-M); the combined app on the mirror library, a hidden-membership site group, and site metadata readable without a grant (E-N).
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
@@ -938,6 +938,32 @@ security group research-delta-sec3; `research-delta-u1` is in sec1, and sec1 is 
 - So User.Read.All alone is enough for a user-side snapshot that needs ids only. `[OBSERVED EM]`
 - Side effect: a group's last owner cannot be removed (CLI and Graph 400), so u3 stays owner of sec3
   until the research cleanup deletes the group. `[OBSERVED EM]`
+
+### 12.5 E-N: the O2 app on mirror-a, and a hidden-membership site group, 2026-10-12 13:53-14:10 UTC
+
+Setup for the #4178 slice 2 end-to-end check. App research-delta-spboth (Graph Sites.Selected + User.Read.All, SharePoint
+Sites.Selected; token roles checked) got site role `read` on /sites/mirror-a. On fixture `C/c-notes.docx` inheritance was
+broken with entries copied, and a new site group `e2e-hidden-members` (id 418, only members can view membership, member
+e2e-p-none) got Read. e2e-p-disabled was disabled.
+
+| call (as) | state | result |
+|---|---|---|
+| Graph item `/permissions`, drive `delta` on mirror-a (spboth) | grant `read` | 200, 200 [OBSERVED E-N] |
+| SharePoint REST `sitegroups` on mirror-a (spboth) | grant `read` | 200 [OBSERVED E-N] |
+| SharePoint REST `sitegroups(418)/users`, hidden group (spboth; also sprest with Sites.Read.All) | grant `read` | 403, 403 [OBSERVED E-N] |
+| Graph `/permissions` of c-notes.docx (lab) | — | ordinary `siteGroup` entry for e2e-hidden-members, roles `read` [OBSERVED E-N] |
+| p-none opens c-notes.docx (delegated) | member of hidden group | 200 [OBSERVED E-N] |
+| Graph `GET /sites/{path}` and `/sites/{id}` (with or without `$select`) on sites with NO grant (spboth, app ~6 h old, holding a grant on mirror-a) | no grant | 200 with site metadata [OBSERVED E-N] |
+| Graph `/sites/{id}/drives`, `/sites/{id}/lists` on a site with NO grant (spboth) | no grant | 200 with an EMPTY `value` [OBSERVED E-N] |
+| Graph `/drive/root/children`, SharePoint REST `/_api/web` on sites with NO grant (spboth) | no grant | 403, 403 [OBSERVED E-N] |
+
+Conclusion: the O2 app reads mirror-a through both APIs with one `read` grant. It cannot read the members of an
+"only members can view membership" group, so that group stays an unresolvable principal. Graph Sites.Selected without a
+grant returns the site's own metadata (200) and empty drive and list collections (200, `value: []`), but no content
+(403). So neither a 200 on the site lookup nor a 200 on `/drives` proves a grant: check for a non-empty drive list or a
+content read. In E-J (08:29 UTC, app ~40 min old, no grant anywhere) the exact same `/sites/{id}?$select=id,displayName`
+call returned 403; at 14:12 it returned 200. Two things changed in between, and E-N cannot tell which one caused it: the
+app's age, and the app now holding a grant on another site (mirror-a).
 
 ## Appendix: independent validation (main session)
 
