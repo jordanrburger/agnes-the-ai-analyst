@@ -5644,6 +5644,7 @@ results. The CLI is `agnes certified-query`; agents read through the MCP tools
 
 - /api/certification-requests
 - /api/certification-requests/suggestions
+- /api/certification-requests/prefill
 - /api/certification-requests/{request_id}/vote
 - /api/admin/certification-requests
 - /api/admin/certification-requests/{request_id}/resolve
@@ -5657,6 +5658,12 @@ answers a typed `501 requires_postgres_backend`.
   `{metrics, certified_queries, requests}`: metrics (with their approval state) and certified
   queries whose tables the caller can read, and open requests for the same ask. Nothing the
   caller cannot read is searched. Offer these before filing.
+- `GET /api/certification-requests/prefill?artifact=&version=&query=&result=` (any signed-in caller
+  who can read the artifact, `404 artifact_not_found` otherwise) resolves the hints a report's
+  "Request certification" link carries into `{artifact_id, artifact_title, version_number, query_name,
+  result_id, target}`. The query string is only a set of hints: the version, query and result id come
+  back only when they exist and the result is the caller's own, and `target` is the metric or
+  certified query the entry is bound to, when the caller can read it (`null` for an author's own SQL).
 - `POST /api/certification-requests` (any signed-in caller, a person or an agent) takes
   `question`, exactly one of `metric_id`, `certified_query_id` or `proposed_metric_description` (`422 single_target_required` otherwise),
   an optional `example_expected_value` (at most 500 characters) and an optional

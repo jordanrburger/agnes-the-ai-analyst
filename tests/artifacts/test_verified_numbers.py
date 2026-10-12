@@ -503,3 +503,58 @@ def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_cli
     )
     refused = reader_client.get("/p/sharE1/numbers", headers={**navigation, "authorization": f"Bearer {token}"})
     assert refused.status_code == 403
+
+
+def test_the_inspection_page_wears_the_instance_brand_and_offers_certification_only_where_it_helps():
+    from html.parser import HTMLParser
+    from urllib.parse import parse_qs, urlparse
+
+    from app.artifacts import pages
+
+    class Links(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.hrefs = []
+
+        def handle_starttag(self, tag, attrs):
+            if (
+                tag == "a"
+                and dict(attrs).get("class") == "primary"
+                and "requests/new" in (dict(attrs).get("href") or "")
+            ):
+                self.hrefs.append(dict(attrs)["href"])
+
+    def links(page):
+        parser = Links()
+        parser.feed(page)
+        return [(urlparse(h), parse_qs(urlparse(h).query)) for h in parser.hrefs]
+
+    def item(name, status, reason, result_id=None):
+        verification = {"status": status, "reason": reason, "kind": "sql", "result_id": result_id}
+        return {"name": name, "columns": [], "rows": [], "total_rows": 0, "verification": verification}
+
+    request = {"origin": "https://main.example.com", "artifact_id": "a1", "version": 3}
+    page = pages.numbers_page(
+        "sharE1",
+        "Report",
+        [
+            item("author_sql", "unverified", "sql_entry"),
+            item("old_data", "lapsed", "data_too_old", "res1"),
+            item("broken_check", "lapsed", "check_mismatch", "res3"),
+            item("good", "verified", None, "res2"),
+        ],
+        brand="<b>Acme</b>",
+        request=request,
+    )
+    assert "<b>Acme</b>" not in page and "Agnes" not in page
+    found = links(page)
+    assert len(found) == 1
+    url, query = found[0]
+    assert url.netloc == "main.example.com" and url.path == "/metric-catalog/requests/new"
+    assert query == {"artifact": ["a1"], "query": ["author_sql"], "version": ["3"]}
+
+    lapsed = item("withdrawn", "lapsed", "approval_revoked")
+    lapsed["error"] = "withdrawn"
+    lapsed["result_id"] = "res9"
+    ((_, query),) = links(pages.numbers_page("sharE1", "Report", [lapsed], request=request))
+    assert query["result"] == ["res9"] and query["query"] == ["withdrawn"]

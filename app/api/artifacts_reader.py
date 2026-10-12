@@ -3539,7 +3539,7 @@ def numbers(
     Needs a signed-in reader session: an anonymous caller, and the data
     token the document's own script holds, are refused. SQL and the tables it
     read are shown only to a reader who may read every one of those tables."""
-    from app.instance_config import get_metric_governance_enabled
+    from app.instance_config import get_instance_brand_short, get_metric_governance_enabled
     from src.artifacts.audience import require_audience
 
     if not get_metric_governance_enabled():
@@ -3566,8 +3566,21 @@ def numbers(
         items = _viewer_numbers(live, runs, ctx, request, result)
     for item in items:
         item.setdefault("mode", data_mode)
+        if result:
+            item["result_id"] = result
     response = HTMLResponse(
-        pages.numbers_page(ctx.share_id, str(artifact["title"]), items, base_url=_host_origin()),
+        pages.numbers_page(
+            ctx.share_id,
+            str(artifact["title"]),
+            items,
+            base_url=_host_origin(),
+            brand=get_instance_brand_short(),
+            request={
+                "origin": main_origin(),
+                "artifact_id": artifact["id"],
+                "version": artifact.get("head_version"),
+            },
+        ),
     )
     apply_chrome_headers(response)
     response.headers["cache-control"] = "private, no-store"

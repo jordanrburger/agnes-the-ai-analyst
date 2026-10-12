@@ -14594,6 +14594,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/certification-requests/prefill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Certification Request Prefill
+         * @description Resolve the hints a report's "Request certification" link carries.
+         *
+         *     The query string is only a set of hints. The artifact must be readable by the
+         *     caller; the version, the query and the result id come back only when they
+         *     exist and belong to this caller, and the target is the metric or certified
+         *     query the entry is bound to, when the caller may read it.
+         */
+        get: operations["certification_request_prefill_api_certification_requests_prefill_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/certification-requests/suggestions": {
         parameters: {
             query?: never;
@@ -34452,6 +34477,20 @@ export interface components {
             /** Version Number */
             version_number?: number | null;
         };
+        /** CertificationRequestPrefill */
+        CertificationRequestPrefill: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Artifact Title */
+            artifact_title: string;
+            /** Query Name */
+            query_name?: string | null;
+            /** Result Id */
+            result_id?: string | null;
+            target?: components["schemas"]["PrefillTarget"] | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
         /** CertificationRequestResolveBody */
         CertificationRequestResolveBody: {
             /**
@@ -44175,6 +44214,18 @@ export interface components {
         PreferredLanguage: {
             /** Language */
             language?: ("cs" | "en") | null;
+        };
+        /** PrefillTarget */
+        PrefillTarget: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "metric" | "certified_query";
+            /** Label */
+            label: string;
         };
         /**
          * PreviewAgentRequest
@@ -79412,6 +79463,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CertificationRequestFiled"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    certification_request_prefill_api_certification_requests_prefill_get: {
+        parameters: {
+            query: {
+                artifact: string;
+                version?: number | null;
+                query?: string | null;
+                result?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CertificationRequestPrefill"];
                 };
             };
             /** @description Not authenticated */

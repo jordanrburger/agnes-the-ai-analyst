@@ -15005,6 +15005,67 @@
         "title": "CertificationRequestOccurrence",
         "type": "object"
       },
+      "CertificationRequestPrefill": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "artifact_title": {
+            "title": "Artifact Title",
+            "type": "string"
+          },
+          "query_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrefillTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "artifact_title"
+        ],
+        "title": "CertificationRequestPrefill",
+        "type": "object"
+      },
       "CertificationRequestResolveBody": {
         "properties": {
           "resolution_kind": {
@@ -42703,6 +42764,33 @@
           }
         },
         "title": "PreferredLanguage",
+        "type": "object"
+      },
+      "PrefillTarget": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "metric",
+              "certified_query"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "label"
+        ],
+        "title": "PrefillTarget",
         "type": "object"
       },
       "PreviewAgentRequest": {
@@ -105150,6 +105238,124 @@
           }
         },
         "summary": "File Certification Request",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
+    "/api/certification-requests/prefill": {
+      "get": {
+        "description": "Resolve the hints a report's \"Request certification\" link carries.\n\nThe query string is only a set of hints. The artifact must be readable by the\ncaller; the version, the query and the result id come back only when they\nexist and belong to this caller, and the target is the metric or certified\nquery the entry is bound to, when the caller may read it.",
+        "operationId": "certification_request_prefill_api_certification_requests_prefill_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "artifact",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Artifact",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Query"
+            }
+          },
+          {
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Result"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequestPrefill"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certification Request Prefill",
         "tags": [
           "certification-requests"
         ]

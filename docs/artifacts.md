@@ -1139,7 +1139,11 @@ allowlist with no author callbacks.
   by query plus canonical selection, ignores a response for an older
   selection, shows a pending card while the run is out (never new selection
   over old rows), and prints the selection echoed by the result. A query
-  that does not allow the dimension shows *Filter not applicable*; a KPI
+  that does not allow the dimension names why in the card: the manifest entry
+  carries `reader_filter_reasons` (dimension to `owner_disallowed`,
+  `not_a_contract_dimension` or `entry_not_opted_in`) and
+  `reader_time_range_reason`, derived next to `FilteredRuns._policy()`, and the
+  server still refuses what the policy does not allow; a KPI
   target that does not follow the selection says so. The chip and the
   *Check numbers* link bind to the filtered result's `result_id`
   (`/numbers?result=<id>`; the docked frame passes the id in the
@@ -4753,3 +4757,18 @@ The scheduler triggers all three together, daily at 05:45
 artifacts/gc`). Trigger the same sweep on demand with `agnes admin
 artifacts gc` or the `admin_artifacts_gc` MCP tool — both enqueue the
 identical three job kinds the scheduler does.
+
+
+### Requesting certification from a report
+
+The trusted `/p/{share_id}/numbers` page explains why a number is not verified
+and, when certification would help (an author's own SQL, a withdrawn approval,
+a changed definition, or data Agnes cannot trace), links to
+`{main origin}/metric-catalog/requests/new?artifact=&version=&query=&result=`.
+The query string is only hints: `GET /api/certification-requests/prefill`
+re-authorizes the artifact for the signed-in caller and returns the version,
+query, result id and bound metric or certified query only when they exist and
+the result belongs to that caller. The form runs suggestions, makes the reader
+confirm the target, and files through `POST /api/certification-requests` with
+the occurrence, so a duplicate becomes a vote that keeps it. The reader menu
+stays navigation-only; sandbox and CSP are unchanged.

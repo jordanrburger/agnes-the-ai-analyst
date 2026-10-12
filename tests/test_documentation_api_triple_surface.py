@@ -1548,6 +1548,13 @@ _EXEMPT: dict[str, str] = {
         "is an admin-console action; there is no analyst/agent workflow "
         "that browses individual file grant candidates by name"
     ),
+    "/api/certification-requests/prefill": (
+        "browser-only support for the certification request form opened from a "
+        "report's trusted numbers page: it resolves the link's artifact, "
+        "version, query and result hints against the signed-in reader. Agents "
+        "and the CLI file a request directly with the target they already know "
+        "(`agnes certification-request file`, `certification_request_file`)"
+    ),
     "/api/chat/citation": (
         "one browser-shaped read behind the chat's citation panel (#2258) — "
         "'what should the panel beside this answer show for this chip'. It "

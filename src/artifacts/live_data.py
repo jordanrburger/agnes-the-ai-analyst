@@ -210,15 +210,17 @@ class LiveDataService:
         if not get_metric_governance_enabled():
             return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
-        if query.metric is None or not (query.reader_filters or query.reader_time_range):
+        if query.metric is None:
             return capability
         from src.artifacts.filtered_runs import FilteredRuns
 
+        runs = FilteredRuns(self)
         try:
-            _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
+            _approval, allowed, allow_range = runs._policy(query)
+            reasons = runs.policy_reasons(query)
         except Exception:
             return capability
-        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range}
+        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range, **reasons}
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
@@ -923,6 +925,27 @@ class LiveDataService:
         if hold is None:
             return None
         return str(hold.get("message") or "per-reader data is held for this report")
+
+    def viewer_inspection_hold(self, artifact: dict, user: dict | None, http_request: Any = None) -> bool:
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
+            return self.viewer_inspection_gate(artifact, user, http_request) is not None
+        except (ArtifactError, SourceAccessRefusal):
+            return True
+
+    def owned_viewer_result_query(
+        self, artifact: dict, result_id: str, user: dict | None, http_request: Any = None
+    ) -> str | None:
+        from src.source_access.refusals import SourceAccessRefusal
+
+        try:
+            found = self.get_viewer_result(artifact, result_id, user, http_request=http_request)
+        except (ArtifactError, SourceAccessRefusal):
+            return None
+        if found.get("state") != "ready":
+            return None
+        return str(found.get("query") or "") or None
 
     def get_viewer_result(
         self,

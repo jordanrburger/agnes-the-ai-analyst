@@ -465,13 +465,26 @@ a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
 {{ brand }}'s statement about where the number comes from (*Verified
 calculation · your data* when the reader's access limits what it covered). A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
-Open *Check numbers* in the document menu to see the proof.
+Open *Check numbers* in the document menu to see the proof. For a number that
+is not verified, that page says why (the data is too old, it reads a remote
+table, it comes from the author's own SQL, or its approval was withdrawn) and
+what to do next: refresh the numbers, ask the author to change the report, or,
+when certification would help, choose **Request certification**. That opens a
+short form where you choose what the number should come from, an existing
+metric, a certified query or a new metric you describe. The report you came
+from is recorded with the request, and if someone already asked for the same
+thing your request is added to theirs as a vote.
+
+In a report built from the starter, key numbers sit in a grid that wraps on a
+narrow screen, and the kit keeps cards, tables and charts inside their
+container; a design system can restyle the grid and card sizes.
 
 A report can also offer filters, such as a region or a period. Choosing one
 re-runs the numbers it covers and shows what was applied; while it runs the
 cards say so instead of showing old numbers. A card the filter does not
-apply to says *Filter not applicable*, and a target that ignores the filter
-says so. *Reset* returns to the report as published, and *Check numbers*
+apply to says which restriction stops it: the metric's owner has switched that
+filter off, the number does not support that dimension, or the report does not
+offer that filter for it. A target that ignores the filter says so. *Reset* returns to the report as published, and *Check numbers*
 opens the proof of exactly the filtered result.
 
 **For authors: binding charts to their data.** For **Pick** and **Region**
