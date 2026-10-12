@@ -12166,6 +12166,15 @@ def _artifact_backing_accounts() -> list[dict]:
     return accounts
 
 
+def _mark_unreadable_tables(accounts: list[dict], svc: Any, pub: dict) -> None:
+    for account in accounts:
+        try:
+            account["unreadable_tables"] = svc.tables_unreadable_by(pub, account["id"])
+        except Exception:
+            account["unreadable_tables"] = None
+            logger.warning("artifact data panel: could not check what %s may read", account["id"], exc_info=True)
+
+
 def _artifact_unoffered_service_accounts(offered: int) -> int:
     """How many ACTIVE service accounts the Data panel does NOT offer (no
     Artifact audience yet) — told to an admin so the picker can say why it
@@ -12463,6 +12472,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         except Exception:
             data_settings = None
         backing_accounts = _artifact_backing_accounts()
+        _mark_unreadable_tables(backing_accounts, svc, pub)
         remote_tables_available = _any_remote_table_registered()
     page_admin = is_user_admin(human_id(user))
     # "Each reader sees their own" is limited to approved authors (the

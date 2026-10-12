@@ -42,6 +42,10 @@ use; an admin can check one's coverage with `admin_artifacts_audience`.
 The artifact cannot be shared wider than that audience: a setting or
 sharing change that would exceed it is refused with `409
 audience_exceeded`, never silently narrowed.
+The account must also be able to read every table the queries use: switching
+to `shared`, or publishing a version of a `shared` artifact whose queries read
+a table the account cannot, is refused with `409 identity_cannot_read` naming
+the tables.
 
 **`viewer`** hands each reader's own rows to the document's script, so it
 is gated twice:

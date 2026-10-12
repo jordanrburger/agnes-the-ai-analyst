@@ -392,7 +392,11 @@ ways they can run:
 
 - **Shared** — the queries run once for everyone, under an account your
   admin manages, and every reader sees the same numbers. Good for a team
-  dashboard.
+  dashboard. That account has to be able to read every table your queries
+  use. The account picker on the artifact's Data panel marks an account
+  that cannot, and switching to shared (or publishing a new version) with
+  it is refused and names the tables; an admin has to give the account
+  access to them.
 - **Per reader** — each query runs as the person reading, so everyone sees
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
