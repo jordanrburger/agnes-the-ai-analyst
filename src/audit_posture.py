@@ -2415,6 +2415,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         # must not claim otherwise. Verified by
         # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
         "GET /me/activity",
+        "GET /api/me/stats/summary",
     }
 )
 

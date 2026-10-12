@@ -426,7 +426,7 @@ def list_self_sessions(
 
 @router.get("/summary", response_model=ActivitySummaryResponse)
 def get_activity_summary(
-    days: int = Query(30, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
+    days: str | None = Query(None, description="Period in days; one of 7, 30 or 90, anything else falls back to 30"),
     user: dict = Depends(get_current_user),
 ) -> dict:
     """The Activity center's header for the caller: the "Your activity" strip
@@ -444,7 +444,7 @@ def get_activity_summary(
         resolve_period_days,
     )
 
-    period_days = resolve_period_days(str(days))
+    period_days = resolve_period_days(days)
     user_id: str = user["id"]
     strip = build_activity_strip(user_id, period_days, username=(user.get("email") or "").split("@")[0] or None)
     leaderboard = build_activity_leaderboard(user_id, period_days)
