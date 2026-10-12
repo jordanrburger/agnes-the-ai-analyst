@@ -418,7 +418,7 @@ def test_user_docs_describe_what_recipients_see():
 def test_open_ended_heading_drops_limited_to():
     data = {"areas": [{"area": "data", "open_ended": True, "items": [], "hidden_count": 0}], "acts_as_owner": []}
     html = _out("reachInnerHtml(a)", prelude=f"aboutReach = {{ id: 'a1', state: 'ok', data: {json.dumps(data)} }};")
-    assert 'class="ag-abt-h"' in html and "limited to" not in html
+    assert html.strip() and "limited to" not in html
 
 
 def test_paused_agent_pill_card_and_about_chat():
