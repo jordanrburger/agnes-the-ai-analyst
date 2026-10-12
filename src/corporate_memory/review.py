@@ -8,7 +8,7 @@ from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
 from src.corporate_memory.check_adoption import adopt_checks
-from src.corporate_memory.payload import merged_payload
+from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
@@ -139,6 +139,8 @@ def decide(
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
+        if curated is not None and original.get("admin_only") is True:
+            raise ReviewError("not_a_curator", 403)
         _require_curated(curated, original.get("domain_ids") or [])
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
@@ -160,6 +162,8 @@ def decide(
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
             payload = merged_payload(original, edits) if decision == "approve" else original
+            if decision == "approve":
+                payload["edited_fields"] = edited_fields(original, payload) if edits else []
             if decision == "approve":
                 _require_curated(curated, payload["domain_ids"])
             findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]

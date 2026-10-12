@@ -563,6 +563,7 @@ flowchart LR
   e_spaAdminStore["Admin pages for the store and marketplaces<br/>[Component in Web SPA: React]"]
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
   e_spaArtifacts["Artifacts pages<br/>[Component in Web SPA: React]"]
+  e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
   e_spaPersonal["Personal pages<br/>[Component in Web SPA: React]"]
   e_apiWeb["Web pages<br/>[Component in role: api: Jinja2, FastAPI]"]
   subgraph b2["Agnes"]
@@ -578,12 +579,13 @@ flowchart LR
   e_spaWallet -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaAdminData -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaAdminStore -->|"Page patterns [in-process]"| e_spaPatterns
+  e_spaImprovement -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaCatalog -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaArtifacts -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaShell,e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaPersonal,e_apiWeb component
+  class e_spaShell,e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaImprovement,e_spaPersonal,e_apiWeb component
   class e_caddy infra
 ```
 
@@ -622,6 +624,7 @@ flowchart LR
         e_spaAdminStore["Admin pages for the store and marketplaces<br/>[Component: React]"]
         e_spaCatalog["Catalog, connections and docs pages<br/>[Component: React]"]
         e_spaArtifacts["Artifacts pages<br/>[Component: React]"]
+        e_spaImprovement["Improvement page<br/>[Component: React]"]
         e_spaPersonal["Personal pages<br/>[Component: React]"]
       end
     end
@@ -642,6 +645,9 @@ flowchart LR
   e_spaAdminStore -->|"Studio domains, authoring suggestions and digests [HTTPS]"| e_apiKnowledgeApi
   e_spaAdminStore -->|"Share requests and grants [HTTPS]"| e_apiIdentityApi
   e_spaAdminStore -->|"Page patterns [in-process]"| e_spaPatterns
+  e_spaImprovement -->|"Proposals, decisions, retargeting, checks, items, item usage, memory domains…"| e_apiKnowledgeApi
+  e_spaImprovement -->|"Semantic annotations [HTTPS]"| e_apiSemanticApi
+  e_spaImprovement -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaCatalog -->|"Catalog tables and samples [HTTPS]"| e_apiCatalog
   e_spaCatalog -->|"Data packages, subscriptions and recipes [HTTPS]"| e_apiStackApi
   e_spaCatalog -->|"Semantic models [HTTPS]"| e_apiSemanticApi
@@ -661,7 +667,7 @@ flowchart LR
   e_spaPersonal -->|"Page patterns [in-process]"| e_spaPatterns
   e_spaPersonal -->|"Schedule overview, agent runs and run attention [HTTPS]"| e_gwAgentSessions
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
-  class e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaPersonal,e_apiIdentityApi,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiAgentsApi,e_apiMcpSources,e_apiArtifacts,e_apiStackApi,e_apiMarketplaceApi,e_apiDataApps,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiIssues,e_apiWalletApi,e_gwChatApi,e_gwAgentSessions component
+  class e_spaPatterns,e_spaWallet,e_spaAdminData,e_spaAdminStore,e_spaCatalog,e_spaArtifacts,e_spaImprovement,e_spaPersonal,e_apiIdentityApi,e_apiCatalog,e_apiManifest,e_apiSourceConnections,e_apiSemanticApi,e_apiKnowledgeApi,e_apiAgentsApi,e_apiMcpSources,e_apiArtifacts,e_apiStackApi,e_apiMarketplaceApi,e_apiDataApps,e_apiInstanceAdmin,e_apiVaultSecrets,e_apiOnboarding,e_apiUsage,e_apiIssues,e_apiWalletApi,e_gwChatApi,e_gwAgentSessions component
 ```
 
 ### role: api › Platform
@@ -1175,6 +1181,7 @@ flowchart LR
   e_gitHosts["Git hosts<br/>[Software System]"]
   e_spaAdminData["Admin pages for data, sources, agents and tokens<br/>[Component in Web SPA: React]"]
   e_spaCatalog["Catalog, connections and docs pages<br/>[Component in Web SPA: React]"]
+  e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
   e_apiEgressSafety["Egress allowlists and outbound safety<br/>[Component in role: api: Python]"]
   e_apiWorkspaceTemplates["Workspace templates and prompts<br/>[Component in role: api: Python, Jinja2]"]
   e_gwChatManager["ChatManager<br/>[Component in role: gateway: Python]"]
@@ -1206,11 +1213,12 @@ flowchart LR
   e_cliKnowledge -->|"Semantic models, their annotations and feedback [HTTPS]"| e_apiSemanticApi
   e_cliAdminData -->|"Semantic models, sources, coverage, feedback, findings and annotations [HTTPS]"| e_apiSemanticApi
   e_spaAdminData -->|"Semantic sources [HTTPS]"| e_apiSemanticApi
+  e_spaImprovement -->|"Semantic annotations [HTTPS]"| e_apiSemanticApi
   e_spaCatalog -->|"Semantic models [HTTPS]"| e_apiSemanticApi
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
-  class e_spaAdminData,e_spaCatalog,e_apiEgressSafety,e_apiSemanticApi,e_apiSemanticEngine,e_apiWorkspaceTemplates,e_gwChatManager,e_wkMemoryCapture,e_cliPull,e_cliKnowledge,e_cliAdminData component
+  class e_spaAdminData,e_spaCatalog,e_spaImprovement,e_apiEgressSafety,e_apiSemanticApi,e_apiSemanticEngine,e_apiWorkspaceTemplates,e_gwChatManager,e_wkMemoryCapture,e_cliPull,e_cliKnowledge,e_cliAdminData component
   class e_appState datastore
   class e_keboola,e_databricks,e_snowflake,e_gitHosts external
 ```
@@ -1223,6 +1231,7 @@ Components of `api` in the group Knowledge and memory.
 flowchart LR
   e_sharepoint["Microsoft SharePoint<br/>[Software System]"]
   e_spaAdminStore["Admin pages for the store and marketplaces<br/>[Component in Web SPA: React]"]
+  e_spaImprovement["Improvement page<br/>[Component in Web SPA: React]"]
   e_apiRepositories["App-state repositories<br/>[Component in role: api: Python, SQLAlchemy, DuckDB]"]
   e_apiArtifactsService["Artifacts service<br/>[Component in role: api: Python]"]
   e_gwChatApi["Chat API<br/>[Component in role: gateway: FastAPI, WebSocket]"]
@@ -1260,8 +1269,8 @@ flowchart LR
   e_sharepoint -->|"Change notifications [HTTPS]"| e_apiCollectionsApi
   e_apiRepositories -->|"BM25 indexes on the DuckDB backend [in-process]"| e_apiKnowledgeSearch
   e_apiKnowledgeApi -->|"Fans one query over collections, knowledge and tables [in-process]"| e_apiKnowledgeSearch
-  e_apiKnowledgeApi -->|"Proposal review, item retirement and problem reports queued for the…"| e_wkMemoryCapture
-  e_apiKnowledgeApi -->|"memory_items and their dismissals, proposals, memory signals from problem…"| e_appState
+  e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"memory_items with their usage and dismissals, proposals…"| e_appState
   e_apiCollectionsApi -->|"Ingests uploads when the process holds the worker role [in-process]"| e_apiCollectionsIngest
   e_apiCollectionsApi -->|"Upload type allowlists [in-process]"| e_gwFileIntake
   e_apiCollectionsApi -->|"Queues collections-purge, corpus-extraction and facts jobs [job queue]"| e_wkRuntime
@@ -1300,11 +1309,12 @@ flowchart LR
   e_cliAdminContent -->|"Memory, memory domains and digests [HTTPS]"| e_apiKnowledgeApi
   e_cliAdminContent -->|"Fact graph [HTTPS]"| e_apiCollectionsApi
   e_spaAdminStore -->|"Studio domains, authoring suggestions and digests [HTTPS]"| e_apiKnowledgeApi
+  e_spaImprovement -->|"Proposals, decisions, retargeting, checks, items, item usage, memory domains…"| e_apiKnowledgeApi
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef datastore fill:#4a6fa5,stroke:#33507a,color:#ffffff
   classDef external fill:#1a5c33,stroke:#0f3a20,color:#ffffff
   classDef infra fill:#444444,stroke:#222222,color:#ffffff
-  class e_spaAdminStore,e_apiRepositories,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiArtifactsService,e_gwChatApi,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
+  class e_spaAdminStore,e_spaImprovement,e_apiRepositories,e_apiKnowledgeApi,e_apiCollectionsApi,e_apiCollectionsIngest,e_apiKnowledgeSearch,e_apiArtifactsService,e_gwChatApi,e_gwWorkspace,e_gwFileIntake,e_wkRuntime,e_wkOrchestrator,e_wkCrawler,e_wkConvert,e_wkFacts,e_wkLlmClient,e_wkMemoryCapture,e_cliPull,e_cliQuery,e_cliKnowledge,e_cliMcp,e_cliStack,e_cliAdminData,e_cliAdminContent component
   class e_appState,e_extracts,e_analytics,e_stateDisk datastore
   class e_sharepoint external
   class e_coordination infra
@@ -2812,7 +2822,7 @@ flowchart LR
     end
   end
   e_apiManifest -->|"Lists packaged Collection files in the manifest [in-process]"| e_wkKnowledgePackaging
-  e_apiKnowledgeApi -->|"Proposal review, item retirement and problem reports queued for the…"| e_wkMemoryCapture
+  e_apiKnowledgeApi -->|"Proposal review, item retirement, problem reports queued for the improvement…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Stores explicit-capture memory signals from remember and a suggested note…"| e_wkMemoryCapture
   e_apiAgentsApi -->|"Queues a direct-only corporate-memory-improve run [job queue]"| e_wkMemoryCapture
   e_apiArtifacts -->|"Queues an admin-triggered GC [job queue]"| e_wkArtifactsJobs

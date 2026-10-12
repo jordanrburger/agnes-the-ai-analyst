@@ -20545,9 +20545,11 @@ export interface paths {
         };
         /**
          * Get Memory Item
-         * @description One memory item with its revision history. Admins, or a curator of one of its domains.
+         * @description One memory item with its revision history and evidence. Admins, or a curator of one of its domains.
          *
          *     An admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.
+         *     `evidence` is the evidence of the proposals behind those revisions, newest first, at most 50 rows; a curator
+         *     never sees the evidence of a proposal an admin moved over from the semantic layer.
          */
         get: operations["get_memory_item_api_memory_items__item_id__get"];
         put?: never;
@@ -20575,6 +20577,106 @@ export interface paths {
          */
         post: operations["retire_memory_item_api_memory_items__item_id__retire_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/items/{item_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Memory Item Usage
+         * @description Conversations that received or retrieved this memory item, with session analysis's outcome for each.
+         *
+         *     Admins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,
+         *     those that were delivered or retrieved the item, those session analysis judged successful, and those it has
+         *     analysed at all. Only chat conversations are recorded.
+         */
+        get: operations["get_memory_item_usage_api_memory_items__item_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Memory Open Questions
+         * @description Open knowledge questions: what people needed the organisation to have decided, and it had not.
+         *
+         *     Each question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are
+         *     ignored, most-asked first. An answered or dismissed
+         *     question is open again (`reopened`) when a conversation the decision did not consider asks it. Pass
+         *     `include_decided=true` to list answered and dismissed questions too. Admin only.
+         */
+        get: operations["list_memory_open_questions_api_memory_open_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Memory Open Question
+         * @description Answer an open knowledge question. Admin only.
+         *
+         *     The answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so
+         *     it reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact
+         *     details in the answer are masked before it is stored. A question that is already answered or dismissed answers
+         *     `409 question_decided` until it is reopened.
+         */
+        post: operations["answer_memory_open_question_api_memory_open_questions__question_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/open-questions/{question_id}/dismissal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Dismiss Memory Open Question
+         * @description Dismiss an open knowledge question, with an optional note. Admin only.
+         *
+         *     It comes back as open when a conversation the dismissal did not consider asks it again.
+         */
+        put: operations["dismiss_memory_open_question_api_memory_open_questions__question_id__dismissal_put"];
+        post?: never;
+        /**
+         * Reopen Memory Open Question
+         * @description Reopen an answered or dismissed open knowledge question. Admin only.
+         */
+        delete: operations["reopen_memory_open_question_api_memory_open_questions__question_id__dismissal_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -20614,9 +20716,11 @@ export interface paths {
         };
         /**
          * List Memory Proposals
-         * @description Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.
+         * @description Proposals waiting for or past review, newest first, each with its latest check evaluation.
          *
-         *     `target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.
+         *     Admins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from
+         *     the semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings
+         *     instead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.
          */
         get: operations["list_memory_proposals_api_memory_proposals_get"];
         put?: never;
@@ -20672,6 +20776,31 @@ export interface paths {
          * @description Queue an unverified or verified memory proposal so the next check tick evaluates it again.
          */
         post: operations["request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/memory/proposals/{proposal_id}/retargeting": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retarget Memory Proposal
+         * @description Move an open semantic-layer proposal to memory. Admins only.
+         *
+         *     The semantic proposal is closed as rejected (`policy_decision` `retargeted`) and a memory `create` proposal
+         *     opens with its evidence, the given `statement` (default: the proposed `new_text`) and `domain_ids`. The new
+         *     proposal stays admin-only, because its evidence may quote conversations about data a domain's curators cannot
+         *     read. Only `to: "memory"` is supported.
+         */
+        post: operations["retarget_memory_proposal_api_memory_proposals__proposal_id__retargeting_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -41163,6 +41292,26 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** MemoryDomainListResponse */
+        MemoryDomainListResponse: {
+            /** Domains */
+            domains: components["schemas"]["MemoryDomainOut"][];
+        };
+        /** MemoryDomainOut */
+        MemoryDomainOut: {
+            /** Color */
+            color?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Icon */
+            icon?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
         /** MemoryEvaluationQueuedOut */
         MemoryEvaluationQueuedOut: {
             /** Proposal Id */
@@ -41172,6 +41321,19 @@ export interface components {
              * @constant
              */
             status: "drafted";
+        };
+        /** MemoryEvaluationSummaryOut */
+        MemoryEvaluationSummaryOut: {
+            /** Baseline Rate */
+            baseline_rate: number | null;
+            /** Candidate Rate */
+            candidate_rate: number | null;
+            /** Finished At */
+            finished_at: string | null;
+            /** Reason */
+            reason: string | null;
+            /** Status */
+            status: string;
         };
         /** MemoryEvidenceOut */
         MemoryEvidenceOut: {
@@ -41208,6 +41370,8 @@ export interface components {
             domain_ids: string[];
             /** Entities */
             entities: string[];
+            /** Evidence */
+            evidence: components["schemas"]["MemoryEvidenceOut"][];
             /** Id */
             id: string;
             /** Legacy Required */
@@ -41264,6 +41428,44 @@ export interface components {
             updated_at: string | null;
             /** Verification */
             verification: string;
+        };
+        /** MemoryItemUsageOut */
+        MemoryItemUsageOut: {
+            /** First Seen At */
+            first_seen_at: string | null;
+            /** Kind */
+            kind: string;
+            /** Outcome Type */
+            outcome_type: string | null;
+            /** Revision */
+            revision: number;
+            /** Source */
+            source: string;
+            /** Task Succeeded */
+            task_succeeded: boolean | null;
+            /** Thread Id */
+            thread_id: string;
+            /** User Id */
+            user_id: string | null;
+        };
+        /** MemoryItemUsageResponse */
+        MemoryItemUsageResponse: {
+            totals: components["schemas"]["MemoryItemUsageTotalsOut"];
+            /** Usage */
+            usage: components["schemas"]["MemoryItemUsageOut"][];
+        };
+        /** MemoryItemUsageTotalsOut */
+        MemoryItemUsageTotalsOut: {
+            /** Conversations */
+            conversations: number;
+            /** Delivered */
+            delivered: number;
+            /** Retrieved */
+            retrieved: number;
+            /** Succeeded */
+            succeeded: number;
+            /** With Facets */
+            with_facets: number;
         };
         /** MemoryListResponse */
         MemoryListResponse: {
@@ -41363,12 +41565,15 @@ export interface components {
             }[];
             /** Domain Ids */
             domain_ids: string[];
+            evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /** Evidence */
             evidence: components["schemas"]["MemoryEvidenceOut"][];
             /** Id */
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            /** Retargeted From */
+            retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
             /** Statement */
             statement: string;
@@ -41410,10 +41615,13 @@ export interface components {
             }[];
             /** Domain Ids */
             domain_ids: string[];
+            evaluation?: components["schemas"]["MemoryEvaluationSummaryOut"] | null;
             /** Id */
             id: string;
             /** Policy Decision */
             policy_decision: string | null;
+            /** Retargeted From */
+            retargeted_from?: string | null;
             semantic?: components["schemas"]["SemanticEditOut"] | null;
             /** Statement */
             statement: string;
@@ -41429,6 +41637,18 @@ export interface components {
             target_kind: string;
             /** Title */
             title: string;
+        };
+        /** MemoryRetargetIn */
+        MemoryRetargetIn: {
+            /** Domain Ids */
+            domain_ids?: string[];
+            /** Statement */
+            statement?: string | null;
+            /**
+             * To
+             * @constant
+             */
+            to: "memory";
         };
         /** MemoryRetireIn */
         MemoryRetireIn: {
@@ -42483,6 +42703,64 @@ export interface components {
             messages_copied: number;
             /** Url */
             url: string;
+        };
+        /** OpenQuestionAnswerIn */
+        OpenQuestionAnswerIn: {
+            /** Answer */
+            answer: string;
+        };
+        /** OpenQuestionDismissIn */
+        OpenQuestionDismissIn: {
+            /** Note */
+            note?: string | null;
+        };
+        /** OpenQuestionListResponse */
+        OpenQuestionListResponse: {
+            /** Questions */
+            questions: components["schemas"]["OpenQuestionOut"][];
+        };
+        /** OpenQuestionOut */
+        OpenQuestionOut: {
+            /** Answer Signal Id */
+            answer_signal_id: string | null;
+            /** Conversations */
+            conversations: number;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By */
+            decided_by: string | null;
+            /** Distinct Users */
+            distinct_users: number;
+            /** First Seen At */
+            first_seen_at: string | null;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /** Note */
+            note: string | null;
+            /** Question Id */
+            question_id: string;
+            /** Reopened */
+            reopened: boolean;
+            /** Samples */
+            samples: components["schemas"]["OpenQuestionSampleOut"][];
+            /** Signals */
+            signals: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "answered" | "dismissed";
+            /** Subject */
+            subject: string;
+        };
+        /** OpenQuestionSampleOut */
+        OpenQuestionSampleOut: {
+            /** Conversation End */
+            conversation_end: string | null;
+            /** Source */
+            source: string;
+            /** Thread Id */
+            thread_id: string;
         };
         /** OtlpExportStatus */
         OtlpExportStatus: {
@@ -89219,7 +89497,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MemoryDomainListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -89444,6 +89722,250 @@ export interface operations {
             };
         };
     };
+    get_memory_item_usage_api_memory_items__item_id__usage_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryItemUsageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memory_open_questions_api_memory_open_questions_get: {
+        parameters: {
+            query?: {
+                include_decided?: boolean;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_memory_open_question_api_memory_open_questions__question_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionAnswerIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_memory_open_question_api_memory_open_questions__question_id__dismissal_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OpenQuestionDismissIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenQuestionOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_memory_open_question_api_memory_open_questions__question_id__dismissal_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                question_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     memory_overview_api_memory_overview_get: {
         parameters: {
             query?: never;
@@ -89495,6 +90017,7 @@ export interface operations {
                 status?: ("drafted" | "evaluating" | "unverified" | "verified" | "rejected" | "applied") | null;
                 limit?: number;
                 target_kind?: "memory" | "semantic_model";
+                action?: ("create" | "update" | "retire" | "resolve_conflict") | null;
             };
             header?: {
                 authorization?: string | null;
@@ -89656,6 +90179,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEvaluationQueuedOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retarget_memory_proposal_api_memory_proposals__proposal_id__retargeting_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                proposal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryRetargetIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryProposalOut"];
                 };
             };
             /** @description Not authenticated */

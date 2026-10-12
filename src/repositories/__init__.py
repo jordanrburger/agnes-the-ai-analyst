@@ -228,6 +228,7 @@ __all__ = [
     "memory_items_repo",
     "memory_item_usage_repo",
     "memory_checks_repo",
+    "memory_open_questions_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -895,6 +896,9 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     },
     "memory_checks": {
         PG: ("src.repositories.memory_checks_pg", "MemoryChecksPgRepository"),
+    },
+    "memory_open_questions": {
+        PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
     "improvement_proposals": {
         PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
@@ -1675,6 +1679,10 @@ def memory_item_usage_repo() -> Any:
 
 def memory_checks_repo() -> Any:
     return _build("memory_checks")
+
+
+def memory_open_questions_repo() -> Any:
+    return _build("memory_open_questions")
 
 
 def improvement_proposals_repo() -> Any:

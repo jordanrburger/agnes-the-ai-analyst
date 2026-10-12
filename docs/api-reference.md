@@ -7422,6 +7422,10 @@ the page is `/me/profile`.
 - /api/memory/items
 - /api/memory/items/{item_id}
 - /api/memory/items/{item_id}/retire
+- /api/memory/items/{item_id}/usage
+- /api/memory/open-questions
+- /api/memory/open-questions/{question_id}/answer
+- /api/memory/open-questions/{question_id}/dismissal
 - /api/memory/overview
   Browse/Yours memory-domain overview (`entries`, `stack_entries`), each
   domain with `items_count`, the number of its active memory items that reach
@@ -7429,6 +7433,7 @@ the page is `/me/profile`.
 - /api/memory/proposals
 - /api/memory/proposals/{proposal_id}
 - /api/memory/proposals/{proposal_id}/evaluations
+- /api/memory/proposals/{proposal_id}/retargeting
 - /api/memory/received
 - /api/memory/received/{item_id}/dismissal
 - /api/memory/received/{item_id}/reports
@@ -7466,7 +7471,35 @@ Response: `{signals: [...], counts: {kind: n}}`, both limited to signals from
 the current signals prompt version. Postgres-only: the typed
 `501` on the DuckDB app-state backend.
 
-`GET /api/memory/proposals` (`status`, `limit`), `GET /api/memory/proposals/{proposal_id}`
+`GET /api/memory/open-questions` (`include_decided`, default `false`;
+`limit`, 1-200, default 50) lists open knowledge questions, admin only: each
+gathers the `knowledge_missing` memory signals of the current signals prompt
+version whose subject matches once case and spacing are ignored, most-asked
+first, as `{questions: [{question_id, subject, status, reopened, signals,
+distinct_users, conversations, first_seen_at, last_seen_at, samples,
+decided_by, decided_at, answer_signal_id, note}]}`. `status` is `open`,
+`answered` or `dismissed`; a decided question is `open` again with
+`reopened: true` once a conversation the decision did not consider asks it
+(re-analysing a conversation the decision saw does not reopen it).
+`samples` holds up
+to three `{source, thread_id, conversation_end}`.
+`POST /api/memory/open-questions/{question_id}/answer` (`{"answer"}`, 1-4000
+characters) records the answer as a direct memory signal (origin and source
+`open_question`, kind `user_taught`, contact details masked), marks the
+question `answered` and queues a direct improvement run, so the answer reaches
+review as an improvement proposal; it writes nothing to memory itself.
+`PUT /api/memory/open-questions/{question_id}/dismissal` (`{"note"?}`)
+dismisses a question and `DELETE` on the same path reopens an answered or
+dismissed one (`204`). Answer and dismissal return the question (`OpenQuestionOut`); all three answer `404
+question_not_found` for an unknown id, and an answer is refused with `422
+empty_answer` when blank and `409 question_decided` when the question is
+already answered or dismissed (reopen it first). All three need an admin's own credential and are audited as
+`memory.open_question_answered`, `memory.open_question_dismissed` and
+`memory.open_question_reopened`. Postgres-only: the typed `501` on the DuckDB
+app-state backend.
+
+`GET /api/memory/proposals` (`status`, `limit`, `action` — one of `create`,
+`update`, `retire` or `resolve_conflict`), `GET /api/memory/proposals/{proposal_id}`
 and `PATCH /api/memory/proposals/{proposal_id}` are the rebuilt memory's review
 queue, for an admin or a holder of a `memory_domain_curation` grant. A curator
 sees the proposals that touch a domain they curate. A curator rejects only a
@@ -7487,6 +7520,17 @@ decided proposal answers `409 proposal_not_open`. An unknown body field is a
 `403 not_a_curator`, and an admin who paused their admin elevation and holds no
 curation grant gets `403 admin_elevation_paused` (re-enable elevation, or a
 curation grant gives them curator scope while paused).
+
+Every proposal summary also carries `evaluation`, the latest memory-check
+evaluation in short (`{status, reason, baseline_rate, candidate_rate,
+finished_at}`, `null` when never evaluated), and `retargeted_from`, the id of
+the semantic-layer proposal it was moved over from (`null` otherwise). An
+approval records on the proposal's payload `edited_fields`, the sorted list of
+`title`, `statement`, `entities`, `audience` and `domain_ids` whose approved
+value differs from the proposed one (empty when approved as proposed). A
+proposal moved over from the semantic layer is admin-only: a curator neither
+lists, reads nor decides it, even in a domain they curate, because its evidence
+may quote conversations about data they cannot read.
 
 `GET /api/memory/proposals/{proposal_id}` (and the `proposal` in a PATCH
 response) carries `verification`: the proposal's latest memory-check
@@ -7514,7 +7558,7 @@ newest first (`arm`, `role`, `verdict`, `passes`, `attempts`, `detail`,
 No MCP tool exposes these three routes: an agent never runs or reads the
 checks that decide what goes into its own memory.
 
-All nine routes need a person's own credential: a browser session or the
+Every proposal, item and check route here needs a person's own credential: a browser session or the
 person's own personal access token. A credential acting for someone — a web-chat
 runner or brokered chat token, an MCP-OAuth connector token, an agent or
 co-session token, an agent PAT, a delegated PAT, a service account, the
@@ -7523,14 +7567,22 @@ plain-string `detail` naming the person-credential requirement, even when its
 owner is an admin, so an agent never decides what goes into its own memory.
 
 `GET /api/memory/items` (`status`, `domain_id`, `limit`),
-`GET /api/memory/items/{item_id}` (with its `revisions`) and
+`GET /api/memory/items/{item_id}` (with its `revisions` and `evidence`, the
+evidence rows of the proposals behind those revisions, newest first, at most 50),
+`GET /api/memory/items/{item_id}/usage` (`limit`, 1-200, default 50: the chat
+conversations that were delivered or retrieved the item, newest first, as
+`{usage: [{source, thread_id, revision, kind, user_id, first_seen_at,
+task_succeeded, outcome_type}], totals: {conversations, delivered, retrieved,
+succeeded, with_facets}}`; `task_succeeded` and `outcome_type` come from session
+analysis and are `null` for a conversation it has not analysed, and `totals`
+counts distinct conversations) and
 `POST /api/memory/items/{item_id}/retire` (`{"note"?}`, an unknown field is a
 `422`) are the rebuilt memory's item store, under the same rules: a curator
 reads the items that touch their domains, sees only the revisions written while
 the item was in a domain they curate, and retires only one whose domains they
 all curate. A retired
 item answers `409 target_not_active` on a second retire, and an unknown one
-`404 item_not_found`. All nine routes are
+`404 item_not_found`. Every one of these routes is
 Postgres-only: the typed `501` on the DuckDB app-state backend.
 
 The same queue also holds semantic-layer findings (`target_kind=semantic_model`,
@@ -7557,6 +7609,20 @@ result would not validate), and answers `409 feature_disabled` while the
 switch is off. The response's `annotation` is the annotation written (or
 retired), in the admin shape of `GET /api/admin/semantic-annotations`, and
 `item` is null. A rejection writes nothing to the model.
+
+`POST /api/memory/proposals/{proposal_id}/retargeting` moves an open
+semantic-layer proposal to memory, for an admin only (a curator gets
+`403 not_a_curator`). Body: `{"to": "memory", "statement"?, "domain_ids"?}`;
+`to` accepts only `memory`, because moving a memory proposal to the semantic
+layer needs an address and a data probe. In one transaction the semantic
+proposal is closed as `rejected` with `policy_decision` `retargeted`, and a
+memory `create` proposal opens with every live evidence row copied, the given
+`statement` (default: the proposed `new_text`), the given `domain_ids` and
+audience `all`; it answers `201` with that proposal, whose `retargeted_from`
+names the semantic one, and queues its memory checks. The new proposal is
+admin-only. Errors: `404 proposal_not_found`, `422 unsupported_target_kind`
+for a memory proposal, `409 proposal_not_open` for a decided one and
+`422 empty_statement`. Audited as `memory.proposal_retargeted`.
 
 ### `/api/metrics` — Metric catalog (user-facing)
 

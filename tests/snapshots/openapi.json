@@ -34149,6 +34149,78 @@
         "title": "MemoryDomainItemSummary",
         "type": "object"
       },
+      "MemoryDomainListResponse": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryDomainOut"
+            },
+            "title": "Domains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains"
+        ],
+        "title": "MemoryDomainListResponse",
+        "type": "object"
+      },
+      "MemoryDomainOut": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "title": "MemoryDomainOut",
+        "type": "object"
+      },
       "MemoryEvaluationQueuedOut": {
         "properties": {
           "proposal_id": {
@@ -34166,6 +34238,67 @@
           "status"
         ],
         "title": "MemoryEvaluationQueuedOut",
+        "type": "object"
+      },
+      "MemoryEvaluationSummaryOut": {
+        "properties": {
+          "baseline_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Rate"
+          },
+          "candidate_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Rate"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "baseline_rate",
+          "candidate_rate",
+          "finished_at"
+        ],
+        "title": "MemoryEvaluationSummaryOut",
         "type": "object"
       },
       "MemoryEvidenceOut": {
@@ -34310,6 +34443,13 @@
             "title": "Entities",
             "type": "array"
           },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryEvidenceOut"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -34386,7 +34526,8 @@
           "domain_ids",
           "proposal_id",
           "updated_at",
-          "revisions"
+          "revisions",
+          "evidence"
         ],
         "title": "MemoryItemDetailOut",
         "type": "object"
@@ -34498,6 +34639,135 @@
           "updated_at"
         ],
         "title": "MemoryItemOut",
+        "type": "object"
+      },
+      "MemoryItemUsageOut": {
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Type"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "task_succeeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Succeeded"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "revision",
+          "kind",
+          "user_id",
+          "first_seen_at",
+          "task_succeeded",
+          "outcome_type"
+        ],
+        "title": "MemoryItemUsageOut",
+        "type": "object"
+      },
+      "MemoryItemUsageResponse": {
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/MemoryItemUsageTotalsOut"
+          },
+          "usage": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemUsageOut"
+            },
+            "title": "Usage",
+            "type": "array"
+          }
+        },
+        "required": [
+          "usage",
+          "totals"
+        ],
+        "title": "MemoryItemUsageResponse",
+        "type": "object"
+      },
+      "MemoryItemUsageTotalsOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "integer"
+          },
+          "retrieved": {
+            "title": "Retrieved",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "with_facets": {
+            "title": "With Facets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "delivered",
+          "retrieved",
+          "succeeded",
+          "with_facets"
+        ],
+        "title": "MemoryItemUsageTotalsOut",
         "type": "object"
       },
       "MemoryListResponse": {
@@ -34866,6 +35136,16 @@
             "title": "Domain Ids",
             "type": "array"
           },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryEvaluationSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/MemoryEvidenceOut"
@@ -34887,6 +35167,17 @@
               }
             ],
             "title": "Policy Decision"
+          },
+          "retargeted_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retargeted From"
           },
           "semantic": {
             "anyOf": [
@@ -35055,6 +35346,16 @@
             "title": "Domain Ids",
             "type": "array"
           },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryEvaluationSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -35069,6 +35370,17 @@
               }
             ],
             "title": "Policy Decision"
+          },
+          "retargeted_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retargeted From"
           },
           "semantic": {
             "anyOf": [
@@ -35137,6 +35449,42 @@
           "created_at"
         ],
         "title": "MemoryProposalSummaryOut",
+        "type": "object"
+      },
+      "MemoryRetargetIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_ids": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "to": {
+            "const": "memory",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "MemoryRetargetIn",
         "type": "object"
       },
       "MemoryRetireIn": {
@@ -38407,6 +38755,215 @@
           "messages_copied"
         ],
         "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
+      "OpenQuestionAnswerIn": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "OpenQuestionAnswerIn",
+        "type": "object"
+      },
+      "OpenQuestionDismissIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "OpenQuestionDismissIn",
+        "type": "object"
+      },
+      "OpenQuestionListResponse": {
+        "properties": {
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "title": "OpenQuestionListResponse",
+        "type": "object"
+      },
+      "OpenQuestionOut": {
+        "properties": {
+          "answer_signal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Signal Id"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reopened": {
+            "title": "Reopened",
+            "type": "boolean"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionSampleOut"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "signals": {
+            "title": "Signals",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "answered",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject",
+          "status",
+          "reopened",
+          "signals",
+          "distinct_users",
+          "conversations",
+          "first_seen_at",
+          "last_seen_at",
+          "samples",
+          "decided_by",
+          "decided_at",
+          "answer_signal_id",
+          "note"
+        ],
+        "title": "OpenQuestionOut",
+        "type": "object"
+      },
+      "OpenQuestionSampleOut": {
+        "properties": {
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "conversation_end"
+        ],
+        "title": "OpenQuestionSampleOut",
         "type": "object"
       },
       "OtlpExportStatus": {
@@ -60329,7 +60886,7 @@
   "info": {
     "description": "Self-hosted AI harness: governed data access, skills marketplace, corporate memory, and agent workspaces",
     "title": "AI Harness",
-    "version": "1.5.0"
+    "version": "1.5.1"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -118116,7 +118673,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDomainListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -118333,7 +118892,7 @@
     },
     "/api/memory/items/{item_id}": {
       "get": {
-        "description": "One memory item with its revision history. Admins, or a curator of one of its domains.\n\nAn admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.",
+        "description": "One memory item with its revision history and evidence. Admins, or a curator of one of its domains.\n\nAn admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.\n`evidence` is the evidence of the proposals behind those revisions, newest first, at most 50 rows; a curator\nnever sees the evidence of a proposal an admin moved over from the semantic layer.",
         "operationId": "get_memory_item_api_memory_items__item_id__get",
         "parameters": [
           {
@@ -118471,6 +119030,367 @@
         ]
       }
     },
+    "/api/memory/items/{item_id}/usage": {
+      "get": {
+        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. Only chat conversations are recorded.",
+        "operationId": "get_memory_item_usage_api_memory_items__item_id__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryItemUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Item Usage",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions": {
+      "get": {
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. An answered or dismissed\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered and dismissed questions too. Admin only.",
+        "operationId": "list_memory_open_questions_api_memory_open_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_decided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Decided",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/answer": {
+      "post": {
+        "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored. A question that is already answered or dismissed answers\n`409 question_decided` until it is reopened.",
+        "operationId": "answer_memory_open_question_api_memory_open_questions__question_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/dismissal": {
+      "delete": {
+        "description": "Reopen an answered or dismissed open knowledge question. Admin only.",
+        "operationId": "reopen_memory_open_question_api_memory_open_questions__question_id__dismissal_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reopen Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      },
+      "put": {
+        "description": "Dismiss an open knowledge question, with an optional note. Admin only.\n\nIt comes back as open when a conversation the dismissal did not consider asks it again.",
+        "operationId": "dismiss_memory_open_question_api_memory_open_questions__question_id__dismissal_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionDismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/overview": {
       "get": {
         "description": "Browse/Yours memory-domain overview: the caller's browsable and stacked\nmemory domains with the number of active items each holds for them.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
@@ -118529,7 +119449,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.\n\n`target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -118580,6 +119500,28 @@
               ],
               "title": "Target Kind",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "create",
+                    "update",
+                    "retire",
+                    "resolve_conflict"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
             }
           },
           {
@@ -118831,6 +119773,81 @@
           }
         },
         "summary": "Request Memory Proposal Evaluation",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/retargeting": {
+      "post": {
+        "description": "Move an open semantic-layer proposal to memory. Admins only.\n\nThe semantic proposal is closed as rejected (`policy_decision` `retargeted`) and a memory `create` proposal\nopens with its evidence, the given `statement` (default: the proposed `new_text`) and `domain_ids`. The new\nproposal stays admin-only, because its evidence may quote conversations about data a domain's curators cannot\nread. Only `to: \"memory\"` is supported.",
+        "operationId": "retarget_memory_proposal_api_memory_proposals__proposal_id__retargeting_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRetargetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retarget Memory Proposal",
         "tags": [
           "memory"
         ]
