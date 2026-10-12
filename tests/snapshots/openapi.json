@@ -32259,6 +32259,11 @@
             ],
             "title": "Created At"
           },
+          "google_sign_in_client": {
+            "default": false,
+            "title": "Google Sign In Client",
+            "type": "boolean"
+          },
           "has_client_secret": {
             "default": false,
             "title": "Has Client Secret",
@@ -32274,6 +32279,17 @@
               }
             ],
             "title": "Issuer"
+          },
+          "redirect_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Uri"
           },
           "scopes": {
             "anyOf": [
