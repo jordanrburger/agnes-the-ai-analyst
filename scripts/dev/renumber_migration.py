@@ -29,6 +29,7 @@ SHIPPED_DIR = "migrations/shipped"
 HEAD_FILE = "migrations/HEAD"
 REPAIRS_DIR = "migrations/renumbered"
 NUMBER_PREFIX = re.compile(r"^(\d+)_")
+IDENTITY_NAMES = frozenset({"revision", "down_revision", "branch_labels", "depends_on"})
 
 
 class RenumberError(Exception):
@@ -40,7 +41,7 @@ class Revision:
     revision: str
     parents: tuple[str, ...]
     path: str
-    upgrade: str = ""
+    fingerprint: str = ""
 
 
 @dataclass(frozen=True)
@@ -73,15 +74,21 @@ def parse_revision(source: str, path: str) -> Revision | None:
         return None
     down = ast.literal_eval(values["down_revision"]) if "down_revision" in values else None
     parents = () if down is None else (down,) if isinstance(down, str) else tuple(down)
-    upgrade = next(
-        (
-            ast.get_source_segment(source, node) or ""
-            for node in ast.parse(source).body
-            if isinstance(node, ast.FunctionDef) and node.name == "upgrade"
-        ),
-        "",
+    return Revision(
+        revision=ast.literal_eval(values["revision"]), parents=parents, path=path, fingerprint=_fingerprint(source)
     )
-    return Revision(revision=ast.literal_eval(values["revision"]), parents=parents, path=path, upgrade=upgrade)
+
+
+def _is_identity(node: ast.stmt) -> bool:
+    if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+        return True
+    target = node.target if isinstance(node, ast.AnnAssign) else node.targets[0] if isinstance(node, ast.Assign) else None
+    return isinstance(target, ast.Name) and target.id in IDENTITY_NAMES
+
+
+def _fingerprint(source: str) -> str:
+    body = [node for node in ast.parse(source).body if not _is_identity(node)]
+    return ast.dump(ast.Module(body=body, type_ignores=[]))
 
 
 def _is_revision_file(path: str) -> bool:
@@ -227,6 +234,7 @@ def pushed_repairs(
     repo: Path, base: dict[str, Revision], base_head: str, moves: list[Move]
 ) -> tuple[dict[str, list[str]], list[str]]:
     own_refs = _own_remote_refs(repo)
+    local = {move.old.revision: move.old for move in moves}
     remote_trees: dict[str, dict[str, Revision]] = {}
     repairs: dict[str, list[str]] = {}
     warnings: list[str] = []
@@ -238,21 +246,22 @@ def pushed_repairs(
         if not refs:
             continue
         remote = remote_trees.setdefault(refs[0], base_revisions(repo, refs[0]))
-        pushed = remote.get(old)
-        if pushed is None:
-            continue
-        if pushed.upgrade != move.old.upgrade:
-            warnings.append(
-                f"{old} on {refs[0]} has a different upgrade() than this branch, so no boot repair is written; "
-                "a dev database that applied it will refuse to boot and needs a reset"
-            )
-            continue
-        parent = pushed.parents[0] if pushed.parents else None
-        while parent is not None and parent not in base:
-            parent = remote[parent].parents[0] if parent in remote and remote[parent].parents else None
-        if parent is None:
+        lineage: list[str] = []
+        rid: str | None = old
+        while rid is not None and rid not in base:
+            lineage.append(rid)
+            rid = remote[rid].parents[0] if rid in remote and remote[rid].parents else None
+        if rid is None:
             warnings.append(f"{old} on {refs[0]} does not descend from the base branch, so no boot repair is written")
             continue
+        changed = [r for r in lineage if r not in local or remote[r].fingerprint != local[r].fingerprint]
+        if changed:
+            warnings.append(
+                f"{old} as pushed to {refs[0]} differs from this branch in {', '.join(changed)}, so no boot repair "
+                "is written; a dev database that applied it will refuse to boot and needs a reset"
+            )
+            continue
+        parent = rid
         repairs[old] = skipped_base_revisions(base, parent, base_head)
     return repairs, warnings
 

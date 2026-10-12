@@ -258,9 +258,11 @@ that happens to use the same id for its own migration does not count. The
 repair is computed from the pushed copy, not your current file: `apply` starts
 after the `main` revision the pushed copy descends from, so a revision you have
 since re-parented by hand still gets every revision its dev database skipped.
-When the pushed `upgrade()` differs from yours, no repair can be right, so none
-is written and the script prints a warning: that dev database refuses to boot
-as stranded and needs a reset. A new id
+When the pushed copy of the revision, or of any of your branch's revisions it
+sits on, differs from yours (compared as parsed code, so formatting and the
+docstring do not count, but a changed module-level helper does), no repair can
+be right, so none is written and the script prints a warning: that dev database
+refuses to boot as stranded and needs a reset. A new id
 also never reuses the key of an existing repair file:
 
 ```json

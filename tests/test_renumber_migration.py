@@ -181,21 +181,25 @@ def test_a_branch_whose_own_revisions_fork_is_refused_untouched(tmp_path):
     assert (repo / "migrations/versions/0003_left.py").exists()
 
 
-def test_a_repair_follows_the_pushed_copy_of_a_revision_not_a_later_local_rewrite(tmp_path, capsys):
+def test_a_repair_follows_the_pushed_copy_and_is_withheld_when_its_lineage_changed(tmp_path, capsys):
     repo = _repo(tmp_path)
     _git(repo, "checkout", "-q", "-b", "feature")
     _add_revision(repo, "0003_mine", "0002_tables")
     _add_revision(repo, "0004_edited", "0003_mine")
+    _add_revision(repo, "0005_child", "0004_edited")
     _commit(repo, "mine")
     _push(repo, "feature")
     _collide(repo, "0003_theirs", "0002_tables")
     mine = repo / "migrations/versions/0003_mine.py"
-    mine.write_text(mine.read_text(encoding="utf-8").replace('= "0002_tables"', '= "0003_theirs"'), encoding="utf-8")
+    reformatted = mine.read_text(encoding="utf-8").replace('= "0002_tables"', '= "0003_theirs"')
+    mine.write_text(reformatted.replace("def upgrade() -> None:", "\n\ndef upgrade()  ->  None:"), encoding="utf-8")
     edited = repo / "migrations/versions/0004_edited.py"
-    edited.write_text(edited.read_text(encoding="utf-8").replace("    pass", "    op.create_table('x')"), encoding="utf-8")
+    edited.write_text(edited.read_text(encoding="utf-8") + "\n_COLUMNS = ['x']\n", encoding="utf-8")
 
     assert main(["--base", "main", "--repo", str(repo)]) == 0
 
     assert _repair(repo, "0003_mine") == {"apply": ["0003_theirs"], "stamp": "0004_mine"}
     assert not (repo / "migrations/renumbered/0004_edited.json").exists()
-    assert "0004_edited" in capsys.readouterr().out
+    assert not (repo / "migrations/renumbered/0005_child.json").exists()
+    out = capsys.readouterr().out
+    assert "0004_edited" in out and "0005_child" in out
