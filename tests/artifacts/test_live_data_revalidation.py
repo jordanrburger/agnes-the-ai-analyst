@@ -322,7 +322,7 @@ def _age(cache: FakeCache, seconds: int) -> None:
             return (datetime.fromisoformat(stamp) - timedelta(seconds=seconds)).isoformat() if stamp else stamp
 
         payload["refreshed_at"] = back(payload.get("refreshed_at"))
-        for result in payload["results"].values():
+        for result in (payload.get("results") or {}).values():
             for name in ("refreshed_at", "last_attempt_at", "expires_at"):
                 if name in result:
                     result[name] = back(result[name])

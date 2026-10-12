@@ -114,18 +114,22 @@ def _matches_query(row: dict[str, Any], needle: str) -> bool:
         row.get("name"),
         row.get("display_name"),
         row.get("description_text"),
+        row.get("domain"),
         *(row.get("synonyms") or [] if isinstance(row.get("synonyms"), list) else []),
     ]
-    return str(row.get("id") or "").lower() == needle or any(needle in str(v or "").lower() for v in haystack)
+    return needle in str(row.get("id") or "").lower() or any(needle in str(v or "").lower() for v in haystack)
 
 
-def _needs_attention(block: dict[str, Any], caller_id: str | None, admin: bool) -> bool:
+def attention_reasons(block: dict[str, Any], caller_id: str | None, admin: bool) -> list[str]:
     owner = block.get("owner")
     if owner is None:
-        return admin
+        return ["no_owner"] if admin else []
+    reasons = []
     if block["state"] == "lapsed" and admin:
-        return True
-    return owner["user_id"] == caller_id and block["state"] in ("none", "lapsed")
+        reasons.append("approval_lapsed")
+    if owner["user_id"] == caller_id and block["state"] in ("none", "lapsed"):
+        reasons.append("your_approval_needed")
+    return reasons
 
 
 def _load_governance():
@@ -188,6 +192,7 @@ def build_catalog(
     person = person_credential(request, user)
 
     blocks: dict[str, dict[str, Any]] = {}
+    attention: dict[str, list[str]] = {}
     caps: dict[str, dict[str, bool]] = {}
     if wants_governance:
         for row in rows:
@@ -201,6 +206,7 @@ def build_catalog(
                 row, active.get(row["id"], []), owner_row, emails, **policy_fields(policies.get(row["id"]))
             )
             caps[row["id"]] = capabilities_for(person, user, owner_row["owner_user_id"] if owner_row else None)
+            attention[row["id"]] = attention_reasons(blocks[row["id"]], caller_id, admin)
 
     facets = {
         "domain": _tally(r["domain"] for r in rows),
@@ -215,7 +221,7 @@ def build_catalog(
             "all": len(rows),
         }
         facets["state"] = _tally(b["state"] for b in blocks.values())
-        facets["attention"] = {"count": sum(1 for b in blocks.values() if _needs_attention(b, caller_id, admin))}
+        facets["attention"] = {"count": sum(1 for reasons in attention.values() if reasons)}
 
     def keep(row: dict[str, Any]) -> bool:
         if domain and row["domain"] not in domain:
@@ -233,7 +239,7 @@ def build_catalog(
             return False
         if state and block["state"] != state:
             return False
-        return not (preset == "attention" and not _needs_attention(block, caller_id, admin))
+        return not (preset == "attention" and not attention[row["id"]])
 
     rows = [r for r in rows if keep(r)]
 
@@ -249,6 +255,7 @@ def build_catalog(
                 block.pop("contract", None)
             out["approval"] = block
             out["capabilities"] = caps[row["id"]]
+            out["attention_reasons"] = attention.get(row["id"], [])
         shaped.append(out)
 
     result: dict[str, Any] = {"metrics": shaped, "count": len(shaped)}

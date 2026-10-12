@@ -23,7 +23,7 @@ prose covers only what is not enforced yet.
 
 Each line: the rule, why, and what enforces it. "Review" means no check
 exists yet and a reviewer holds the line; reviewers, including Devin through
-[`REVIEW.md`](REVIEW.md), treat a violation as blocking (rule 13 is advice).
+[`REVIEW.md`](REVIEW.md), treat a violation as blocking (rule 13 is partly advice).
 Existing code is not precedent: a neighbour that breaks a rule is the thing to
 migrate, not the pattern to copy, and a mistake corrected twice is fixed in
 structure (a type, a guard in CI) before it becomes another rule —
@@ -82,8 +82,8 @@ structure (a type, a guard in CI) before it becomes another rule —
     [`docs/artifacts.md`](docs/artifacts.md#invariants).
 13. **Tests are the exception, not the default.** A change is verified by running it; a new
     test is basic coverage of a new or uncovered feature or one of five named exceptions, named
-    in the PR, and API tests share `shared_app` / `seeded_app` — advice reviewers recommend, not
-    a merge block; `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
+    in the PR, and API tests share `shared_app` / `seeded_app`; the rest is advice —
+    `tests/test_test_value_ratchet.py` (banned kinds), `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#tests-are-the-exception-not-the-default).
 14. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM startup script or
     the release channels reaches every fleet instance once adopted; Keboola's own instances
     live in a separate infra repository. Without access to the repository that defines an

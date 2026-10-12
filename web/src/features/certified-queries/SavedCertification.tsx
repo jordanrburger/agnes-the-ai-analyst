@@ -1,6 +1,6 @@
 import { CodeBlock, FactList, Note, type Fact } from '../../patterns'
 import { StateBadge } from './columns'
-import { fmtTime, staleReason } from './state'
+import { fmtTime, staleReason, toleranceText } from './state'
 import type { CertifiedQueryDetail } from './types'
 
 export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
@@ -43,7 +43,7 @@ export function SavedCertification({ row }: { row: CertifiedQueryDetail }) {
               { label: 'Parameters', value: <code>{JSON.stringify(reference.params)}</code> },
               {
                 label: 'Tolerance',
-                value: <code>{JSON.stringify(reference.tolerance)}</code>,
+                value: toleranceText(reference.tolerance),
               },
             ]}
           />

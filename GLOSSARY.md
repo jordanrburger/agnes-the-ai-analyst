@@ -289,6 +289,10 @@ _Avoid_: Auto-refresh, auto-update
 A reader's own execution of a verified-metric entry of an Artifact with filters the entry, the Approved Metric and the metric owner's policy all allow. Filters narrow the entry's own filters, never widen them; the result is cached for a short time and, in a shared report, can be inspected like any Verified number.
 _Avoid_: Drill-down, ad-hoc query, slicer
 
+**Execution scope**:
+Whether access policies or row filters narrowed what one run of a query could read for the person it ran as. It is recorded conservatively: an applied policy or row filter counts as scoped even if it removed no row, and it says nothing about restrictions applied upstream of Agnes. A Verified number computed under a narrowed scope covers only the rows that person may see.
+_Avoid_: Row scope, data slice
+
 **Report component**:
 A ready-made element an Artifact author places in a document to show a live query result: a KPI, a table, a chart or a provenance block. It draws what the query returns and never decides what is verified; a KPI's *On track* status is the author's assessment against a target, kept apart from the *Verified number* chip.
 _Avoid_: Widget, block, card (as the name)

@@ -67,7 +67,7 @@ export function ChatsToolbar(props: ChatsToolbarProps) {
       ) : null}
       <div className="tw:ml-auto tw:w-52">
         <Select
-          aria-label="Sort chats"
+          aria-label={`Sort chats ${SORT_OPTIONS.find((o) => o.value === props.sort)?.label ?? ''}`}
           sizing="medium"
           items={SORT_OPTIONS}
           value={props.sort}

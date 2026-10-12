@@ -539,7 +539,6 @@
     "tests/test_web_how_it_works.py": 2,
     "tests/test_web_library_detail_status.py": 1,
     "tests/test_web_library_entry_signposting.py": 2,
-    "tests/test_web_semantic_layer_browse.py": 1,
     "tests/test_web_skill_builder_save_path.py": 1,
     "tests/test_web_state_panel_macro.py": 1,
     "tests/test_web_ui.py": 7,

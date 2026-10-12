@@ -1,0 +1,23 @@
+---
+paths: ["migrations/**", "scripts/dev/renumber_migration.py"]
+---
+
+# Alembic migrations
+
+`migrations/HEAD` holds one line: the id of the chain's single head. Every PR
+that adds a revision rewrites it to its own id, so two PRs on the same parent
+conflict in git as soon as one lands, instead of failing every `test-pg` shard
+in the merge queue with `Multiple head revisions are present`.
+
+- After `alembic revision`, and after merging `main` when `migrations/HEAD`
+  conflicts, run `python3 scripts/dev/renumber_migration.py`. It re-parents
+  and renumbers only this branch's own revisions onto `main`'s head, moves
+  their `migrations/shipped/` markers, renames the old id in files the branch
+  changed, rewrites `migrations/HEAD`, and stages the result.
+- Never renumber a revision `main` already has: databases are stamped with it
+  (issue #2086). The script refuses by construction; do not do it by hand.
+- Resolving the conflict by keeping your own line without re-parenting leaves
+  two heads; `tests/test_alembic_revision_ratchet.py` fails on it.
+
+Full rules: [`docs/migrations.md`](../../docs/migrations.md) → "Two pull
+requests on the same parent".

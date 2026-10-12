@@ -623,7 +623,7 @@ def test_admin_users_template_renders_color_coded_chips(fresh_db):
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/users",
+        "/_legacy/admin/users",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )

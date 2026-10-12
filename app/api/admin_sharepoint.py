@@ -795,6 +795,24 @@ def _scopes(row: Dict[str, Any]) -> List[Dict[str, Any]]:
     return list(scopes) if isinstance(scopes, list) else []
 
 
+MIRRORED_MODE_RETIRED_MESSAGE = (
+    "Mirrored access mode is retired: switching a scope to it removed the scope's documents. "
+    "A scope that is already mirrored keeps working and can be switched to manual. "
+    "SharePoint permissions will be enforced per document by the document access model instead."
+)
+
+
+def _refuse_new_mirrored_scopes(scope_ids: List[str]) -> None:
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "mirrored_mode_retired",
+            "message": MIRRORED_MODE_RETIRED_MESSAGE,
+            "source_scope_ids": scope_ids,
+        },
+    )
+
+
 def _inferred_drive_id(row: Dict[str, Any], drive_id: Optional[str]) -> str:
     """Same fallback :func:`bulk_add_scopes` uses: an explicit ``drive_id``
     wins, else reuse the first existing scope's — the site-split planner
@@ -1854,7 +1872,9 @@ async def confirm_scope(
     grant at all, which is what keeps a rename or an anonymize toggle from
     stripping access as a side effect.
 
-    ``access_mode='mirrored'`` (spec §2.5) opts this scope into the
+    ``access_mode='mirrored'`` is retired: it answers ``409
+    mirrored_mode_retired`` unless this scope is already mirrored, in which
+    case re-confirming it keeps it in the
     ``sharepoint-acl-sync`` job's reconciliation and REQUIRES ``drive_id``
     (``400 missing_drive_id`` otherwise — the sync needs both a drive id and
     an item id to address the scope root on Graph). Switching an already-
@@ -1883,6 +1903,11 @@ async def confirm_scope(
     anything that is not a parseable ISO ``YYYY-MM-DD`` date.
     """
     row = _sharepoint_connection_or_404(connection_id)
+
+    if body.access_mode == "mirrored":
+        current = next((s for s in _scopes(row) if s.get("source_scope_id") == body.source_scope_id), None)
+        if (current or {}).get("access_mode") != "mirrored":
+            _refuse_new_mirrored_scopes([body.source_scope_id])
 
     if body.access_mode == "mirrored" and not body.drive_id:
         raise HTTPException(
@@ -2168,8 +2193,8 @@ async def bulk_add_scopes(
     item (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and
     write a scope row for it, same shape :func:`confirm_scope` writes
     (``access_mode=body.access_mode`` — ``"manual"`` unless the caller
-    passes ``"mirrored"`` (2026-09 fix; every scope this call creates gets
-    the SAME mode, never a per-path choice) — and
+    passes ``"mirrored"``, which is retired and answers ``409
+    mirrored_mode_retired`` before anything is created — and
     ``include_excluded_subtrees=False``, the same default a single manual
     confirm gets; #2032 made these round-trip through list/confirm and this
     endpoint honours the same contract) — minus the wizard's own
@@ -2233,6 +2258,8 @@ async def bulk_add_scopes(
     existing scope.
     """
     row = _sharepoint_connection_or_404(connection_id)
+    if body.access_mode == "mirrored":
+        _refuse_new_mirrored_scopes([])
     _validate_min_modified(body.min_modified)
 
     if body.collection_id and body.collection:
@@ -2386,9 +2413,11 @@ async def set_scopes_mode(
     user: dict = Depends(require_admin),
 ):
     """Flip ``access_mode`` on many of this connection's EXISTING scopes in
-    one call — the fast path for turning ACL mirroring on (or off) across a
+    one call — the fast path for turning ACL mirroring off across a
     site split across hundreds of bulk-added scopes, without a
-    ``POST …/scopes`` round trip per scope (2026-09 fix).
+    ``POST …/scopes`` round trip per scope (2026-09 fix). Mirrored mode is
+    retired: asking for ``mirrored`` answers ``409 mirrored_mode_retired``
+    and touches nothing when any selected scope is not already mirrored.
 
     Selection: ``source_scope_ids`` (a specific list) XOR ``all: true``
     (every scope on the connection) — ``400 both_source_scope_ids_and_all``
@@ -2438,6 +2467,12 @@ async def set_scopes_mode(
         else list(body.source_scope_ids or [])
     )
     by_id = {s.get("source_scope_id"): s for s in scopes}
+    if body.access_mode == "mirrored":
+        not_mirrored = [
+            sid for sid in target_ids if sid in by_id and (by_id[sid].get("access_mode") or "manual") != "mirrored"
+        ]
+        if not_mirrored:
+            _refuse_new_mirrored_scopes(not_mirrored)
     grants = resource_grants_repo()
 
     updated: List[str] = []
@@ -4801,57 +4836,28 @@ async def trigger_acl_sync(
     return {"job_id": job["id"], "status": job["status"]}
 
 
-def _sweep_idempotency_key(connection_id: str) -> str:
-    """A STABLE per-connection idempotency key for the
-    ``sharepoint-subtree-sweep`` job — mirrors
-    :func:`_acl_sync_idempotency_key`'s shape so a manual "re-check subtrees
-    now" and any other in-flight sweep for the same connection can never
-    both be queued at once."""
-    return f"sharepoint-subtree-sweep:{connection_id}"
-
-
 @router.post("/connections/{connection_id}/subtree-sweep", status_code=202)
 async def trigger_subtree_sweep(
     connection_id: str,
     _user: dict = Depends(require_admin),
 ):
-    """Admin-triggered one-off run of the ``sharepoint-subtree-sweep`` job
-    for this connection (2026-08-31 plan, Task 8's "re-check subtrees now")
-    — enqueues ``connectors.sharepoint.acl_sync.run_subtree_sweep`` (via
-    ``app/worker/kinds.py::_run_sharepoint_subtree_sweep``) with
-    ``{"connection_id": connection_id}``, the SAME mechanics as
-    :func:`trigger_acl_sync`. The explicit-connection payload also bypasses
-    the job's own per-connection ``acl_sync.sweep_interval_days`` due-guard
-    (:func:`connectors.sharepoint.acl_sync._sweep_due`), so this always
-    triggers a real sweep, never a same-day no-op.
-
-    404 on an unknown/non-sharepoint connection BEFORE any other work. The
-    router-level ``sharepoint.enabled`` gate (``_require_sharepoint_enabled``
-    above) already refuses the whole surface with ``409 feature_disabled``
-    when the connector is off, so there is no separate per-route check here.
-
-    Deduped on a STABLE per-connection idempotency key
-    (:func:`_sweep_idempotency_key`) — a second trigger while one is already
-    queued/running for this connection gets ``409 sweep_already_running``
-    instead of a second job.
-    """
+    """Retired: always ``409 subtree_sweep_retired``. The subtree sweep
+    removed documents whose permissions it could not classify, so it no
+    longer runs on demand or on a schedule. Exclusions it already recorded
+    stay on their scopes. ``404`` on an unknown or non-SharePoint
+    connection first."""
     _sharepoint_connection_or_404(connection_id)
-
-    from src.repositories import jobs_repo
-
-    job = jobs_repo().enqueue(
-        "sharepoint-subtree-sweep",
-        {"connection_id": connection_id},
-        idempotency_key=_sweep_idempotency_key(connection_id),
+    raise HTTPException(
+        status_code=409,
+        detail={
+            "error": "subtree_sweep_retired",
+            "message": (
+                "The subtree sweep is retired: it removed documents it could not classify. "
+                "Existing exclusions stay as they are; SharePoint permissions will be enforced "
+                "per document by the document access model instead."
+            ),
+        },
     )
-    if job["deduped"]:
-        raise HTTPException(
-            status_code=409,
-            detail={"error": "sweep_already_running", "job_id": job["id"]},
-        )
-
-    logger.info("sharepoint connection %s: subtree-sweep job %s enqueued (manual trigger)", connection_id, job["id"])
-    return {"job_id": job["id"], "status": job["status"]}
 
 
 class FactsExtractionRunOptions(BaseModel):
@@ -4882,7 +4888,7 @@ class FactsExtractionRunOptions(BaseModel):
 
 def _facts_extraction_idempotency_key(connection_id: str) -> str:
     """A STABLE per-connection idempotency key for the
-    ``sharepoint-facts-extraction`` job — mirrors :func:`_sweep_idempotency_key`'s
+    ``sharepoint-facts-extraction`` job — mirrors :func:`_acl_sync_idempotency_key`'s
     shape so a manual "run facts extraction now" and any other in-flight
     pass for the same connection can never both be queued at once, and so
     this job kind can never dedup against ``corpus-extraction`` or any
