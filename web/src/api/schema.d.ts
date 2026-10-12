@@ -30448,6 +30448,67 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** ActionDeclaration */
+        ActionDeclaration: {
+            /** Id */
+            id: string;
+            /** Inputs */
+            inputs: {
+                [key: string]: string;
+            };
+            /** Label */
+            label: string;
+        };
+        /** ActionRun */
+        ActionRun: {
+            /** Action Id */
+            action_id: string;
+            /** Agent */
+            agent?: {
+                [key: string]: unknown;
+            } | null;
+            /** Artifact Id */
+            artifact_id: string;
+            /** Confirmed At */
+            confirmed_at?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** External Link */
+            external_link?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Inputs */
+            inputs?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Mine */
+            mine: boolean;
+            /** Payload Hash */
+            payload_hash?: string | null;
+            /** Prepared Expires At */
+            prepared_expires_at?: string | null;
+            /** Scope */
+            scope: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Status */
+            status: string;
+            /** Task */
+            task?: string | null;
+            /** Version */
+            version: number;
+        };
+        /** ActionsList */
+        ActionsList: {
+            /** Actions */
+            actions: components["schemas"]["ActionDeclaration"][];
+            /** Version */
+            version?: number | null;
+        };
         /** ActivityCount */
         ActivityCount: {
             /** Count */
@@ -35425,6 +35486,15 @@ export interface components {
              * @description The payload_hash the preview returned, exactly.
              */
             payload_hash: string;
+        };
+        /** ConfirmOut */
+        ConfirmOut: {
+            run: components["schemas"]["ActionRun"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "started" | "already_started";
         };
         /** ConfirmScopeBody */
         ConfirmScopeBody: {
@@ -44447,6 +44517,15 @@ export interface components {
             results?: {
                 [key: string]: string;
             };
+        };
+        /** PrepareOut */
+        PrepareOut: {
+            run: components["schemas"]["ActionRun"];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "prepared" | "already_started";
         };
         /**
          * PreviewAgentRequest
@@ -76197,9 +76276,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ActionRun"];
                 };
             };
             /** @description Not authenticated */
@@ -76250,9 +76327,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ConfirmOut"];
                 };
             };
             /** @description Not authenticated */
@@ -76297,9 +76372,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["ActionsList"];
                 };
             };
             /** @description Not authenticated */
@@ -76350,9 +76423,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["PrepareOut"];
                 };
             };
             /** @description Not authenticated */

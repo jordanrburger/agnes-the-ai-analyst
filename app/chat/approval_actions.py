@@ -1126,6 +1126,15 @@ def _create(ctx: _Ctx) -> None:
             f"{len(queries)} quer" + ("y" if len(queries) == 1 else "ies") + (f" ({_names(names)})" if names else ""),
         )
         _live_queries(ctx, queries)
+    declared = ctx.get("actions")
+    if isinstance(declared, list) and declared:
+        labels = [str(a.get("label") or a.get("id")) for a in declared if isinstance(a, dict)]
+        ctx.fact(
+            "Report actions",
+            f"{len(declared)} action"
+            + ("" if len(declared) == 1 else "s")
+            + (f" ({_names(labels)})" if labels else ""),
+        )
     ctx.fact("Summary", _str(ctx.get("summary")))
     keywords = _list(ctx.get("keywords"))
     ctx.fact("Keywords", _names(keywords) if keywords else None)

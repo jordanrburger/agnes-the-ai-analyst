@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -18,6 +18,48 @@ from src.repositories import report_action_runs_repo
 router = APIRouter(tags=["artifacts"], dependencies=[Depends(require_artifacts_enabled)])
 
 _require_read = require_artifact_level("read")
+
+
+class ActionDeclaration(BaseModel):
+    id: str
+    label: str
+    inputs: dict[str, str]
+
+
+class ActionsList(BaseModel):
+    version: int | None = None
+    actions: list[ActionDeclaration]
+
+
+class ActionRun(BaseModel):
+    id: str
+    artifact_id: str
+    version: int
+    action_id: str
+    status: str
+    scope: str
+    external_link: str | None = None
+    error_code: str | None = None
+    created_at: str | None = None
+    confirmed_at: str | None = None
+    finished_at: str | None = None
+    mine: bool
+    session_id: str | None = None
+    payload_hash: str | None = None
+    task: str | None = None
+    inputs: list[dict[str, Any]] | None = None
+    agent: dict[str, Any] | None = None
+    prepared_expires_at: str | None = None
+
+
+class PrepareOut(BaseModel):
+    state: Literal["prepared", "already_started"]
+    run: ActionRun
+
+
+class ConfirmOut(BaseModel):
+    state: Literal["started", "already_started"]
+    run: ActionRun
 
 
 class PrepareBody(BaseModel):
@@ -57,7 +99,7 @@ def _gate() -> None:
         raise _translate(exc) from exc
 
 
-@router.get("/api/artifacts/{artifact_id}/actions")
+@router.get("/api/artifacts/{artifact_id}/actions", response_model=ActionsList)
 def list_actions(ctx: Any = Depends(_require_read)) -> dict:
     """The actions the artifact's head version declares: id, label and the input aliases each needs."""
     _user, pub, _level = ctx
@@ -69,7 +111,12 @@ def list_actions(ctx: Any = Depends(_require_read)) -> dict:
     return {"version": number, "actions": actions.public_view((version or {}).get("actions"))}
 
 
-@router.post("/api/artifacts/{artifact_id}/actions/{action_id}/prepare", status_code=200)
+@router.post(
+    "/api/artifacts/{artifact_id}/actions/{action_id}/prepare",
+    status_code=200,
+    response_model=PrepareOut,
+    response_model_exclude_unset=True,
+)
 def prepare_action(
     action_id: str,
     body: PrepareBody,
@@ -94,7 +141,12 @@ def prepare_action(
     return out
 
 
-@router.post("/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm", status_code=200)
+@router.post(
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}/confirm",
+    status_code=200,
+    response_model=ConfirmOut,
+    response_model_exclude_unset=True,
+)
 def confirm_action(
     run_id: str,
     body: ConfirmBody,
@@ -120,7 +172,9 @@ def confirm_action(
     return out
 
 
-@router.get("/api/artifacts/{artifact_id}/action-runs/{run_id}")
+@router.get(
+    "/api/artifacts/{artifact_id}/action-runs/{run_id}", response_model=ActionRun, response_model_exclude_unset=True
+)
 def action_run_status(run_id: str, request: Request, ctx: Any = Depends(_require_read)) -> dict:
     """One action run: its status, external link and, for the reader who confirmed it, the frozen task."""
     user, pub, _level = ctx

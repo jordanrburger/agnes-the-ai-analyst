@@ -170,6 +170,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "writing_style",
             "clear_writing_style",
             "queries",
+            "actions",
             "summary",
             "keywords",
             "require_head",
@@ -550,6 +551,26 @@ def _live_data(
     return out
 
 
+def _actions_preview(value: Any) -> list[dict]:
+    if not isinstance(value, list):
+        return []
+    out: list[dict] = []
+    for item in value[:8]:
+        if not isinstance(item, dict):
+            continue
+        task, cut = _text(item.get("task"), 400)
+        out.append(
+            {
+                "id": str(item.get("id") or ""),
+                "label": str(item.get("label") or ""),
+                "agent_id": str(item.get("agent_id") or ""),
+                "task": task or "",
+                "task_truncated": cut,
+            }
+        )
+    return out
+
+
 def _keywords(value: Any, limit: int) -> tuple[list[str], int]:
     """The keyword list as the route would normalise it — strings, stripped,
     non-empty — capped at the route's own count for the card; the rest
@@ -715,6 +736,7 @@ def _version_dry_run(
         keywords=payload.get("keywords"),
         content=content,
         queries=payload.get("queries"),
+        actions=payload.get("actions"),
         remote_allowed=remote_allowed,
         require_head=payload.get("require_head") is True,
         base_version=_int(payload.get("base_version")),
@@ -1025,7 +1047,16 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         from app.api.mcp.foundation_tools import _artifact_summary_payload
 
         full = dict(payload)
-        for key in ("base_version", "title", "note", "design_system", "content_system", "writing_style", "queries"):
+        for key in (
+            "base_version",
+            "title",
+            "note",
+            "design_system",
+            "content_system",
+            "writing_style",
+            "queries",
+            "actions",
+        ):
             if args.get(key) is not None:
                 full[key] = args[key]
         if args.get("clear_design_system") is True:
@@ -1091,6 +1122,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
                 submitted, inherited_from = inherited, base_number
             preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
         preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
+        preview["actions"] = _actions_preview(args.get("actions"))
         preview["design_system"], design_refusals = _design_system(
             args, artifact, base_row, base_read=base_row is not None or base_number is None
         )

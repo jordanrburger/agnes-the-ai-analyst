@@ -303,6 +303,7 @@ _READ_ONLY_FOUNDATION_MCP_TOOLS = frozenset(
         "artifact_comment_get",
         "artifact_comments",
         "artifact_data",
+        "artifact_actions",
         "artifact_decisions",
         "artifact_diff",
         "artifact_facets",

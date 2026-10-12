@@ -1018,6 +1018,228 @@
         "title": "AclSiteGroupMapBody",
         "type": "object"
       },
+      "ActionDeclaration": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Inputs",
+            "type": "object"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "inputs"
+        ],
+        "title": "ActionDeclaration",
+        "type": "object"
+      },
+      "ActionRun": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed At"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "external_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Link"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
+          },
+          "mine": {
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "payload_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payload Hash"
+          },
+          "prepared_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prepared Expires At"
+          },
+          "scope": {
+            "title": "Scope",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "version",
+          "action_id",
+          "status",
+          "scope",
+          "mine"
+        ],
+        "title": "ActionRun",
+        "type": "object"
+      },
+      "ActionsList": {
+        "properties": {
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/ActionDeclaration"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "title": "ActionsList",
+        "type": "object"
+      },
       "ActivityCount": {
         "properties": {
           "count": {
@@ -17492,6 +17714,27 @@
           "payload_hash"
         ],
         "title": "ConfirmBody",
+        "type": "object"
+      },
+      "ConfirmOut": {
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/ActionRun"
+          },
+          "state": {
+            "enum": [
+              "started",
+              "already_started"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "run"
+        ],
+        "title": "ConfirmOut",
         "type": "object"
       },
       "ConfirmScopeBody": {
@@ -43094,6 +43337,27 @@
           }
         },
         "title": "PrepareBody",
+        "type": "object"
+      },
+      "PrepareOut": {
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/ActionRun"
+          },
+          "state": {
+            "enum": [
+              "prepared",
+              "already_started"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "run"
+        ],
+        "title": "PrepareOut",
         "type": "object"
       },
       "PreviewAgentRequest": {
@@ -100892,9 +101156,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Action Run Status Api Artifacts  Artifact Id  Action Runs  Run Id  Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ActionRun"
                 }
               }
             },
@@ -100969,9 +101231,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Confirm Action Api Artifacts  Artifact Id  Action Runs  Run Id  Confirm Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ConfirmOut"
                 }
               }
             },
@@ -101027,9 +101287,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Actions Api Artifacts  Artifact Id  Actions Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/ActionsList"
                 }
               }
             },
@@ -101104,9 +101362,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Prepare Action Api Artifacts  Artifact Id  Actions  Action Id  Prepare Post",
-                  "type": "object"
+                  "$ref": "#/components/schemas/PrepareOut"
                 }
               }
             },
