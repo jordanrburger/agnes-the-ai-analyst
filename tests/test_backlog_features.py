@@ -58,3 +58,14 @@ def test_slugs_are_unique() -> None:
     slugs = [feature["slug"] for feature in _features()]
     duplicates = sorted({slug for slug in slugs if slugs.count(slug) > 1})
     assert not duplicates, f"duplicate feature slugs: {duplicates}"
+
+
+def test_unquoted_value_is_never_cut_by_a_yaml_comment() -> None:
+    cut = [
+        f"line {number}: {line.strip()}"
+        for number, line in enumerate(FEATURES_FILE.read_text(encoding="utf-8").splitlines(), start=1)
+        if (match := re.match(r"^\s*-?\s*\w+:\s+(.+)$", line))
+        and not match.group(1).startswith(('"', "'"))
+        and " #" in match.group(1)
+    ]
+    assert not cut, f"quote these values, ' #' starts a YAML comment: {cut}"
