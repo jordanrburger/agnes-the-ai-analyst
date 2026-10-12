@@ -43,25 +43,48 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     finally:
         backend.lease_release(WALK_SLOT, holder)
     enqueue_membership_refresh(connection_id)
-    _after_walk(connection_id)
     return {"status": "ok", **summary}
 
 
-def _after_walk(connection_id: str) -> None:
-    from connectors.sharepoint.subscriptions import ensure_subscriptions
+def _has_security_subscription(config: dict) -> bool:
+    return any(isinstance(r, dict) and r.get("security") for r in config.get("webhook_subscriptions") or [])
+
+
+def sync_webhook_plumbing(connection_ids: list[str], *, document_mode: bool) -> None:
+    from connectors.sharepoint.subscriptions import connection_needs_renewal, ensure_subscriptions
     from connectors.sharepoint.webhook_secret import move_to_vault
     from src.repositories import source_connections_repo
 
-    try:
-        move_to_vault(connection_id)
-    except Exception:
-        logger.exception("sharepoint webhook secret move to the vault failed for connection %s", connection_id)
-    try:
-        connection = source_connections_repo().get(connection_id)
-        if connection and (connection.get("config") or {}).get("webhook_subscriptions"):
-            asyncio.run(ensure_subscriptions(connection))
-    except Exception:
-        logger.exception("sharepoint subscription renewal after the walk failed for connection %s", connection_id)
+    for connection_id in connection_ids:
+        try:
+            move_to_vault(connection_id)
+        except Exception:
+            logger.exception("sharepoint webhook secret move to the vault failed for connection %s", connection_id)
+        try:
+            connection = source_connections_repo().get(connection_id)
+            config = (connection or {}).get("config") or {}
+            if (
+                connection
+                and config.get("webhook_subscriptions")
+                and (document_mode or _has_security_subscription(config))
+                and connection_needs_renewal(connection, datetime.now(UTC))
+            ):
+                asyncio.run(ensure_subscriptions(connection))
+        except Exception:
+            logger.exception("sharepoint subscription sync failed for connection %s", connection_id)
+
+
+def enqueue_catchup_extraction(connection_id: str) -> None:
+    from app.api.admin_sharepoint import _extraction_idempotency_key
+    from app.worker.registry import job_max_attempts
+    from src.repositories import jobs_repo
+
+    jobs_repo().enqueue(
+        "corpus-extraction",
+        {"connection_id": connection_id},
+        idempotency_key=_extraction_idempotency_key(connection_id),
+        max_attempts=job_max_attempts("corpus-extraction"),
+    )
 
 
 def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
@@ -113,7 +136,12 @@ def run_sp_content_delta(payload: dict) -> dict | Deferred:
 
     connection_id = str(payload["connection_id"])
     drive_id = str(payload["drive_id"])
-    result = run_content_delta(connection_id, drive_id, retry_failed=bool(payload.get("retry_failed")))
+    result = run_content_delta(
+        connection_id,
+        drive_id,
+        retry_failed=bool(payload.get("retry_failed")),
+        on_activation=lambda: enqueue_catchup_extraction(connection_id),
+    )
     if result.get("status") == "deferred":
         return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=int(result["run_after_s"])))
     if int(result.get("unverified_bindings") or 0) > 0:

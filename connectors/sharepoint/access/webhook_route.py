@@ -4,20 +4,14 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from connectors.sharepoint.access.jobs import enqueue_acl_delta, enqueue_content_delta
-from src.repositories import RequiresPostgresBackend, sharepoint_drive_sync_repo
+from connectors.sharepoint.access.gates import content_managed_drives
+from src.repositories import sharepoint_drive_sync_repo
 
 _CONTENT_DEBOUNCE_SECONDS = 60
 
 
-def _managed_drive_ids(connection_id: str) -> set[str]:
-    try:
-        return {d["drive_id"] for d in sharepoint_drive_sync_repo().managed_drives(connection_id)}
-    except RequiresPostgresBackend:
-        return set()
-
-
 def partition_by_management(connection_id: str, drive_ids: list[str]) -> tuple[list[str], list[str]]:
-    managed_ids = _managed_drive_ids(connection_id) if drive_ids else set()
+    managed_ids = content_managed_drives(connection_id) if drive_ids else set()
     managed = [d for d in drive_ids if d in managed_ids]
     legacy = [d for d in drive_ids if d not in managed_ids]
     return managed, legacy

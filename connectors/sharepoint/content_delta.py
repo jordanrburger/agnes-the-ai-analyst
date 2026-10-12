@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Any
 
 from connectors.sharepoint import graph_client
 from connectors.sharepoint.access.ancestry import ParentSource
+from connectors.sharepoint.access.enumerate import latest_cursor
+from connectors.sharepoint.access.gates import content_managed
 from connectors.sharepoint.access.http import AccessHttp
 from connectors.sharepoint.access.rate_limit import ResourceUnitLimiter, ru_cost
 from connectors.sharepoint.crawler import (
@@ -442,7 +445,29 @@ async def _run_rounds(run: _Run, retry_failed: bool) -> dict[str, Any]:
     }
 
 
-async def _execute(connection: dict[str, Any], drive_id: str, epoch: int, retry_failed: bool) -> dict[str, Any]:
+async def _activate_stream(
+    http: AccessHttp, connection_id: str, drive_id: str, epoch: int, on_seeded: Callable[[], None] | None
+) -> None:
+    repo = sharepoint_drive_sync_repo()
+    cursor = await latest_cursor(http, drive_id, acl=False)
+    if cursor:
+        repo.advance_stream_cursor(connection_id, drive_id, Stream.CONTENT, epoch, cursor)
+    if on_seeded is not None:
+        on_seeded()
+    sync = repo.drive_sync(connection_id, drive_id) or {}
+    repo.commit_stream_round(
+        connection_id, drive_id, Stream.CONTENT, epoch, int(sync.get("content_completed_gen") or 0)
+    )
+
+
+async def _execute(
+    connection: dict[str, Any],
+    drive_id: str,
+    epoch: int,
+    retry_failed: bool,
+    activation: Callable[[], None] | None = None,
+    activate: bool = False,
+) -> dict[str, Any]:
     connection_id = str(connection["id"])
     settings = resolve_sharepoint_settings(connection)
     cap, configured, source = _resolve_concurrency(None)
@@ -475,6 +500,8 @@ async def _execute(connection: dict[str, Any], drive_id: str, epoch: int, retry_
     convert_pool.start()
     try:
         async with AccessHttp(settings, limiter=limiter, cost=ru_cost) as http:
+            if activate:
+                await _activate_stream(http, connection_id, drive_id, epoch, activation)
             routes = await _build_routes(connection, drive_id, transport, stored_ctag_matcher(connection_id))
             anonymization_key, detector = resolve_anonymizer([{"anonymize": r.ctx.anonymize} for r in routes])
             folders = await _run_blocking(None, sharepoint_acl_repo().folder_parents, connection_id, drive_id)
@@ -502,10 +529,16 @@ async def _execute(connection: dict[str, Any], drive_id: str, epoch: int, retry_
         convert_pool.shutdown()
 
 
-def run_content_delta(connection_id: str, drive_id: str, *, retry_failed: bool = False) -> dict[str, Any]:
+def run_content_delta(
+    connection_id: str,
+    drive_id: str,
+    *,
+    retry_failed: bool = False,
+    on_activation: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     repo = sharepoint_drive_sync_repo()
     sync = repo.drive_sync(connection_id, drive_id)
-    if sync is None or sync["delta_synced_at"] is None:
+    if sync is None or sync["delta_synced_at"] is None or not content_managed(connection_id, drive_id):
         return {"status": "skipped", "reason": "drive_not_managed"}
     connection = source_connections_repo().get(connection_id)
     if connection is None:
@@ -514,6 +547,8 @@ def run_content_delta(connection_id: str, drive_id: str, *, retry_failed: bool =
         return {"status": "deferred", "run_after_s": DEFER_WHILE_CRAWLING_S}
     epoch = repo.acquire_stream(connection_id, drive_id, Stream.CONTENT)
     try:
-        return asyncio.run(_execute(connection, drive_id, epoch, retry_failed))
+        return asyncio.run(
+            _execute(connection, drive_id, epoch, retry_failed, on_activation, sync["content_read_at"] is None)
+        )
     except LeaseLost:
         return {"status": "lease_lost"}

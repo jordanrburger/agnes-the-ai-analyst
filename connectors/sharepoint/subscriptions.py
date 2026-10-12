@@ -311,12 +311,9 @@ def subscription_spec(drive_managed: bool) -> Dict[str, Any]:
 
 
 def _managed_drive_ids(connection_id: str) -> set:
-    from src.repositories import RequiresPostgresBackend, sharepoint_drive_sync_repo
+    from connectors.sharepoint.access.gates import content_managed_drives
 
-    try:
-        return {d["drive_id"] for d in sharepoint_drive_sync_repo().managed_drives(connection_id)}
-    except RequiresPostgresBackend:
-        return set()
+    return content_managed_drives(connection_id)
 
 
 def _record_stale(record: Dict[str, Any], secret: str, spec: Dict[str, Any]) -> bool:

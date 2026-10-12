@@ -32,6 +32,7 @@ def world(state_backend, seeded_app_both, monkeypatch):
         pytest.skip("generation dispatch is Postgres-only (A3)")
     from cryptography.fernet import Fernet
 
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "document")
     monkeypatch.setenv("AGNES_SHAREPOINT_ENABLED", "1")
     monkeypatch.setenv("AGNES_BASE_URL", PUBLIC_ORIGIN)
     monkeypatch.setenv("SHAREPOINT_CLIENT_SECRET", "cs-abc")
@@ -62,7 +63,18 @@ def world(state_backend, seeded_app_both, monkeypatch):
     set_webhook_secret(conn_id, SECRET)
     for drive in ("drive-managed", "drive-legacy"):
         sharepoint_acl_repo().ensure_drive(conn_id, drive, "site", "https://example.test")
-    return {"client": client, "token": token, "conn_id": conn_id, "recorder": recorder, "engine": get_engine()}
+    return {
+        "client": client,
+        "token": token,
+        "conn_id": conn_id,
+        "recorder": recorder,
+        "engine": get_engine(),
+        "monkeypatch": monkeypatch,
+    }
+
+
+def _set_read_model(world, mode: str) -> None:
+    world["monkeypatch"].setattr("src.sharepoint_access.read_model.current", lambda: mode)
 
 
 def _mark_managed(world, drive_id: str) -> None:
@@ -170,3 +182,54 @@ def test_rotating_for_a_walked_connection_writes_the_vault_and_hides_the_secret(
         "has_secret": False,
         "in_vault": False,
     }
+
+
+def test_collection_mode_keeps_the_legacy_webhook_path_and_the_subscription_record(world):
+    from connectors.sharepoint.subscriptions import ensure_subscriptions
+    from src.repositories import source_connections_repo
+
+    _set_read_model(world, "collection")
+    _mark_managed(world, "drive-managed")
+    handled = []
+
+    async def record(connection_id, verified):
+        handled.append([n["subscriptionId"] for n in verified])
+
+    world["monkeypatch"].setattr("app.api.sharepoint_webhooks._process_verified_notifications", record)
+
+    assert _notify(world, "sub-m").status_code == 202
+    result = asyncio.run(ensure_subscriptions(source_connections_repo().get(world["conn_id"])))
+
+    assert handled == [["sub-m"]]
+    assert _kinds(world) == {"sp-delta": [], "sp-content-delta": []}
+    assert result["created"] == 0 and world["recorder"].creates == []
+    records = _config(world["conn_id"])["webhook_subscriptions"]
+    assert [r["subscription_id"] for r in records] == ["sub-m", "sub-l"]
+    assert all("security" not in r for r in records)
+
+
+def test_switching_to_document_recreates_with_security_and_moves_the_secret_then_rollback_drops_it(world):
+    from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
+    from connectors.sharepoint.webhook_secret import delete_webhook_secret, has_vault_secret
+
+    conn_id = world["conn_id"]
+    _mark_managed(world, "drive-managed")
+    delete_webhook_secret(conn_id)
+    _patch_config(conn_id, {"webhook_secret": SECRET})
+    _set_read_model(world, "collection")
+    sync_webhook_plumbing([conn_id], document_mode=False)
+    assert not has_vault_secret(conn_id) and world["recorder"].creates == []
+
+    _set_read_model(world, "document")
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    sync_webhook_plumbing([conn_id], document_mode=True)
+    assert has_vault_secret(conn_id) and not _config(conn_id).get("webhook_secret")
+    assert world["recorder"].create_prefer == ["includesecuritywebhooks"]
+    assert {r["drive_id"]: r.get("security") for r in _config(conn_id)["webhook_subscriptions"]}[
+        "drive-managed"
+    ] is True
+
+    _set_read_model(world, "collection")
+    sync_webhook_plumbing([conn_id], document_mode=False)
+    assert world["recorder"].create_prefer == ["includesecuritywebhooks", None]
+    assert "security" not in {r["drive_id"]: r for r in _config(conn_id)["webhook_subscriptions"]}["drive-managed"]

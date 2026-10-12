@@ -7,10 +7,12 @@ from typing import Any
 from urllib.parse import quote
 
 from connectors.sharepoint.access import jobs
+from connectors.sharepoint.access.gates import content_managed
 from connectors.sharepoint.access.walk import access_http, load_connection
 from connectors.sharepoint.drive_paths import connection_collection_ids
 from connectors.sharepoint.graph_batch import batch_get
 from connectors.sharepoint.settings import resolve_sharepoint_settings
+from src.sharepoint_access import read_model
 from src.sharepoint_access.settings import AccessSettings, access_settings
 from src.sharepoint_access.store_types import UnverifiedBinding
 
@@ -43,7 +45,10 @@ def plan_dispatch(rows: list[dict[str, Any]], now: datetime, settings: AccessSet
         poll = backstop and not generation_behind
         if generation_behind or backstop:
             intents.append(EnqueueIntent(jobs.ACL_DELTA_KIND, cid, did, request_delta=poll))
-        if poll or int(row["requested_gen"]) > int(row["content_completed_gen"]):
+        content_due = (
+            poll or row["content_read_at"] is None or int(row["requested_gen"]) > int(row["content_completed_gen"])
+        )
+        if row["content_managed"] and content_due:
             intents.append(EnqueueIntent(jobs.CONTENT_DELTA_KIND, cid, did))
         if row["acl_gap_since"] is not None and not row.get("walk_running"):
             intents.append(EnqueueIntent(WALK_KIND, cid, did))
@@ -73,9 +78,17 @@ def _apply(intent: EnqueueIntent) -> None:
 
 
 def run_dispatch() -> dict[str, Any]:
+    from app.worker.kinds_sharepoint_access import sync_webhook_plumbing
     from src.repositories import sharepoint_drive_sync_repo
 
-    rows = sharepoint_drive_sync_repo().dispatch_rows()
+    repo = sharepoint_drive_sync_repo()
+    rows = repo.dispatch_rows()
+    document_mode = read_model.current() == "document"
+    if not document_mode:
+        for row in rows:
+            if row.get("content_read_at") is not None:
+                repo.reset_content_stream(str(row["connection_id"]), str(row["drive_id"]))
+    rows = [{**row, "content_managed": document_mode} for row in rows]
     intents = plan_dispatch(rows, datetime.now(UTC), access_settings())
     failed = 0
     for intent in intents:
@@ -89,6 +102,7 @@ def run_dispatch() -> dict[str, Any]:
                 intent.connection_id,
                 intent.drive_id,
             )
+    sync_webhook_plumbing(sorted({str(row["connection_id"]) for row in rows}), document_mode=document_mode)
     return {"drives": len(rows), "intents": len(intents), "failed": failed}
 
 
@@ -126,7 +140,8 @@ async def run_reconcile(connection_id: str, drive_id: str) -> dict[str, Any]:
     if sync is None or sync["delta_synced_at"] is None:
         return {"skipped": "drive_not_managed"}
     repo.request_delta(connection_id, drive_id)
-    jobs.enqueue_content_delta(connection_id, drive_id, retry_failed=True)
+    if content_managed(connection_id, drive_id):
+        jobs.enqueue_content_delta(connection_id, drive_id, retry_failed=True)
     jobs.enqueue_acl_refresh(connection_id, drive_id)
     bound = await _bind_orphans(connection_id, drive_id)
     if bound:

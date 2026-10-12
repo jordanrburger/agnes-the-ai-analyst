@@ -44,10 +44,14 @@ class FakeGraph:
         self.page: list[dict] = []
         self.downloads: list[str] = []
         self.next_cursor = f"{DELTA}?token=c1"
+        self.delta_urls: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = urlsplit(str(request.url)).path
         if path == f"/v1.0/drives/{DRIVE}/root/delta":
+            self.delta_urls.append(str(request.url))
+            if request.url.params.get("token") == "latest":
+                return httpx.Response(200, json={"value": [], "@odata.deltaLink": f"{DELTA}?token=seed"})
             return httpx.Response(200, json={"value": self.page, "@odata.deltaLink": self.next_cursor})
         if path.endswith("/content"):
             self.downloads.append(path.split("/items/")[1].split("/")[0])
@@ -146,12 +150,14 @@ def env(pg_env, monkeypatch):  # noqa: F811
     with pg_env.begin() as conn:
         conn.execute(
             sa.text(
-                "UPDATE sp_drives SET delta_synced_at = now(), content_cursor = :c, requested_gen = 1 "
+                "UPDATE sp_drives SET delta_synced_at = now(), content_cursor = :c, requested_gen = 1, "
+                "content_read_at = now() "
                 "WHERE drive_id = :d"
             ),
             {"c": f"{DELTA}?token=c0", "d": DRIVE},
         )
     graph = FakeGraph()
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "document")
 
     async def token(*_a, **_k):
         return "tok"
@@ -227,3 +233,23 @@ def test_file_in_an_excluded_subtree_is_not_ingested_without_a_path(env, pg_env)
     assert result["status"] == "done"
     assert env.downloads == []
     assert _rows(pg_env, "SELECT id FROM corpus_files") == []
+
+
+def test_collection_mode_skips_the_content_stream(env, monkeypatch):
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "collection")
+    env.page = [_file("item-new", "folder-a")]
+    assert content_delta.run_content_delta("conn1", DRIVE) == {"status": "skipped", "reason": "drive_not_managed"}
+    assert env.downloads == [] and env.delta_urls == []
+
+
+def test_first_activation_seeds_the_latest_cursor_and_asks_for_the_catch_up_once(env, pg_env):  # noqa: F811
+    with pg_env.begin() as conn:
+        conn.execute(sa.text("UPDATE sp_drives SET content_read_at = NULL"))
+    seen = []
+    first = content_delta.run_content_delta("conn1", DRIVE, on_activation=lambda: seen.append(1))
+    second = content_delta.run_content_delta("conn1", DRIVE, on_activation=lambda: seen.append(1))
+    assert first["status"] == second["status"] == "done"
+    assert seen == [1]
+    assert [u for u in env.delta_urls if "token=seed" in u] != []
+    assert not any(u.endswith("token=c0") for u in env.delta_urls)
+    assert _rows(pg_env, "SELECT content_read_at IS NOT NULL FROM sp_drives") == [(True,)]

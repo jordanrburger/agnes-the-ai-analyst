@@ -93,6 +93,16 @@ class SharePointDriveSyncPgRepository:
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt).mappings()]
 
+    def reset_content_stream(self, connection_id: str, drive_id: str) -> None:
+        d = self._drives
+        stmt = (
+            sa.update(d)
+            .where(d.c.connection_id == connection_id, d.c.drive_id == drive_id)
+            .values(content_read_at=None)
+        )
+        with self._engine.begin() as conn:
+            conn.execute(stmt)
+
     def request_delta(self, connection_id: str, drive_id: str) -> int | None:
         d = self._drives
         stmt = (

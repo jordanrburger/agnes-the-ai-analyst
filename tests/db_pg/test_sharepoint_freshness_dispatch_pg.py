@@ -27,6 +27,8 @@ def _row(**over):
         "completed_gen": 3,
         "content_completed_gen": 3,
         "acl_read_at": NOW - timedelta(minutes=1),
+        "content_read_at": NOW - timedelta(minutes=1),
+        "content_managed": True,
         "acl_gap_since": None,
         "reconciled_at": NOW - timedelta(hours=1),
         "walk_running": False,
@@ -50,6 +52,16 @@ def test_plan_drive_behind_and_stale_backstop_and_due_reconcile():
     assert [(i.kind, i.request_delta) for i in stale if i.kind == "sp-delta"] == [("sp-delta", True)]
     due = plan_dispatch([_row(reconciled_at=NOW - timedelta(hours=4))], NOW, access_settings())
     assert ("sp-reconcile", "d1") in _kinds(due)
+
+
+def test_plan_collection_mode_emits_no_content_intent():
+    behind = _row(requested_gen=4, content_managed=False, content_read_at=None)
+    kinds = _kinds(plan_dispatch([behind], NOW, access_settings()))
+    assert ("sp-delta", "d1") in kinds and ("sp-content-delta", "d1") not in kinds
+
+
+def test_plan_a_drive_whose_content_stream_never_ran_gets_a_content_job():
+    assert ("sp-content-delta", "d1") in _kinds(plan_dispatch([_row(content_read_at=None)], NOW, access_settings()))
 
 
 def test_plan_gap_restarts_the_walk_unless_one_is_running():
@@ -83,8 +95,16 @@ def _live(pg_env) -> list[tuple[str, int]]:  # noqa: F811
         ]
 
 
-def test_a_drive_behind_gets_a_job_and_a_second_pass_does_not_double_it(pg_env):  # noqa: F811
-    _make_drive(pg_env, "d1", requested_gen=2, completed_gen=1, reconciled_at=datetime.now(UTC))
+def test_a_drive_behind_gets_a_job_and_a_second_pass_does_not_double_it(pg_env, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "document")
+    _make_drive(
+        pg_env,
+        "d1",
+        requested_gen=2,
+        completed_gen=1,
+        reconciled_at=datetime.now(UTC),
+        content_read_at=datetime.now(UTC),
+    )
     run_dispatch()
     run_dispatch()
     live = dict(_live(pg_env))
@@ -200,3 +220,15 @@ def test_an_inherited_root_changed_after_the_read_is_kept(refreshed, pg_env, mon
     stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
     assert stats["inherited"] == 0
     assert _set_row(pg_env, "folder-b")[0] == 2
+
+
+def test_a_drive_behind_in_collection_mode_gets_the_acl_job_only(pg_env, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("src.sharepoint_access.read_model.current", lambda: "collection")
+    _make_drive(
+        pg_env, "d1", requested_gen=2, completed_gen=1, reconciled_at=datetime.now(UTC), content_read_at=NOW
+    )
+    run_dispatch()
+    live = dict(_live(pg_env))
+    assert live["sp-delta"] == 1 and "sp-content-delta" not in live
+    with pg_env.connect() as conn:
+        assert conn.execute(sa.text("SELECT content_read_at FROM sp_drives WHERE drive_id = 'd1'")).scalar() is None

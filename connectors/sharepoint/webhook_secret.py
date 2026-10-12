@@ -5,9 +5,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from connectors.sharepoint.access.gates import content_managed_drives
 from src.repositories import (
-    RequiresPostgresBackend,
-    sharepoint_drive_sync_repo,
     source_connections_repo,
     system_secrets_repo,
 )
@@ -60,6 +59,8 @@ def delete_webhook_secret(connection_id: str) -> None:
 
 
 def move_to_vault(connection_id: str) -> bool:
+    if not _is_walked(connection_id):
+        return False
     legacy = _legacy_value(connection_id)
     if legacy is None:
         return False
@@ -78,10 +79,7 @@ def move_to_vault(connection_id: str) -> bool:
 
 
 def _is_walked(connection_id: str) -> bool:
-    try:
-        return bool(sharepoint_drive_sync_repo().managed_drives(connection_id))
-    except RequiresPostgresBackend:
-        return False
+    return bool(content_managed_drives(connection_id))
 
 
 def store_rotated_secret(connection_id: str, value: str) -> bool:
