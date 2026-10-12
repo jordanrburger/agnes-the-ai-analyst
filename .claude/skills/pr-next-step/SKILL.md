@@ -20,7 +20,7 @@ with a named message. Waiting without a signal and a deadline is never right.
 python3 scripts/dev/pr_next_step.py <N>          # verdict, state, next step
 python3 scripts/dev/pr_next_step.py <N> --json   # the same, for a script
 python3 scripts/dev/pr_next_step.py <N> --ship   # the person wants this change shipped: a draft may go ready
-python3 scripts/dev/pr_next_step.py <N> --watch  # re-check every minute until it is not WAIT
+python3 scripts/dev/pr_next_step.py <N> --watch  # re-check every minute until the state changes or it is not WAIT
 ```
 
 You rarely start it by hand. A `PostToolUse` hook (`.claude/settings.json`,
@@ -29,9 +29,11 @@ and `.codex/hooks.json` through `scripts/codex_hook.py`) runs it after every
 verdict in your context. A PR opened without `--draft` also gets a reminder
 that it is now on its way to merge, and how to put it back in draft. When the verdict is WAIT, start `--watch` in the
 background and let it wake you: it checks once a minute and exits as soon as
-the verdict is ACT, ESCALATE or DONE, or after 60 minutes of WAIT, so it
-always ends. When it stops on the 60-minute limit it says so: do not start
-another watch, tell the human. Do not end your turn on a WAIT without it.
+the state changes (`ci-pending` to `awaiting-queue` to `in-queue` each wake
+you) or the verdict is ACT, ESCALATE or DONE, so it always ends. A new WAIT
+means start it again. A WAIT with a deadline is watched until the deadline
+turns it into ESCALATE; one without a deadline stops after 60 minutes in the
+same state and says so: do not start another watch, tell the human. Do not end your turn on a WAIT without it.
 The hooks run the script with the repository's `.venv` Python when there is
 one, since it needs Python 3.11 or newer.
 
