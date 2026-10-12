@@ -564,7 +564,7 @@ It gives detail (which item, which group, which role definition) that delta lack
 - E03-E13 (content, delta options, lag, scale, 410, ids) are as in the first version and are still valid.
 - New this round: the permission catalogue P01-P58, E21/E22b/E23/E24/E31/E32/E33 (group site, Sites.Selected and gaps, library level, the Read.All 410 cause, owner claim, membership cache), the webhook run E30, and the Graph-only rerun E06 with cleanup.
 - Tenant findings: device-code sign-in is blocked by security defaults (AADSTS530035); B2B invitations were refused on day 1 and accepted on day 2 (§2.8).
-- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation.
+- 2026-10-12, round 4 (§12): Sites.Selected for document-level access. SharePoint-API Sites.Selected per site role (E-H), Graph R1 at Selected-`read` (E-I), one site grant for Graph and SharePoint REST (E-J, E-K), checked against Microsoft's documentation; Graph application permissions for membership reads (E-L).
 
 ## 10. Addendum, round 2: E-A..E-E (FullControl vs Read.All), 2026-10-02 12:41-13:08 UTC
 
@@ -891,6 +891,28 @@ not a property of an app that has both permissions. `[OBSERVED EJ]`
   `read` app goes AGAINST the Graph docs ("only the owner sees all sharing permissions"), so it may change
   without notice; the fullcontrol requirement for role assignments matches the documented base permission
   (Enumerate Permissions is only in Full Control and Manage Hierarchy).
+
+### 12.3 E-L: Graph application permissions for membership-snapshot reads, 2026-10-12 08:57-08:59 UTC
+
+Question (#3787): which Graph APPLICATION permission does each membership read strictly need? Read-only
+calls against user `e2e-p-full` (member of `e2e-G-proj`, owns nothing) and group `e2e-G-proj`
+(2 members). Permissions were added with admin consent at 08:57 (TENANT_CHANGES.md); the roles below are
+read from each token. Re-run: `deltalab probe membership_perms` in keboola/agnes-sharepoint-corpus.
+
+| Call | GroupMember.Read.All only (spsel) | User.Read.All (+Sites.Selected) (spboth) | both (spboth, phase 2) | reference: lab (Group.Read.All, GroupMember.Read.All, User.Read.All, …) |
+|---|---|---|---|---|
+| `/users/{oid}/transitiveMemberOf` | 403 | 200, 2 groups, ids match, **no displayName** | 200, 2, with names | 200, 2, with names |
+| `/users/{oid}/transitiveMemberOf/microsoft.graph.group` | 403 | 200, same as above | 200, with names | 200, with names |
+| `/users/{oid}/ownedObjects` | 403 | 200, 0 | 200, 0 | 200, 0 |
+| `/users/{oid}?$select=accountEnabled` | 403 | 200 | 200 | 200 |
+| `/groups/{id}/transitiveMembers` | 200, 2 users, ids match, **no displayName** | 403 | 200, 2, with names | 200, 2, with names |
+
+- The two permissions cover different directions: User.Read.All reads a user's memberships and
+  `accountEnabled`; GroupMember.Read.All reads a group's members. Neither alone reads both. `[OBSERVED EL]`
+- With one permission alone the objects on the OTHER side come back with ids only (no displayName): the
+  ids are complete and correct, the properties are silently trimmed. `[OBSERVED EL]`
+- `ownedObjects` was empty for this user, so its completeness is not tested. `[OBSERVED EL]`
+- A newly added consent reached the token within about 1 minute for an existing app. `[OBSERVED EL]`
 
 ## Appendix: independent validation (main session)
 
