@@ -654,7 +654,6 @@ export function ArtifactCard({
   const flags = seen(ctx, 'marks') ? rowFlags(row, ctx.me) : []
   const tags = seen(ctx, 'tags') ? rowTags(row, ctx.activeTags) : []
   const meta = [
-    seen(ctx, 'status') ? statusMark(row).label : null,
     seen(ctx, 'made_by')
       ? agent
         ? `${agent}, ${agentOwner(row, ctx.me)}`
@@ -689,7 +688,7 @@ export function ArtifactCard({
           {tags}
         </span>
       )}
-      {meta.length > 0 && (
+      {(meta.length > 0 || seen(ctx, 'status')) && (
         <span
           className="tw:flex tw:flex-wrap tw:items-center tw:gap-x-1.5 tw:text-xs"
           style={{ color: T.textMuted }}
