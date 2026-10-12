@@ -193,3 +193,14 @@ def test_job_classifies_unanchored_files_of_a_collection_that_once_held_sharepoi
     assert _origin(repos, old) == "sharepoint"
     assert _origin(repos, elsewhere) == "non_sharepoint"
     assert _origin(repos, anchored_upload) == "non_sharepoint"
+
+
+def test_move_of_a_sharepoint_file_into_an_ordinary_collection_does_not_hide_its_uploads(repos):
+    cf = repos.corpus_files_repo()
+    moved = _upsert(repos, path="a.md", stable_id="graph:1", sha256="s1", sp_origin="sharepoint")
+    cf.move_to_corpus(moved, OTHER_CORPUS_ID)
+    upload = cf.add(
+        corpus_id=OTHER_CORPUS_ID, filename="up", sha256="u1", file_type="md", size_bytes=1, storage_path=None
+    )
+    assert _run_job() == {"status": "ok", "classified": 0}
+    assert _origin(repos, upload) == "non_sharepoint"
