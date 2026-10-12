@@ -58,6 +58,7 @@ from mcp.server.auth.provider import (
     AuthorizeError,
     OAuthAuthorizationServerProvider,
     RefreshToken,
+    RegistrationError,
     TokenError,
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
@@ -65,14 +66,13 @@ from pydantic import AnyUrl
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse, Response
 
+from app.auth.mcp_redirect_policy import is_loopback_host as _is_loopback_host
+from app.auth.mcp_redirect_policy import mcp_redirect_uri_allowed, mcp_redirect_uri_allowed_by_allowlist
+from app.instance_config import get_mcp_oauth_redirect_uri_allowlist
+
 # ---------------------------------------------------------------------------
 # RFC 8252 §7.3 — loopback redirect URI helpers
 # ---------------------------------------------------------------------------
-
-
-def _is_loopback_host(host: str) -> bool:
-    """Return True for the three canonical loopback hostnames."""
-    return host in ("127.0.0.1", "::1", "localhost")
 
 
 def _loopback_uri_match(requested: str, registered: str) -> bool:
@@ -105,17 +105,20 @@ class _LoopbackAwareClient(OAuthClientInformationFull):
     re-checking with port-agnostic comparison.
     """
 
-    def validate_redirect_uri(self, redirect_uri):  # type: ignore[override]
+    def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
         from mcp.shared.auth import InvalidRedirectUriError
 
         try:
-            return super().validate_redirect_uri(redirect_uri)
+            validated = super().validate_redirect_uri(redirect_uri)
         except InvalidRedirectUriError:
-            if redirect_uri and _is_loopback_host(urlparse(str(redirect_uri)).hostname or ""):
-                for registered in self.redirect_uris or []:
-                    if _loopback_uri_match(str(redirect_uri), str(registered)):
-                        return redirect_uri
-            raise
+            if not redirect_uri or not any(
+                _loopback_uri_match(str(redirect_uri), str(registered)) for registered in self.redirect_uris or []
+            ):
+                raise
+            validated = redirect_uri
+        if not mcp_redirect_uri_allowed(str(validated)):
+            raise InvalidRedirectUriError(f"Redirect URI not allowed: {validated}")
+        return validated
 
 
 logger = logging.getLogger(__name__)
@@ -279,6 +282,13 @@ class AgnesMCPOAuthProvider(OAuthAuthorizationServerProvider[AuthorizationCode, 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         from app.secrets import encrypt_client_secret
         from src.repositories import oauth_clients_repo
+
+        allowlist = get_mcp_oauth_redirect_uri_allowlist()
+        for uri in client_info.redirect_uris or []:
+            if not mcp_redirect_uri_allowed_by_allowlist(str(uri), allowlist):
+                raise RegistrationError(
+                    error="invalid_redirect_uri", error_description=f"Redirect URI not allowed: {uri}"
+                )
 
         # mode="json" is load-bearing: pydantic keeps client_uri/logo_uri/
         # policy_uri/tos_uri/jwks_uri as AnyHttpUrl in python mode, which the
@@ -714,6 +724,7 @@ async def _consent_page(request: Request) -> Response:
         client_name=client_name,
         scopes=scopes,
         pending=pending,
+        redirect_uri=pending_row["redirect_uri"],
     )
     return HTMLResponse(html)
 
@@ -750,6 +761,17 @@ async def _consent_submit(request: Request) -> Response:
     user = _get_session_user(request)
     if user is None:
         return HTMLResponse("<h2>Not authenticated.</h2>", status_code=401)
+
+    if not mcp_redirect_uri_allowed(redirect_uri):
+        return HTMLResponse(
+            _render_notice_page(
+                "Sign-in refused: redirect not allowed",
+                "Ask an admin to add the client's callback to "
+                "<code>mcp.oauth_redirect_uri_allowlist</code> in "
+                f"<a href='/admin/server-config'>Server config</a>. Refused callback: {_esc(redirect_uri)}",
+            ),
+            status_code=400,
+        )
 
     if action != "allow":
         # User denied — burn the link and redirect with error.
@@ -1175,6 +1197,7 @@ def _render_consent_page(
     client_name: str,
     scopes: list[str],
     pending: str,
+    redirect_uri: str,
 ) -> str:
     """Return the HTML consent page as a self-contained HTML document.
 
@@ -1191,6 +1214,18 @@ def _render_consent_page(
     esc_client = html.escape(client_name or "")
     esc_email = html.escape(user_email or "")
     esc_pending = html.escape(pending or "", quote=True)
+    destination = urlparse(redirect_uri)
+    host = destination.hostname or ""
+    if destination.scheme in ("http", "https") and _is_loopback_host(host):
+        port = destination.port if destination.port is not None else (443 if destination.scheme == "https" else 80)
+        redirect_target = f"an app on this computer (localhost:{port})"
+    elif destination.scheme in ("http", "https"):
+        redirect_target = host
+    elif host:
+        redirect_target = f"{destination.scheme}://{host}"
+    else:
+        redirect_target = f"{destination.scheme}:{destination.path}"
+    esc_redirect_target = _esc(redirect_target)
     capability_items = "".join(f"<li>{html.escape(line)}</li>" for line in _access_summary(list(scopes or [])))
     return _page_shell(
         # NB: the raw name — _page_shell escapes the title itself, and passing
@@ -1208,6 +1243,7 @@ def _render_consent_page(
       Agnes issues one connection for the whole MCP toolset, so the app sees both
       read and write tools. Access ends when you disconnect the app.
     </p>
+    <p class="app-name">After you allow, you will be sent to: <strong>{esc_redirect_target}</strong></p>
     <form id="consent-form" method="post" action="/api/mcp/oauth/consent">
       <input type="hidden" name="pending" value="{esc_pending}">
       <div class="actions">
