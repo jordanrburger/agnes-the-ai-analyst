@@ -143,6 +143,7 @@ def test_a_chain_of_own_revisions_sharing_a_name_is_renumbered_in_order_once_the
     _commit(repo, "theirs")
     _git(repo, "checkout", "-q", "feature")
     _push(repo, "feature")
+    _git(repo, "commit", "-q", "--amend", "-m", "mine, rewritten after the push")
 
     assert main(["--base", "main", "--repo", str(repo)]) == 1
     assert _git(repo, "status", "--porcelain").stdout == ""

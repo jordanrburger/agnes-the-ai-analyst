@@ -185,7 +185,27 @@ def skipped_base_revisions(base: dict[str, Revision], old_parent: str, base_head
     return ordered
 
 
+def _own_remote_refs(repo: Path) -> list[str]:
+    branch = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    refs = _git(repo, "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+    own = {ref for ref in refs if ref.endswith(f"/{branch}")}
+    upstream = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--symbolic-full-name", "@{upstream}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    if upstream.startswith("refs/remotes/"):
+        own.add(upstream)
+    return sorted(own)
+
+
+def _carries(repo: Path, ref: str, path: str) -> bool:
+    return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{ref}:{path}"], capture_output=True).returncode == 0
+
+
 def pushed_ids(repo: Path, moves: list[Move]) -> set[str]:
+    own_refs = _own_remote_refs(repo)
     pushed = set()
     for move in moves:
         if move.old.revision == move.new_id:
@@ -193,7 +213,9 @@ def pushed_ids(repo: Path, moves: list[Move]) -> set[str]:
         log = _git(
             repo, "log", "--no-renames", "--diff-merges=first-parent", "--diff-filter=A", "--format=%H", "-1", "HEAD", "--", move.old.path
         ).split()
-        if log and _git(repo, "for-each-ref", "--contains", log[0], "refs/remotes").strip():
+        on_remote = bool(log) and bool(_git(repo, "for-each-ref", "--contains", log[0], "refs/remotes").strip())
+        on_own_remote = any(_carries(repo, ref, f"{SHIPPED_DIR}/{move.old.revision}") for ref in own_refs)
+        if on_remote or on_own_remote:
             pushed.add(move.old.revision)
     return pushed
 

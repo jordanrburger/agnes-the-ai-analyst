@@ -251,8 +251,10 @@ leaves that database stamped at a string no image knows, which is how #2086
 (`0077_facts_ingest_runs`) and the seven source-access ids of #3428 were
 stranded. So when the commit that added an old id on your branch is on any
 remote branch (`refs/remotes/*` as of your last fetch), the script also writes
-`migrations/renumbered/<old id>.json`. Another branch that happens to use the
-same id for its own migration does not count; only your commit does. A new id
+`migrations/renumbered/<old id>.json`. So does an old id that your branch's own
+remote copy (the same branch name on a remote, or its upstream) still carries,
+which covers a pushed commit you have since rebased or amended. Another branch
+that happens to use the same id for its own migration does not count. A new id
 also never reuses the key of an existing repair file:
 
 ```json
