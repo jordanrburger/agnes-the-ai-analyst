@@ -177,14 +177,17 @@ Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); C
 Named, scoped agents layered over a user's own stack — CRUD/scope/PAT issuance
 at `/api/v1/agents*` (`agnes agent …` CLI, `/agents` builder page) and a
 one-shot runtime call at `POST /api/v1/agents/{slug}/responses`. A
-`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope)
+`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope,
+and ∩ the caller's own grants when a non-owner runs a shared agent)
 is enforced live at every brokered request via a restricted `AgentPrincipal`
 — never merely computed/audit-recorded — so an agent (or its PAT) can never
 reach beyond its declared scope or inherit its owner's admin authority. The secret
 broker enforces each agent's pinned model and `token_budget_monthly`
 (`429 budget_exhausted`) before forwarding to the LLM. Each agent also keeps
 a private memory notebook (`memory_write_mode`: `off`/`propose`/`auto`)
-materialized into its sandbox pre-spawn; owners inspect/approve/archive/
+materialized into its sandbox pre-spawn, filtered to the run's reader: a
+non-owner caller gets only the notes their own runs wrote and the ones the
+owner shared (`written_by_user_id`/`shared_at`, PG-only); owners inspect/approve/archive/
 delete via `/api/v1/agents/{id}/memories` or `agnes agent memory …` (the
 `/agents` builder has no memory panel yet). `agnes chat <slug>` is a streaming terminal client
 over the multi-turn session API (AG-UI SSE) — a pure `/api/v1` caller, no
@@ -587,6 +590,8 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 ### Web pages
 
 **Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided.
+
+UI changes also follow the **UX principles** (`docs/ux-principles/`, indexed in `.claude/rules/ux-principles.md`): user-facing rules such as a quick filter on any list past 6 items, enforced by the shared patterns or a CI guard; add or change one with the `agnes-ux-principles` skill.
 
 **A new page is React** (decision D1): a file route under `web/src/routes/` plus a route record in `web/pages/<page>.json` with `"spa": true, "legacy": false`, served by the shell in `app/web/spa.py`. The route file is data hooks plus exactly one archetype from `web/src/patterns/` (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`), enforced by `web/src/patterns/archetype-guard.test.ts`. Its slots are filled with the catalogue's patterns; a need no pattern covers is a pattern change in its own PR, never a one-off component or page CSS. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). These rules win over generic Keboola UI skills that suggest importing `@keboola/design` components straight into a page.
 

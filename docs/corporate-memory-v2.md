@@ -74,7 +74,10 @@ corporate_memory_v2:
   [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
   so under `auto` a proposal no check has verified still waits for a person. A
   `retire`, a conflict, a directive finding, or a proposal not naming exactly
-  one domain is routed to `review` under `auto` too.
+  one domain is routed to `review` under `auto` too. So is an `update` the
+  improvement agent wrote before it filed contradictions as `resolve_conflict`
+  (one without `conflict_aware` in its payload): it may be a contradiction, so
+  it always waits for a person, on the trusted-upstream path as well.
 - **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
   default 2.
 
@@ -172,10 +175,15 @@ With the `embeddings` extra installed the search is semantic; without it, it
 uses word overlap. The model then picks one of six actions:
 
 - `create` — a new item;
-- `update` — a changed statement for an existing item;
+- `update` — a changed statement for an existing item that was right when
+  written: the signal adds to it, narrows it, or says it has changed since;
 - `retire` — an item the signal shows is no longer true;
-- `resolve_conflict` — two or more items that disagree, left for a person to
-  settle;
+- `resolve_conflict` — the signal says an existing item is wrong, left for a
+  person to settle. The proposal targets the contradicted item and carries the
+  signal's statement and evidence; approving it gives the item that statement
+  and retires any other item making the same claim (`conflict_item_ids`),
+  rejecting it keeps the item. It is never applied automatically, and a single
+  contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
@@ -190,6 +198,20 @@ and an `update`, `retire` or `resolve_conflict` left with none keeps its
 target item's domains. Title, statement and
 reason the model writes, and the entities copied from the signal, have contact
 details masked.
+
+Memory domains are audiences, not topics: an item reaches everyone a domain
+it names is shared with, so each extra domain widens delivery and adds that
+domain's curators as reviewers. The model is shown, for each domain, the groups
+it is shared with (`everyone` for an everyone-scoped grant), and, for the
+signal, the non-system groups of the person who taught it. It is told to
+choose by who will ask the questions the knowledge answers, and to name one
+domain: the one shared with everyone when people across most teams will ask
+them (revenue, customers, headline metrics), or the team's domain when the
+knowledge is about one team's own data, codes or procedures, and a second only
+when two specific teams will ask and nobody else should receive it. Domain
+descriptions that say what each team owns sharpen the choice. Domains
+shared with no group are not offered at all, so a domain the model names that
+no one receives is dropped like an unknown id.
 
 The agent cannot choose a group, so every proposal it writes has `audience:
 all` and carries the signal's `audience_hint` in its payload. A lesson whose
@@ -238,7 +260,9 @@ only `verified` proposals, which the memory checks set. With the default
 
 The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
-profile to git. Cost lands in the `llm_calls` ledger under workload
+profile to git. Stored instructions that are still an earlier built-in
+default, unedited, are read as the current default; nothing is rewritten, and
+edited or git-bound instructions are used as they are. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
 
 ## Explicit capture (M5a)
@@ -723,3 +747,82 @@ expectation into a benchmark `expect` block: the keys carry over and a
 `{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
 key, taking a lesson id when the benchmark names the lesson by another id than
 the instance's item.
+
+## The improvement page (M6)
+
+`/admin/improvement` is where reviewers work the Improvement Loop. It needs
+`corporate_memory_v2.enabled` and the Postgres app-state backend; otherwise
+every route redirects home. Each tab is its own React route sharing one tab
+strip (nav label "Improvement", under Library in the admin sidebar):
+
+| Tab | Path | Who | What |
+|---|---|---|---|
+| Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
+| Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
+| Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
+
+Who reaches the page is the `memory_reviewer` check: an admin, or anyone
+holding a `memory_domain_curation` grant on at least one domain. Curators who
+are not admins have no admin sidebar; the `/memory` Library page shows them a
+"Review proposals" link on its memory band. The API applies the same rules as
+the review queue above; the page never widens them.
+
+### Moving a semantic proposal to memory
+
+An admin can move an open semantic-layer proposal to memory
+(`POST /api/memory/proposals/{id}/retargeting`, `agnes admin memory
+proposals retarget <id> --to memory [--statement …] [--domain …]`). The
+semantic proposal closes as rejected with `policy_decision` `retargeted`, and
+a memory `create` proposal opens with every live evidence row copied and
+`retargeted_from` naming the original. Only this direction is built: moving a
+memory proposal into the semantic layer needs an address and a data probe,
+which is the semantic layer's own machinery. The new proposal stays
+admin-only (a curator neither lists, reads nor decides it), because its
+evidence may quote conversations about data a domain's curators cannot read.
+Once approved, the item is an ordinary item; the evidence stays on the
+proposal, and an item's evidence list leaves it out for curators.
+
+### Open knowledge questions
+
+An open knowledge question gathers the `knowledge_missing` memory signals of
+the current signals prompt version whose subject is the same once case and
+spacing are ignored. Signals are read by kind, never by the improvement
+agent's consumption watermark, so a conversation the agent already processed
+still counts. A question has no state until it is decided:
+
+- **Answer** records the answer as a direct memory signal (origin and source
+  `open_question`, kind `user_taught`, confirmed, contact details masked) and
+  queues a direct improvement run. The answer reaches Review as an
+  improvement proposal like any taught fact; nothing is written to memory
+  until a reviewer approves it.
+- **Dismiss** takes an optional note.
+- **Reopen** clears the decision.
+
+A decision stores the conversations it considered. The question is open again
+(`reopened`) as soon as a conversation outside that set asks it; re-analysing
+a conversation the decision already saw does not reopen it, even though its
+signals are rewritten. There is no grouping by meaning: two different
+wordings of one question show as two rows.
+
+Routes (admin only, person credential, Postgres-only):
+`GET /api/memory/open-questions`, `POST /api/memory/open-questions/{id}/answer`,
+`PUT /api/memory/open-questions/{id}/dismissal` and `DELETE` on the same path.
+CLI: `agnes admin memory questions list [--all] | answer <id> --answer "…" |
+dismiss <id> [--note …] | reopen <id>`. Audit actions:
+`memory.open_question_answered`, `memory.open_question_dismissed`,
+`memory.open_question_reopened`; the list is audited as
+`memory.signals_browse`.
+
+### Other additions
+
+- `GET /api/memory/proposals?action=<create|update|retire|resolve_conflict>`
+  (`agnes admin memory proposals list --action …`), and every summary carries
+  its latest check `evaluation` and `retargeted_from`.
+- `GET /api/memory/items/{id}/usage` (`agnes admin memory items usage <id>`):
+  the conversations that used an item, with totals.
+- An item's detail carries `evidence`.
+- An approval records `edited_fields` on the proposal: which of title,
+  statement, entities, audience and domains the reviewer changed.

@@ -1,0 +1,17 @@
+{
+  "path": "/admin/improvement/proposals/{proposal_id}",
+  "status": {
+    "state": "flipped"
+  },
+  "route": {
+    "spa": true,
+    "legacy": false,
+    "title": "Improvement proposal",
+    "chrome": "admin",
+    "guard": "corporate_memory_v2",
+    "admin": false,
+    "access": "memory_reviewer",
+    "entity": "memory_proposal",
+    "section_tabs": true
+  }
+}

@@ -635,6 +635,7 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_received import router as memory_received_router
@@ -790,6 +791,7 @@ from app.api.welcome import router as welcome_router
 from app.api.connectors import router as connectors_router
 from app.api.claude_md import router as claude_md_router
 from app.api.prompts import router as prompts_router
+from app.api.news import reader_router as news_reader_router
 from app.api.news import router as news_router
 from app.api.whats_new import router as whats_new_router
 from app.api.cowork_bundle import (
@@ -3336,6 +3338,7 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_open_questions_router)
     app.include_router(memory_review_router)
     app.include_router(memory_received_router)
     app.include_router(memory_router)
@@ -3470,6 +3473,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(news_reader_router)
     app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)

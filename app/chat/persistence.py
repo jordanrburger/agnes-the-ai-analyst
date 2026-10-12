@@ -380,16 +380,24 @@ class ChatRepository:
         self,
         slack_channel_id: str,
         slack_thread_ts: str,
+        user_email: Optional[str] = None,
     ) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
-            return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+            return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
+        params: list[Any] = [slack_channel_id, slack_thread_ts]
+        user_clause = ""
+        if user_email is not None:
+            user_clause = " AND s.user_email = ?"
+            params.append(user_email)
         row = self._conn.execute(
             _SESSION_SELECT
             + " WHERE s.surface = 'slack_thread'"
             + " AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE"
-            + _SESSION_GROUP,
-            [slack_channel_id, slack_thread_ts],
+            + user_clause
+            + _SESSION_GROUP
+            + " ORDER BY s.started_at, s.id LIMIT 1",
+            params,
         ).fetchone()
         return _row_to_session(row) if row else None
 

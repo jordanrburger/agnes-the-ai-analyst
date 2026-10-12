@@ -802,7 +802,7 @@ session whose origin is refused answer `principal_unresolvable` with a
 |---|---|
 | web chat (`session`), user PAT (`user_pat`), schedule (`schedule`), a Slack direct message (`slack_dm`) | allowed, as the person |
 | started by an agent PAT (`agent_pat`) | refused |
-| routed or service Slack thread (`slack_routed`), which answers everyone in a channel as the agent's owner | refused; ask in a direct message |
+| a Slack channel thread answered by a channel-bound agent (`slack_routed`): everyone in the channel reads it | refused; ask in a direct message |
 | a Slack channel thread (`slack_thread`), even one a person started: everyone in the channel reads it | refused; ask in a direct message |
 | driven by anyone other than the person who started it (`foreign_driver`) | refused from then on, including the starter's own later turns |
 | shared by its starter with someone else (`shared`, set by an invite) | refused from then on |

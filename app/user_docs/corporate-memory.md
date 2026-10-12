@@ -13,7 +13,7 @@ Knowledge in {{ brand }} comes in several forms, and your agent can draw on all 
 
 | Kind | What it is | Where to see it |
 |---|---|---|
-| **Memory domains** | Short, reviewed memory items grouped by topic, such as rules, caveats and known pitfalls. | [Memory](/memory) |
+| **Memory domains** | Short, reviewed memory items, such as rules, caveats and known pitfalls, grouped by who receives them: a domain is shared with the whole organization or with particular groups. | [Memory](/memory) |
 | **Definitions** | Agreed metrics and glossary terms. | [Definitions](/semantic-layer), see [Metrics, definitions and the glossary](/documentation/metrics-and-definitions) |
 | **Files and documents** | Documents you or your organization have uploaded, which the agent can search. | [Library](/library), under **Knowledge** |
 | **Table descriptions** | Notes, gotchas and example questions attached to data packages and tables. | The package and table pages, see [Finding and adding data](/documentation/finding-data) |
@@ -57,7 +57,7 @@ If your instance has [agents](/documentation/agents) turned on, each agent you b
 
 Memory items come from your conversations, in three ways. Session analysis notes the moments where someone teaches or corrects the agent ("no, cancelled orders shouldn't count") or explains a business rule unprompted. You can suggest a fact yourself while you chat, as described below. And you can report a problem with an item you receive.
 
-Each of these lessons goes to the improvement agent. For every lesson it looks at the memory items and open proposals closest to it, and decides: propose a new item, propose a change to an existing one, propose retiring one that is no longer true, flag two items that contradict each other, add the lesson as support for a proposal that is already open, or do nothing when the lesson adds nothing. Each proposal records the conversations it came from, so a reviewer can see why it was made.
+Each of these lessons goes to the improvement agent. For every lesson it looks at the memory items and open proposals closest to it, and decides: propose a new item, propose a change to an existing one, propose retiring one that is no longer true, flag two items that contradict each other, add the lesson as support for a proposal that is already open, or do nothing when the lesson adds nothing. It also picks the memory domain whose readers need the lesson, usually one: the domain shared with everyone for knowledge people across the organization rely on, or a team's domain for knowledge about that team's own work. Each proposal records the conversations it came from, so a reviewer can see why it was made.
 
 A proposal becomes a memory item only after an admin, or a curator of its memory domain, reviews and approves it. Nothing is applied without review unless your organization has chosen to approve some proposals automatically. Reviewers can edit the wording, the domains and who it is shared with before they approve, and they can retire an item that is no longer true. Review happens from the command line or the API; there is no review page in the web app yet.
 

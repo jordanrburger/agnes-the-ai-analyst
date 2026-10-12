@@ -1339,31 +1339,109 @@ const _toolsNoteByChat = new Map();
 
 const TOOLS_NOTE_LABEL = "Passthrough tools, checked at run start";
 
+function _groupToolsBySource(tools, sentenceOf) {
+  const groups = new Map();
+  for (const [index, t] of tools.entries()) {
+    const source = t.source_name || "a connection you cannot see";
+    const sentence = sentenceOf(t);
+    const key = t.source_id ? `${t.source_id}\u0000${sentence}` : `unidentified\u0000${index}`;
+    if (!groups.has(key)) groups.set(key, { source, sentence, names: [] });
+    groups.get(key).names.push(t.name || "a tool");
+  }
+  return [...groups.values()];
+}
+
+function _toolsGroupLine(prefix, group) {
+  const count = group.names.length;
+  const subject = count === 1
+    ? `${group.names[0]} (${group.source})`
+    : `${count} tools from ${group.source}`;
+  return { text: `${prefix}: ${subject} - ${group.sentence}`, names: group.names };
+}
+
 function _toolsNoteLines(snapshot) {
   if (!snapshot || !snapshot.tools_check) return [];
   const label = snapshot.tools_label || TOOLS_NOTE_LABEL;
+  const unavailableSentence = (t) => t.detail || t.reason || "";
+  const limitedSentence = (t) => [t.message, t.remedy].filter(Boolean).join(" ") || t.code || "";
+  const unavailableLines = (tools) =>
+    _groupToolsBySource(tools, unavailableSentence).map((g) => _toolsGroupLine("Not available", g));
   if (snapshot.tools_check === "not_supported") {
-    const lines = ["Tool availability not checked for this engine"];
-    for (const t of snapshot.tools_unavailable || []) {
-      lines.push(`Not available: ${t.name || "a tool"} (${t.source_name || "a connection you cannot see"}) - ${t.detail || t.reason || ""}`);
-    }
-    return lines;
+    return [
+      { text: "Tool availability not checked for this engine" },
+      ...unavailableLines(snapshot.tools_unavailable || []),
+    ];
   }
   if (snapshot.tools_check === "failed") {
-    return [`${label}: the check failed, so which of this agent's tools work is unknown.`];
+    return [{ text: `${label}: the check failed, so which of this agent's tools work is unknown.` }];
   }
-  const nameOf = (t) => `${t.name || "a tool"} (${t.source_name || "a connection you cannot see"})`;
   const unavailable = snapshot.tools_unavailable || [];
   const limited = snapshot.tools_limited || [];
   const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
   if (!unavailable.length && !limited.length && !hidden) return [];
-  const lines = [`${label}:`];
-  for (const t of unavailable) lines.push(`Not available: ${nameOf(t)} - ${t.detail || t.reason || ""}`);
-  for (const t of limited) {
-    lines.push(`Limited: ${nameOf(t)} - ${[t.message, t.remedy].filter(Boolean).join(" ") || t.code || ""}`);
+  const lines = [{ text: `${label}:` }, ...unavailableLines(unavailable)];
+  for (const group of _groupToolsBySource(limited, limitedSentence)) {
+    lines.push(_toolsGroupLine("Limited", group));
   }
-  if (hidden) lines.push(`${hidden} more ${hidden === 1 ? "tool is" : "tools are"} unavailable; the agent's owner can say why.`);
+  if (hidden) lines.push({ text: `${hidden} more ${hidden === 1 ? "tool is" : "tools are"} unavailable; the agent's owner can say why.` });
   return lines;
+}
+
+const _TOOLS_NOTE_DISMISSED_KEY = "agnes-chat-tools-note-dismissed";
+const _TOOLS_NOTE_DISMISSED_MAX = 200;
+const _CONNECTIONS_HREF = "/me/connections";
+
+function _toolsNoteDismissedIds() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(_TOOLS_NOTE_DISMISSED_KEY) || "[]");
+    return Array.isArray(raw) ? raw.filter((id) => typeof id === "string") : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function _isToolsNoteDismissed(chatId) {
+  return !!chatId && _toolsNoteDismissedIds().includes(chatId);
+}
+
+function _rememberToolsNoteDismissed(chatId) {
+  if (!chatId) return;
+  const ids = _toolsNoteDismissedIds().filter((id) => id !== chatId);
+  ids.push(chatId);
+  try {
+    localStorage.setItem(_TOOLS_NOTE_DISMISSED_KEY, JSON.stringify(ids.slice(-_TOOLS_NOTE_DISMISSED_MAX)));
+  } catch (e) {
+    return;
+  }
+}
+
+function _toolsNoteSummary(snapshot, agentId) {
+  if (!snapshot || !snapshot.tools_check) return null;
+  if (snapshot.tools_check === "failed") {
+    return { text: "Tool availability could not be checked", linkLabel: "", href: "" };
+  }
+  const unavailable = snapshot.tools_unavailable || [];
+  const limited = snapshot.tools_limited || [];
+  const hidden = Number(snapshot.tools_hidden_unavailable) || 0;
+  if (!unavailable.length && !limited.length && !hidden) return null;
+  const notSignedIn = [
+    ...unavailable.map((t) => ({ code: t.reason, source_id: t.source_id })),
+    ...limited.map((t) => ({ code: t.code, source_id: t.source_id })),
+  ];
+  const onlyNotSignedIn = !hidden && notSignedIn.every((t) => t.code === "credential_missing");
+  if (onlyNotSignedIn) {
+    const connections = new Set(notSignedIn.map((t, i) => t.source_id || `unidentified-${i}`)).size;
+    return {
+      text: `${connections} ${connections === 1 ? "connection" : "connections"} not connected \u2013 some tools are unavailable`,
+      linkLabel: "Connect",
+      href: _CONNECTIONS_HREF,
+    };
+  }
+  return {
+    text: "Some tools are unavailable in this chat",
+    linkLabel: "Details",
+    href: agentId ? `/agents?open=${encodeURIComponent(agentId)}` : _CONNECTIONS_HREF,
+  };
 }
 
 function _hideToolsNote() {
@@ -1371,28 +1449,38 @@ function _hideToolsNote() {
   if (host) host.hidden = true;
 }
 
-function _renderToolsNote(snapshot) {
+function _renderToolsNote(snapshot, chatId = currentChatId, agentId = _currentAgentId) {
   const host = $("chat-tools-note");
   const body = $("chat-tools-note-body");
   if (!host || !body) return;
   const dismiss = $("chat-tools-note-dismiss");
   if (dismiss) {
     dismiss.onclick = () => {
-      _toolsNoteByChat.delete(currentChatId);
+      _rememberToolsNoteDismissed(chatId);
       _hideToolsNote();
     };
   }
-  const lines = _toolsNoteLines(snapshot);
   body.textContent = "";
-  if (!lines.length) {
+  const summary = _isToolsNoteDismissed(chatId) ? null : _toolsNoteSummary(snapshot, agentId);
+  if (!summary) {
     host.hidden = true;
     return;
   }
-  lines.forEach((line, index) => {
-    const row = document.createElement(index === 0 ? "strong" : "div");
-    row.textContent = line;
-    body.appendChild(row);
-  });
+  const text = document.createElement("span");
+  text.textContent = summary.text;
+  const details = _toolsNoteLines(snapshot).map((line) => line.text).join("; ");
+  if (details) {
+    text.dataset.tip = details;
+    text.tabIndex = 0;
+  }
+  body.appendChild(text);
+  if (summary.href) {
+    body.append(" \u00b7 ");
+    const link = document.createElement("a");
+    link.href = summary.href;
+    link.textContent = summary.linkLabel;
+    body.appendChild(link);
+  }
   host.hidden = false;
 }
 
@@ -7731,7 +7819,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // still the newest one; a superseded call returns without touching the
   // transcript, `currentChatId` or `ws`.
   if (typeof _renderToolsNote === "function" && chatId !== currentChatId) {
-    _renderToolsNote(_toolsNoteByChat.get(chatId) || null);
+    const toolsSnapshot = _toolsNoteByChat.get(chatId) || null;
+    _renderToolsNote(toolsSnapshot, chatId, toolsSnapshot && toolsSnapshot.agent_id ? toolsSnapshot.agent_id : null);
   }
   _userNotesOnConversationChange(chatId, currentChatId);
   const openGen = ++_openGeneration;
@@ -14325,7 +14414,7 @@ if (typeof ResizeObserver === "function") {
 }
 
 const _THREAD_TOP_ROW_SELECTOR =
-  ".cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
+  ".cloud-chat-main > .cloud-chat-tools-note, .cloud-chat-main > .cloud-chat-subject, .cloud-chat-main > .cloud-chat-artifacts, .cloud-chat-main > .cloud-chat-artifact-questions";
 
 function _syncThreadTopHeightVar() {
   const shell = document.querySelector(".cloud-chat-shell");

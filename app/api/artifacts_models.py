@@ -924,6 +924,16 @@ class DesignSystemOut(_Out):
     head_version: int | None = None
     created_at: Stamp | None = None
     updated_at: Stamp | None = None
+    swatches: dict[str, str | list[str]] | None = Field(
+        default=None,
+        description="The head version's role values (colours, font stacks, radius, chart palette); "
+        "absent when there is no version or its bundle cannot be read.",
+    )
+    font_links: list[str] | None = Field(
+        default=None,
+        description="Stylesheets that load the head version's fonts, as URLs the app can link: "
+        "Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+    )
 
 
 class DesignSystemsListResponse(_Out):

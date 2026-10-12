@@ -83,6 +83,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.audit_helpers import log_safe
@@ -1144,6 +1145,11 @@ class LiveSession:
     stop_teardown_pending: bool = False
     stop_strand_warned: bool = False
     stop_teardown_verified: bool = False
+    turns_opened: int = 0
+    turn_opened_at: float | None = None
+    turn_is_first: bool = False
+    turn_first_token_observed: bool = False
+    turn_model_start_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1870,6 +1876,7 @@ class ChatManager:
         this method exists to have fixed (#2594); it would be a poor fix
         that an OTLP hiccup could undo.
         """
+        self._start_turn_latency_clock(live)
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -1925,6 +1932,48 @@ class ChatManager:
             with contextlib.suppress(Exception):
                 actor_user_id = (users_repo().get_by_email(actor_email) or {}).get("id")
         self._open_agent_run(live, agent_id=agent_id, user_id=actor_user_id, prompt=prompt)
+
+    @staticmethod
+    def _start_turn_latency_clock(live: LiveSession) -> None:
+        live.turn_opened_at = time.perf_counter()
+        live.turn_is_first = live.turns_opened == 0
+        live.turns_opened += 1
+        live.turn_first_token_observed = False
+        live.turn_model_start_seconds = None
+
+    def _observe_turn_start_latency(self, live: LiveSession, frame: dict, arrived: float) -> None:
+        if live.turn_opened_at is None:
+            return
+        ftype = frame.get("type")
+        is_token = ftype == "token" and not live.turn_first_token_observed
+        is_thinking = ftype == "activity" and frame.get("kind") == "thinking" and live.turn_model_start_seconds is None
+        if not (is_token or is_thinking):
+            return
+        elapsed = max(0.0, arrived - live.turn_opened_at)
+        engine = "kai" if getattr(self._provider, "provides_own_credentials", False) is True else "runner"
+        surface = str(getattr(live.surface, "value", live.surface) or "")
+        turn = "first" if live.turn_is_first else "subsequent"
+        if is_thinking:
+            live.turn_model_start_seconds = elapsed
+            _metrics.record_chat_model_start(engine, surface, turn, elapsed)
+            return
+        live.turn_first_token_observed = True
+        _metrics.record_chat_first_token(engine, surface, turn, elapsed)
+        logger.info(
+            "chat turn start latency",
+            extra={
+                "event": "chat_turn_start_latency",
+                "session_id": live.chat_id,
+                "turn_id": _executing_turn_id(live),
+                "engine": engine,
+                "surface": surface,
+                "turn": turn,
+                "first_token_seconds": round(elapsed, 3),
+                "model_start_seconds": (
+                    None if live.turn_model_start_seconds is None else round(live.turn_model_start_seconds, 3)
+                ),
+            },
+        )
 
     def _open_agent_run(
         self,
@@ -2832,21 +2881,13 @@ class ChatManager:
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         self._refuse_if_shutting_down("create a session")
-        # De-dupe Slack DM / thread to existing live session — BEFORE the
-        # concurrency cap, matching the producer twin's documented order
-        # (resolve_or_create_slack_session: "De-dupes FIRST — an existing
-        # DM/thread session must always be forwardable; returning it can
-        # never add to the cap"). Cap-first refused follow-up turns in
-        # threads the bot was already talking in, which channel→agent
-        # bindings made routine: every routed thread pools on the agent
-        # owner's cap, so a moderately busy bound channel hit it fast.
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
             existing = self._repo.get_slack_dm_session(slack_channel_id)
             if existing is not None:
                 return existing
         if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
-            existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+            existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
             if existing is not None:
                 return existing
         # ONE enumeration for the two questions this method asks about the
@@ -4067,7 +4108,9 @@ class ChatManager:
         # its memories. Never raises — see agent_profile.materialize_memories.
         if agent_row is not None:
             if companion is None:
-                agent_profile.materialize_memories(agent_row, session_dir)
+                agent_profile.materialize_memories(
+                    agent_row, session_dir, agent_profile.memory_reader_ids(session)
+                )
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride
@@ -4141,7 +4184,9 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                agent_profile.record_snapshot(chat_id, agent_row)
+                agent_profile.record_snapshot(
+                    chat_id, agent_row, None if session.is_co_session else session.user_email
+                )
             return live
         except Exception:
             self._live.pop(chat_id, None)
@@ -5812,7 +5857,7 @@ class ChatManager:
                 if text:
                     sender = live.user_email
                     try:
-                        await self._enforce_sender_limits(sender, live.chat_id, live)
+                        await self._enforce_sender_limits(sender, live.chat_id, live, text=text)
                     except Exception:
                         logger.warning(
                             "kai engine: chunked-delivery continuation for %s refused by sender limits, "
@@ -6113,6 +6158,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame)
+            self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
@@ -7197,7 +7243,9 @@ class ChatManager:
         live.current_wait = new_wait
         live.tasks.append(new_wait)
 
-    async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
+    async def _enforce_sender_limits(
+        self, sender: str, chat_id: str, live: LiveSession | None, text: str | None = None
+    ) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
         forward-to-owner path (wave-2F task 4, ``_forward_inbound_message``).
@@ -7234,7 +7282,7 @@ class ChatManager:
                         logger.warning("sender-limit notice: sink send failed for %s", chat_id)
 
             on_limit = _notify
-        await enforce_sender_limits(self._repo, self._config, sender, chat_id, on_limit=on_limit)
+        await enforce_sender_limits(self._repo, self._config, sender, chat_id, text=text, on_limit=on_limit)
 
     async def _enforce_concurrency_cap_on_resume(self, sender: str, chat_id: str, live: LiveSession) -> bool:
         """The per-user concurrency cap's OTHER enforcement point (TEAG-214
@@ -8913,7 +8961,7 @@ class ChatManager:
         # SR-10: key all per-user budget/rate checks on the actual SENDER,
         # not the session owner — each co-driver has their own daily/rate window.
         sender = sender_email or live.user_email
-        await self._enforce_sender_limits(sender, chat_id, live)
+        await self._enforce_sender_limits(sender, chat_id, live, text=text)
         # TEAG-214 Devin finding ("Idle turns bypass concurrency cap"): the
         # cap was only ever checked at create_session — a NEW row. A session
         # already exempt from the cap (idle, or awaiting_answer) was never
@@ -10514,13 +10562,21 @@ def _seed_daily_tokens_from_db_if_needed(
 #: ``_SENDER_LIMIT_MESSAGES``, the WebSocket reader loops in app/api/chat.py),
 #: so they are named here rather than re-typed.
 SENDER_LIMIT_REASONS = frozenset(
-    {"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded", "companion_access_revoked"}
+    {
+        "daily_budget_exhausted",
+        "max_session_tokens_exhausted",
+        "rate_limit_exceeded",
+        "companion_access_revoked",
+        "message_too_long",
+    }
 )
 #: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
 #: each of those refusals, in the same order. A sink that shares its delivery
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
-SENDER_LIMIT_FRAME_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "companion_access"})
+SENDER_LIMIT_FRAME_KINDS = frozenset(
+    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long"}
+)
 
 
 class CompanionTurnRefused(RuntimeError):
@@ -10685,6 +10741,7 @@ async def enforce_sender_limits(
     sender: str,
     chat_id: str,
     *,
+    text: str | None = None,
     on_limit=None,
 ) -> None:
     """Sender-keyed daily-budget / per-session-token / rate-limit gate —
@@ -10697,6 +10754,20 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
+    from app.instance_config import chat_message_max_chars
+
+    max_chars = chat_message_max_chars()
+    if text is not None and len(text) > max_chars:
+        if on_limit is not None:
+            await on_limit(
+                {
+                    "type": "error",
+                    "kind": "message_too_long",
+                    "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
+                    "max_chars": max_chars,
+                }
+            )
+        raise RuntimeError("message_too_long")
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
@@ -10944,6 +11015,10 @@ def resolve_or_create_slack_session(
     then creates the row. Raises ``ConcurrencyCapHit`` / ``RuntimeError``
     with the same semantics as ``create_session``.
     """
+    if agent_id:
+        from src.voice.instructions import assert_email_may_use
+
+        assert_email_may_use(user_email, agent_id)
     if not config.enabled:
         raise RuntimeError("chat.enabled is false")
     if surface == Surface.SLACK_DM and slack_channel_id:
@@ -10951,7 +11026,7 @@ def resolve_or_create_slack_session(
         if existing is not None:
             return existing
     if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
-        existing = repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+        existing = repo.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         if existing is not None:
             return existing
     try:
@@ -11029,7 +11104,7 @@ async def produce_inbound_user_message(
         )
         return
     sender = sender_email or session.user_email
-    await enforce_sender_limits(repo, config, sender, chat_id)
+    await enforce_sender_limits(repo, config, sender, chat_id, text=text)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):
     # this is the one persist point every forwarded/producer-side send shares
     # (a cross-gateway forward from send_user_message, or an api-role replica

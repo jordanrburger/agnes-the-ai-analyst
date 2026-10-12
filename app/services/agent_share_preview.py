@@ -7,8 +7,7 @@ agent, what is inside them, which of them the group already holds, and which
 act with the owner's own login or can change data.
 
 Sharing semantics this projection follows (see ``src/agent_scope_intersection``):
-a grantee uses the agent with the OWNER's access intersected with the agent's
-scope. Per area (data, skills, connections, memory) the scope is either
+per area (data, skills, connections, memory) the scope is either
 ``all`` (everything the owner can reach in that area TODAY) or ``selected``
 (only what the owner attached). Row policies apply to the caller, and a
 connection whose sign-in mode is ``each_person`` uses the caller's own login;
@@ -585,7 +584,7 @@ def build_share_preview(
         owner_groups = list(_user_group_ids(owner_id)) if owner_id else []
         for tool in _visible_passthrough_tools(caller):
             tools_by_source.setdefault(str(tool["source_id"]), []).append(tool)
-            if tool.get("mutating") and _may_call(tool, is_admin=False, group_ids=owner_groups):
+            if tool.get("mutating") and _may_call(tool, caller, owner_groups):
                 mutating_sources.add(str(tool["source_id"]))
                 mutating_tools.setdefault(str(tool["source_id"]), []).append(
                     str(tool.get("original_name") or tool.get("exposed_name") or "")

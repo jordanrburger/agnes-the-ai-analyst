@@ -496,3 +496,58 @@ def test_push_falls_back_to_the_anchor_when_the_folder_is_no_workspace(tmp_path,
     result = runner.invoke(push_app, ["--json", "--workspace", str(stray)])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["workspace_root"] == str(anchored)
+
+
+def test_push_skips_oversized_local_md_with_warning(tmp_path, monkeypatch):
+    _stub_config(monkeypatch, tmp_path)
+    _stub_sessions(monkeypatch, [])
+    calls = _record_uploads(monkeypatch)
+    claude = tmp_path / ".claude"
+    claude.mkdir(exist_ok=True)
+    (claude / "CLAUDE.local.md").write_bytes(b"a" * (1_048_576 + 1))
+    result = runner.invoke(push_app, ["--quiet"])
+    assert result.exit_code == 0
+    assert not [call for call in calls if call[0] == "/api/upload/local-md"]
+    assert "CLAUDE.local.md skipped" in result.output
+    result = runner.invoke(push_app, ["--dry-run", "--json"])
+    assert result.exit_code == 0
+    plan = json.loads(result.output)
+    assert plan["would_upload"]["local_md"] is None
+    assert plan["would_skip_local_md"] == {"reason": "local_md_too_large", "max_bytes": 1_048_576}
+
+
+def test_push_dry_run_keeps_session_plan_when_notes_disappear(tmp_path, monkeypatch):
+    import httpx
+
+    from cli.config import save_config
+    from cli.lib.session_paths import session_dir
+
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "config"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude-config"))
+    monkeypatch.setenv("AGNES_PROFILE", "default")
+    monkeypatch.setenv("AGNES_SERVER", "https://example.invalid")
+    monkeypatch.setenv("AGNES_TOKEN", "test-pat")
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    save_config({"workspace_root": str(workspace)})
+    write_policy(workspace, enabled=True, recorded_by="test")
+    notes = workspace / ".claude" / "CLAUDE.local.md"
+    notes.write_text("notes")
+    sessions = session_dir(workspace)
+    sessions.mkdir(parents=True)
+    transcript = _make_jsonl(sessions, "session.jsonl")
+
+    def probe(_client, path, **kwargs):
+        notes.unlink()
+        return httpx.Response(
+            200,
+            json={"upload_limits": {"local_md_max_bytes": 1_048_576}},
+            request=httpx.Request("GET", "https://example.invalid/api/health"),
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", probe)
+    result = runner.invoke(push_app, ["--dry-run", "--json"])
+    assert result.exit_code == 0, result.output
+    plan = json.loads(result.output)
+    assert plan["would_upload"] == {"sessions": [str(transcript)], "local_md": None}
+    assert plan["would_skip_local_md"] == {"reason": "local_md_unreadable"}

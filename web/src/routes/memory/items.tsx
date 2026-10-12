@@ -6,7 +6,7 @@ import { IndexPage, ViewTabs, type FacetSelection } from '../../patterns'
 import { receivedMemoryApi, type ReceivedItem } from '../../features/received-memory/api'
 import {
   inView,
-  matchesItem,
+  itemSearchText,
   RECEIVED_COLUMNS,
   RECEIVED_VIEWS,
   receivedRowActions,
@@ -126,7 +126,7 @@ function ReceivedItemsRoute() {
         placeholder: 'Search by title or text',
         value: term,
         onChange: setTerm,
-        matches: matchesItem,
+        searchText: itemSearchText,
       }}
       facets={{
         label: 'Filter memory items',

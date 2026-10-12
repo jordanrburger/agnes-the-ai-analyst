@@ -47,6 +47,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`migrations.md`](migrations.md) — Alembic revisions, the frozen DuckDB ladder, and the recipe for a Postgres-only feature
 - [`jobs-classification.md`](jobs-classification.md) — every scheduler row and whether it runs through the job queue or as a synchronous HTTP call
 - [`leak-matrix.md`](leak-matrix.md) — persona × resource leak sweep against a live instance (`scripts/leak_matrix.py`)
+- [`power-bi-access-inventory.md`](power-bi-access-inventory.md) — read-only inventory of a client's Power BI RLS roles, filters, app access and source tables, with the tenant-admin runbook (`scripts/pbi_access_inventory.py`)
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
 - [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
@@ -118,6 +119,7 @@ Working on the Agnes codebase.
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
 - [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
+- [`ux-principles/`](ux-principles/) — UX principles: user-facing rules every UI change follows, one entry per principle with its enforcement and known gaps; the agent index is `.claude/rules/ux-principles.md`.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`clients.md`](clients.md) — local coding clients (Claude Code, Codex): capability table, what each adapter writes, hooks review, CLI access, sessions, adding a client

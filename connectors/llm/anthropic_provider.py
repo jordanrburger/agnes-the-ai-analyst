@@ -360,6 +360,9 @@ class AnthropicExtractor:
             # that says WHICH part it disliked.
             raise LLMUnsupportedError(f"request rejected by the provider: {e}") from e
 
+        if response.stop_reason == "refusal":
+            raise LLMRefusalError(f"Model declined the request (stop_reason=refusal) for schema {schema_name}")
+
         # Check for truncation - raise and let outer retry loop handle it
         if response.stop_reason == "max_tokens":
             raise LLMFormatError(f"Response truncated (max_tokens) for schema {schema_name}")

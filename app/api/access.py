@@ -412,9 +412,9 @@ async def access_overview(
     # a flag on the plugin decided reach without any grant row saying so.
     # 0098 deleted the flag, so a marketplace_plugin grant is a grant, and
     # what it says about itself is the whole answer.
-    def _managed_by(source: str | None):
+    def _managed_by(source: str | None, resource_type: str | None = None):
         """The surface that owns this grant, when it is not this page."""
-        return describe_grant_source(source)
+        return describe_grant_source(source, resource_type)
 
     # Sharers by id → display name, once. `library_sharing` records the
 
@@ -506,7 +506,7 @@ async def access_overview(
             # actionable — two halves of the payload disagreeing about the
             # same grant.
             "source": resolve_source(r.get("source"), r.get("assigned_by")),
-            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by"))),
+            "managed_by": _managed_by(resolve_source(r.get("source"), r.get("assigned_by")), r["resource_type"]),
             # Which of the page's two sections this row belongs in — the
             # effort's ticket 10. Sent rather than re-derived client-side so
             # the rule lives in ONE place (`grant_sources.revocable`) and a

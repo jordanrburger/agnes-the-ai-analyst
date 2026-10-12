@@ -18,7 +18,7 @@ def _refuse_headers(hint: str) -> None:
 @telemetry_app.command("headers")
 def headers() -> None:
     """Print the OTLP auth header as JSON (used by Claude Code's otelHeadersHelper)."""
-    from cli.config import get_token, resolve_server_url
+    from cli.config import resolve_server_url
     from cli.lib import telemetry_token
 
     record = telemetry_token.load()
@@ -27,8 +27,6 @@ def headers() -> None:
     current = resolve_server_url()
     if current is None:
         _refuse_headers("No Agnes server is configured, so no telemetry token is sent. Run: agnes auth login")
-    if not get_token():
-        _refuse_headers("You are signed out of Agnes, so no telemetry token is sent. Run: agnes auth login")
     stored = str(record.get("server") or "").rstrip("/")
     if stored != current.rstrip("/"):
         _refuse_headers(
@@ -70,12 +68,19 @@ def _grants() -> dict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _fail(message: str, *, as_json: bool, stage: str = "telemetry") -> None:
+class TelemetryFailure(typer.Exit):
+    def __init__(self, message: str, stage: str) -> None:
+        super().__init__(1)
+        self.message = message
+        self.stage = stage
+
+
+def _fail(message: str, *, as_json: bool | None, stage: str = "telemetry") -> None:
     if as_json:
         typer.echo(json.dumps({"report": [{"stage": stage, "status": "error", "detail": message}]}))
-    else:
+    elif as_json is not None:
         typer.echo(message, err=True)
-    raise typer.Exit(1)
+    raise TelemetryFailure(message, stage)
 
 
 def _device_name() -> str:
@@ -94,7 +99,7 @@ def _claude_installed() -> bool:
     return _claude_base_cmd() is not None or user_settings_path().parent.exists()
 
 
-def _mint(server: str, *, as_json: bool) -> dict:
+def _mint(server: str, *, as_json: bool | None) -> dict:
     from cli.client import api_post
     from cli.error_render import render_error
 
@@ -144,7 +149,7 @@ def _plain_http_off_host(server: str) -> bool:
     return parts.scheme == "http" and not _is_this_machine((parts.hostname or "").lower())
 
 
-def _probe_token(server: str, token: str, *, as_json: bool) -> int | None:
+def _probe_token(server: str, token: str, *, as_json: bool | None) -> int | None:
     import httpx
 
     from cli.client import _USER_AGENT
@@ -168,23 +173,15 @@ def _probe_token(server: str, token: str, *, as_json: bool) -> int | None:
     return resp.status_code
 
 
-@telemetry_app.command("enable")
-def enable(
-    client: list[str] | None = typer.Option(None, "--client", help="Only this client (repeatable); default: both."),
-    force: bool = typer.Option(False, "--force", help="Overwrite telemetry settings you set yourself."),
-    replace: bool = typer.Option(
-        False, "--replace", help="Abandon a telemetry token stored for another server and mint a new one."
-    ),
-    as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
-):
-    """Send this machine's Claude Code and Codex sessions to the Agnes server."""
+def enable_telemetry(
+    targets: list[str], *, force: bool, replace: bool, as_json: bool | None
+) -> tuple[list[dict], str, bool]:
     from cli.client import api_get
     from cli.config import get_token, resolve_server_url, save_config
     from cli.error_render import render_error
     from cli.lib import telemetry_setup, telemetry_token
     from cli.profile import is_default
 
-    targets = _clients(client)
     server = resolve_server_url()
     if server and _plain_http_off_host(server.rstrip("/")):
         _fail(
@@ -302,8 +299,23 @@ def enable(
         )
     else:
         trailer = "Session telemetry was not enabled. Fix the rows above, then re-run `agnes telemetry enable`."
+    return rows, trailer, not failed and bool(applied)
+
+
+@telemetry_app.command("enable")
+def enable(
+    client: list[str] | None = typer.Option(None, "--client", help="Only this client (repeatable); default: both."),
+    force: bool = typer.Option(False, "--force", help="Overwrite telemetry settings you set yourself."),
+    replace: bool = typer.Option(
+        False, "--replace", help="Abandon a telemetry token stored for another server and mint a new one."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit a single JSON report."),
+):
+    """Send this machine's Claude Code and Codex sessions to the Agnes server."""
+    targets = _clients(client)
+    rows, trailer, ok = enable_telemetry(targets, force=force, replace=replace, as_json=as_json)
     _emit(rows, as_json=as_json, trailer=trailer)
-    if failed or not applied:
+    if not ok:
         raise typer.Exit(1)
 
 

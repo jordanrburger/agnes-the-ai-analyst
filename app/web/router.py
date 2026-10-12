@@ -93,7 +93,8 @@ from app.services.semantic_layer_list import build_semantic_layer_context
 from app.services.semantic_layer_list import can_author_semantic_model as _can_author_semantic_model
 from app.web import vocabulary
 from app.web.studio import get_domain as get_studio_domain
-from src.metric_urls import metric_link, metric_path
+from src.corporate_memory.delivery import delivery_enabled
+from src.metric_urls import metric_link
 from src.repositories import (
     audit_repo,
     corpus_files_repo,
@@ -2081,6 +2082,7 @@ async def activity_alias(request: Request):
     return RedirectResponse(url="/me/activity", status_code=302)
 
 
+@router.get(f"{LEGACY_MIRROR_PREFIX}/news", response_class=HTMLResponse, include_in_schema=False)
 @router.get("/news", response_class=HTMLResponse)
 async def news_page(
     request: Request,
@@ -4918,6 +4920,7 @@ def _chrome_ctx(request: Request, user: dict | None) -> dict:
         # are a Postgres-only table pair (A3 PG-first ratchet), so a
         # DuckDB-backed instance shows no button rather than one that 501s.
         "can_report_issue": _issue_reporting_available(),
+        "can_corporate_memory": delivery_enabled(),
         "can_user_memory": _chat_user_memory_nav_enabled(user),
         # "My agents" nav entry visibility — instance-level toggle, mirrors
         # can_studio (the hard gate lives on the /agents route + the API

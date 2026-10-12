@@ -13,14 +13,19 @@ from src.corporate_memory.improvement_decision import (
     fallback_decision,
 )
 from src.corporate_memory.improvement_prompt import collapse
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
+from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import (
     improvement_proposals_repo,
     memory_domains_repo,
     memory_signals_repo,
+    resource_grants_repo,
     resource_source_tags_repo,
+    user_group_members_repo,
+    user_groups_repo,
 )
 from src.repositories.improvement_proposals_pg import normalise_statement
 from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
@@ -28,13 +33,13 @@ from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
 
-IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 MAX_SIGNALS_PER_RUN = 200
 CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
 DIRECT_LEASE_SECONDS = 300
 DIRECT_MAX_ATTEMPTS = 3
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
+MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
 
 
@@ -66,9 +71,26 @@ def _evidence(signal: dict) -> dict[str, Any]:
     }
 
 
+def _domain_readers() -> dict[str, set[str]]:
+    readers: dict[str, set[str]] = {}
+    for grant in resource_grants_repo().list_all(resource_type=MEMORY_DOMAIN_RESOURCE):
+        reader = EVERYONE if grant.get("scope") == EVERYONE else grant["group_name"]
+        readers.setdefault(grant["resource_id"], set()).add(reader)
+    return readers
+
+
+def _offered_domains() -> list[dict[str, Any]]:
+    readers = _domain_readers()
+    return [
+        {"id": d["id"], "name": d["name"], "description": d.get("description"), "readers": sorted(readers[d["id"]])}
+        for d in memory_domains_repo().list(limit=200)
+        if d["id"] in readers
+    ]
+
+
 def _connection_domain_ids(connection_id: str) -> list[str]:
     tags = resource_source_tags_repo().list_for_source(connection_id)
-    return [t["resource_id"] for t in tags if t["resource_type"] == "memory_domain"]
+    return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
 
 
 class _Run:
@@ -78,10 +100,9 @@ class _Run:
         self.policy = policy
         self.proposals = improvement_proposals_repo()
         self.index = CandidateIndex(load_candidates(), embed=embed)
-        self.domains = [
-            {"id": d["id"], "name": d["name"], "description": d.get("description")}
-            for d in memory_domains_repo().list(limit=200)
-        ]
+        self.domains = _offered_domains()
+        self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
+        self.author_groups: dict[str, list[str]] = {}
         self.stats = {
             "conversations": 0,
             "signals": 0,
@@ -98,6 +119,14 @@ class _Run:
         }
         self.touched: list[str] = []
         self._last_touched: str | None = None
+
+    def _groups_of(self, user_id: str | None) -> list[str]:
+        if not user_id:
+            return []
+        if user_id not in self.author_groups:
+            names = user_group_members_repo().list_group_names_for_user(user_id)
+            self.author_groups[user_id] = sorted({n for n in names if n not in self.system_groups})
+        return self.author_groups[user_id]
 
     def _touch(self, proposal_id: str) -> None:
         self._last_touched = proposal_id
@@ -133,6 +162,7 @@ class _Run:
             "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
+            CONFLICT_AWARE_KEY: True,
         }
         if signal.get("approved_upstream"):
             payload["approved_upstream"] = True
@@ -169,7 +199,12 @@ class _Run:
         ranked = self.index.rank(f"{signal.get('subject')}. {signal.get('statement')}")
         try:
             decision = decide_signal(
-                signal, ranked, self.domains, self.extractor, policy=self.policy, timeout_s=remaining
+                {**signal, "author_groups": self._groups_of(signal.get("user_id"))},
+                ranked,
+                self.domains,
+                self.extractor,
+                policy=self.policy,
+                timeout_s=remaining,
             )
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc

@@ -39,7 +39,8 @@ export type ProseLayout = 'article' | 'cards'
 export interface ProseViewProps<T> {
   query: QueryLike<T>
   header: (entity: T) => PageHeaderProps
-  source: (entity: T) => string
+  source?: (entity: T) => string
+  html?: (entity: T) => string
   toc?: boolean
   layout?: ProseLayout
   nav?: (entity: T) => ProseNav
@@ -237,10 +238,24 @@ export function ProseBlock({ source, toc = false, layout = 'article' }: ProseBlo
   )
 }
 
+export interface ProseHtmlProps {
+  html: string
+}
+
+export function ProseHtml({ html }: ProseHtmlProps) {
+  return (
+    <div
+      className="prose-view__body prose-view__body--article news-content"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  )
+}
+
 export function ProseView<T>({
   query,
   header,
   source,
+  html,
   toc = false,
   layout = 'article',
   nav,
@@ -263,7 +278,11 @@ export function ProseView<T>({
       <article className="prose-view__article">
         <PageHeader {...header(entity)} />
         {notes && <div className="prose-view__notes">{notes(entity)}</div>}
-        <ProseBlock source={source(entity)} toc={toc} layout={layout} />
+        {html ? (
+          <ProseHtml html={html(entity)} />
+        ) : (
+          <ProseBlock source={source?.(entity) ?? ''} toc={toc} layout={layout} />
+        )}
         {footer && <footer className="prose-view__footer">{footer(entity)}</footer>}
       </article>
     </div>

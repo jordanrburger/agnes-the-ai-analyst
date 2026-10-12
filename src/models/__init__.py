@@ -125,7 +125,7 @@ from src.models.memory_items import (
     MemoryItemRevision,
     MemoryItemUsage,
 )
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.models.memory_signals import MemoryOpenQuestion, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -358,6 +358,7 @@ __all__ = [
     "MemoryItemDomain",
     "MemoryItemRevision",
     "MemoryItemUsage",
+    "MemoryOpenQuestion",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
