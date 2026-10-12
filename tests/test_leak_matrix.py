@@ -416,3 +416,19 @@ def test_the_example_configs_satisfy_the_validation_main_applies(name):
         assert raw.get("name")
     for entry in cfg.get("fact_subjects") or []:
         assert isinstance(entry, dict) and entry.get("id")
+
+
+def test_a_search_hit_counts_only_rows_that_hold_the_whole_phrase_or_the_named_file():
+    from leak_matrix import _hit_count
+
+    body = {
+        "results": [
+            {"type": "plugin", "text": "bonus pool"},
+            {"type": "chunk", "text": "a bonus only"},
+            {"type": "chunk", "text": "The Bonus   Pool is 2.3 million"},
+            {"type": "chunk", "text": "unrelated", "filename": "unique.md"},
+        ]
+    }
+    assert _hit_count(body, "bonus pool") == 1
+    assert _hit_count(body, "bonus pool", "unique.md") == 2
+    assert _hit_count(body, "") == 0

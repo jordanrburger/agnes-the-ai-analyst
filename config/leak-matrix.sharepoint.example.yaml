@@ -38,8 +38,8 @@ canaries:
       document: []
   - text: <a distinctive phrase from the non-SharePoint upload>
     visible_to:
-      collection: [p-full, p-none, p-admin]
-      document: [p-full, p-none, p-admin]
+      collection: [p-full, p-admin]
+      document: [p-full, p-admin]
 
 fact_subjects:
   - id: <subject id of Orvantis Holdings>

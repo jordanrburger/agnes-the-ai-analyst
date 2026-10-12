@@ -129,6 +129,15 @@ or `--mode document` (or `mode:` in the config) selects one; a mapping without
 the selected mode, or any mapping with no mode selected, means "nothing".
 Plain values apply to every mode, so existing configs behave as before.
 
+- A canary hit is a result row of type `chunk` (or `document`) whose text
+  contains the whole canary phrase, or, when the canary declares `filename`,
+  whose filename equals it. Other result types (plugin rows every user gets) and
+  rows matching only one word of the phrase do not count.
+- Search and preview are declared apart: a canary's `visible_to` is the search
+  expectation and `expect_files` the preview expectation. Search covers
+  collections only, so a persona who reaches a file through a per-file grant
+  (`p-none` and the upload) is in `expect_files` but not in that canary's
+  `visible_to`.
 - `expect_files` is used for preview and chat links; `expect_listed` defaults
   to it, and is set separately for a persona that opens a file through a
   per-file grant without being allowed to list its collection.

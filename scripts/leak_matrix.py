@@ -627,7 +627,7 @@ def sweep_persona(
                 status, body = client.call("GET", f"{path}?{q}", p.token)
                 if status != 200:
                     continue
-                hits = _hit_count(body)
+                hits = _hit_count(body, text, canary.get("filename") or "")
                 if hits and not may_see:
                     findings.append(Finding(LEAK, p.name, surface, f"canary text surfaced in {hits} hit(s)", text))
                 elif not hits and may_see:
@@ -796,12 +796,27 @@ def sweep_files(client: Client, p: Persona, inventory: list, findings: list) -> 
                 )
 
 
-def _hit_count(body: Any) -> int:
-    if isinstance(body, dict):
-        for key in ("results", "items", "hits"):
-            val = body.get(key)
-            if isinstance(val, list):
-                return len(val)
+def _normalized(text: Any) -> str:
+    return " ".join(str(text or "").lower().split())
+
+
+def _hit_count(body: Any, phrase: str = "", filename: str = "") -> int:
+    if not isinstance(body, dict):
+        return 0
+    for key in ("results", "items", "hits"):
+        rows = body.get(key)
+        if not isinstance(rows, list):
+            continue
+        wanted = _normalized(phrase)
+        count = 0
+        for row in rows:
+            if not isinstance(row, dict) or row.get("type", "chunk") not in ("chunk", "document"):
+                continue
+            by_text = bool(wanted) and wanted in _normalized(row.get("text"))
+            by_name = bool(filename) and row.get("filename") == filename
+            if by_text or by_name:
+                count += 1
+        return count
     return 0
 
 
