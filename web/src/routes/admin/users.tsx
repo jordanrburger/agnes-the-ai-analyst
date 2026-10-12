@@ -69,6 +69,7 @@ function AdminUsersRoute() {
   const { toasts, toast } = useToasts()
 
   const [searchText, setSearchText] = useState('')
+  const [accountFilter, setAccountFilter] = useState('')
   const [search, setSearch] = useState('')
   const [group, setGroup] = useState(ALL_GROUPS)
   const [writing, setWriting] = useState<readonly string[]>([])
@@ -367,6 +368,7 @@ function AdminUsersRoute() {
               placeholder: 'Search people…',
               value: searchText,
               onChange: setSearchText,
+              server: true,
             }}
             filter={{
               active: groupId !== '',
@@ -418,6 +420,13 @@ function AdminUsersRoute() {
                 }}
               />
             }
+            search={{
+              label: 'Filter service accounts',
+              placeholder: 'Filter service accounts…',
+              value: accountFilter,
+              onChange: setAccountFilter,
+              searchText: (account) => [account.name ?? '', account.email],
+            }}
             query={{
               data: accounts.data,
               isPending: accounts.isPending,

@@ -19,9 +19,8 @@ export function domainNames(domains: Domain[], ids: readonly string[]): string {
   return ids.map((id) => names.get(id) ?? id).join(', ')
 }
 
-export function matchesItem(row: Item, term: string): boolean {
-  const needle = term.trim().toLowerCase()
-  return !needle || `${row.title} ${row.statement}`.toLowerCase().includes(needle)
+export function itemSearchText(row: Item): string[] {
+  return [row.title, row.statement]
 }
 
 export function itemFacets(domains: Domain[]): Facet<Item>[] {

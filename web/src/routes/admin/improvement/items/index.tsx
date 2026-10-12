@@ -7,7 +7,7 @@ import {
   itemColumns,
   itemFacets,
   ITEM_VIEWS,
-  matchesItem,
+  itemSearchText,
   type ItemView,
 } from '../../../../features/improvement/item-columns'
 import { improvementTabs, itemPath, ITEMS_PATH } from '../../../../features/improvement/paths'
@@ -82,7 +82,7 @@ function ItemsRoute() {
         placeholder: 'Search memory items',
         value: term,
         onChange: setTerm,
-        matches: matchesItem,
+        searchText: itemSearchText,
       }}
       facets={{
         label: 'Filter memory items',

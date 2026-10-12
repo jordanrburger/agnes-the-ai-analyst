@@ -193,6 +193,18 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
 }
 
 
+_SOURCE_BY_RESOURCE_TYPE: Dict[tuple[str, str], GrantSource] = {
+    ("library_share", "agent"): GrantSource(
+        key="library_share",
+        label="Shared by its owner",
+        surface="Agents",
+        href="/admin/agents",
+        revocable=True,
+        reason="The agent's owner shared it from Agents. Revoking here overrides that.",
+    ),
+}
+
+
 #: The two sections `/admin/access` groups grant rows into (the effort's
 #: ticket 10). Both names say where the ACTION lives, not who owns the row —
 #: which is the axis that answer picked.
@@ -256,7 +268,7 @@ def section_for(source: Optional[str]) -> str:
     return SECTION_CHANGE_HERE
 
 
-def describe(source: Optional[str]) -> Optional[dict]:
+def describe(source: Optional[str], resource_type: Optional[str] = None) -> Optional[dict]:
     """The row's provenance as the API sends it, or ``None``.
 
     ``None`` for a grant with no source (every row written before the column
@@ -270,7 +282,7 @@ def describe(source: Optional[str]) -> Optional[dict]:
     """
     if not source or source == ACCESS_PAGE:
         return None
-    spec = GRANT_SOURCES.get(source)
+    spec = _SOURCE_BY_RESOURCE_TYPE.get((source, resource_type or "")) or GRANT_SOURCES.get(source)
     if spec is None:
         return None
     return {

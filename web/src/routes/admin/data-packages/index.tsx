@@ -17,7 +17,7 @@ import { overviewApi } from '../../../features/data-packages-index/api'
 import {
   DOMAIN_COLUMNS,
   DOMAIN_FACETS,
-  matchesDomain,
+  domainSearchText,
   FLAT_COLUMNS,
   FLAT_GROUPINGS,
   FLAT_ORDERINGS,
@@ -25,7 +25,7 @@ import {
   flatPackage,
   flatRowActions,
   type FlatEntry,
-  matchesPackage,
+  packageSearchText,
   PACKAGE_ACTIONS_COLUMN,
   PACKAGE_COLUMNS,
   PACKAGE_FACETS,
@@ -207,7 +207,7 @@ function DataPackagesIndexRoute() {
             isError: q.isError,
             toFlat: flatPackage,
             facets: PACKAGE_FACETS,
-            matches: matchesPackage,
+            searchText: packageSearchText,
           }),
           sharedSection({
             id: 'domains',
@@ -218,7 +218,7 @@ function DataPackagesIndexRoute() {
             isError: q.isError,
             toFlat: flatDomain,
             facets: DOMAIN_FACETS,
-            matches: matchesDomain,
+            searchText: domainSearchText,
           }),
         ],
       }}

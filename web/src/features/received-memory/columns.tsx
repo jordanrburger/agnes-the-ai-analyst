@@ -16,10 +16,7 @@ export function inView(item: ReceivedItem, view: ReceivedView): boolean {
   return view === 'dismissed' ? item.dismissed : !item.dismissed
 }
 
-export function matchesItem(item: ReceivedItem, term: string): boolean {
-  const needle = term.trim().toLowerCase()
-  return `${item.title} ${item.statement}`.toLowerCase().includes(needle)
-}
+export const itemSearchText = (item: ReceivedItem): string[] => [item.title, item.statement]
 
 export function taughtIn(count: number): string {
   if (count === 0) return 'Added by a reviewer'

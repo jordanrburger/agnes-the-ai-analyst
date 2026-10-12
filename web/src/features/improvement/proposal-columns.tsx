@@ -29,13 +29,8 @@ export function proposalTitle(row: ProposalSummary): string {
   return row.semantic ? row.semantic.address || row.title : row.title
 }
 
-export function matchesProposal(row: ProposalSummary, term: string): boolean {
-  const needle = term.trim().toLowerCase()
-  if (!needle) return true
+export function proposalSearchText(row: ProposalSummary): string[] {
   return [row.title, row.statement, row.subject, row.semantic?.new_text ?? '']
-    .join(' ')
-    .toLowerCase()
-    .includes(needle)
 }
 
 export function proposalFacets(domains: Domain[], showTarget: boolean): Facet<ProposalSummary>[] {

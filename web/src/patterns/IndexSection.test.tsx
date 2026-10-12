@@ -38,7 +38,7 @@ function Harness({
         placeholder: 'Search packages…',
         value: term,
         onChange: setTerm,
-        matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()),
+        searchText: (r) => [r.name, r.shared],
       }}
       facets={{
         label: 'Filter data packages',
@@ -93,6 +93,45 @@ describe('IndexSection', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rev' } })
     expect(screen.queryByText('Churn')).toBeNull()
     expect(screen.getByText('1 of 2 packages')).toBeTruthy()
+  })
+
+  it('list-quick-filter: ignores case and accents and requires every word', () => {
+    const accented: Row[] = [
+      { id: '1', name: 'Sdílené tržby', shared: 'Shared' },
+      { id: '2', name: 'Soukromé tržby', shared: 'Not shared' },
+    ]
+    render(<Harness data={accented} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'SDILENE trzby' } })
+    expect(screen.getByText('Sdílené tržby')).toBeTruthy()
+    expect(screen.queryByText('Soukromé tržby')).toBeNull()
+    expect(screen.getByText('1 of 2 packages')).toBeTruthy()
+  })
+
+  it('list-quick-filter: searches every field the row names, then shows all once cleared', () => {
+    render(<Harness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'churn not' } })
+    expect(screen.queryByText('Revenue')).toBeNull()
+    expect(screen.getByText('Churn')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(screen.getByText('Revenue')).toBeTruthy()
+    expect(screen.getByText('2 packages')).toBeTruthy()
+  })
+
+  it('list-quick-filter: leaves a server-searched section to its query', () => {
+    render(
+      <IndexSection<Row>
+        title="Data Packages"
+        query={ok(rows)}
+        search={{ label: 'Search data packages', value: 'zzz', onChange: () => {}, server: true }}
+        body={{
+          columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
+          rowKey: (r) => r.id,
+          messages: { loading: '', empty: '', nothingFound: 'Nothing', failed: '' },
+        }}
+      />,
+    )
+    expect(screen.getByText('Revenue')).toBeTruthy()
+    expect(screen.queryByText('Nothing')).toBeNull()
   })
 
   it('shows nothing-found when facets leave no rows', () => {
@@ -151,7 +190,7 @@ function ServerHarness() {
     <IndexSection<Row>
       title="People"
       query={ok(served)}
-      search={{ label: 'Search people', value: term, onChange: setTerm }}
+      search={{ label: 'Search people', value: term, onChange: setTerm, server: true }}
       filter={{
         control: (
           <button type="button" onClick={() => setOnlyShared((v) => !v)}>
