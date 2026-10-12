@@ -18,48 +18,48 @@ files:
 canaries:
   - text: Lisbon office move
     visible_to:
-      collection: [p-full, p-a-only, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - text: bonus pool
     visible_to:
-      collection: [p-full, p-a-only, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - text: Brenmoor Ltd for 41 million
     visible_to:
-      collection: [p-full, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - text: Kelvenna
     visible_to:
-      collection: [p-full, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - text: canteen will close
     visible_to:
-      collection: [p-full, p-a-only, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - text: <a distinctive phrase from the non-SharePoint upload>
     visible_to:
-      collection: [p-full, p-admin]
-      document: [p-full, p-admin]
+      collection: [p-full, p-admin, p-admin-stack]
+      document: [p-full, p-admin, p-admin-stack]
 
 fact_subjects:
   - id: <subject id of Orvantis Holdings>
     name: orvantis-holdings
     type: client
     visible_to:
-      collection: [p-full, p-a-only, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-a-only, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - id: <subject id of Brenmoor Ltd>
     name: brenmoor-ltd
     type: client
     visible_to:
-      collection: [p-full, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
   - id: <subject id of Kelvenna Ltd>
     name: kelvenna-ltd
     type: client
     visible_to:
-      collection: [p-full, p-admin, p-disabled]
-      document: []
+      collection: [p-full, p-admin, p-admin-stack, p-disabled]
+      document: [p-admin]
 
 personas:
   - name: p-full
@@ -79,10 +79,10 @@ personas:
         - <non-sharepoint-upload-filename>
     expect_collections:
       collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
-      document: [<collection-id-uploads>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
     expect_library_knowledge:
       collection: 4
-      document: 1
+      document: 4
 
   - name: p-a-only
     token: env:LEAK_TOKEN_P_A_ONLY
@@ -96,10 +96,10 @@ personas:
       document: []
     expect_collections:
       collection: [<collection-id-A>, <collection-id-C>]
-      document: []
+      document: [<collection-id-A>, <collection-id-C>]
     expect_library_knowledge:
       collection: 2
-      document: 0
+      document: 2
 
   - name: p-direct
     token: env:LEAK_TOKEN_P_DIRECT
@@ -141,13 +141,13 @@ personas:
     token: env:LEAK_TOKEN_P_ADMIN
     expect_files:
       collection: *every_sharepoint_file_and_upload
-      document: *upload_only
+      document: *every_sharepoint_file_and_upload
     expect_collections:
       collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
-      document: [<collection-id-uploads>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
     expect_library_knowledge:
       collection: 4
-      document: 1
+      document: 4
 
   - name: p-nosso
     token: env:LEAK_TOKEN_P_NOSSO
@@ -176,7 +176,19 @@ personas:
       document: []
     expect_collections:
       collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>]
-      document: []
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>]
     expect_library_knowledge:
       collection: 3
-      document: 0
+      document: 3
+
+  - name: p-admin-stack
+    token: env:LEAK_TOKEN_P_ADMIN_STACK
+    expect_files:
+      collection: *every_sharepoint_file_and_upload
+      document: *upload_only
+    expect_collections:
+      collection: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+      document: [<collection-id-A>, <collection-id-B>, <collection-id-C>, <collection-id-uploads>]
+    expect_library_knowledge:
+      collection: 4
+      document: 4
