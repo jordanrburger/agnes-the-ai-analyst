@@ -1158,6 +1158,7 @@ class TestDeleteRobustness:
             name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
         )
 
+        order = []
         holding = threading.Event()
         release = threading.Event()
 
@@ -1165,21 +1166,25 @@ class TestDeleteRobustness:
             with tables_store.table_lock(source_dir, decl["view_name"]):
                 holding.set()
                 release.wait(timeout=10)
+                order.append("release")
 
         threading.Thread(target=hold_table_lock, daemon=True).start()
         assert holding.wait(timeout=5)
 
-        added = threading.Event()
+        started = threading.Event()
 
         def add_member():
+            started.set()
             with tables_service.table_membership_guard(decl["view_name"]):
                 data_packages_repo().add_table(pkg, decl["view_name"], added_by="admin1")
-            added.set()
+                order.append("added")
 
-        threading.Thread(target=add_member, daemon=True).start()
-        assert not added.wait(timeout=1.0), "a package add must wait while a delete holds the table lock"
+        worker = threading.Thread(target=add_member, daemon=True)
+        worker.start()
+        assert started.wait(timeout=5)
         release.set()
-        assert added.wait(timeout=10)
+        worker.join(timeout=10)
+        assert order == ["release", "added"]
 
     def test_delete_waits_for_the_app_lock_like_declare_does(self, env):
         import threading

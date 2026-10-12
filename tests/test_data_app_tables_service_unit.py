@@ -47,6 +47,7 @@ def _isolated_debounce_state(monkeypatch):
     monkeypatch.setattr(tables_service, "_last_rebuild_at", {})
     monkeypatch.setattr(tables_service, "_pending_rebuild", {})
     monkeypatch.setattr(tables_service, "_rebuild_failures", {})
+    monkeypatch.setattr(tables_service, "_appended_tables", {})
     yield
     for timer in list(tables_service._pending_rebuild.values()):
         timer.cancel()
@@ -339,8 +340,36 @@ def test_an_append_stamps_its_own_table_and_leaves_other_tables_last_sync_alone(
     repo.update_sync("orders", rows=1, file_size_bytes=10, hash="h")
     before = repo.get_table_state("orders")["last_sync"]
 
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a", "app_answers")
 
     stamped = repo.get_table_state("app_answers")
     assert stamped is not None and stamped["hash"]
     assert repo.get_table_state("orders")["last_sync"] == before
+
+
+def test_a_failed_append_refresh_leaves_a_marker_that_a_successful_retry_clears(data_dir):
+    from src.repositories import sync_state_repo
+
+    assert tables_service._refresh_after_append("data_app_a") is False
+    assert tables_service.pending_rebuild_sources() == ["data_app_a"]
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    assert tables_service._refresh_after_append("data_app_a") is True
+    assert tables_service.pending_rebuild_sources() == []
+    assert sync_state_repo().get_table_state("app_answers") is not None
+
+
+def test_an_append_refresh_leaves_sibling_tables_of_the_same_app_unstamped(data_dir):
+    import duckdb
+
+    from src.repositories import sync_state_repo
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    ext = duckdb.connect(str(data_dir / "extracts" / "data_app_a" / "extract.duckdb"))
+    ext.execute("INSERT INTO _meta VALUES ('app_other', '', 1, 10, now(), 'local')")
+    ext.close()
+
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a", "app_answers")
+
+    assert sync_state_repo().get_table_state("app_answers") is not None
+    assert sync_state_repo().get_table_state("app_other") is None

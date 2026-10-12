@@ -342,6 +342,7 @@ _last_rebuild_at: dict[str, float] = {}
 #: stay invisible on DuckLake until unrelated work happens to rebuild the
 #: source. One timer per source coalesces every suppressed append in the window.
 _pending_rebuild: dict[str, threading.Timer] = {}
+_appended_tables: dict[str, set[str]] = {}
 #: Consecutive failed append-triggered rebuilds per source (see
 #: `_rebuild_for_append`); cleared by the first success or a later append.
 _rebuild_failures: dict[str, int] = {}
@@ -386,7 +387,10 @@ def _invalidate_schema_caches(view: str) -> None:
         logger.warning("schema cache invalidation for %s failed: %s", view, exc)
 
 
-def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
+def _maybe_schedule_rebuild_for_append(source_name: str, table_name: str | None = None) -> None:
+    if table_name is not None:
+        with _debounce_lock:
+            _appended_tables.setdefault(source_name, set()).add(table_name)
     now = time.monotonic()
     with _debounce_lock:
         last = _last_rebuild_at.get(source_name, 0.0)
@@ -426,16 +430,22 @@ def _arm_deferred_rebuild_locked(source_name: str, delay_s: float) -> None:
 def _refresh_after_append(source_name: str) -> bool:
     from src.analytics_backend import analytics_backend
 
+    with _debounce_lock:
+        appended = _appended_tables.pop(source_name, None)
     if analytics_backend() == "ducklake":
         return _rebuild_and_track(source_name)
     try:
         from src.orchestrator import SyncOrchestrator
 
-        SyncOrchestrator().refresh_source_sync_state(source_name)
+        SyncOrchestrator().refresh_source_sync_state(source_name, appended)
     except Exception as exc:  # noqa: BLE001
         logger.warning("provenance refresh after data-app append on %s failed: %s", source_name, exc)
+        with _debounce_lock:
+            if appended is not None:
+                _appended_tables.setdefault(source_name, set()).update(appended)
         _mark_rebuild_pending(source_name)
         return False
+    _clear_rebuild_pending(source_name)
     return True
 
 
@@ -810,7 +820,7 @@ def append_rows(
             size_bytes=tables_store.dir_size_bytes(source_dir, view),
         )
 
-    _maybe_schedule_rebuild_for_append(source)
+    _maybe_schedule_rebuild_for_append(source, view)
 
     _audit_append(app_row, table, n=n, size=size, via=via, submitted_by=submitted_by, actor_id=actor_id, replayed=False)
     return {"table": view, "rows_written": n, "part": filename, "replayed": False}
