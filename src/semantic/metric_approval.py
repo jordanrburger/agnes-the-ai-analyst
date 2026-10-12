@@ -121,7 +121,12 @@ def metric_table(metric: dict[str, Any]) -> dict[str, Any] | None:
     names = list(dict.fromkeys(metric.get("tables") or ([metric["table_name"]] if metric.get("table_name") else [])))
     if len(names) != 1:
         return None
-    return table_registry_repo().get_by_name(names[0])
+    repo = table_registry_repo()
+    by_id = repo.get(names[0])
+    if by_id is not None:
+        return by_id
+    matches = [row for row in repo.list_all() if row["name"] == names[0]]
+    return matches[0] if len(matches) == 1 else None
 
 
 def probe_contract(contract: dict[str, Any], relation: str, today: Any) -> list[Finding]:

@@ -404,6 +404,9 @@ def refresh_profile(
         # run does the same, unfiltered, for the same reason). Only the
         # RESPONSE to THIS caller is gated.
         profile_repo().save(table_name, profile)
+        from app.api.v2_catalog import invalidate_for_table
+
+        invalidate_for_table(table_name)
         restricted = _profile_restriction(table_name, user)
         if restricted is not None:
             return {"status": "ok", **restricted}

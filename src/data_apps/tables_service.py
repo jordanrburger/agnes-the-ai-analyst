@@ -43,6 +43,7 @@ from src.repositories import (
     RequiresPostgresBackend,
     data_app_tables_repo,
     data_apps_repo,
+    data_packages_repo,
     sync_state_repo,
     table_registry_repo,
     view_ownership_repo,
@@ -53,6 +54,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "QuotaExceeded",
     "TableIdTaken",
+    "TableInDataPackages",
     "TableLimits",
     "TableNotDeclared",
     "TooFragmented",
@@ -72,6 +74,13 @@ class TableNotDeclared(Exception):
     def __init__(self, table: str) -> None:
         self.table = table
         super().__init__(f"table not declared: {table!r}")
+
+
+class TableInDataPackages(Exception):
+    def __init__(self, table: str, packages: list[dict]) -> None:
+        self.table = table
+        self.packages = packages
+        super().__init__(f"table is a member of data packages: {table!r}")
 
 
 class TableIdTaken(Exception):
@@ -354,22 +363,17 @@ _TABLES_FILE = "agnes-config/tables.json"
 _TABLES_FILE_MAX_BYTES = 262144
 
 
+def _invalidate_schema_caches(view: str) -> None:
+    from app.api.v2_catalog import invalidate_for_table
+
+    try:
+        invalidate_for_table(view)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("schema cache invalidation for %s failed: %s", view, exc)
+
+
 def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
-    """Ducklake-only: trigger `rebuild_source` at most once per source per
-    `_DEBOUNCE_INTERVAL_S`.
-
-    On the legacy analytics backend `append_rows` deliberately triggers NO
-    rebuild at all (the inner `union_by_name=true` view already picks up a
-    new part on the next query, see `tables_store`'s module docstring) — a
-    per-append rebuild would be pure overhead. DuckLake's catalog needs an
-    explicit refresh to see a new part, so a bounded-frequency trigger here
-    keeps a burst of appends from re-running the (comparatively expensive)
-    rebuild on every single one.
-    """
-    from src.analytics_backend import analytics_backend
-
-    if analytics_backend() != "ducklake":
-        return
+    """Trigger `rebuild_source` for an append at most once per source per `_DEBOUNCE_INTERVAL_S`, on every analytics backend."""
     now = time.monotonic()
     with _debounce_lock:
         last = _last_rebuild_at.get(source_name, 0.0)
@@ -587,6 +591,7 @@ def declare_table(
                 rebuild_ok = _rebuild_and_track(source)
             created = False
 
+    _invalidate_schema_caches(view)
     log_safe(
         user_id=actor_id,
         action="data_app.table_declare",
@@ -811,7 +816,9 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
     """Delete one declared table — parquet, registry row, declaration, and
     dependants (sync_state, view ownership).
 
-    Raises `TableNotDeclared` if `table` was never declared for `app_id`.
+    Raises `TableNotDeclared` if `table` was never declared for `app_id`, and
+    `TableInDataPackages` (before any storage is dropped) if it is a member of
+    a data package.
     Returns the `table_registry_repo().unregister()` counts
     (`package_memberships_removed`/`grants_revoked`) plus
     ``"rebuild": "ok" | "pending"`` (see the end of the function).
@@ -839,6 +846,9 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
         # already won.
         if repo.get(decl["id"]) is None:
             raise TableNotDeclared(table)
+        member_of = data_packages_repo().list_packages_of_table(view)
+        if member_of:
+            raise TableInDataPackages(table, member_of)
         empty = tables_store.drop_table(source_dir, view)
         counts = table_registry_repo().unregister(view)
         sync_state_repo().clear_for_table(view)

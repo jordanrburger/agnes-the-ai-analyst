@@ -107,18 +107,6 @@ def test_sources_are_debounced_independently(ducklake, monkeypatch):
     assert sorted(c[0] for c in spy.calls) == ["data_app_a", "data_app_b"]
 
 
-def test_legacy_backend_never_rebuilds_on_append(monkeypatch):
-    import src.analytics_backend as ab
-
-    monkeypatch.setattr(ab, "analytics_backend", lambda: "legacy")
-    spy = _Spy()
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert spy.calls == []
-    assert tables_service._pending_rebuild == {}
-
-
 def test_a_failed_leading_rebuild_is_retried_after_the_window(ducklake, monkeypatch):
     spy = _Spy(outcomes=[False, True])  # the leading attempt fails, the retry succeeds
     monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
@@ -323,3 +311,10 @@ def test_rebuild_if_owed_keeps_the_markers_when_the_rebuild_fails(data_dir, monk
     assert tables_service.pending_rebuild_sources() == ["data_app_compacted"], (
         "a touched source is recorded BEFORE the rebuild runs, so a failure cannot lose it"
     )
+
+
+def test_an_append_on_the_legacy_backend_also_rebuilds_the_source(data_dir, monkeypatch):
+    spy = _Spy(target=1)
+    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
+    tables_service._maybe_schedule_rebuild_for_append("data_app_a")
+    assert [c[0] for c in spy.calls] == ["data_app_a"]

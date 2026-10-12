@@ -621,6 +621,35 @@ class TestDelete:
         # `.locks/` deliberately survives: a waiter on the per-app lock holds the
         # old inode, and replacing the lock file would split the lock.
 
+    def test_delete_is_refused_while_the_table_is_in_a_data_package(self, env):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        view = declare.json()["view"]
+
+        from src.repositories import data_app_tables_repo, data_packages_repo, table_registry_repo
+
+        pkg = data_packages_repo().create(
+            name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
+        )
+        data_packages_repo().add_table(pkg, view, added_by="admin1")
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+
+        assert resp.status_code == 409, resp.text
+        detail = resp.json()["detail"]
+        assert detail["error"] == "table_in_data_packages"
+        assert [p["slug"] for p in detail["packages"]] == ["survey"]
+        assert table_registry_repo().get(view) is not None
+        assert data_app_tables_repo().get_by_app_table(env["app_id"], "answers") is not None
+
+        data_packages_repo().remove_table(pkg, view)
+        again = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert again.status_code == 204, again.text
+
     def test_an_admin_can_purge_an_orphaned_declaration(self, env):
         client = env["client"]
         client.put(

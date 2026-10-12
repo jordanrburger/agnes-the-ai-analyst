@@ -160,3 +160,22 @@ def test_ingest_tabular_temp_is_per_process_and_never_matches_the_parquet_glob(t
     assert str(os.getpid()) in Path(seen[0]).name
     assert [p.name for p in data_dir.glob("*.parquet")] == [f"{table_id}.parquet"]
     assert not list(data_dir.glob("*.parquet.*"))
+
+
+def test_collection_table_resolves_for_metrics_and_gets_an_id_keyed_sync_state(tmp_path, monkeypatch):
+    from src.repositories import sync_state_repo, table_registry_repo
+    from src.semantic.metric_approval import metric_table
+    from src.sync_state_key import resolve_sync_state_key_and_kind
+
+    monkeypatch.setattr(tabular, "table_registry_repo", table_registry_repo)
+    storage_path = _write_source_csv(tmp_path)
+
+    table_id = tabular.ingest_tabular("corpus1", "cf_abc123", storage_path, "csv", filename="sales.csv")
+
+    row = table_registry_repo().get(table_id)
+    assert row["name"] == table_id
+    assert metric_table({"tables": [table_id]})["id"] == table_id
+    state = sync_state_repo().get_table_state(table_id)
+    assert state is not None
+    registry_by_name = {r["name"]: r for r in table_registry_repo().list_all()}
+    assert resolve_sync_state_key_and_kind(table_id, registry_by_name.get(table_id)) == (table_id, "id")
