@@ -219,3 +219,89 @@ def test_render_states_plainly_that_gaps_are_not_a_clean_result(matrix_env):
     assert "NOT SWEPT" in text
     assert "not a clean result" in text
     assert any(f.severity == GAP for f in findings)
+
+
+@pytest.fixture
+def file_env(matrix_env, tmp_path):
+    from src.repositories import corpus_files_repo, file_corpora_repo
+
+    corpus_id = file_corpora_repo().create(name="Leak Docs", slug="leak-docs", description=None, created_by="analyst1")
+    blob = tmp_path / "file_corpora" / corpus_id / "leak-note.txt"
+    blob.parent.mkdir(parents=True)
+    blob.write_text("a note about the leak matrix", encoding="utf-8")
+    corpus_files_repo().add(
+        corpus_id=corpus_id,
+        filename="leak-note.txt",
+        sha256="0" * 64,
+        file_type=".txt",
+        size_bytes=blob.stat().st_size,
+        storage_path=str(blob),
+        path="docs/leak-note.txt",
+    )
+    return {**matrix_env, "admin_token": create_access_token("admin1", "admin@test.com")}
+
+
+def _file_personas(env, *, analyst_expects):
+    from leak_matrix import Persona
+
+    return (
+        Persona("analyst", env["analyst_token"], expect_files=list(analyst_expects)),
+        Persona("outsider", env["outsider_token"]),
+    )
+
+
+def _run_file_sweep(env, personas):
+    from leak_matrix import discover_files, sweep_files
+
+    client = AsgiClient(env["app"])
+    findings = []
+    inventory = discover_files(
+        client, env["admin_token"], [{"key": "docs/leak-note.txt", "filename": "leak-note.txt"}], findings
+    )
+    for p in personas:
+        sweep_files(client, p, inventory, findings)
+    return findings
+
+
+def test_file_probes_are_clean_when_the_declared_files_match(file_env):
+    from leak_matrix import GAP
+
+    analyst, outsider = _file_personas(file_env, analyst_expects=["docs/leak-note.txt"])
+    findings = _run_file_sweep(file_env, [analyst, outsider])
+
+    real = [f for f in findings if f.severity != GAP]
+    assert real == [], [f.line() for f in real]
+    assert analyst.saw_files == ["docs/leak-note.txt"]
+    assert analyst.listed_files == ["docs/leak-note.txt"]
+    assert outsider.saw_files == [] and outsider.listed_files == []
+
+
+def test_a_file_reached_but_not_declared_is_reported_on_every_file_surface(file_env):
+    from leak_matrix import LEAK
+
+    analyst, outsider = _file_personas(file_env, analyst_expects=[])
+    findings = _run_file_sweep(file_env, [analyst, outsider])
+
+    surfaces = {f.surface for f in findings if f.severity == LEAK and f.persona == "analyst"}
+    assert "GET /api/collections/{id}/files/{file_id}/preview" in surfaces
+    assert "GET /api/collections/{id}/files" in surfaces
+
+
+def test_a_declared_file_that_is_unreachable_is_reported(file_env):
+    from leak_matrix import WRONGLY_DENIED
+
+    analyst, outsider = _file_personas(file_env, analyst_expects=[])
+    outsider.expect_files = ["docs/leak-note.txt"]
+    findings = _run_file_sweep(file_env, [analyst, outsider])
+
+    assert any(f.severity == WRONGLY_DENIED and f.persona == "outsider" for f in findings)
+
+
+def test_expectations_are_selected_by_mode():
+    from leak_matrix import by_mode
+
+    expectation = {"collection": ["a"], "document": []}
+    assert by_mode(expectation, "collection") == ["a"]
+    assert by_mode(expectation, "document") == []
+    assert by_mode(expectation, None) is None
+    assert by_mode(["a"], "document") == ["a"]

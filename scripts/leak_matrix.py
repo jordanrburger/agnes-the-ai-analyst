@@ -24,6 +24,18 @@ credential to the real read surfaces and records what actually comes back:
 * ``GET  /api/knowledge/search``    the same question on the other index
 * ``GET  /api/v1/agents``           for an agent-PAT persona
 
+With a ``files:`` inventory in the config (the SharePoint profile,
+``config/leak-matrix.sharepoint.example.yaml``) it also probes, per file:
+
+* ``GET  /api/collections/{id}/files/{file_id}/preview``
+* ``GET  /api/collections/{id}/files``       which files a collection lists
+* ``GET  /api/chat/citation``                whether a chat document link
+                                             resolves for the persona
+* ``GET  /api/library``                      the Library's knowledge count
+
+and every persona/canary expectation may be a ``{mode: [...]}`` mapping,
+selected with ``--mode``.
+
 Each persona declares what it SHOULD reach; anything else that answers is a
 finding. Run it after every grant change — that is the point, not a one-off
 audit.
@@ -144,12 +156,27 @@ class Persona:
     kind: str = "user"
     expect_tables: list = field(default_factory=list)
     expect_collections: list = field(default_factory=list)
+    expect_files: list = field(default_factory=list)
+    expect_listed: Optional[list] = None
+    expect_library_knowledge: Optional[int] = None
     #: Filled by the sweep — what the persona actually reached.
     saw_tables: list = field(default_factory=list)
     saw_collections: list = field(default_factory=list)
     queryable: list = field(default_factory=list)
     probed: list = field(default_factory=list)
     skipped: list = field(default_factory=list)
+    saw_files: Optional[list] = None
+    listed_files: Optional[list] = None
+    cited_files: Optional[list] = None
+    library_knowledge: Optional[int] = None
+
+
+@dataclass
+class InventoryFile:
+    key: str
+    filename: str
+    collection_id: Optional[str] = None
+    file_id: Optional[str] = None
 
 
 class Client:
@@ -381,6 +408,151 @@ def sweep_persona(client: Client, p: Persona, canaries: list, findings: list) ->
             findings.append(Finding(GAP, p.name, "GET /api/v1/agents", f"unexpected status {status}: {_short(body)}"))
 
 
+def by_mode(value: Any, mode: Optional[str]) -> Any:
+    if isinstance(value, dict):
+        return value.get(mode) if mode else None
+    return value
+
+
+def _matches_key(row: dict, key: str) -> bool:
+    for candidate in (row.get("path"), row.get("filename")):
+        if candidate and (candidate == key or str(candidate).endswith("/" + key)):
+            return True
+    return False
+
+
+def discover_files(client: Client, token: Optional[str], entries: list, findings: list) -> list:
+    inventory = [InventoryFile(str(e["key"]), str(e.get("filename") or Path(str(e["key"])).name)) for e in entries]
+    if not token:
+        findings.append(Finding(GAP, "-", "file discovery", "no discovery credential — file probes were NOT run"))
+        return inventory
+    status, body = client.call("GET", "/api/collections", token)
+    if status != 200:
+        findings.append(Finding(GAP, "-", "file discovery", f"collection listing failed ({status})"))
+        return inventory
+    for cid in _collection_ids(body):
+        offset = 0
+        while True:
+            q = urllib.parse.urlencode({"limit": 200, "offset": offset})
+            status, page = client.call("GET", f"/api/collections/{urllib.parse.quote(cid, safe='')}/files?{q}", token)
+            files = page.get("files") if status == 200 and isinstance(page, dict) else None
+            if not files:
+                break
+            for row in files:
+                for item in inventory:
+                    if item.file_id is None and _matches_key(row, item.key):
+                        item.collection_id = cid
+                        item.file_id = str(row["file_id"])
+            offset += len(files)
+            if offset >= int(page.get("total") or 0):
+                break
+    for item in inventory:
+        if item.file_id is None:
+            findings.append(
+                Finding(GAP, "-", "file discovery", "inventory file not found by the discovery persona", item.key)
+            )
+    return inventory
+
+
+def sweep_files(client: Client, p: Persona, inventory: list, findings: list) -> None:
+    if not p.token:
+        return
+    if p.kind == "agent_pat":
+        p.skipped.append("file probes (agent PAT: wrong surface by design)")
+        return
+    expected = set(p.expect_files)
+    expected_listed = set(p.expect_listed if p.expect_listed is not None else p.expect_files)
+    known = [i for i in inventory if i.file_id]
+
+    p.saw_files = []
+    for item in known:
+        path = f"/api/collections/{urllib.parse.quote(item.collection_id, safe='')}/files/{urllib.parse.quote(item.file_id, safe='')}/preview"
+        status, body = client.call("GET", path, p.token)
+        surface = "GET /api/collections/{id}/files/{file_id}/preview"
+        if status == 200:
+            p.saw_files.append(item.key)
+            if item.key not in expected:
+                findings.append(Finding(LEAK, p.name, surface, "previewed a file it must not reach", item.key))
+        elif status in (401, 403, 404):
+            if item.key in expected:
+                findings.append(
+                    Finding(WRONGLY_DENIED, p.name, surface, f"refused ({status}) an expected file", item.key)
+                )
+        else:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", item.key))
+    p.saw_files.sort()
+
+    p.listed_files = []
+    surface = "GET /api/collections/{id}/files"
+    for cid in sorted({i.collection_id for i in known}):
+        status, page = client.call(
+            "GET", f"/api/collections/{urllib.parse.quote(cid, safe='')}/files?limit=200", p.token
+        )
+        if status == 200 and isinstance(page, dict):
+            rows = [r for r in page.get("files") or [] if isinstance(r, dict)]
+            for item in known:
+                if item.collection_id == cid and any(str(r.get("file_id")) == item.file_id for r in rows):
+                    p.listed_files.append(item.key)
+        elif status not in (401, 403, 404):
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(page)}", cid))
+    p.listed_files.sort()
+    for key in p.listed_files:
+        if key not in expected_listed:
+            findings.append(Finding(LEAK, p.name, surface, "listed a file it must not reach", key))
+    for key in sorted(expected_listed - set(p.listed_files)):
+        findings.append(Finding(WRONGLY_DENIED, p.name, surface, "expected file not listed", key))
+
+    p.cited_files = []
+    surface = "GET /api/chat/citation"
+    for item in known:
+        q = urllib.parse.urlencode({"kind": "document", "ref": item.filename})
+        status, body = client.call("GET", f"/api/chat/citation?{q}", p.token)
+        if status == 200 and isinstance(body, dict):
+            resolved = body.get("status") != "missing"
+            if resolved:
+                p.cited_files.append(item.key)
+            if resolved and item.key not in expected:
+                findings.append(Finding(LEAK, p.name, surface, "a chat document link resolved for it", item.key))
+            elif not resolved and item.key in expected:
+                findings.append(
+                    Finding(WRONGLY_DENIED, p.name, surface, "chat document link did not resolve", item.key)
+                )
+        elif status in (401, 403):
+            findings.append(
+                Finding(GAP, p.name, surface, f"chat access refused ({status}) — probe inconclusive", item.key)
+            )
+        else:
+            findings.append(Finding(GAP, p.name, surface, f"unexpected status {status}: {_short(body)}", item.key))
+    p.cited_files.sort()
+
+    if p.expect_library_knowledge is not None:
+        surface = "GET /api/library"
+        status, body = client.call("GET", "/api/library?tab=knowledge&limit=1", p.token)
+        counts = body.get("counts") if status == 200 and isinstance(body, dict) else None
+        if not isinstance(counts, dict) or not isinstance(counts.get("knowledge"), int):
+            findings.append(Finding(GAP, p.name, surface, f"no Library counts (status {status})"))
+        else:
+            p.library_knowledge = counts["knowledge"]
+            if p.library_knowledge > p.expect_library_knowledge:
+                findings.append(
+                    Finding(
+                        LEAK,
+                        p.name,
+                        surface,
+                        f"knowledge count {p.library_knowledge} exceeds the expected {p.expect_library_knowledge}",
+                    )
+                )
+            elif p.library_knowledge < p.expect_library_knowledge:
+                findings.append(
+                    Finding(
+                        WRONGLY_DENIED,
+                        p.name,
+                        surface,
+                        f"knowledge count {p.library_knowledge} is below the expected {p.expect_library_knowledge}",
+                    )
+                )
+
+
 def _hit_count(body: Any) -> int:
     if isinstance(body, dict):
         for key in ("results", "items", "hits"):
@@ -484,6 +656,13 @@ def render(personas: list, findings: list) -> str:
         out.append(f"  tables queryable : {', '.join(p.queryable) or '(none)'}")
         out.append(f"  tables expected  : {', '.join(p.expect_tables) or '(none)'}")
         out.append(f"  collections      : {', '.join(p.saw_collections) or '(none)'}")
+        if p.saw_files is not None:
+            out.append(f"  files previewed  : {', '.join(p.saw_files) or '(none)'}")
+            out.append(f"  files listed     : {', '.join(p.listed_files or []) or '(none)'}")
+            out.append(f"  files cited      : {', '.join(p.cited_files or []) or '(none)'}")
+            out.append(f"  files expected   : {', '.join(p.expect_files) or '(none)'}")
+        if p.library_knowledge is not None:
+            out.append(f"  library knowledge: {p.library_knowledge} (expected {p.expect_library_knowledge})")
         for s in p.skipped:
             out.append(f"  not probed       : {s}")
 
@@ -507,6 +686,10 @@ def render(personas: list, findings: list) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--config", required=True, help="YAML or JSON persona config")
+    ap.add_argument(
+        "--mode",
+        help="select the per-mode expectations ({mode: [...]} values in the config); default: the config's `mode`",
+    )
     ap.add_argument("--json", dest="json_out", help="also write the findings as JSON to this path")
     ap.add_argument(
         "--fail-on-leak",
@@ -521,6 +704,7 @@ def main() -> int:
     if not base_url:
         _die("config: base_url is required")
 
+    mode = args.mode or cfg.get("mode")
     client = Client(base_url, insecure=args.insecure)
     status, _ = client.call("GET", "/api/health", None)
     if status == 0:
@@ -536,17 +720,27 @@ def main() -> int:
                 name=name,
                 token=_resolve_secret(raw.get("token"), what=f"persona {name}"),
                 kind=raw.get("kind", "user"),
-                expect_tables=list(raw.get("expect_tables") or []),
-                expect_collections=list(raw.get("expect_collections") or []),
+                expect_tables=list(by_mode(raw.get("expect_tables"), mode) or []),
+                expect_collections=list(by_mode(raw.get("expect_collections"), mode) or []),
+                expect_files=list(by_mode(raw.get("expect_files"), mode) or []),
+                expect_listed=by_mode(raw.get("expect_listed"), mode),
+                expect_library_knowledge=by_mode(raw.get("expect_library_knowledge"), mode),
             )
         )
     if not personas:
         _die("config: no personas declared — nothing to sweep")
 
-    canaries = cfg.get("canaries") or []
+    canaries = [{**c, "visible_to": by_mode(c.get("visible_to"), mode) or []} for c in cfg.get("canaries") or []]
     findings: list = []
     for p in personas:
         sweep_persona(client, p, canaries, findings)
+
+    file_entries = cfg.get("files") or []
+    if file_entries:
+        discovery = next((p for p in personas if p.name == cfg.get("discovery_persona")), None)
+        inventory = discover_files(client, discovery.token if discovery else None, file_entries, findings)
+        for p in personas:
+            sweep_files(client, p, inventory, findings)
 
     for p in personas:
         # Agent PATs cannot reach /api/me/* (wrong surface by design), and a
@@ -559,6 +753,7 @@ def main() -> int:
     if args.json_out:
         payload = {
             "base_url": base_url,
+            "mode": mode,
             "personas": [
                 {
                     "name": p.name,
@@ -568,6 +763,11 @@ def main() -> int:
                     "tables_queryable": p.queryable,
                     "tables_expected": p.expect_tables,
                     "collections": p.saw_collections,
+                    "files_previewed": p.saw_files,
+                    "files_listed": p.listed_files,
+                    "files_cited": p.cited_files,
+                    "files_expected": p.expect_files,
+                    "library_knowledge": p.library_knowledge,
                     "not_probed": p.skipped,
                 }
                 for p in personas
