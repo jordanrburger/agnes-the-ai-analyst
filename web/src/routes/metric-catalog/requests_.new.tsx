@@ -196,27 +196,26 @@ function ReportRequestRoute() {
   }
 
   return (
-    <>
-      <FormPage
-        query={page}
-        header={() => ({
-          eyebrow: 'Semantic layer',
-          title: 'Request certification',
-          subtitle: 'Ask for a number in a report to come from something that is certified.',
-          back: { href: METRICS_PATH, label: 'Metrics' },
-        })}
-        notes={() =>
-          search.artifact ? null : (
-            <Note tone="neutral">
-              Open this form from a report&rsquo;s numbers page to record where the number was seen.
-            </Note>
-          )
-        }
-        sections={(data) => [section(data)]}
-        loading="Loading"
-        failed="This report is not available to you, so a certification cannot be requested from it."
-      />
+    <FormPage
+      query={page}
+      header={() => ({
+        eyebrow: 'Semantic layer',
+        title: 'Request certification',
+        subtitle: 'Ask for a number in a report to come from something that is certified.',
+        back: { href: METRICS_PATH, label: 'Metrics' },
+      })}
+      notes={() =>
+        search.artifact ? null : (
+          <Note tone="neutral">
+            Open this form from a report&rsquo;s numbers page to record where the number was seen.
+          </Note>
+        )
+      }
+      sections={(data) => [section(data)]}
+      loading="Loading"
+      failed="This report is not available to you, so a certification cannot be requested from it."
+    >
       <ToastStack toasts={toasts} />
-    </>
+    </FormPage>
   )
 }
