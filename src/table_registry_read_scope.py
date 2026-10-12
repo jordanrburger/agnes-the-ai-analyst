@@ -7,10 +7,7 @@ from typing import Any
 
 _MEMOIZED_READS = frozenset(
     {
-        "get",
-        "get_by_name",
         "list_all",
-        "list_name_index",
         "list_by_source",
         "list_local",
         "find_by_bq_path",
@@ -62,6 +59,21 @@ class _MemoizedRegistry:
             return attr(*args, **kwargs)
 
         return invalidating
+
+    def _rows(self) -> list[dict[str, Any]]:
+        key = ("list_all", (), ())
+        if key not in self._memo:
+            self._memo[key] = self._repo.list_all()
+        return self._memo[key]
+
+    def get(self, table_id: Any) -> dict[str, Any] | None:
+        return next((dict(row) for row in self._rows() if row.get("id") == table_id), None)
+
+    def get_by_name(self, name: Any) -> dict[str, Any] | None:
+        return next((dict(row) for row in self._rows() if row.get("name") == name), None)
+
+    def list_name_index(self) -> list[tuple[Any, Any]]:
+        return [(row.get("id"), row.get("name")) for row in self._rows()]
 
     def _memoized(self, name: str, method: Any) -> Any:
         def read(*args: Any, **kwargs: Any) -> Any:

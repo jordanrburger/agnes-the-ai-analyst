@@ -10,6 +10,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import time
 import weakref
@@ -2575,12 +2576,13 @@ def _apply_memory_caps(conn: duckdb.DuckDBPyConnection, memory_limit: str, *, la
 
 
 _TEMP_DIR_SEQUENCE = itertools.count(1)
+_TEMP_DIR_PROCESS_TOKEN = secrets.token_hex(4)
 
 
 def _instance_temp_dir(label: str) -> Path:
     parent = _get_state_dir() / "duckdb-tmp"
     parent.mkdir(parents=True, exist_ok=True)
-    return parent / f"{label}-{os.getpid()}-{next(_TEMP_DIR_SEQUENCE)}"
+    return parent / f"{label}-{os.getpid()}-{_TEMP_DIR_PROCESS_TOKEN}-{next(_TEMP_DIR_SEQUENCE)}"
 
 
 def _remove_temp_dir_if_empty(tmp: Path) -> None:
