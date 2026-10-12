@@ -250,7 +250,8 @@ def _echo_approval(approval) -> None:
         return
     line = f"Approval:     {state}"
     if state in ("approved", "lapsed"):
-        line += f" by {approval.get('approved_by')} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
+        approver = approval.get("approved_by_email") or approval.get("approved_by")
+        line += f" by {approver} at {approval.get('approved_at')}, max age {approval.get('max_age_s')}s"
         if approval.get("admin_override"):
             line += " (admin override)"
         if state == "lapsed":

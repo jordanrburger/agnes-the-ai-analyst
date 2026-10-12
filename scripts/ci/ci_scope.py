@@ -37,6 +37,7 @@ _SHA_PATTERN = re.compile(r"^[0-9a-f]{7,40}$")
 _TEST_FILE = re.compile(r"^(tests|connectors)/(?:[A-Za-z0-9_.-]+/)*test_[A-Za-z0-9_]+\.py$")
 _MARKDOWN_TREES = ("docs/", ".claude/", "changelog.d/")
 _ROOT_FILES = frozenset({"LICENSE"})
+_DOCS_ONLY_TREES = ("docs/product/product-pages/",)
 _RUNTIME_ROOTS = ("app", "src", "cli", "services", "connectors", "config", "scripts")
 _SELF = "scripts/ci/ci_scope.py"
 _PATH_WORD = re.compile(r"[/_.-]+")
@@ -70,7 +71,7 @@ Matcher = Callable[[str], bool]
 
 
 def is_markdown_only_path(path: str) -> bool:
-    if path in _ROOT_FILES:
+    if path in _ROOT_FILES or path.startswith(_DOCS_ONLY_TREES):
         return True
     if not path.endswith(".md"):
         return False

@@ -323,8 +323,19 @@ function oauthSection(source: MCPSourceDetail, ctx: SourceSectionsContext): Deta
           <FactList
             facts={[
               { label: 'Issuer', value: <code>{client.issuer || '—'}</code> },
-              { label: 'Client ID', value: <code>{client.client_id}</code> },
+              {
+                label: 'Client ID',
+                value: client.google_sign_in_client ? (
+                  <>
+                    <code>{client.client_id}</code> (this instance’s Google sign-in app: add the
+                    redirect URL to it in Google Cloud)
+                  </>
+                ) : (
+                  <code>{client.client_id}</code>
+                ),
+              },
               { label: 'Client secret', value: oauthClientSecretText(client.has_client_secret) },
+              { label: 'Redirect URL', value: <code>{client.redirect_uri || '—'}</code> },
             ]}
           />
         )}

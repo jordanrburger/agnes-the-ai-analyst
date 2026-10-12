@@ -82,7 +82,7 @@ class _Wraps(HTMLParser):
 class TestUsersPageScrollRegions:
     def test_every_scrolling_table_wrap_is_a_focusable_labelled_region(self, seeded_app):
         parser = _Wraps()
-        parser.feed(_page(seeded_app, "/admin/users"))
+        parser.feed(_page(seeded_app, "/_legacy/admin/users"))
         assert len(parser.wraps) == 2
         for attrs in parser.wraps:
             assert attrs.get("tabindex") == "0"
@@ -93,14 +93,14 @@ class TestUsersPageScrollRegions:
 
 class TestServiceAccountToggleHasAName:
     def test_the_active_checkbox_template_carries_an_aria_label(self, seeded_app):
-        html = _page(seeded_app, "/admin/users")
+        html = _page(seeded_app, "/_legacy/admin/users")
         checkboxes = re.findall(r"<input[^>]*data-sa-toggle=[^>]*>", html)
         assert len(checkboxes) == 1
         assert 'aria-label="Active' in checkboxes[0]
         assert "${esc(a.email)}" in checkboxes[0]
 
     def test_every_toggle_on_the_page_names_its_checkbox(self, seeded_app):
-        html = _page(seeded_app, "/admin/users")
+        html = _page(seeded_app, "/_legacy/admin/users")
         toggles = re.findall(r'<label class="toggle">\s*(<input[^>]*>)', html)
         assert len(toggles) >= 2
         for checkbox in toggles:

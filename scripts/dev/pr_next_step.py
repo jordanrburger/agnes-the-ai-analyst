@@ -976,6 +976,7 @@ def watch(
     limit: timedelta = WATCH_LIMIT,
 ) -> tuple[Decision, Signals, bool]:
     started = clock()
+    watched: State | None = None
     failures = 0
     while True:
         try:
@@ -989,9 +990,10 @@ def watch(
         failures = 0
         now = clock()
         decision = classify(signals, now=now)
-        if decision.verdict != Verdict.WAIT:
+        if decision.verdict != Verdict.WAIT or watched not in (None, decision.state):
             return decision, signals, False
-        if now - started >= limit:
+        watched = decision.state
+        if now - started >= limit and (decision.wait_until is None or now > decision.wait_until):
             return decision, signals, True
         sleep(interval.total_seconds())
 
@@ -1135,7 +1137,7 @@ def _watch_hint(decision: Decision) -> str:
         return ""
     return (
         f"\nTo wait, run python3 scripts/dev/pr_next_step.py {decision.pr} --watch in the background: it checks "
-        "every minute and exits when there is something to do or the wait runs out. Do not end your turn "
+        "every minute and exits when the state changes, there is something to do or the wait runs out; on a new WAIT, start it again. Do not end your turn "
         "without it."
     )
 
@@ -1168,7 +1170,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--watch",
         action="store_true",
-        help="re-check every minute until the verdict is not WAIT, or for at most 60 minutes",
+        help="re-check every minute until the state changes or the verdict is not WAIT; a WAIT with a deadline is "
+        "watched past it, one without for at most 60 minutes",
     )
     parser.add_argument(
         "--hook", action="store_true", help="read a PostToolUse hook payload on stdin and print the hook output"

@@ -1,6 +1,6 @@
 id: returns-window-30-days
 statement: The return window is 30 days from delivery.
-audience: company
+audience: support
 route: memory_item
 labels:
   rubric: 3

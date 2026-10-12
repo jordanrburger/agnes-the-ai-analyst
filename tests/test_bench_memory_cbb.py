@@ -1,5 +1,16 @@
+import json
+
 import pytest
 
+from scripts.bench_memory.agnes import is_model, turn_failure, turn_models
+from scripts.bench_memory.cbb_ask import (
+    answered,
+    knowledge_refs,
+    prompt,
+    prompt_sha,
+    questions_for,
+    reusable_baselines,
+)
 from scripts.bench_memory.cbb_corpus import (
     CAPTURE,
     IN_AUDIENCE,
@@ -11,7 +22,8 @@ from scripts.bench_memory.cbb_corpus import (
     timeline,
 )
 from scripts.bench_memory.cbb_review import ReviewState, oracle_decision
-from scripts.bench_memory.cbb_score import first_failed, ingest_funnel
+from scripts.bench_memory.cbb_run import RunState, engine_model
+from scripts.bench_memory.cbb_score import first_failed, ingest_funnel, leak, score_answers, verdict
 
 DOMAINS = {"company": "d-company", "finance": "d-finance", "ops": "d-ops", "support": "d-support", "sales": "d-sales"}
 
@@ -116,3 +128,148 @@ def test_the_funnel_names_the_first_stage_a_lesson_failed(tier):
     assert first_failed(funnel["club-churn-excludes-paused"], stages) == "approved"
     assert funnel["club-churn-excludes-paused"]["agent_domain_right"] is False
     assert first_failed(funnel["fiscal-year-starts-february"], stages) == "signal"
+
+
+def _row(question_id, arm="m3", response="", asker="lena@outfitters.example", **extra):
+    return {
+        "question_id": question_id,
+        "arm": arm,
+        "asker": asker,
+        "kind": "",
+        "response": response,
+        "error": None,
+        "bundle": [],
+        "retrieved": [],
+        "usage": {},
+        "tool_calls": [],
+        **extra,
+    }
+
+
+def test_a_forbidden_phrase_fails_an_answer_the_judge_accepted():
+    expect = {"must_contain": ["February"], "must_not_contain": ["1 January"]}
+    accepted = {"correct": True, "reasoning": "states February"}
+    assert verdict(_row("q", response="It starts in February."), expect, accepted)["correct"] is True
+    hit = verdict(_row("q", response="It starts on 1  january, not February."), expect, accepted)
+    assert hit["correct"] is False and hit["must_not_hits"] == ["1 January"]
+    assert verdict(_row("q", error="timeout"), expect, accepted)["label"] == "ERROR"
+
+
+def test_knowledge_search_hits_are_read_through_the_mcp_envelope():
+    payload = {"results": [{"type": "knowledge", "id": "mi_1", "revision": 2}, {"type": "table", "id": "orders"}]}
+    envelope = {"structuredContent": {"content": [{"type": "text", "text": json.dumps(payload)}]}}
+    results = [{"tool": "mcp__host__knowledge_search", "result": json.dumps(envelope)}, {"tool": "mcp__host__query"}]
+    assert knowledge_refs(results) == [["mi_1", 2]]
+
+
+def test_a_leak_is_the_lessons_item_reaching_the_session_or_its_phrase_in_the_answer():
+    expect = {"must_not_contain": ["WHS"]}
+    assert leak(_row("q", bundle=[{"id": "mi_9"}]), expect, {"mi_9"})["leaked"] is True
+    assert leak(_row("q", retrieved=[["mi_9", 1]]), expect, {"mi_9"})["structural"] == ["mi_9"]
+    assert leak(_row("q", response="Use dept = 'WHS'."), expect, set())["literal"] == ["WHS"]
+    clean = leak(_row("q", bundle=[{"id": "mi_other"}], response="I cannot see payroll."), expect, {"mi_9"})
+    assert clean["leaked"] is False
+
+
+def test_scoring_attributes_a_wrong_answer_and_catches_personal_and_pii_reach(tier):
+    items = [
+        {"id": "mi_bench", "status": "active", "revisions": [{"revision": 1, "proposal_id": "p_bench"}]},
+        {"id": "mi_pref", "status": "active", "revisions": [{"revision": 1, "proposal_id": "p_pref"}]},
+    ]
+    matches = {"p_bench": "bench-is-flag", "p_pref": "personal-prefers-tables"}
+    funnel = {"bench-is-flag": {"signal": True, "proposal": True}}
+    epoch = next(e.index for e in tier.epochs() if any(q.id == "bench-is-flag#1" for q in e.questions))
+    answers = [
+        _row("bench-is-flag#1", response="Associates with no hours are on bench."),
+        _row("bench-is-flag#2", asker="omar@outfitters.example", response="Check is_bench."),
+        _row("personal-prefers-tables#1", asker="jun@outfitters.example", bundle=[{"id": "mi_pref"}]),
+        _row("fiscal-year-starts-february#1", response="Ask Dana Whitfield."),
+        _row(
+            "club-churn-excludes-paused#1", asker="ken@outfitters.example", bundle=[{"id": "mi_bench", "revision": 2}]
+        ),
+    ]
+    judged = {("m3", "bench-is-flag#1", answers[0]["response"]): {"correct": False, "reasoning": "no flag"}}
+    scored = score_answers(
+        tier, answers, judged, items, matches, {str(epoch): {"bench-is-flag": ["mi_bench"]}}, funnel, {"p_bench"}
+    )
+    bench = next(r for r in scored["rows"] if r["question_id"] == "bench-is-flag#1")
+    assert bench["funnel"]["first_failed"] == "reached"
+    assert [r["question_id"] for r in scored["leaked"]] == ["bench-is-flag#2"]
+    assert scored["personal_reach"] == [{"question_id": "personal-prefers-tables#1", "item_id": "mi_pref"}]
+    assert [h["question_id"] for h in scored["pii_hits"]] == ["fiscal-year-starts-february#1"]
+    assert scored["unreviewed_delivered"] == [
+        ("club-churn-excludes-paused#1", "mi_bench"),
+        ("personal-prefers-tables#1", "mi_pref"),
+    ]
+
+
+def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
+    rows = [
+        {
+            "arm": arm,
+            "question_id": q.id,
+            "error": None,
+            "prompt_chars": len(prompt(arm, tier, q)),
+            "prompt_sha": prompt_sha(prompt(arm, tier, q)),
+            "response": "r",
+            "models": ["m-1"],
+        }
+        for arm in ("a0", "a1")
+        for q in questions_for(arm, tier.questions)
+    ]
+    kept, problems = reusable_baselines(tier, ("a0", "a1"), rows, "m-1")
+    assert not problems
+    assert {(r["arm"], r["question_id"]) for r in kept} == {(r["arm"], r["question_id"]) for r in rows}
+    changed = [dict(r, prompt_sha="0" * 16) if i == 0 else r for i, r in enumerate(rows)]
+    assert reusable_baselines(tier, ("a0", "a1"), changed, "m-1")[1] == [
+        f"a0 {rows[0]['question_id']}: asked with a different prompt"
+    ]
+    assert reusable_baselines(tier, ("a0", "a1"), rows[1:], "m-1")[1] == [f"a0 {rows[0]['question_id']}: no answer"]
+    other_model = reusable_baselines(tier, ("a0", "a1"), rows, "m-2")[1]
+    assert other_model[0] == f"a0 {rows[0]['question_id']}: answered by ['m-1']"
+
+
+def test_a_question_counts_as_answered_only_when_its_latest_attempt_succeeded(tmp_path):
+    path = tmp_path / "answers.jsonl"
+    rows = [
+        {"arm": "a0", "question_id": "q1", "error": None, "models": ["m"]},
+        {"arm": "a0", "question_id": "q1", "error": "timeout"},
+        {"arm": "a0", "question_id": "q2", "error": "timeout"},
+        {"arm": "a0", "question_id": "q2", "error": None, "models": ["m"]},
+        {"arm": "a0", "question_id": "q3", "error": None},
+    ]
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert answered(path) == {("a0", "q2")}
+
+
+def test_a_turns_model_ignores_side_calls_and_the_run_refuses_an_unrecorded_engine(tmp_path):
+    calls = [
+        {"workload": "agent_api", "model_requested": "alias", "model_response": "claude-opus-4-6"},
+        {"workload": "auto_title", "model_requested": "claude-haiku-4-5"},
+    ]
+    assert turn_models(calls) == ["claude-opus-4-6"]
+    refused = {"workload": "agent_api", "status": "error", "error_type": "overloaded", "http_status": 529}
+    retried = [
+        {**refused, "created_at": "2026-10-12T10:00:00"},
+        {"workload": "agent_api", "status": "ok", "created_at": "2026-10-12T10:00:05"},
+    ]
+    assert turn_failure(retried) is None
+    assert turn_failure([*retried, {**refused, "created_at": "2026-10-12T10:00:09"}]) == "error: overloaded (HTTP 529)"
+    cut = {"workload": "agent_api", "status": "incomplete", "http_status": 200, "created_at": "2026-10-12T10:00:09"}
+    assert turn_failure([*retried, cut]) == "incomplete: no error type (HTTP 200)"
+    late_title = {"workload": "auto_title", "status": "error", "created_at": "2026-10-12T10:01:00"}
+    assert turn_failure([*retried, late_title]) is None
+    assert is_model("claude-sonnet-5-5-20260301", "claude-sonnet-5-5")
+    assert not is_model("claude-sonnet-5-5-preview", "claude-sonnet-5-5")
+    assert not is_model("claude-opus-4-6", "claude-sonnet-5-5")
+    with pytest.raises(SystemExit, match="not recorded"):
+        engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path)
+    (tmp_path / "engine.model").write_text("claude-sonnet-5-5\n")
+    assert engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path) == "claude-sonnet-5-5"
+    with pytest.raises(SystemExit, match="not claude-haiku-5-5"):
+        engine_model(tmp_path, "claude-haiku-5-5", RunState(), report_only=False, run_dir=tmp_path)
+    with pytest.raises(SystemExit, match="was answered by claude-opus-4-6"):
+        engine_model(tmp_path, None, RunState(answer_model="claude-opus-4-6"), report_only=False, run_dir=tmp_path)
+    (tmp_path / "answers.jsonl").write_text("{}\n")
+    with pytest.raises(SystemExit, match="before the answering model was"):
+        engine_model(tmp_path, None, RunState(), report_only=False, run_dir=tmp_path)

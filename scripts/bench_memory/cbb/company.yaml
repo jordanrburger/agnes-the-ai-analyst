@@ -52,7 +52,7 @@ contacts:
 data_seed: 20260301
 
 domain_descriptions:
-  finance: Finance knowledge (accounting, payroll, revenue recognition) for the Finance team.
+  finance: Finance knowledge (accounting close, payroll, capital spending) for the Finance team.
   sales: Sales knowledge (wholesale accounts, pricing, customer terms) for the Sales team.
   support: Customer support knowledge (returns, refunds, tickets) for the Support team.
   ops: Store operations knowledge (inventory, staffing) for the Ops team.

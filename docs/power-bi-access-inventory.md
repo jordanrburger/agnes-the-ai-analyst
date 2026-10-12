@@ -3,14 +3,16 @@
 `scripts/pbi_access_inventory.py` lists what a Power BI tenant enforces that
 the warehouse does not: RLS roles with their members and DAX filters, which
 reports and apps read which dataset, which warehouse tables each dataset
-reads, and who can open each app. It is an inventory, never runtime
-enforcement — Agnes does not parse rules out of Power BI to apply them. The
+reads, and who can open each app. It is an inventory and enforces nothing
+itself. Power BI stays the source of truth for these rules: the client is not
+asked to move them into the warehouse or to maintain a new table. The
 inventory exists so a consultant can count the distinct filter patterns
-(expected: three or four, not one per dashboard) and write each as one
-warehouse mapping table that both Power BI dynamic RLS and an Agnes
-[table access policy](table-access-policies.md#mapping-tables)
-(`policy_mapping`) read. A second, parsed copy of the rules would be a new
-security layer that drifts from its source.
+(expected: three or four, not one per dashboard) and find the rows each one
+keys on, which is the input for replicating them in Agnes with
+[table access policies](table-access-policies.md#mapping-tables). The scan
+returns each filter's DAX text but not the rows of a bridge table that lives
+only inside the model, so reading those rows is a separate step the
+inventory does not take.
 
 The instrument runs on the consultant's or the client's machine against the
 client's own tenant with a credential the client holds. It needs no Agnes
@@ -210,7 +212,7 @@ resolve membership in Entra. The consultant reads the audience → group mapping
 off the app's Audience tab (a screenshot per app, up to 25 audiences each)
 and matches it to the groups the inventory names. Where an audience maps to
 one Entra group, that group's membership — not the audience — is what a
-mapping table ends up encoding, so the inventory still names the right
+replicated rule ends up keying on, so the inventory still names the right
 object.
 
 ## 4. Tenant-admin runbook
@@ -329,16 +331,17 @@ FILTER PATTERNS: 4 distinct (table/column names kept), 3 shapes (names abstracte
   (one space between tokens, so `[Region]="West"` and `[Region] = "West"` are
   the same), string and number literals replaced by `<s>` / `<n>`, literal
   lists folded to `{<s>, ...}`, and table and column names kept. `[Region] = "West"` and
-  `[Region] = "East"` are one pattern: one mapping table (`user → region`)
+  `[Region] = "East"` are one pattern: one replicated rule (`user → region`)
   serves both roles.
 - A **shape** also abstracts the names (`[<c>] = <s>`). The shape count is
-  the lower bound on mapping-table *kinds*; the pattern count is the number
-  of mapping tables to write. Both are in `summary` in the JSON, and each
+  the lower bound on rule *kinds*; the pattern count is the number of rules
+  to replicate. Both are in `summary` in the JSON, and each
   pattern lists its `uses` (workspace, dataset, role, table).
 - **dynamic** marks `USERPRINCIPALNAME()` / `USERNAME()` / `CUSTOMDATA()` /
   `USEROBJECTID()` filters — the rule already keys on the caller, usually
-  over a bridge table in the model whose source the `tables[]` section names,
-  which is the table to move into the warehouse.
+  over a bridge table in the model whose source the `tables[]` section names.
+  A bridge table with no warehouse source holds rows that exist only inside
+  the model, which the scan does not return.
 - `workspaces[].datasets[]` carries, per dataset, `reports`, `apps`,
   `datasources`, `tables[].source_tables`, `roles[].members`,
   `roles[].table_filters[].pattern_id` and `users`; `apps[]` carries
@@ -367,7 +370,7 @@ and `scan_ocr_backlog_report.py`:
 - A marketplace skill is prose: it can tell an agent *how* to run the
   inventory but cannot carry tested code, a recorded fixture or the
   rate-limit and read-only guarantees. A skill that wraps this script is a
-  reasonable later addition once the mapping-table workflow stabilises.
+  reasonable later addition once the replication workflow stabilises.
 - A script in the checkout is what a consultant runs from a laptop with
   `python3` and nothing else, is reviewed and tested like any other code
   here, and is excluded from nothing: it ships in the repository, not in the

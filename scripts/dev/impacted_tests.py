@@ -104,6 +104,7 @@ SMOKE_TESTS = (
     "tests/test_repository_registry_pg_first_ratchet.py",
     "tests/test_backend_split_guard.py",
     "tests/test_db_schema_version_frozen.py",
+    "tests/test_alembic_revision_ratchet.py",
     "tests/test_switches.py",
     "tests/test_contributing_sync_map.py",
     "tests/test_workflow_action_pins.py",

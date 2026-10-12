@@ -112,7 +112,16 @@ who receives it:
     needed the organisation to have decided, grouped from conversations. An
     answer goes to Review as a proposal after the next improvement run; a
     dismissed question comes back when someone new asks it.
-  The same work is in the CLI as `agnes admin memory proposals|items|questions`.
+  - Loop health (`/admin/improvement/health`, admins only): whether each
+    corporate-memory job runs, what memory checks cost against the daily
+    budget, the memory signals arriving, how reviewers judged each kind of
+    signal, and whether retrieval is on the lexical fallback.
+  - Impact (`/admin/improvement/impact`, admins only): proposals created and
+    approved, the share their memory checks verified, items delivered, and the
+    success rate of chat conversations that used an item beside comparable
+    ones that did not.
+  The same work is in the CLI as `agnes admin memory
+  proposals|items|questions|pipeline|impact`.
 
 Four pages in this section are **hidden by default** — they redirect home and
 have no sidebar row unless the instance turned them back on, so do not send
