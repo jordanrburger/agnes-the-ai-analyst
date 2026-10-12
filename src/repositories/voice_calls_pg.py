@@ -191,7 +191,11 @@ class VoiceCallsPgRepository:
     def get_by_chat_session_id(self, session_id: str) -> dict[str, Any] | None:
         with self._engine.connect() as conn:
             row = conn.execute(
-                sa.text("SELECT * FROM voice_calls WHERE chat_session_id = :sid"), {"sid": session_id}
+                sa.text(
+                    "SELECT * FROM voice_calls WHERE chat_session_id = :sid "
+                    "ORDER BY ended_at DESC NULLS LAST, started_at DESC LIMIT 1"
+                ),
+                {"sid": session_id},
             ).first()
         return _row(row)
 

@@ -551,6 +551,7 @@ restart; a running call keeps the settings it started with.
 | Switchboard number: callers type an agent's four-digit extension (E.164, a number on the Twilio account) | `voice.switchboard_number` | empty (no switchboard) | `switchboard_number()` |
 | Seconds to wait for Gemini to accept a call | `voice.connect_timeout_s` | `5` | `voice_config()` |
 | Seconds a stopping process lets running calls finish | `voice.drain_timeout_s` | `120` | `voice_config()` |
+| Latest chat messages and maximum characters given to the voice agent when a call starts from an open chat | `voice.context_turns`, `voice.context_max_chars` | `12`, `6000` | `conversation_context_limits()` |
 
 A person has one call at a time. A call is admitted only with at least two
 minutes left under every cap; otherwise the caller hears the line is busy.

@@ -49412,6 +49412,8 @@ export interface components {
         VoiceTicketBody: {
             /** Lang */
             lang?: string | null;
+            /** Chat Session Id */
+            chat_session_id?: string | null;
         };
         /**
          * VoiceTicketResponse
@@ -99451,7 +99453,14 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description line_busy, agent_voice_disabled or instructions_too_long */
+            /** @description chat_session_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description line_busy, agent_voice_disabled, instructions_too_long or chat_session_agent_mismatch */
             409: {
                 headers: {
                     [name: string]: unknown;

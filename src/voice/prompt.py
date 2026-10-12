@@ -19,7 +19,9 @@ def _lang(language: str) -> str:
     return language if language in _DISCLOSURE else "en"
 
 
-def compose_voice_instruction(*, resolved_text: str, agent_name: str, language: str) -> str:
+def compose_voice_instruction(
+    *, resolved_text: str, agent_name: str, language: str, conversation_context: str | None = None
+) -> str:
     lang = _lang(language)
     disclosure = _DISCLOSURE[lang].format(agent=agent_name)
     appendix = [
@@ -55,6 +57,8 @@ def compose_voice_instruction(*, resolved_text: str, agent_name: str, language: 
             "while the caller still wants to talk."
         ),
     ]
+    if conversation_context:
+        appendix.extend(["", "## Conversation so far", conversation_context])
     return resolved_text.rstrip() + "\n" + "\n".join(appendix)
 
 

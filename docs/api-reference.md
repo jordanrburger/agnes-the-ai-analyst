@@ -8579,11 +8579,16 @@ calls; running calls finish. `require_pin: true` makes every phone call to the
 agent ask for the caller's Phone PIN; browser calls do not.
 
 `POST /api/v1/agents/{slug}/voice/ticket` — anyone who may run the agent
-(owner, grantee, admin), session token or user PAT. Body `{lang?}` (the
-browser's language, used when the agent's hint is `auto`). Admits the call and
+(owner, grantee, admin), session token or user PAT. Body `{lang?, chat_session_id?}` (the
+browser's language, used when the agent's hint is `auto`; `chat_session_id` is
+the open chat the call starts from — its recent messages are given to the voice
+agent as context and the transcript is written into that chat instead of a new
+one). Admits the call and
 → `201 {call_id, ticket, ws_url, allowance_seconds, agent: {id, slug, name}}`;
 the ticket is single-use and lives 60 seconds. Refusals are `{"error",
-"message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `409 agent_voice_disabled`,
+"message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `404 chat_session_not_found` (unknown, or not
+the caller's chat), `409 chat_session_agent_mismatch` (the chat is with a
+different agent), `409 agent_voice_disabled`,
 `409 instructions_too_long`, `409 line_busy` (instance, agent or caller at its
 concurrency limit, or less than two minutes left under a minute cap), `503
 instructions_unavailable`, `503 voice_not_configured`, `503

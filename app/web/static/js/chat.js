@@ -5580,6 +5580,14 @@ function _callableAgent() {
   return voice && voice.available() ? agent : null;
 }
 
+window.addEventListener("agnes:voice-call", (ev) => {
+  const frame = (ev && ev.detail) || {};
+  if (!frame.chat_session_id || frame.chat_session_id !== currentChatId) return;
+  if (frame.state !== "ended" && frame.state !== "failed") return;
+  if (_turnInFlight) return;
+  openSession(currentChatId);
+});
+
 function _syncCallButton() {
   const btn = $("chat-call-btn");
   if (!btn) return;
@@ -5587,7 +5595,10 @@ function _syncCallButton() {
     btn.dataset.bound = "1";
     btn.addEventListener("click", () => {
       const key = btn.getAttribute("data-ag-call");
-      if (key && window.AgnesVoiceCall) window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"));
+      if (key && window.AgnesVoiceCall) {
+        const chatSessionId = _sessionHasTurns && currentChatId ? currentChatId : null;
+        window.AgnesVoiceCall.start(key, btn.getAttribute("data-ag-call-name"), { chatSessionId });
+      }
     });
   }
   const agent = _callableAgent();
