@@ -148,3 +148,37 @@ class TestEnsureUser:
         users_repo().update(id=user["id"], active=False)
         with pytest.raises(UserDeactivatedError):
             ensure_user("gone@example.com", "Gone", source="test")
+
+    def test_new_user_has_the_default_agent_once(self, sysdb):
+        from app.auth.provisioning import ensure_user
+        from src.repositories import agents_repo
+
+        user = ensure_user("fresh@example.com", "Fresh", source="test")
+        ensure_user("fresh@example.com", "Fresh", source="test")
+        defaults = [a for a in agents_repo().list_for_user(user["id"]) if a.get("is_default")]
+        assert len(defaults) == 1
+
+    def test_returning_user_without_the_default_agent_gets_it(self, sysdb):
+        import uuid
+
+        from app.auth.provisioning import ensure_user
+        from src.repositories import agents_repo, users_repo
+
+        user_id = str(uuid.uuid4())
+        users_repo().create(id=user_id, email="old@example.com", name="Old")
+        ensure_user("old@example.com", "Old", source="test")
+        assert any(a.get("is_default") for a in agents_repo().list_for_user(user_id))
+
+
+
+def test_a_user_an_admin_adds_has_the_default_agent(seeded_app):
+    from src.repositories import agents_repo
+
+    client = seeded_app["client"]
+    r = client.post(
+        "/api/users",
+        json={"email": "invited@example.com", "name": "Invited"},
+        headers={"Authorization": f"Bearer {seeded_app['admin_token']}"},
+    )
+    assert r.status_code == 201
+    assert any(a.get("is_default") for a in agents_repo().list_for_user(r.json()["id"]))
