@@ -179,7 +179,8 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 → 7 → 8 → 9 → 10.
 
 - `src/sharepoint_access/settings.py`: `reconcile_interval_hours` (3, clamp 1–24); `REFRESH_JITTER_FRACTION = 0.2`;
   cross-key check `refresh_interval_hours × 1.2 < max_age_hours` (replaces the plain `<`), in `validate_access_patch`
-  only. `_KNOWN_FIELDS`, `server_config_layout.py` label, `config/instance.yaml.example`.
+  only; it runs only when the patch touches `sharepoint.access` keys, so it never refuses a save of another section
+  (or of another `sharepoint` key) because of values already stored. `_KNOWN_FIELDS`, `server_config_layout.py` label, `config/instance.yaml.example`.
 
 ### Task 5. `sp-delta` (permissions, light lane)
 
@@ -235,10 +236,11 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 → 7 → 8 → 9 → 10.
 - **Secret** (`connectors/sharepoint/webhook_secret.py`): vault row `sharepoint/<connection_id>/webhook_secret`, read
   on every call; `webhook_secret(cid)` is the only reader (the receiver and `subscriptions._require_secret` call it).
   It answers the vault row, else the legacy `config.webhook_secret`. The receiver never writes. `move_to_vault(cid)`
-  (`insert_if_absent`, then `config_patch` removing the key) runs in the walk job after a commit and in the rotate
-  route — so a connection's secret moves only once an admin has walked it or rotates it; with no vault key configured
-  it is skipped and logged once. The legacy fallback goes in slice 8. Writers: `POST …/connections/{id}/webhook` keeps its route and audit but writes the vault and
-  answers `{webhook_url, has_secret: true}` without the secret (deviation 5); new `GET …/webhook/secret` (presence)
+  (`insert_if_absent`, then `config_patch` removing the key) runs in the walk job after a commit — so a connection's
+  secret moves only once an admin has walked it; with no vault key configured it is skipped and logged once. The
+  legacy fallback goes in slice 8. Writers: `POST …/connections/{id}/webhook` is **byte-for-byte today's** for a connection with no
+  managed drive (config write, secret returned); for a walked connection it writes the vault and answers
+  `{webhook_url, has_secret: true}` without the secret (deviation 5); new `GET …/webhook/secret` (presence)
   and `DELETE …/webhook/secret`. Callers: the receiver and `subscriptions._require_secret`. CLI `agnes admin
   sharepoint webhook-secret status|rotate|delete`; MCP `_EXEMPT` (vault write); `log_safe`; catalog entry
   `sharepoint_connection.webhook_secret_delete`; posture; API reference. The `admin_sharepoint.py` edit must not add
@@ -330,8 +332,8 @@ mode the matrix must equal slice 2's output (no read change). Scenarios:
 | Webhook, crawler fast path, #3449 cursor | no change for an unmanaged drive (every drive until an admin's first walk); **change** after the first walk: that drive's notifications take the generation path, `corpus-extraction` is no longer enqueued by its webhook |
 | Subscriptions | no change before the first walk; **change** after it: delete + recreate once with `includesecuritywebhooks` (a few seconds without a subscription per drive) |
 | New jobs | no change before the first walk (no scheduler row, nothing enqueued); **change** after it: `sp-delta`, `sp-content-delta`, `sp-acl-refresh`, `sp-reconcile`, `sp-freshness-dispatch` every 5 min, 288 delta reads per drive per day; content Graph calls of `sp-content-delta` are rate-limited (70 % of the tenant budget) |
-| Webhook secret | no change before the first walk (read from the config as today); **change** after the walk or on a rotate: the value moves to the vault (same value, same notifications); **change**: the rotate answer no longer contains the secret |
-| Server config | **change**: one new key `sharepoint.access.reconcile_interval_hours`; the refresh/staleness cross-check is stricter (×1.2) |
+| Webhook secret | no change before the first walk (read from the config, rotate route byte-for-byte as today); **change** after the walk: the value moves to the vault (same value, same notifications) and the rotate answer no longer contains the secret |
+| Server config | **change**: one new key `sharepoint.access.reconcile_interval_hours` in `/admin/server-config` (default 3, unused until a walk) — the same class as slice 2's three keys; the refresh/staleness cross-check is stricter (×1.2) and runs only on saves that touch `sharepoint.access` |
 | Slice 2 walk semantics | **change** (slice 2 not yet deployed): `delta_status` is only `never`/`ok`, walk state shown from `walk_*`; the walk stores the folder tree, seeds the content cursor and recreates subscriptions; the status page and CLI change accordingly |
 | Reads, query plans, counts, labels | no change |
 | Crawler, scheduled crawls, `acl_sync` | no change (no edits to `crawler.py`, `acl_sync.py`) |
@@ -357,9 +359,10 @@ mode the matrix must equal slice 2's output (no read change). Scenarios:
    the commit fences out a running `sp-delta`, resets `acl_cursor` to its start cursor and bumps `requested_gen`, so
    changes during a 45-minute walk are replayed over its result. Slice 3's predicate reads `delta_status = 'ok'` and
    `delta_synced_at` as before; sp-acl-impl-lead to confirm with slice 3.
-5. **Webhook secret:** the vault is the store; the legacy config value is read as a fallback until the connection is
-   walked or the secret rotated, when it moves (no receiver-side write). The fallback is a second source until slice 8,
-   accepted so nothing changes before a walk. The existing rotate route stays and stops returning the secret.
+5. **Webhook secret** (as agreed with sp-acl-impl-lead): the vault is the store for walked connections; the legacy
+   config value is read as a fallback and moved once the connection is walked (no receiver-side write). Before a walk
+   the rotate route is byte-for-byte today's; after it, it writes the vault and stops returning the secret. The
+   fallback is a second source until slice 8.
 6. **`sp-acl-refresh` is built here** (design §5.3 kind; F03 and F08 need it), with an optimistic per-set version
    check instead of the drive lease, so a refresh never fences out `sp-delta`.
 7. **Leak-matrix evidence needs slice 3:** reader-level results are taken on a local integration of this branch and
