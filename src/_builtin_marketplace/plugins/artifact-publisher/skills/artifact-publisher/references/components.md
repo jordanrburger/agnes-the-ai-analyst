@@ -117,7 +117,7 @@ as one:
 
 - the **status** (On track, At risk, Off track, Unknown) is the AUTHOR's
   assessment of the number against a target they chose;
-- the **chip** (Verified number, Not verified, Lapsed) is AGNES's statement
+- the **chip** (Verified number, Verified calculation · your data, Not verified, Lapsed) is AGNES's statement
   about where the number comes from. It is Verified number only for a query
   written as a `metric` entry that the metric's approval still covers and
   whose data is fresh enough. An `sql` query is always Not verified; a
