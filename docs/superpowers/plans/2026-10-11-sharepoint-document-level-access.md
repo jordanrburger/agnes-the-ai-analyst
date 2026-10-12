@@ -587,6 +587,10 @@ permission check"; a pasted link to a
 folder the caller cannot read answers like a missing folder; Graph calls through the limiter. User docs and the MCP
 docstring updated.
 
+The delay until reindexed files become visible (they wait for the next `sp-delta` run) is accepted here; making it
+shorter or telling the user when they appear is the follow-up #4160 (Folder Reindex: reindexed SharePoint files stay
+hidden until the permission check runs), after slices 5 and 7.
+
 **Check.** S16, S17, F05, F10, F12.
 
 ## Slice 8: retirement
