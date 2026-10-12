@@ -9,7 +9,7 @@ Ask three people to calculate "monthly recurring revenue" and you can get three 
 
 ## Where to find definitions
 
-Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, the **All metrics** tab opens the [metric catalog](/metric-catalog), a list of every metric you can read, whichever model it came from, with owners and approvals, and a **Certified queries** tab opens the [certified queries](/certified-queries) list. These pages are part of Definitions, not separate entries in the left navigation: open Library and use **Browse definitions**, then move between the tabs from the strip at the top of each page. The Definitions page has these tabs:
+Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, the **All metrics** tab opens the [metric catalog](/metric-catalog), a list of every metric you can read, whichever model it came from, with owners and approvals, and the [certified queries](/certified-queries) list is one click away: a **Certified queries** link under the tabs of the Definitions page, and a **Certified queries** tab on the metric catalog and certified query pages. These pages are part of Definitions, not separate entries in the left navigation: open Library and use **Browse definitions**, then move between them from the strip at the top of each page. The Definitions page has these tabs:
 
 | Tab | What it lists |
 |---|---|

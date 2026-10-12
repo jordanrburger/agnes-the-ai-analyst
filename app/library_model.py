@@ -2824,7 +2824,15 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # read limit, so say so rather than stating a cap as a total.
                 "glossary_count_label": _glossary_count_label(_glossary_count),
                 "certified_query_count": _certified_query_count,
-                "browse_href": "/semantic-layer",
+                "browse_href": (
+                    "/semantic-layer"
+                    if _has_readable_model
+                    else "/semantic-layer?tab=all_metrics"
+                    if _visible_metrics
+                    else "/semantic-layer?tab=all_glossary"
+                    if _glossary_count
+                    else "/certified-queries"
+                ),
             }
     except Exception as e:
         logger.warning("/library: could not resolve the semantic layer: %s", e)
