@@ -11,6 +11,14 @@ from app.api.server_config_overview import (
     build_history_response,
     compute_pending_restart,
 )
+from tests.db_pg.conftest import (  # noqa: F401
+    _pg_engine_session,
+    _pg_url,
+    pg_backend,
+    pg_engine,
+    seeded_app_both,
+    state_backend,
+)
 
 OVERVIEW_URL = "/api/admin/server-config/overview"
 HISTORY_URL = "/api/admin/server-config/history"
@@ -113,20 +121,59 @@ def _chat_on(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-value")
 
 
-def _call(model_requested, model_response=None):
-    return {
-        "model_requested": model_requested,
-        "model_response": model_response,
-        "created_at": "2026-10-12T09:00:00+00:00",
-    }
+def _overview_both(seeded_app_both) -> dict:  # noqa: F811
+    headers = {"Authorization": f"Bearer {seeded_app_both['admin_token']}"}
+    response = seeded_app_both["client"].get(OVERVIEW_URL, headers=headers)
+    assert response.status_code == 200, response.text
+    return response.json()
 
 
-def test_chat_model_from_last_turn_warns_when_not_current(seeded_app, quiet, monkeypatch):
+def _ledger_row(model, *, turn_id, minute, input_tokens, agent_id=None, status="ok", workload="chat"):
+    from src.observability.llm_context import LlmCallContext
+    from src.observability.llm_record import build_record
+
+    return build_record(
+        kind="completion",
+        context=LlmCallContext(
+            workload=workload, purpose="completion", session_id="chat-1", turn_id=turn_id, agent_id=agent_id
+        ),
+        provider="anthropic",
+        upstream="anthropic",
+        model_requested=model,
+        model_response=None,
+        usage={"input_tokens": input_tokens, "output_tokens": 20, "cache_read_tokens": 0, "cache_creation_tokens": 0},
+        latency_ms=5,
+        status=status,
+        created_at=datetime(2026, 10, 12, 9, minute, tzinfo=UTC),
+    ).to_row()
+
+
+def _record_turns(rows):
+    from src.repositories import llm_calls_repo
+
+    llm_calls_repo().insert_batch(rows)
+
+
+def test_chat_model_is_the_dominant_model_of_the_last_turn(seeded_app_both, quiet, monkeypatch):  # noqa: F811
     _chat_on(monkeypatch)
-    monkeypatch.setattr(
-        "app.api.server_config_overview._latest_chat_call", lambda: _call("claude-opus-5-5", "claude-opus-4-6")
+    if seeded_app_both["backend"] == "duckdb":
+        body = _overview_both(seeded_app_both)
+        assert body["chat_model"] is None and body["areas"]["chat"] == {"status": "ok", "summary": "On"}
+        return
+    _record_turns(
+        [
+            _ledger_row("claude-opus-5-5", turn_id="t1", minute=0, input_tokens=50_000),
+            _ledger_row("claude-opus-4-6", turn_id="t2", minute=5, input_tokens=40_000),
+            _ledger_row("claude-opus-4-6", turn_id="t2", minute=6, input_tokens=45_000),
+            _ledger_row("claude-haiku-4-5-20251001", turn_id="t2", minute=7, input_tokens=300),
+            _ledger_row("claude-sonnet-5", turn_id="t2", minute=8, input_tokens=90_000, status="error"),
+            _ledger_row("claude-sonnet-5", turn_id="t3", minute=9, input_tokens=60_000, agent_id="agent-1"),
+            _ledger_row(
+                "claude-haiku-4-5-20251001", turn_id="t4", minute=10, input_tokens=60_000, workload="agent_api"
+            ),
+        ]
     )
-    body = _overview(seeded_app)
+    body = _overview_both(seeded_app_both)
     item = _attention(body)["chat_model_outdated"]
     assert item["severity"] == "warn" and item["area"] == "chat" and "claude-opus-4-6" in item["text"]
     assert body["areas"]["chat"]["status"] == "warn"
@@ -134,31 +181,38 @@ def test_chat_model_from_last_turn_warns_when_not_current(seeded_app, quiet, mon
         "model": "claude-opus-4-6",
         "name": "Claude Opus 4.6",
         "current": False,
-        "seen_at": "2026-10-12T09:00:00+00:00",
+        "seen_at": "2026-10-12T09:06:00+00:00",
     }
 
 
-def test_chat_model_current_is_shown_without_warning(seeded_app, quiet, monkeypatch):
+def test_chat_model_current_is_shown_without_warning(seeded_app_both, quiet, monkeypatch):  # noqa: F811
+    if seeded_app_both["backend"] == "duckdb":
+        return
     _chat_on(monkeypatch)
-    monkeypatch.setattr(
-        "app.api.server_config_overview._latest_chat_call",
-        lambda: _call("claude-opus-5-5", "claude-opus-5-5-20260901"),
+    _record_turns(
+        [
+            _ledger_row("claude-opus-4-6", turn_id="t1", minute=0, input_tokens=50_000),
+            _ledger_row("claude-opus-5-5-20260901", turn_id="t2", minute=5, input_tokens=50_000),
+        ]
     )
-    body = _overview(seeded_app)
+    body = _overview_both(seeded_app_both)
     assert "chat_model_outdated" not in _attention(body)
     assert body["areas"]["chat"]["status"] == "ok"
     assert body["chat_model"]["name"] in body["areas"]["chat"]["summary"]
     assert body["chat_model"]["current"] is True
 
 
-def test_chat_model_absent_without_a_turn_or_when_chat_is_off(seeded_app, quiet, monkeypatch):
-    monkeypatch.setattr("app.api.server_config_overview._latest_chat_call", lambda: None)
+def test_chat_model_absent_for_docker_provider_or_chat_off(seeded_app_both, quiet, monkeypatch):  # noqa: F811
+    if seeded_app_both["backend"] == "duckdb":
+        return
     _chat_on(monkeypatch)
-    body = _overview(seeded_app)
-    assert body["chat_model"] is None and body["areas"]["chat"] == {"status": "ok", "summary": "On"}
-    monkeypatch.setattr("app.api.server_config_overview._latest_chat_call", lambda: _call("claude-opus-4-6"))
+    _record_turns([_ledger_row("claude-opus-4-6", turn_id="t1", minute=0, input_tokens=50_000)])
+    monkeypatch.setenv("AGNES_CHAT_PROVIDER", "docker")
+    body = _overview_both(seeded_app_both)
+    assert body["chat_model"] is None and "chat_model_outdated" not in _attention(body)
+    monkeypatch.delenv("AGNES_CHAT_PROVIDER")
     monkeypatch.setenv("AGNES_CHAT_ENABLED", "0")
-    body = _overview(seeded_app)
+    body = _overview_both(seeded_app_both)
     assert body["chat_model"] is None and "chat_model_outdated" not in _attention(body)
 
 

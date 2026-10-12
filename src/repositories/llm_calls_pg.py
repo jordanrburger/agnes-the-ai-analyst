@@ -215,21 +215,37 @@ class LlmCallsPgRepository:
             )
         return [_decode_row(dict(r)) for r in rows]
 
-    def latest_call(self, *, workload: str, without_agent: bool = False) -> dict[str, Any] | None:
-        clauses = ["workload = :workload", "status = 'ok'"]
+    def latest_turn_model(self, *, workload: str, without_agent: bool = False) -> dict[str, Any] | None:
+        clauses = ["workload = :workload", "status = 'ok'", "turn_id IS NOT NULL"]
         if without_agent:
             clauses.append("agent_id IS NULL")
         where = " AND ".join(clauses)
-        with self._engine.connect() as conn:
-            row = (
-                conn.execute(
-                    sa.text(f"SELECT * FROM llm_calls WHERE {where} ORDER BY created_at DESC, id DESC LIMIT 1"),
-                    {"workload": workload},
-                )
-                .mappings()
-                .first()
+        sql = f"""
+            WITH latest AS (
+                SELECT turn_id FROM llm_calls WHERE {where}
+                ORDER BY created_at DESC, id DESC LIMIT 1
             )
-        return _decode_row(dict(row)) if row else None
+            SELECT COALESCE(model_response, model_requested) AS model,
+                   COUNT(*) AS calls,
+                   MAX(created_at) AS created_at
+            FROM llm_calls
+            WHERE turn_id = (SELECT turn_id FROM latest) AND status = 'ok'
+            GROUP BY 1
+            ORDER BY SUM(
+                COALESCE(input_tokens, 0) + COALESCE(cache_read_tokens, 0)
+                + COALESCE(cache_creation_tokens, 0) + COALESCE(output_tokens, 0)
+            ) DESC, calls DESC, model
+            LIMIT 1
+        """
+        with self._engine.connect() as conn:
+            row = conn.execute(sa.text(sql), {"workload": workload}).mappings().first()
+        if not row:
+            return None
+        out = dict(row)
+        out["calls"] = int(out["calls"])
+        if out.get("created_at") is not None:
+            out["created_at"] = out["created_at"].astimezone(UTC).isoformat()
+        return out
 
     def cost_summary(self, *, since: datetime | None, by: str) -> list[dict[str, Any]]:
         """Grouped totals for the ``llm-cost`` read surface.

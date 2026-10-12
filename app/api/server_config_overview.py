@@ -319,14 +319,14 @@ def _restart_state() -> RestartState:
 
 
 def _chat_enabled(merged: dict[str, Any]) -> tuple[bool, SimpleNamespace]:
-    from app.chat.config import _resolve_chat_enabled
+    from app.chat.config import _resolve_chat_enabled, _resolve_chat_provider
 
     section = merged.get("chat")
     raw: dict[str, Any] = section if isinstance(section, dict) else {}
     enabled = _resolve_chat_enabled(raw)
     cfg = SimpleNamespace(
         enabled=enabled,
-        provider=raw.get("provider") or "kai-agent",
+        provider=_resolve_chat_provider(raw),
         llm_auth=str((raw.get("llm") or {}).get("auth") or "api_key").lower(),
         llm_provider=str((raw.get("llm") or {}).get("provider") or "anthropic").lower(),
     )
@@ -398,14 +398,14 @@ def _ai_key_saved() -> bool:
     return False
 
 
-def _latest_chat_call() -> dict[str, Any] | None:
+def _latest_chat_turn_model() -> dict[str, Any] | None:
     from src.repositories import RequiresPostgresBackend, llm_calls_repo
 
     try:
         repo = llm_calls_repo()
     except RequiresPostgresBackend:
         return None
-    return repo.latest_call(workload="chat", without_agent=True)
+    return repo.latest_turn_model(workload="chat", without_agent=True)
 
 
 def _model_family(model_id: str) -> str:
@@ -419,10 +419,10 @@ def _is_current_model(model_id: str) -> bool:
 
 
 def _chat_model() -> ChatModel | None:
-    row = _latest_chat_call()
+    row = _latest_chat_turn_model()
     if not row:
         return None
-    model = str(row.get("model_response") or row.get("model_requested") or "").strip()
+    model = str(row.get("model") or "").strip()
     if not model:
         return None
     return ChatModel(
@@ -484,7 +484,7 @@ def build_overview_response() -> ServerConfigOverviewResponse:
     chat_no_key = chat_no_key and not chat_key_set
     sources = _data_sources()
     slack = _slack_connected()
-    chat_model = check("the chat model", _chat_model, None) if chat_on else None
+    chat_model = check("the chat model", _chat_model, None) if chat_on and chat_cfg.provider == "kai-agent" else None
     restart = _restart_state()
     pending_keys = {p.key for p in restart.pending}
 
