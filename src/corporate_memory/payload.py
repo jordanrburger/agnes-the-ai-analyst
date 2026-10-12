@@ -17,3 +17,15 @@ def merged_payload(payload: dict[str, Any], edits: dict[str, Any] | None) -> dic
     merged["audience"] = str(merged.get("audience") or "all")
     merged["conflict_item_ids"] = [str(i) for i in merged.get("conflict_item_ids") or []]
     return merged
+
+
+def _comparable(key: str, value: Any) -> Any:
+    if key in ("statement", "title"):
+        return " ".join(str(value or "").split())
+    if key in ("entities", "domain_ids"):
+        return [str(v) for v in value or []]
+    return str(value or "all")
+
+
+def edited_fields(original: dict[str, Any], merged: dict[str, Any]) -> list[str]:
+    return sorted(key for key in _EDITABLE if _comparable(key, original.get(key)) != _comparable(key, merged.get(key)))

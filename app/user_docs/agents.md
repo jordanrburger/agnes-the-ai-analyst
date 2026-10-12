@@ -254,10 +254,12 @@ save, and the line next to **Save** says what saving will do.
   current version of the agent, so a change you save applies to them
   immediately.
 
-In chat, through the agent API and when another agent delegates to it,
-colleagues use the agent with their own access, never yours. (A Slack channel
-bound to the agent and a scheduled run still run as you, so everyone in that
-channel gets answers from your access.) For each person
+In chat, in a Slack channel bound to the agent, through the agent API and
+when another agent delegates to it, colleagues use the agent with their own
+access, never yours. In a bound Slack channel, each person who mentions the
+agent gets their own conversation with it, and its reply is posted in the
+thread for everyone in the channel to read. A scheduled run is the only way
+the agent runs as you, and only you can schedule or start one. For each person
 it reaches only what you attached **and** that person can see themselves: a
 colleague who cannot open a table you attached gets no answers from it through
 your agent, and one who can open it, through a data package or a collection
@@ -358,8 +360,11 @@ carrying it into every future run.
   Postgres-backed instance; without one, colleagues get none of the notebook.
 - A note from before this rule counts as written by whoever had the
   conversation it came from, and a note with no conversation counts as yours.
-- A Slack channel bound to the agent and a scheduled run run as you, so they
-  use the whole notebook.
+- A scheduled run runs as you, so it uses the whole notebook.
+- In a Slack channel bound to the agent, each person who mentions it gets the
+  same notes as any colleague: the ones their own runs wrote, wherever they
+  ran the agent, plus the ones you shared. Your own mentions use the whole notebook. Replies
+  are posted in the thread, so everyone in the channel reads them.
 - A conversation reads the notebook when it starts, so sharing or unsharing a
   note reaches a colleague's next conversation, not one already running.
 

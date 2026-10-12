@@ -490,8 +490,11 @@ and `/api/admin/telemetry/identities`.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
 - [Corporate memory](/admin/corporate-memory): create the memory domains
   that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed with
-  `agnes admin memory proposals`, see
+  should receive it. Proposals for new knowledge are reviewed on
+  [Improvement](/admin/improvement), which also lists the memory items with
+  the conversations that used them, conflicts between items, gaps in the
+  semantic layer and open knowledge questions you can answer; the same
+  review is in the CLI as `agnes admin memory proposals`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

@@ -10,7 +10,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import api_get, api_post, api_patch, error_detail_object
+from cli.client import api_delete, api_get, api_patch, api_post, api_put, error_detail_object
 from cli.query_hints import volatile_count_lines
 
 memory_admin_app = typer.Typer(
@@ -26,6 +26,11 @@ memory_admin_app.add_typer(proposals_app, name="proposals")
 
 items_app = typer.Typer(help="Browse and retire memory items (rebuilt corporate memory)", no_args_is_help=True)
 memory_admin_app.add_typer(items_app, name="items")
+
+questions_app = typer.Typer(
+    help="Answer or dismiss open knowledge questions (rebuilt corporate memory)", no_args_is_help=True
+)
+memory_admin_app.add_typer(questions_app, name="questions")
 
 checks_app = typer.Typer(help="List and re-run memory checks (rebuilt corporate memory)", no_args_is_help=True)
 memory_admin_app.add_typer(checks_app, name="checks")
@@ -89,6 +94,7 @@ def signals_list(
 
 
 _PROPOSAL_TARGETS = ("memory", "semantic_model")
+_PROPOSAL_ACTIONS = ("create", "update", "retire", "resolve_conflict")
 
 
 def _fail_volatile_count(resp) -> None:
@@ -116,16 +122,22 @@ def proposals_list(
     limit: int = typer.Option(50, "--limit", min=1, max=200),
     as_json: bool = typer.Option(False, "--json"),
     target: Optional[str] = typer.Option(None, "--target", help="memory or semantic_model"),
+    action: str | None = typer.Option(None, "--action", help="create, update, retire or resolve_conflict"),
 ):
     """List memory proposals."""
     if target is not None and target not in _PROPOSAL_TARGETS:
         typer.echo(f"Unknown target {target!r} — expected one of {', '.join(_PROPOSAL_TARGETS)}", err=True)
+        raise typer.Exit(2)
+    if action is not None and action not in _PROPOSAL_ACTIONS:
+        typer.echo(f"Unknown action {action!r} — expected one of {', '.join(_PROPOSAL_ACTIONS)}", err=True)
         raise typer.Exit(2)
     params: dict = {"limit": limit}
     if status:
         params["status"] = status
     if target:
         params["target_kind"] = target
+    if action:
+        params["action"] = action
     resp = api_get("/api/memory/proposals", params=params)
     if resp.status_code != 200:
         _fail(resp, "list memory proposals")
@@ -222,6 +234,23 @@ def proposals_reject(
     _decide(proposal_id, body, yes, "Reject")
 
 
+@proposals_app.command("retarget")
+def proposals_retarget(
+    proposal_id: str,
+    to: str = typer.Option("memory", "--to", help="Only memory is supported"),
+    statement: str | None = typer.Option(None, "--statement", help="Defaults to the proposed text"),
+    domain: list[str] = typer.Option([], "--domain", help="Domain id; repeat for several"),
+):
+    """Move an open semantic-layer proposal to memory, keeping its evidence."""
+    body: dict = {"to": to, "domain_ids": list(domain)}
+    if statement:
+        body["statement"] = statement
+    resp = api_post(f"/api/memory/proposals/{proposal_id}/retargeting", json=body)
+    if resp.status_code != 201:
+        _fail(resp, "retarget memory proposal")
+    typer.echo(f"{proposal_id}: retargeted -> {resp.json()['id']}")
+
+
 @items_app.command("list")
 def items_list(
     status: Optional[str] = typer.Option(None, "--status", help="active or retired"),
@@ -260,6 +289,33 @@ def items_show(item_id: str, as_json: bool = typer.Option(False, "--json")):
     typer.echo(f"Statement: {_plain_excerpt(row['statement'])}")
     for revision in row["revisions"]:
         typer.echo(f"  r{revision['revision']}: {_plain_excerpt(revision['statement'])}")
+
+
+@items_app.command("usage")
+def items_usage(
+    item_id: str,
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the conversations that received or retrieved a memory item, with their outcome."""
+    resp = api_get(f"/api/memory/items/{item_id}/usage", params={"limit": limit})
+    if resp.status_code != 200:
+        _fail(resp, "show memory item usage")
+    data = resp.json()
+    if as_json:
+        _echo_json(data)
+        return
+    totals = data["totals"]
+    typer.echo(
+        f"{totals['conversations']} conversations: {totals['delivered']} delivered, {totals['retrieved']} retrieved; "
+        f"{totals['succeeded']} of {totals['with_facets']} analysed succeeded"
+    )
+    for row in data["usage"]:
+        outcome = {True: "succeeded", False: "failed", None: "not analysed"}[row.get("task_succeeded")]
+        typer.echo(
+            f"  {_plain_excerpt(row['source'])}/{_plain_excerpt(row['thread_id'])}  r{row['revision']}  "
+            f"{row['kind']:<9}  {outcome}  {row.get('first_seen_at') or '-'}"
+        )
 
 
 @items_app.command("retire")
@@ -341,3 +397,57 @@ def checks_run(proposal: str = typer.Option(..., "--proposal", help="Proposal id
     if resp.status_code != 202:
         _fail_not_found(resp, "queue memory proposal", memory_proposal_not_found_hint())
     typer.echo(f"{proposal}: queued; the next check tick (within 10 minutes) evaluates it")
+
+
+def _echo_question(row: dict) -> None:
+    reopened = " (reopened)" if row.get("reopened") else ""
+    typer.echo(
+        f"{row['question_id']}  {row['status']:<9}{reopened}  people={row['distinct_users']}  "
+        f"conversations={row['conversations']}  {_plain_excerpt(row['subject'])}"
+    )
+
+
+@questions_app.command("list")
+def questions_list(
+    include_decided: bool = typer.Option(False, "--all", help="Include answered and dismissed questions"),
+    limit: int = typer.Option(50, "--limit", min=1, max=200),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List open knowledge questions, most-asked first."""
+    params: dict = {"limit": limit, "include_decided": str(include_decided).lower()}
+    resp = api_get("/api/memory/open-questions", params=params)
+    if resp.status_code != 200:
+        _fail(resp, "list open knowledge questions")
+    rows = resp.json()["questions"]
+    if as_json:
+        _echo_json(rows)
+        return
+    for row in rows:
+        _echo_question(row)
+
+
+@questions_app.command("answer")
+def questions_answer(question_id: str, answer: str = typer.Option(..., "--answer")):
+    """Answer an open knowledge question; the answer goes to review as a proposal after the next improvement run."""
+    resp = api_post(f"/api/memory/open-questions/{question_id}/answer", json={"answer": answer})
+    if resp.status_code != 200:
+        _fail(resp, "answer open knowledge question")
+    _echo_question(resp.json())
+
+
+@questions_app.command("dismiss")
+def questions_dismiss(question_id: str, note: str | None = typer.Option(None, "--note")):
+    """Dismiss an open knowledge question."""
+    resp = api_put(f"/api/memory/open-questions/{question_id}/dismissal", json={"note": note} if note else {})
+    if resp.status_code != 200:
+        _fail(resp, "dismiss open knowledge question")
+    _echo_question(resp.json())
+
+
+@questions_app.command("reopen")
+def questions_reopen(question_id: str):
+    """Reopen an answered or dismissed open knowledge question."""
+    resp = api_delete(f"/api/memory/open-questions/{question_id}/dismissal")
+    if resp.status_code != 204:
+        _fail(resp, "reopen open knowledge question")
+    typer.echo(f"{question_id}: reopened")

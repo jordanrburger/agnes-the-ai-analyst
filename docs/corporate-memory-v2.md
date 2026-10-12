@@ -747,3 +747,82 @@ expectation into a benchmark `expect` block: the keys carry over and a
 `{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
 key, taking a lesson id when the benchmark names the lesson by another id than
 the instance's item.
+
+## The improvement page (M6)
+
+`/admin/improvement` is where reviewers work the Improvement Loop. It needs
+`corporate_memory_v2.enabled` and the Postgres app-state backend; otherwise
+every route redirects home. Each tab is its own React route sharing one tab
+strip (nav label "Improvement", under Library in the admin sidebar):
+
+| Tab | Path | Who | What |
+|---|---|---|---|
+| Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
+| Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
+| Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
+
+Who reaches the page is the `memory_reviewer` check: an admin, or anyone
+holding a `memory_domain_curation` grant on at least one domain. Curators who
+are not admins have no admin sidebar; the `/memory` Library page shows them a
+"Review proposals" link on its memory band. The API applies the same rules as
+the review queue above; the page never widens them.
+
+### Moving a semantic proposal to memory
+
+An admin can move an open semantic-layer proposal to memory
+(`POST /api/memory/proposals/{id}/retargeting`, `agnes admin memory
+proposals retarget <id> --to memory [--statement …] [--domain …]`). The
+semantic proposal closes as rejected with `policy_decision` `retargeted`, and
+a memory `create` proposal opens with every live evidence row copied and
+`retargeted_from` naming the original. Only this direction is built: moving a
+memory proposal into the semantic layer needs an address and a data probe,
+which is the semantic layer's own machinery. The new proposal stays
+admin-only (a curator neither lists, reads nor decides it), because its
+evidence may quote conversations about data a domain's curators cannot read.
+Once approved, the item is an ordinary item; the evidence stays on the
+proposal, and an item's evidence list leaves it out for curators.
+
+### Open knowledge questions
+
+An open knowledge question gathers the `knowledge_missing` memory signals of
+the current signals prompt version whose subject is the same once case and
+spacing are ignored. Signals are read by kind, never by the improvement
+agent's consumption watermark, so a conversation the agent already processed
+still counts. A question has no state until it is decided:
+
+- **Answer** records the answer as a direct memory signal (origin and source
+  `open_question`, kind `user_taught`, confirmed, contact details masked) and
+  queues a direct improvement run. The answer reaches Review as an
+  improvement proposal like any taught fact; nothing is written to memory
+  until a reviewer approves it.
+- **Dismiss** takes an optional note.
+- **Reopen** clears the decision.
+
+A decision stores the conversations it considered. The question is open again
+(`reopened`) as soon as a conversation outside that set asks it; re-analysing
+a conversation the decision already saw does not reopen it, even though its
+signals are rewritten. There is no grouping by meaning: two different
+wordings of one question show as two rows.
+
+Routes (admin only, person credential, Postgres-only):
+`GET /api/memory/open-questions`, `POST /api/memory/open-questions/{id}/answer`,
+`PUT /api/memory/open-questions/{id}/dismissal` and `DELETE` on the same path.
+CLI: `agnes admin memory questions list [--all] | answer <id> --answer "…" |
+dismiss <id> [--note …] | reopen <id>`. Audit actions:
+`memory.open_question_answered`, `memory.open_question_dismissed`,
+`memory.open_question_reopened`; the list is audited as
+`memory.signals_browse`.
+
+### Other additions
+
+- `GET /api/memory/proposals?action=<create|update|retire|resolve_conflict>`
+  (`agnes admin memory proposals list --action …`), and every summary carries
+  its latest check `evaluation` and `retargeted_from`.
+- `GET /api/memory/items/{id}/usage` (`agnes admin memory items usage <id>`):
+  the conversations that used an item, with totals.
+- An item's detail carries `evidence`.
+- An approval records `edited_fields` on the proposal: which of title,
+  statement, entities, audience and domains the reviewer changed.

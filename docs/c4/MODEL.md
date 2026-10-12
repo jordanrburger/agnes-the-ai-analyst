@@ -125,6 +125,7 @@ Shared page building blocks (index, detail and form pages, dialogs, facet filter
   - ← `spaWallet` Wallet pages — Page patterns [in-process]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Page patterns [in-process]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Page patterns [in-process]
+  - ← `spaImprovement` Improvement page — Page patterns [in-process]
   - ← `spaCatalog` Catalog, connections and docs pages — Page patterns [in-process]
   - ← `spaArtifacts` Artifacts pages — Page patterns [in-process]
   - ← `spaPersonal` Personal pages — Page patterns [in-process]
@@ -199,6 +200,17 @@ Artifacts list, filters, preview and access requests, design- and content-system
   - → `gwChatApi` Chat API — Deck island reads a session's deck file [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
+
+##### Improvement page — `spaImprovement`
+
+*Component · React*
+
+The /admin/improvement route family where admins and memory curators work the Improvement Loop: proposal review with evidence, check results and edit-then-approve, memory items with their revisions, evidence, checks and usage, conflicts, and for admins source gaps, moving a semantic proposal to memory and open knowledge questions. Access and every decision are enforced by the API; the page only hides the admin-only tabs from curators.
+
+- Uses:
+  - → `apiKnowledgeApi` Corporate memory and knowledge API — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
+  - → `apiSemanticApi` Semantic layer API — Semantic annotations [HTTPS]
+  - → `spaPatterns` Page patterns — Page patterns [in-process]
 
 ##### Personal pages — `spaPersonal`
 
@@ -768,6 +780,7 @@ Admin CRUD over semantic models and sources (Apache Ossie documents) with public
   - ← `cliKnowledge` Knowledge, semantics and sources commands — Semantic models, their annotations and feedback [HTTPS]
   - ← `cliAdminData` Admin commands for data, access and the instance — Semantic models, sources, coverage, feedback, findings and annotations [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Semantic sources [HTTPS]
+  - ← `spaImprovement` Improvement page — Semantic annotations [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — Semantic models [HTTPS]
 
 ##### Semantic layer engine — `apiSemanticEngine`
@@ -793,12 +806,12 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
 
 *Component · FastAPI*
 
-Corporate memory: memory domains, memory signals, the proposal review queue and memory items, the items a person receives with their own dismissals and problem reports, the delivery bundle and the detection-run ledger, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders the memory items that reach a caller into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
+Corporate memory: memory domains, memory signals, the proposal review queue and memory items with their usage, moving a semantic-layer proposal to memory, open knowledge questions answered as memory signals, the items a person receives with their own dismissals and problem reports, the delivery bundle and the detection-run ledger, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders the memory items that reach a caller into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
 
 - Uses:
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Proposal review, item retirement and problem reports queued for the improvement agent [in-process]
-  - → `appState` App state — memory_items and their dismissals, proposals, memory signals from problem reports, memory domains, digests and suggestions [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
+  - → `appState` App state — memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions [SQL]
 - Used by:
   - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km\_\*.md [in-process]
   - ← `cliPull` Pull and distribution sync — Memory bundle, knowledge digests and knowledge packages [HTTPS]
@@ -806,6 +819,7 @@ Corporate memory: memory domains, memory signals, the proposal review queue and 
   - ← `cliMcp` Stdio MCP server — knowledge_search tool [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Memory, memory domains and digests [HTTPS]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Studio domains, authoring suggestions and digests [HTTPS]
+  - ← `spaImprovement` Improvement page — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
 
@@ -2325,7 +2339,7 @@ Corporate memory capture and review: the signal pass over analysed conversations
   - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
   - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
 - Used by:
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review, item retirement and problem reports queued for the improvement agent [in-process]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
   - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
   - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
   - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
@@ -2673,7 +2687,7 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiJiraConnector` Jira connector — Jira token and webhook secret from the vault [SQL]
   - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
   - ← `apiSemanticEngine` Semantic layer engine — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — memory_items and their dismissals, proposals, memory signals from problem reports, memory domains, digests and suggestions [SQL]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions [SQL]
   - ← `apiCollectionsApi` Collections and fact graph API — Corpora, chunks, the fact graph and ontology drafts [SQL]
   - ← `apiCollectionsIngest` Collections ingestion — corpus_files, corpus_chunks and the derived table's registry row [SQL]
   - ← `apiKnowledgeSearch` Knowledge search — BM25 indexes on the DuckDB backend [DuckDB]
