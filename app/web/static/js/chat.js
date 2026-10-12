@@ -12809,7 +12809,8 @@ function _queriedTable(tool, args) {
   const sql =
     bare === "query" && args && typeof args.sql === "string"
       ? args.sql
-      : bare === "Bash" && args && typeof args.command === "string" && /^\s*agnes query\b/.test(args.command)
+      : bare === "Bash" && args && typeof args.command === "string" && /^\s*agnes query\b/.test(args.command) &&
+          !/&&|\|\||[;|]/.test(args.command.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, ""))
         ? args.command
         : "";
   const m = /\bfrom\s+([A-Za-z0-9_."]+)/i.exec(sql);

@@ -46,7 +46,11 @@ function StepRow({ step, now, quietErrors }: { step: Step; now: number; quietErr
     <div className="transcript-step" data-state={step.state}>
       <InlineStepLabel variant={variantOf(step)}>
         {step.href ? (
-          <a className="transcript-step__label transcript-step__link" href={step.href} title="Open your organization's definitions">
+          <a
+            className="transcript-step__label transcript-step__link"
+            href={step.href}
+            title="Open your organization's definitions"
+          >
             {label}
           </a>
         ) : (
@@ -58,7 +62,12 @@ function StepRow({ step, now, quietErrors }: { step: Step; now: number; quietErr
         {step.state === 'stopped' && <span className="transcript-step__meta">did not finish</span>}
         {step.approval && <span className="transcript-step__approval">{step.approval}</span>}
         {step.connect && (
-          <a className="transcript-step__connect" href={step.connect.href} target="_blank" rel="noopener">
+          <a
+            className="transcript-step__connect"
+            href={step.connect.href}
+            target="_blank"
+            rel="noopener"
+          >
             {step.connect.label}
           </a>
         )}
@@ -70,12 +79,16 @@ function StepRow({ step, now, quietErrors }: { step: Step; now: number; quietErr
             onClick={() => setOpen(!open)}
           >
             {open ? 'Hide details' : 'Details'}
-            <span aria-hidden className="transcript-step__chevron">{open ? '▾' : '▸'}</span>
+            <span aria-hidden className="transcript-step__chevron">
+              {open ? '▾' : '▸'}
+            </span>
           </button>
         )}
       </InlineStepLabel>
       {step.errorText && (
-        <p className={`transcript-step__error${quietErrors ? ' transcript-step__error--recovered' : ''}`}>
+        <p
+          className={`transcript-step__error${quietErrors ? ' transcript-step__error--recovered' : ''}`}
+        >
           {step.errorText}
         </p>
       )}
@@ -89,6 +102,7 @@ type Props = { steps: readonly Step[]; live: boolean; recovered: boolean }
 export function RunGroup({ steps, live, recovered }: Props) {
   const running = steps.filter((s) => s.state === 'running')
   const failed = steps.filter((s) => s.state === 'error').length
+  const stopped = steps.filter((s) => s.state === 'stopped').length
   const now = useNow(running.length > 0)
   const [expanded, setExpanded] = useState(false)
   const [touched, setTouched] = useState(false)
@@ -109,52 +123,62 @@ export function RunGroup({ steps, live, recovered }: Props) {
     label = steps[0].past
   } else {
     label = `${n} steps`
-    const retried = steps.filter((s) => s.state === 'error' && !s.connect).length
+    const retried = steps.filter(
+      (s, i) =>
+        s.state === 'error' &&
+        !s.connect &&
+        steps.slice(i + 1).some((later) => later.tool === s.tool && later.state === 'done'),
+    ).length
+    const unretried = steps.filter((s) => s.state === 'error' && !s.connect).length - retried
     if (failed > 0 && !recovered) label += ` · ${failed} failed`
-    else if (retried > 0) label += ` · ${retried} retried`
+    else {
+      if (retried > 0) label += ` · ${retried} retried`
+      if (unretried > 0) label += ` · ${unretried} failed`
+    }
+    if (stopped > 0) label += ` · ${stopped} stopped`
   }
   const outcomeUnknown = steps.length > 0 && steps.every((s) => s.state === 'unknown')
   const variant = active
     ? 'processing'
     : failed > 0 && !recovered
       ? 'error'
-      : outcomeUnknown
+      : outcomeUnknown || stopped > 0
         ? 'dismissed'
         : 'success'
 
   return (
     <div className="transcript-run-wrap">
-    <InlineStepGroup
-      label={label}
-      variant={variant}
-      isExpanded={expanded}
-      onToggle={() => {
-        setTouched(true)
-        setExpanded(!expanded)
-      }}
-      surface="var(--ds-surface)"
-      aria-label={live && active ? `Working: ${active.present}` : `Steps: ${label}`}
-      className="transcript-run"
-    >
-      {steps.map((step) => (
-        <StepRow key={step.stepId} step={step} now={now} quietErrors={recovered} />
-      ))}
-    </InlineStepGroup>
-    {!live && !active && failed > 0 && !recovered && !needsConnection && (
-      <p className="transcript-run__needs">
-        {failed === n
-          ? "These steps didn't work, so this answer stopped here. Try asking again."
-          : "Some steps didn't work, so this answer stopped here. Try asking again."}
-      </p>
-    )}
-    {needsConnection?.connect && !active && (
-      <p className="transcript-run__needs">
-        {needsConnection.errorText ?? 'A connection is missing.'}{' '}
-        <a href={needsConnection.connect.href} target="_blank" rel="noopener">
-          {needsConnection.connect.label}
-        </a>
-      </p>
-    )}
+      <InlineStepGroup
+        label={label}
+        variant={variant}
+        isExpanded={expanded}
+        onToggle={() => {
+          setTouched(true)
+          setExpanded(!expanded)
+        }}
+        surface="var(--ds-surface)"
+        aria-label={live && active ? `Working: ${active.present}` : `Steps: ${label}`}
+        className="transcript-run"
+      >
+        {steps.map((step) => (
+          <StepRow key={step.stepId} step={step} now={now} quietErrors={recovered} />
+        ))}
+      </InlineStepGroup>
+      {!live && !active && failed > 0 && !recovered && !needsConnection && (
+        <p className="transcript-run__needs">
+          {failed === n
+            ? "These steps didn't work, so this answer stopped here. Try asking again."
+            : "Some steps didn't work, so this answer stopped here. Try asking again."}
+        </p>
+      )}
+      {needsConnection?.connect && !active && (
+        <p className="transcript-run__needs">
+          {needsConnection.errorText ?? 'A connection is missing.'}{' '}
+          <a href={needsConnection.connect.href} target="_blank" rel="noopener">
+            {needsConnection.connect.label}
+          </a>
+        </p>
+      )}
     </div>
   )
 }
