@@ -663,6 +663,14 @@ _Avoid_: Metric spec, approval scope
 A parameterised SELECT that answers one named business question and that its owner has run with reference parameters and confirmed against an expected result. It is certified only while its SQL, parameters and owner are unchanged since that run; after any of them changes it is stale and its results are unverified until the owner certifies it again. The check is of the result on the reference run, not of the data behind it.
 _Avoid_: Verified query, approved query, saved query
 
+**Certified Query Check**:
+One re-run of a certified query's current certification as its owner, compared with the stored expected result; it ends ok, mismatch or error. A check older than 26 hours counts as overdue. An admin can request a single check on demand.
+_Avoid_: Verification run, health probe
+
+**Check Sweep**:
+The scheduled daily run, at the time an admin sets, that performs a Certified Query Check for every certified query some artifact uses. A certified query no artifact uses is not part of the sweep and is not checked automatically.
+_Avoid_: Nightly job, check cron
+
 **Certification Request**:
 A request, filed by a person or an agent, for a metric or certified query to be certified. An open request for the same ask is never duplicated: asking again adds a vote. An admin resolves it as an approved metric, a certified query, a duplicate of another request or declined, and the requester and voters are told.
 _Avoid_: Approval request, ticket
