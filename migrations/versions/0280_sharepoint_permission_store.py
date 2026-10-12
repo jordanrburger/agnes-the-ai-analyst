@@ -1,6 +1,6 @@
 """sharepoint permission store: drives, ACL sets, bindings, site policies and membership snapshots
 
-Revision ID: 0275_sharepoint_permission_store
+Revision ID: 0280_sharepoint_permission_store
 Revises: 0274_sharepoint_read_foundation
 Create Date: 2026-10-12
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0275_sharepoint_permission_store"
+revision: str = "0280_sharepoint_permission_store"
 down_revision: str | Sequence[str] | None = "0274_sharepoint_read_foundation"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

@@ -15,9 +15,9 @@ today, and `document` mode keeps slice 1's blanket hide until slice 3.
 `read`, Graph `User.Read.All`. Nothing in this slice needs more; a call that answers `401`/`403` is shown on the
 consent check, never retried as an error loop.
 
-**Alembic revision:** `0275_sharepoint_permission_store`, `down_revision = "0274_sharepoint_read_foundation"`
+**Alembic revision:** `0280_sharepoint_permission_store`, `down_revision = "0274_sharepoint_read_foundation"`
 (assigned by sp-acl-impl-lead). Before un-drafting: `git ls-tree origin/main migrations/versions/` and open PRs;
-renumber if `0275` is taken. Append the id to `migrations/shipped_revision_ids.txt`.
+renumber if `0280` is taken. Append the id to `migrations/shipped_revision_ids.txt`.
 
 ## What the code looks like today (findings that shape the tasks)
 
@@ -66,7 +66,7 @@ renumber if `0275` is taken. Append the id to `migrations/shipped_revision_ids.t
     maps to object ids with the design §3.2 table and does not share code with it, so nothing changes in the live ACL
     sync (customer instance) and slice 8 deletes the old copy whole.
 
-## Data model (migration 0275, models in `src/models/sharepoint_access.py`)
+## Data model (migration 0280, models in `src/models/sharepoint_access.py`)
 
 All tables are new, empty at creation, PG-only. Principal kinds are a closed `StrEnum PrincipalKind`
 (`entra_user`, `entra_group`, `m365_group_owners`, `sp_site_group`, `tenant_members`, `tenant_all`); refs are
@@ -119,7 +119,7 @@ Order: 1 → 2, 3, 4 in parallel → 5, 6 in parallel → 7, 8 in parallel → 9
 
 ### Task 1. Schema, models, repositories
 
-- **Migration** `migrations/versions/0275_sharepoint_permission_store.py`: the tables above, `CHECK` constraints for
+- **Migration** `migrations/versions/0280_sharepoint_permission_store.py`: the tables above, `CHECK` constraints for
   every enum, `downgrade` drops in reverse. No backfill; the only FKs to existing tables (`corpus_files`, `users`)
   are declared on the new tables, so no existing table is rewritten or locked for long.
 - **Models** in `src/models/sharepoint_access.py` (one class per table, `__table_args__` mirroring the migration),
@@ -391,7 +391,7 @@ a follow-up for sp-acl-impl-lead.
 
 | Effect | Verdict |
 |---|---|
-| Migration 0275 | no change (new empty tables, no backfill, no existing table rewritten) |
+| Migration 0280 | no change (new empty tables, no backfill, no existing table rewritten) |
 | New jobs | no change: `sp-acl-walk` runs only when an admin starts it; `sp-membership-refresh` has no scheduler row until a walk completed |
 | Crawler, webhook, ACL sync | no change (no edits to `crawler.py`, `acl_sync.py`, `change_scope.py`, `sharepoint_webhooks.py`) |
 | Reads, query plans, counts, labels | no change (nothing reads the new tables) |
