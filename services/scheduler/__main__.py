@@ -894,14 +894,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # that hasn't turned the feature on — same posture as
     # ducklake-maintenance/jira-org-refresh above.
     "sharepoint-acl": {"kind": "sharepoint-acl-sync", "idempotency_key": "sharepoint-acl-sync"},
-    # 2026-08-30 plan, Task 7: broken-inheritance subtree sweep. The handler
-    # (connectors/sharepoint/acl_sync.py::run_subtree_sweep) no-ops when
-    # the sharepoint switch is false, same harmless-unconditional-enqueue
-    # posture as sharepoint-acl above.
-    "sharepoint-subtree-sweep": {
-        "kind": "sharepoint-subtree-sweep",
-        "idempotency_key": "sharepoint-subtree-sweep",
-    },
     # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
     # sink. The handler (app/worker/kinds_conversation_export.py) no-ops
     # when observability.conversation_export.endpoint is unset, when the
@@ -1165,30 +1157,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["sharepoint-acl"],
-        ),
-        # 2026-08-31 plan, Task 2: broken-inheritance subtree sweep
-        # (connectors/sharepoint/acl_sync.py::run_subtree_sweep), moved from
-        # weekly to DAILY — the detection window this bounds (a newly
-        # broken-inheritance subtree going unnoticed) is now hours-scale
-        # policy (MUST NOT posture), so a week-long blind spot was too wide.
-        # 07:00 UTC is offset from every other daily row (marketplaces 03:00,
-        # store-blocked-purge 04:00, ducklake-maintenance 04:30, jira-org-
-        # refresh/store-lint-audit 05:00, audit-prune 05:30, retention-prune
-        # 05:45) so none of them fire on the same tick. The handler no-ops
-        # when the sharepoint switch is false (same posture as sharepoint-acl
-        # above); each connection additionally self-guards against a
-        # restart-refire via its own acl_sweep_last_full/
-        # acl_sync.sweep_interval_days check (connectors/sharepoint/
-        # acl_sync.py::_sweep_due, default 1 day) — the row firing daily
-        # no longer relies on that self-guard alone to bound the drift
-        # window, but it still prevents a redundant re-sweep within the day.
-        (
-            "sharepoint-subtree-sweep",
-            "daily 07:00",
-            "/api/jobs",
-            "POST",
-            _ENQUEUE_TIMEOUT_SEC,
-            _ENQUEUE_BODIES["sharepoint-subtree-sweep"],
         ),
         # Stuck-review reaper (#7). A submission stays at
         # status='pending_llm' until the BackgroundTasks worker writes

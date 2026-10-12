@@ -9685,7 +9685,9 @@ export interface paths {
          *     grant at all, which is what keeps a rename or an anonymize toggle from
          *     stripping access as a side effect.
          *
-         *     ``access_mode='mirrored'`` (spec §2.5) opts this scope into the
+         *     ``access_mode='mirrored'`` is retired: it answers ``409
+         *     mirrored_mode_retired`` unless this scope is already mirrored, in which
+         *     case re-confirming it keeps it in the
          *     ``sharepoint-acl-sync`` job's reconciliation and REQUIRES ``drive_id``
          *     (``400 missing_drive_id`` otherwise — the sync needs both a drive id and
          *     an item id to address the scope root on Graph). Switching an already-
@@ -9780,8 +9782,8 @@ export interface paths {
          *     item (:func:`connectors.sharepoint.graph_client.get_item_by_path`) and
          *     write a scope row for it, same shape :func:`confirm_scope` writes
          *     (``access_mode=body.access_mode`` — ``"manual"`` unless the caller
-         *     passes ``"mirrored"`` (2026-09 fix; every scope this call creates gets
-         *     the SAME mode, never a per-path choice) — and
+         *     passes ``"mirrored"``, which is retired and answers ``409
+         *     mirrored_mode_retired`` before anything is created — and
          *     ``include_excluded_subtrees=False``, the same default a single manual
          *     confirm gets; #2032 made these round-trip through list/confirm and this
          *     endpoint honours the same contract) — minus the wizard's own
@@ -9851,9 +9853,11 @@ export interface paths {
         /**
          * Set Scopes Mode
          * @description Flip ``access_mode`` on many of this connection's EXISTING scopes in
-         *     one call — the fast path for turning ACL mirroring on (or off) across a
+         *     one call — the fast path for turning ACL mirroring off across a
          *     site split across hundreds of bulk-added scopes, without a
-         *     ``POST …/scopes`` round trip per scope (2026-09 fix).
+         *     ``POST …/scopes`` round trip per scope (2026-09 fix). Mirrored mode is
+         *     retired: asking for ``mirrored`` answers ``409 mirrored_mode_retired``
+         *     and touches nothing when any selected scope is not already mirrored.
          *
          *     Selection: ``source_scope_ids`` (a specific list) XOR ``all: true``
          *     (every scope on the connection) — ``400 both_source_scope_ids_and_all``
@@ -10279,25 +10283,11 @@ export interface paths {
         put?: never;
         /**
          * Trigger Subtree Sweep
-         * @description Admin-triggered one-off run of the ``sharepoint-subtree-sweep`` job
-         *     for this connection (2026-08-31 plan, Task 8's "re-check subtrees now")
-         *     — enqueues ``connectors.sharepoint.acl_sync.run_subtree_sweep`` (via
-         *     ``app/worker/kinds.py::_run_sharepoint_subtree_sweep``) with
-         *     ``{"connection_id": connection_id}``, the SAME mechanics as
-         *     :func:`trigger_acl_sync`. The explicit-connection payload also bypasses
-         *     the job's own per-connection ``acl_sync.sweep_interval_days`` due-guard
-         *     (:func:`connectors.sharepoint.acl_sync._sweep_due`), so this always
-         *     triggers a real sweep, never a same-day no-op.
-         *
-         *     404 on an unknown/non-sharepoint connection BEFORE any other work. The
-         *     router-level ``sharepoint.enabled`` gate (``_require_sharepoint_enabled``
-         *     above) already refuses the whole surface with ``409 feature_disabled``
-         *     when the connector is off, so there is no separate per-route check here.
-         *
-         *     Deduped on a STABLE per-connection idempotency key
-         *     (:func:`_sweep_idempotency_key`) — a second trigger while one is already
-         *     queued/running for this connection gets ``409 sweep_already_running``
-         *     instead of a second job.
+         * @description Retired: always ``409 subtree_sweep_retired``. The subtree sweep
+         *     removed documents whose permissions it could not classify, so it no
+         *     longer runs on demand or on a schedule. Exclusions it already recorded
+         *     stay on their scopes. ``404`` on an unknown or non-SharePoint
+         *     connection first.
          */
         post: operations["trigger_subtree_sweep_api_admin_sharepoint_connections__connection_id__subtree_sweep_post"];
         delete?: never;

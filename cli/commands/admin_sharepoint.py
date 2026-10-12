@@ -88,10 +88,10 @@ Thirteen surfaces:
     reasons applied before calling a gap unexplained. CLI counterpart to
     ``GET /api/admin/sharepoint/connections/{connection_id}/extraction/
     completeness``.
-  - ``scope set-mode`` — flip ``access_mode`` (manual/mirrored) on many of a
-    connection's EXISTING scopes in one call (``--scope`` repeatable or
-    ``--all``) — the fast path for turning ACL mirroring on across a site
-    split across hundreds of bulk-added scopes. CLI counterpart to
+  - ``scope set-mode`` — flip ``access_mode`` on many of a connection's
+    EXISTING scopes in one call (``--scope`` repeatable or ``--all``) — the
+    fast path for turning ACL mirroring off across a site split across
+    hundreds of bulk-added scopes (mirrored mode is retired for new scopes). CLI counterpart to
     ``PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk``.
   - ``acl map-site-group`` — map (or ``--unmap``) ONE SharePoint site group
     (Owners/Members/Visitors, or custom — not enumerable through the
@@ -2204,20 +2204,28 @@ def scope_set_mode(
     all_scopes: bool = typer.Option(
         False, "--all", help="Switch every scope on this connection — mutually exclusive with --scope."
     ),
-    mode: str = typer.Option(..., "--mode", help="manual or mirrored"),
+    mode: str = typer.Option(
+        ...,
+        "--mode",
+        help="manual, or mirrored for scopes that are already mirrored (mirrored mode is retired for new scopes)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Flip ``access_mode`` (manual/mirrored) on many of this connection's
-    EXISTING scopes in one call — the fast path for turning ACL mirroring
-    on (or off) across a site split across hundreds of bulk-added scopes,
-    without a per-scope ``POST …/scopes`` round trip. CLI counterpart to
+    """Flip ``access_mode`` on many of this connection's EXISTING scopes in
+    one call — the fast path for turning ACL mirroring off across a site
+    split across hundreds of bulk-added scopes, without a per-scope
+    ``POST …/scopes`` round trip. CLI counterpart to
     ``PATCH /api/admin/sharepoint/connections/{connection_id}/scopes/bulk``.
 
-    Never all-or-nothing: every targeted scope is switched or reported
-    failed independently (``--json`` for the full ``updated``/``failed``
-    breakdown) — switching TO ``mirrored`` a scope with no ``drive_id`` set
-    (confirmed before it existed) fails with ``missing_drive_id`` rather
-    than aborting the batch.
+    Mirrored mode is retired: switching a scope to it removed the scope's
+    documents. ``--mode mirrored`` is refused (``mirrored_mode_retired``)
+    when any selected scope is not already mirrored; already mirrored scopes
+    keep working and can be switched to ``manual``. SharePoint permissions
+    will be enforced per document by the document access model instead.
+
+    ``--mode manual`` is never all-or-nothing: every targeted scope is
+    switched or reported failed independently (``--json`` for the full
+    ``updated``/``failed`` breakdown).
     """
     if scope and all_scopes:
         typer.echo("Error: --scope and --all are mutually exclusive", err=True)
