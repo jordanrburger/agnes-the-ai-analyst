@@ -1933,9 +1933,6 @@ def test_registration_refuses_attacker_redirect(seeded_app):
     assert response.json()["error"] == "invalid_redirect_uri"
 
 
-_BUILTIN_REDIRECTS = list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)
-
-
 def _register_redirects(client, uris):
     return client.post(
         f"{MCP_MOUNT}/register",
@@ -1943,18 +1940,15 @@ def _register_redirects(client, uris):
     )
 
 
-@pytest.mark.parametrize(
-    "uri",
-    _BUILTIN_REDIRECTS
-    + [
+def test_registration_accepts_every_built_in_and_loopback_redirect(seeded_app):
+    uris = [
+        *MCP_OAUTH_REDIRECT_URI_DEFAULTS,
         "http://127.0.0.1:33418/callback",
         "http://localhost:9999/callback",
         "http://[::1]:8080/cb",
         "https://chatgpt.com/connector/oauth/abc123",
-    ],
-)
-def test_registration_accepts_supported_redirects(seeded_app, uri):
-    response = _register_redirects(seeded_app["client"], [uri])
+    ]
+    response = _register_redirects(seeded_app["client"], uris)
     assert response.status_code == 201, response.text
 
 
