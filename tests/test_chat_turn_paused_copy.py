@@ -31,7 +31,7 @@ def test_beside_the_continue_button_the_sentence_does_not_ask_them_to_type():
 
 
 def test_a_paused_turn_is_a_wait_not_a_fault():
-    assert _tone([["turn_paused", TURN_PAUSED_MESSAGE]]) == ["warn"]
+    assert _tone([["turn_paused", TURN_PAUSED_MESSAGE]]) == ["info"]
 
 
 def test_the_chat_offers_continue_for_a_paused_turn():

@@ -1532,14 +1532,14 @@ function _historyNoteNode(text) {
   const item = _transcriptSlot();
   if (item) {
     document.dispatchEvent(new CustomEvent("agnes:transcript-notice", {
-      detail: { id: item.id, slot: item.slot, text, tone: "warn" },
+      detail: { id: item.id, slot: item.slot, text, tone: "info" },
     }));
     _followTranscriptSlot(item.slot);
     return item.slot;
   }
   const note = window.agnesNotice
-    ? window.agnesNotice(text, "warn", { placement: "inline", extraClass: "cloud-chat-system-note" })
-    : Object.assign(document.createElement("div"), { className: "cloud-chat-system-note is-warn", textContent: text });
+    ? window.agnesNotice(text, "info", { placement: "inline", extraClass: "cloud-chat-system-note" })
+    : Object.assign(document.createElement("div"), { className: "cloud-chat-system-note is-info", textContent: text });
   note.setAttribute("role", "status");
   return note;
 }
@@ -8525,6 +8525,7 @@ function handleFrame(frame) {
     case "error": {
       _journeyCancel("chat_first_token", ws, { unlessMarked: true });
       _flushStreamingTail();
+      if (currentAssistantArticle) currentAssistantArticle.classList.remove("is-streaming", "is-trailing");
       // TEAG-126 / gap B: an error frame that NAMES a submit is the server's
       // answer to it — `delivery_failed` (an exception `reader_loop` used to
       // let unwind the WS handler, closing the socket silently, now answered
@@ -12262,13 +12263,17 @@ function _askApprovalViaDecisionIsland(frame, { planText, preview, described, pr
   return true;
 }
 
+function _scrollAfterPaint() {
+  requestAnimationFrame(() => requestAnimationFrame(() => maybeScrollToBottom()));
+}
+
 function _settleApprovalViaDecisionIsland(frame) {
   if (!frame.request_id || !_islandApprovalIds.has(frame.request_id)) return false;
   _islandApprovalIds.delete(frame.request_id);
   document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
     detail: { requestId: frame.request_id, decision: frame.decision },
   }));
-  maybeScrollToBottom();
+  _scrollAfterPaint();
   return true;
 }
 
@@ -12279,7 +12284,7 @@ function _settleViaQuestionIsland(requestId, decision, answers) {
   document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
     detail: { requestId, decision, answers: answers || {} },
   }));
-  maybeScrollToBottom();
+  _scrollAfterPaint();
   return true;
 }
 

@@ -90,7 +90,7 @@ function PreviewFrame({ artifact, onGone }: { artifact: ArtifactItem; onGone: ()
       {state !== 'ready' && (
         <span className="artifact-result__placeholder">
           <FileText aria-hidden />
-          {state === 'unavailable' && 'Preview not available. Open it to see it.'}
+          {state === 'unavailable' ? 'Preview not available' : 'Loading preview…'}
         </span>
       )}
       {src && (

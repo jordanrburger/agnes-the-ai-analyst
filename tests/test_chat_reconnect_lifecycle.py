@@ -1559,6 +1559,7 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
         + "_pendingUndeliveredSubmits.set('this-submit', { chatId: 'c1', text: 'hello there', el: bubble });\n"
         + (
             "function _flushStreamingTail() {}\n"
+            + "const currentAssistantArticle = null;\n"
             + (copy_stub or "function chatErrorCopy(msg, kind) { return `copy:${kind}`; }\n")
             + "function chatErrorTone() { return 'warn'; }\n"
             + "function chatErrorDetail() { return ''; }\n"

@@ -278,8 +278,24 @@
 }
 
 .approval-panel__details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
   width: fit-content;
+  list-style: none;
   cursor: pointer;
+}
+
+.approval-panel__details summary::-webkit-details-marker {
+  display: none;
+}
+
+.approval-panel__details summary::after {
+  content: '▸';
+}
+
+.approval-panel__details[open] summary::after {
+  content: '▾';
 }
 
 .approval-panel__details > div {
@@ -388,6 +404,6 @@
   }
 
   .approval-panel__body--split .approval-panel__page {
-    width: min(100%, 14rem);
+    width: 100%;
   }
 }
