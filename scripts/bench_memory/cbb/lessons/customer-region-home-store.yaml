@@ -5,7 +5,8 @@ route: memory_item
 labels:
   rubric: 3
   failure_tags: []
-tiers: []
+tiers:
+- regression
 conversations:
 - id: multi-orders-omar
   user: omar@outfitters.example
@@ -15,6 +16,18 @@ questions:
 - asker: devika@outfitters.example
   asked_at: '2026-04-02'
   question: How many customers do we have in the North region?
+  expect:
+    must_contain:
+    - home store
+    must_not_contain: []
+    tables:
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: customer-region-home-store
+- asker: sofia@outfitters.example
+  asked_at: '2026-04-02'
+  question: Is a customer's region based on their shipping address?
   expect:
     must_contain:
     - home store

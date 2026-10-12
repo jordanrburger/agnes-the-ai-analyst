@@ -11,6 +11,7 @@ NET=agnes-bench-kaisbx
 
 usage() {
   echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout>"
+  echo "       $0 reset"
   echo "       $0 down"
   echo "       $0 status"
   exit 2
@@ -40,6 +41,7 @@ secrets() {
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
   {
     echo "DATA_DIR=$STATE/data"
+    echo "SESSION_DATA_DIR=$STATE/data/user_sessions"
     echo "CONFIG_DIR=$STATE/config"
     echo "DATABASE_URL=postgresql+psycopg://bench:$(cat "$STATE/pg.secret")@127.0.0.1:$PG_PORT/agnes_bench"
     echo "JWT_SECRET_KEY=$(cat "$STATE/jwt.secret")"
@@ -203,6 +205,18 @@ status() {
   curl -s -o /dev/null -w "engine %{http_code}\n" http://127.0.0.1:3000/health || true
 }
 
+reset() {
+  stop_agnes
+  docker exec agnes-bench-pg psql -U bench -c "DROP DATABASE IF EXISTS agnes_bench WITH (FORCE)" >/dev/null
+  docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE agnes_bench" >/dev/null
+  rm -rf "$STATE/data" "$STATE/pat" "$STATE/users.json" "$STATE/cbb_people.json"
+  mkdir -p "$STATE/data/state"
+  cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
+  agnes
+  bootstrap
+  status
+}
+
 down() {
   stop_agnes
   for id in $(docker ps -aq --filter name=agnes-kaisbx-); do docker rm -f "$id" >/dev/null; done
@@ -238,6 +252,7 @@ case "$cmd" in
     bootstrap
     status
     ;;
+  reset) reset ;;
   down) down ;;
   status) status ;;
   *) usage ;;
