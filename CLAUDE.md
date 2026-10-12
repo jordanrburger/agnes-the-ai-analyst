@@ -177,14 +177,17 @@ Moved to [`.claude/rules/semantic-layer.md`](.claude/rules/semantic-layer.md); C
 Named, scoped agents layered over a user's own stack — CRUD/scope/PAT issuance
 at `/api/v1/agents*` (`agnes agent …` CLI, `/agents` builder page) and a
 one-shot runtime call at `POST /api/v1/agents/{slug}/responses`. A
-`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope)
+`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope,
+and ∩ the caller's own grants when a non-owner runs a shared agent)
 is enforced live at every brokered request via a restricted `AgentPrincipal`
 — never merely computed/audit-recorded — so an agent (or its PAT) can never
 reach beyond its declared scope or inherit its owner's admin authority. The secret
 broker enforces each agent's pinned model and `token_budget_monthly`
 (`429 budget_exhausted`) before forwarding to the LLM. Each agent also keeps
 a private memory notebook (`memory_write_mode`: `off`/`propose`/`auto`)
-materialized into its sandbox pre-spawn; owners inspect/approve/archive/
+materialized into its sandbox pre-spawn, filtered to the run's reader: a
+non-owner caller gets only the notes their own runs wrote and the ones the
+owner shared (`written_by_user_id`/`shared_at`, PG-only); owners inspect/approve/archive/
 delete via `/api/v1/agents/{id}/memories` or `agnes agent memory …` (the
 `/agents` builder has no memory panel yet). `agnes chat <slug>` is a streaming terminal client
 over the multi-turn session API (AG-UI SSE) — a pure `/api/v1` caller, no
@@ -263,8 +266,10 @@ uvicorn app.main:app --reload
 #
 # What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
 # pull request or merge-queue entry as markdown-only when every changed path is
-# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
-# `changelog.d/`. Such a diff skips the test matrices and `docker-build` and
+# a root-level `*.md`, `LICENSE`, a `*.md` under `docs/`, `.claude/` or
+# `changelog.d/`, or any file under `docs/product/product-pages/` (the product
+# pages and their generator, published as artifacts, never shipped or tested
+# by the suite). Such a diff skips the test matrices and `docker-build` and
 # runs only the `docs-tests` job: the test files whose string literals name the
 # changed tree (or a `*.md` glob), plus the fixed doc guards. A non-markdown
 # file under `docs/` or `.claude/`, or a markdown file that non-test Python
@@ -585,11 +590,18 @@ Auth providers in `app/auth/` (FastAPI-based):
 Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml.example`).
 
 ### Web pages
-HTML dashboard pages use the design-system **page shell** (#367/#482): `{% extends "base_page.html" %}` (gradient hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (everything else; body in `{% block content %}`). **Never `base.html`** — it is legacy. The base auto-imports the `ds.*` macros (no `{% import "_components.html" %}`), sets theme/favicon/nav/global-JS, and provides the canonical `.container`; page CSS goes in `{% block head_extra %}`, never inline in the body. Contract guards in `tests/test_design_system_contract.py` reject `.container:has()` opt-outs, bare `:root{}`, raw `#hex`, and `var(--primary)` (use `var(--ds-primary)`). Full step-by-step recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*.
 
-**SPA pages (React, `web/`).** A page whose `route` record in `web/pages/<page>.json` says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). A flipped page keeps two heads until its template is deleted, and a page whose React head is built behind `spa: false` has two already: the `mirror` and `staged` records in `web/pages/` lists both kinds (`mirrors`, `staged`) with the files they share, and editing one head hands the agent the other. New pages are React with `"legacy": false` and no twin; a feature on a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*).
+**Before planning any page or UI change, read the pattern catalogue [`web/src/patterns/README.md`](web/src/patterns/README.md)**, then [`.claude/rules/frontend-patterns.md`](.claude/rules/frontend-patterns.md) and [`.claude/rules/frontend-decisions.md`](.claude/rules/frontend-decisions.md). Those rules load on their own only once a file under `web/` is edited, which is after the layout is decided.
 
-**Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
+UI changes also follow the **UX principles** (`docs/ux-principles/`, indexed in `.claude/rules/ux-principles.md`): user-facing rules such as a quick filter on any list past 6 items, enforced by the shared patterns or a CI guard; add or change one with the `agnes-ux-principles` skill.
+
+**A new page is React** (decision D1): a file route under `web/src/routes/` plus a route record in `web/pages/<page>.json` with `"spa": true, "legacy": false`, served by the shell in `app/web/spa.py`. The route file is data hooks plus exactly one archetype from `web/src/patterns/` (`IndexPage`, `DetailPage`, `FormPage`, `ProseView`, `SettingsOverview`, `SettingsArea`), enforced by `web/src/patterns/archetype-guard.test.ts`. Its slots are filled with the catalogue's patterns; a need no pattern covers is a pattern change in its own PR, never a one-off component or page CSS. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md). These rules win over generic Keboola UI skills that suggest importing `@keboola/design` components straight into a page.
+
+**Pages still on Jinja.** A change to a page with no React head stays in Jinja and does not pull its migration forward ([`docs/frontend-spa.md`](docs/frontend-spa.md) → *Building a new feature while the migration is running*). Those pages use the design-system page shell: `{% extends "base_page.html" %}` (hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (body in `{% block content %}`), **never `base.html`**; the base auto-imports the `ds.*` macros and page CSS goes in `{% block head_extra %}`. `tests/test_design_system_contract.py` rejects `.container:has()` opt-outs, bare `:root{}`, raw `#hex` and `var(--primary)` (use `var(--ds-primary)`). Recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*, which now covers Jinja pages only.
+
+**Pages with two heads.** A flipped page keeps its Jinja twin at `/_legacy<path>` until its template is deleted, and a page whose React head is built behind `spa: false` has two already: the `mirror` and `staged` records in `web/pages/` list both kinds with the files they share, and editing one head hands the agent the other.
+
+**Visual standard (binding for Jinja pages and shared CSS; a React page gets its look from the patterns):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
 
 ### Hosted Data Apps
 
@@ -678,7 +690,7 @@ the right tool:
 | Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
 | Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (no new test outside the named exceptions, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
 | Cut a release / tag | `agnes-releaser` | per the release process. |
-| Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
+| Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | `python3 scripts/dev/stale_pr_sweep.py` classifies every PR idle >24 h with the `pr-next-step` classifier, comments the author with the one unblocking step (`--post`), and lists what only a person can clear. |
 | Decide whether to wait, act or escalate on your own PR (CI, Devin, approval, queue) | `pr-next-step` | `python3 scripts/dev/pr_next_step.py <N>` reads the PR's signals and prints WAIT (with a deadline), ACT or ESCALATE and the exact next step. A `PostToolUse` hook runs it after `git push` and `gh pr create|ready|merge`; on WAIT, run it with `--watch` in the background. |
 | Name, rename or redefine a user-visible concept | `agnes-domain-language` | challenge the term against `GLOSSARY.md`, test it with edge-case scenarios, update the glossary in the same PR; ADR in `docs/adr/` only for hard-to-reverse, surprising trade-offs. |
 | Regression-test a release candidate deployed on a test instance | `agnes-rc-regression` | scope from the diff since the last tag → seed via `tests/remote` → charter agents C1–C8 + ISTQB wave → 2-repro findings → regression triage against a baseline instance on the previous release (code comparison as the fallback) → bilingual report → an informational comment on the cut PR (never blocks the release). Every confirmed finding becomes a `tests/remote` test. Explicit invocation only. |
@@ -701,9 +713,14 @@ verification — `verify-agnes-change` (the pre-merge loop); testing —
 an area's tests down, explicit invocation only); planning —
 `agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
 triage — `agnes-feedback-triage` (turning a channel of user reports into
-tracked work; verify against `main` before filing anything) and
+tracked work; verify against `main` before filing anything),
+`agnes-backlog` (one sentence to a deduplicated, swept issue draft; dry run,
+writes nothing to GitHub yet) and
 `stale-pr-sweep` (why each idle PR is stuck, and who has to act);
-language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current).
+language — `agnes-domain-language` (keeping `GLOSSARY.md` and `docs/adr/` current);
+test environments — `sharepoint-test-tenant` (explicit-only: stand up an isolated
+Microsoft 365 trial tenant, its Graph apps and a filled document corpus for the
+SharePoint connector).
 Read the relevant one before editing that part of the codebase.
 
 **Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
@@ -882,10 +899,15 @@ never deleted: security and invariant tests, the guards named in
 migration and schema tests, `tests/remote`, `tests/e2e`, and the whole-surface
 sweeps. For those, the code or the test is fixed.
 
-**Review recommends; nothing enforces.** No CI check counts test lines.
-Reviewers (Devin through `REVIEW.md`, the `/agnes-review` team) point out a
-new test outside the exceptions or of a banned kind as a recommendation, and
-the PR description names the exception each new test uses.
+**CI refuses the kinds it can detect; review covers the rest.** No CI check
+counts test lines or caps how many tests a PR adds.
+`tests/test_test_value_ratchet.py` refuses a new test that asserts nothing,
+copies or nearly copies another test of the same file, reads one source file
+and asserts a string in it, waits with a fixed sleep, starts a process, or
+builds its own app. Existing cases are frozen per file in
+`tests/test_value_ratchet_frozen.json` and the counts only go down. Reviewers
+(Devin through `REVIEW.md`, the `/agnes-review` team) point out the rest as a
+recommendation, and the PR description names the exception each new test uses.
 
 **TDD applies only to a test this rule allows:** write it first and watch it
 fail. This overrides the superpowers `test-driven-development` skill and the
@@ -958,7 +980,7 @@ holds no implementation detail. Decision records for hard-to-reverse naming or
 design choices live in `docs/adr/`.
 
 ### Issue economy — fix or close, don't spawn
-The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
+The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **record the follow-up in the PR description** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it. When filing is justified, search the backlog first (open issues, issues closed in the last 180 days, open PRs) and file through the `agnes-backlog` skill, which does that search, the sibling sweep and the draft.
 
 ### Dual-backend discipline — PG-first ratchet (A3)
 

@@ -8,9 +8,11 @@ SANDBOX_COMMIT="759ee77"
 AGNES_PORT=8765
 PG_PORT=5435
 NET=agnes-bench-kaisbx
+SIDE_MODEL="claude-haiku-4-5"
 
 usage() {
-  echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout>"
+  echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout> --engine-model <model id>"
+  echo "       $0 reset"
   echo "       $0 down"
   echo "       $0 status"
   exit 2
@@ -40,6 +42,7 @@ secrets() {
   cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
   {
     echo "DATA_DIR=$STATE/data"
+    echo "SESSION_DATA_DIR=$STATE/data/user_sessions"
     echo "CONFIG_DIR=$STATE/config"
     echo "DATABASE_URL=postgresql+psycopg://bench:$(cat "$STATE/pg.secret")@127.0.0.1:$PG_PORT/agnes_bench"
     echo "JWT_SECRET_KEY=$(cat "$STATE/jwt.secret")"
@@ -59,10 +62,20 @@ postgres() {
       -p "127.0.0.1:$PG_PORT:5432" postgres:16 >/dev/null
   fi
   docker start agnes-bench-pg >/dev/null
-  for _ in $(seq 1 30); do docker exec agnes-bench-pg pg_isready -U bench >/dev/null 2>&1 && break; sleep 2; done
+  for _ in $(seq 1 60); do
+    docker exec agnes-bench-pg pg_isready -h 127.0.0.1 -U bench >/dev/null 2>&1 && break
+    sleep 2
+  done
   for db in agnes_bench kai_agent_db; do
+    for _ in $(seq 1 15); do
+      if docker exec agnes-bench-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" 2>/dev/null \
+        | grep -q 1; then
+        break
+      fi
+      docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE $db" >/dev/null 2>&1 || sleep 2
+    done
     docker exec agnes-bench-pg psql -U bench -tAc "SELECT 1 FROM pg_database WHERE datname='$db'" | grep -q 1 \
-      || docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE $db" >/dev/null
+      || { echo "could not create database $db; see: docker logs agnes-bench-pg" >&2; return 1; }
   done
 }
 
@@ -123,10 +136,14 @@ engine() {
     echo "SANDBOX_KEBOOLA_API_URL=http://agnes-bench-gateway:8600/e2b"
     echo "SANDBOX_KEBOOLA_SANDBOX_URL=http://agnes-bench-gateway:8600/e2b"
     echo "SANDBOX_KEBOOLA_TEMPLATE=kai"
+    echo "LLM_MODEL_NAME=$ENGINE_MODEL"
+    echo "TITLE_MODEL_NAME=$SIDE_MODEL"
+    echo "SUGGESTIONS_MODEL_NAME=$SIDE_MODEL"
     echo "SANDBOX_KEBOOLA_API_KEY=$(cat "$STATE/gateway.key")"
     echo "HOST_JWT_SECRET=$(cat "$STATE/kai_host_jwt.secret")"
     sed -n 's/^ANTHROPIC_API_KEY=/ANTHROPIC_UPSTREAM_API_KEY=/p' "$KEY_FROM"
   } > "$ui/apps/kai-agent/.env.agnes"
+  printf '%s\n' "$ENGINE_MODEL" > "$STATE/engine.model"
   docker rm -f agnes-bench-engine >/dev/null 2>&1 || true
   docker run -d --name agnes-bench-engine --network "$NET" -p 127.0.0.1:3000:3000 \
     -v "$ui":/ui -v agnes-bench-pnpm-store:/pnpm-store -w /ui \
@@ -193,6 +210,18 @@ status() {
   curl -s -o /dev/null -w "engine %{http_code}\n" http://127.0.0.1:3000/health || true
 }
 
+reset() {
+  stop_agnes
+  docker exec agnes-bench-pg psql -U bench -c "DROP DATABASE IF EXISTS agnes_bench WITH (FORCE)" >/dev/null
+  docker exec agnes-bench-pg psql -U bench -c "CREATE DATABASE agnes_bench" >/dev/null
+  rm -rf "$STATE/data" "$STATE/pat" "$STATE/users.json" "$STATE/cbb_people.json"
+  mkdir -p "$STATE/data/state"
+  cp "$REPO/scripts/bench_memory/instance.yaml" "$STATE/data/state/instance.yaml"
+  agnes
+  bootstrap
+  status
+}
+
 down() {
   stop_agnes
   for id in $(docker ps -aq --filter name=agnes-kaisbx-); do docker rm -f "$id" >/dev/null; done
@@ -206,11 +235,13 @@ down() {
 cmd="${1:-}"
 shift || true
 KEY_FROM=""
+ENGINE_MODEL=""
 UI_REPO=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --key-from) KEY_FROM="$2"; shift 2 ;;
     --ui-repo) UI_REPO="$2"; shift 2 ;;
+    --engine-model) ENGINE_MODEL="$2"; shift 2 ;;
     *) usage ;;
   esac
 done
@@ -219,6 +250,7 @@ case "$cmd" in
   up)
     [ -n "$KEY_FROM" ] && [ -f "$KEY_FROM" ] && grep -q '^ANTHROPIC_API_KEY=' "$KEY_FROM" || usage
     [ -n "$UI_REPO" ] && [ -d "$UI_REPO/.git" ] || [ -f "$UI_REPO/.git" ] || usage
+    [ -n "$ENGINE_MODEL" ] || usage
     secrets
     postgres
     sandbox_image
@@ -228,6 +260,7 @@ case "$cmd" in
     bootstrap
     status
     ;;
+  reset) reset ;;
   down) down ;;
   status) status ;;
   *) usage ;;

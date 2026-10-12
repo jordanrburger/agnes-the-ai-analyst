@@ -38,6 +38,8 @@ class MemoryItem(Base):
         DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
     )
     retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    recheck_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (Index("idx_memory_items_status", "status"),)
 
@@ -94,4 +96,19 @@ class MemoryItemUsage(Base):
         PrimaryKeyConstraint("source", "thread_id", "item_id", "revision", "kind", name="pk_memory_item_usage"),
         CheckConstraint("kind IN ('delivered', 'retrieved')", name="ck_memory_item_usage_kind"),
         Index("idx_memory_item_usage_item_seen", "item_id", "first_seen_at"),
+    )
+
+
+class MemoryItemDismissal(Base):
+    __tablename__ = "memory_item_dismissals"
+
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
+    dismissed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "item_id", name="pk_memory_item_dismissals"),
+        Index("idx_memory_item_dismissals_item", "item_id"),
     )

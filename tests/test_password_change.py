@@ -196,14 +196,6 @@ class TestPasswordChange:
         assert resp.status_code == 400, resp.text
         assert "sso" in resp.text.lower() or "single sign-on" in resp.text.lower()
 
-    def test_no_password_hash_user_change_page_has_no_form(self, app_client, fresh_db):
-        uid = _seed_user("google-only-page@test.com", password=None)
-        token = _session_token(uid, "google-only-page@test.com")
-        resp = app_client.get("/auth/password/change", headers=_auth(token))
-        assert resp.status_code == 200, resp.text
-        assert 'id="pwchange-form"' not in resp.text
-        assert "single sign-on" in resp.text
-
     def test_csrf_required(self, app_client, fresh_db):
         uid = _seed_user("csrf-check@test.com", password="original-password-123")
         token = _session_token(uid, "csrf-check@test.com")

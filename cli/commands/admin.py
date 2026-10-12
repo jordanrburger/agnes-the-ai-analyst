@@ -22,6 +22,7 @@ from cli.commands.admin_group_source import admin_group_source_app
 from cli.commands.admin_issue import admin_issue_app
 from cli.commands.admin_jira import admin_jira_secret_app
 from cli.commands.admin_jobs import admin_jobs_app
+from cli.commands.admin_ai_key import admin_ai_key_app
 from cli.commands.admin_kai import admin_kai_app
 from cli.commands.admin_knowledge_packaging import packaging_app as admin_knowledge_packaging_app
 from cli.commands.admin_marketplace import admin_marketplace_app
@@ -81,6 +82,7 @@ admin_app.add_typer(
     help="Jira connector secrets: API token and webhook secret (write-only, vault-backed)",
 )
 admin_app.add_typer(admin_kai_app, name="kai", help="Kai agent engine settings: the E2B key and domain")
+admin_app.add_typer(admin_ai_key_app, name="ai-key", help="The AI features' key, kept in the server's vault")
 admin_app.add_typer(
     admin_support_secret_app,
     name="support-secret",
@@ -1032,6 +1034,18 @@ def update_table(
         data = resp.json()
         updated = data.get("updated") or sorted(payload.keys())
         typer.echo(f"Updated {table_id}: {', '.join(updated)}")
+        warnings = data.get("data_app_share_warnings") or []
+        for warning in warnings:
+            if warning.get("kind") == "linked":
+                typer.echo(
+                    f"Warning: linked app {warning['slug']} is shared and declares an affected package", err=True
+                )
+            else:
+                typer.echo(f"Warning: data app {warning['slug']} is shared in owner identity", err=True)
+        if warnings and data.get("hint"):
+            typer.echo(data["hint"], err=True)
+        if data.get("data_app_share_check") == "failed":
+            typer.echo("Warning: could not check which shared data apps this policy affects", err=True)
         return
     if resp.status_code == 404:
         typer.echo(f"Not registered: {table_id}", err=True)

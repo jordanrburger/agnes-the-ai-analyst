@@ -23,34 +23,12 @@ v96 schema) into the existing spawn-time `ChatProfile` mechanism
    module computing + recording the scope with no live seam honoring it
    (a gap closed in V1d, not V1b as originally planned — see
    ``docs/superpowers/specs/2026-07-25-agent-scope-live-enforcement-design.md``).
-   Live enforcement lives elsewhere: the broker mints an ``agent_session``
-   JWT for a narrowing agent (``app/api/broker.py::_mint_identity_jwt``),
-   the resolver turns it into an ``AgentPrincipal`` whose ``intersection`` is
-   ``resolve_agent_authority(agent_id)`` — the agent's OWN resolved
-   authority per ``agent_scope.granted_by`` (C2.2's D-C2 resolution;
-   ``src/agent_scope_intersection.py``, recomputed live per request) — and
-   the tables/marketplace/MCP seams honor that principal directly. This
-   module's snapshot and that live resolution are computed from the same
-   inputs (``agent_row`` + ``agent_scope`` rows) via the same mode→type
-   mapping, so they cannot drift out of agreement — see
-   ``tests/test_agent_scope_e2e.py::test_audit_snapshot_matches_enforced_intersection``.
 
 ``record_snapshot`` must never raise into the spawn path: a scope-snapshot
 write failure is an audit-trail gap, not a reason to fail the chat spawn
 the user is waiting on. All internals are wrapped in try/except with
 ``logger.exception`` so a repo error (or a malformed agent row) is logged
 and swallowed.
-
-**Snapshot growth note:** ``record_snapshot`` skips the write entirely for
-the default agent when all four scope modes are ``'all'`` — the seeded
-default agent's baseline shape. That row's effective scope is fully
-derivable from its ``*_mode`` columns alone (``{"plugins": "all", ...}``),
-so persisting one identical snapshot per web-chat spawn would otherwise
-accrue an unbounded, redundant `agent_scope_snapshots` row per session for
-every single user — O(spawns), not O(scope changes) — with zero audit
-value. Any deviation from that all-'all' shape (a non-default agent, or a
-defensively-possible 'selected' mode on a default row) still gets a row,
-since that *does* carry information worth auditing.
 
 3. ``materialize_memories`` (V1c Task 3) writes an agent's active memories
    into the session workdir *before* spawn — the same host-dir-then-
@@ -323,6 +301,15 @@ Locate the folder first, then search inside it:
 3. Read the file whole with `collection_file_read` rather than assembling an
    answer out of search excerpts.
 
+**Not every document sits in a client's folder.** Policies, templates, price
+lists, shared decks and one-off files often live outside any per-client
+folder, or in a different collection from the client folders, and
+`collection_get` lists one collection only. When you cannot name the folder,
+`collection_get` shows no matching `path`, or the search inside the folder
+comes back empty, drop `path_prefix` and `collection_id` and search
+everything you can access before you tell the user the document is not
+there.
+
 Two names collide constantly in real corpora — a client is also a vendor
 somewhere, an advisor on someone else's deal. Check the folder a hit came
 from before treating it as that client's own document.
@@ -335,12 +322,13 @@ that is NOT evidence the document is absent. Narrow the scope or use a more
 distinctive word; a plain retry fails identically.
 
 **Never offer scope you have not verified.** When you cannot find the
-document that should define a piece of work, say so and ask for it. Do not
-turn whatever the search did return into a menu of options — offering items
-pulled from an unapproved notes file as the scope reads as noise at best,
-and at worst gets an unapproved plan into a client-facing document. If you
-do use a file whose status you are unsure of, say what it is and that you
-could not confirm it.
+document that should define a piece of work, even after a search across
+everything you can access, say so and ask for it. Do not turn whatever the
+search did return into a menu of options — offering items pulled from an
+unapproved notes file as the scope reads as noise at best, and at worst gets
+an unapproved plan into a client-facing document. If you do use a file
+whose status you are unsure of, say what it is and that you could not
+confirm it.
 """
 
 #: General-question rails appended after :data:`DOCUMENT_SEARCH_RAILS`, ungated.
@@ -838,6 +826,7 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     # same as memory_write_mode='off': don't advertise a tool the sandbox
     # cannot use (the router guard still enforces regardless of this text).
     from app.instance_config import get_agent_profiles_enabled
+    from src.corporate_memory.explicit_capture import organization_capture_available
 
     memory_write_mode = agent_row.get("memory_write_mode") or "propose"
     if advertise_memory_write and memory_write_mode != "off" and get_agent_profiles_enabled():
@@ -861,6 +850,12 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
             '  -d \'{"content": "..."}\'\n'
             "```\n"
         )
+        if organization_capture_available():
+            lines.append(
+                "For a company-wide fact the user stated (a business rule, a definition), "
+                'add `"scope": "organization"`: it is queued for a reviewer, never saved directly, '
+                "so tell the user it is queued for review.\n"
+            )
     return "".join(lines)
 
 
@@ -1024,35 +1019,48 @@ def compute_effective_scope(agent_row: dict, scope_items: list[dict]) -> dict:
 
 
 def _is_default_all_scope(agent_row: dict) -> bool:
-    """True for the (only) default-agent shape that carries no audit
-    information: ``is_default`` truthy and every ``*_mode`` column is
-    ``'all'``. See the module docstring's snapshot-growth note."""
     if not agent_row.get("is_default"):
         return False
     return all(agent_row.get(mode_field) == "all" for mode_field in _MODE_FIELD_TO_SCOPE)
 
 
-def record_snapshot(session_id: str, agent_row: dict) -> None:
-    """Compute + persist an audit-only scope snapshot for this spawn.
+def _lookup_caller(caller_email: str | None) -> tuple[bool, dict | None]:
+    if not caller_email:
+        return False, None
+    try:
+        from src.repositories import users_repo
 
-    Skips the write for the default agent when its scope is fully-'all'
-    (see the module docstring's snapshot-growth note) — that case is
-    intentionally not an audit gap, just nothing worth recording.
+        return True, users_repo().get_by_email(caller_email)
+    except Exception:
+        logger.warning("agent scope snapshot: caller lookup failed — recording the agent's scope without a caller", exc_info=True)
+        return False, None
+
+
+def record_snapshot(session_id: str, agent_row: dict, caller_email: str | None = None) -> None:
+    """Compute + persist an audit-only scope snapshot for this spawn.
 
     Never raises — see the module docstring. A failure here (repo error,
     coordination hiccup, malformed row) is logged and swallowed so it can
     never take down the chat spawn that is waiting on this call.
     """
     try:
-        if _is_default_all_scope(agent_row):
-            return
-
+        from src.agent_scope_intersection import resolve_caller_authority
         from src.repositories import agents_repo
 
         agent_id = agent_row["id"]
+        caller_known, caller = _lookup_caller(caller_email)
+        shared = caller_known and (caller is None or str(caller["id"]) != str(agent_row.get("owner_user_id")))
+        if _is_default_all_scope(agent_row) and not shared:
+            return
+
         repo = agents_repo()
         scope_items = repo.get_scope(agent_id)
         effective_scope = compute_effective_scope(agent_row, scope_items)
+        if caller is not None:
+            effective_scope["caller_user_id"] = caller["id"]
+        if shared:
+            authority = resolve_caller_authority(agent_id, caller["id"]) if caller is not None else {}
+            effective_scope["caller_authority"] = {rt: sorted(ids) for rt, ids in authority.items()}
         repo.record_scope_snapshot(
             id=str(uuid4()),
             session_id=session_id,
@@ -1106,7 +1114,50 @@ def _memory_date(memory: dict) -> str:
     return text[:10] if text else "unknown-date"
 
 
-def _rendered_memories_with_count(agent_row: dict) -> tuple[str | None, int]:
+def memory_visible_to(memory: dict, owner_user_id: Any, reader_ids: list[str]) -> bool:
+    if not reader_ids:
+        return False
+    writer = memory.get("written_by_user_id")
+    shared = memory.get("shared_at") is not None
+    owner = str(owner_user_id) if owner_user_id is not None else None
+    return all(
+        shared or reader == owner or (writer is not None and reader == str(writer)) for reader in map(str, reader_ids)
+    )
+
+
+def memory_reader_ids(session: Any) -> list[str]:
+    try:
+        if getattr(session, "is_co_session", False):
+            from src.repositories import chat_session_participants_repo
+
+            live = [
+                p
+                for p in chat_session_participants_repo().get_session_participants(getattr(session, "id", ""))
+                if getattr(p, "left_at", None) is None
+            ]
+            if not all(p.user_id for p in live):
+                return []
+            return [str(p.user_id) for p in live]
+        email = getattr(session, "user_email", None)
+        if not email:
+            return []
+        from src.repositories import users_repo
+
+        user = users_repo().get_by_email(email)
+        return [str(user["id"])] if user and user.get("id") else []
+    except Exception:
+        logger.exception("agent memory: reader identity could not be resolved — delivering no memories")
+        return []
+
+
+def active_memories_for_readers(agent_row: dict, reader_ids: list[str]) -> list[dict]:
+    from src.repositories import agent_memories_repo
+
+    owner = agent_row.get("owner_user_id")
+    return [m for m in agent_memories_repo().list_active(agent_row["id"]) if memory_visible_to(m, owner, reader_ids)]
+
+
+def _rendered_memories_with_count(agent_row: dict, reader_ids: list[str]) -> tuple[str | None, int]:
     """``(document, count)`` for this agent's in-budget active memories —
     ``(None, 0)`` when there is nothing to write. Shared never-raises core of
     :func:`render_memories` and :func:`materialize_memories`."""
@@ -1115,9 +1166,7 @@ def _rendered_memories_with_count(agent_row: dict) -> tuple[str | None, int]:
         if not agent_id:
             return None, 0
 
-        from src.repositories import agent_memories_repo
-
-        memories = agent_memories_repo().list_active(agent_id)
+        memories = active_memories_for_readers(agent_row, reader_ids)
         if not memories:
             return None, 0
 
@@ -1138,7 +1187,7 @@ def _rendered_memories_with_count(agent_row: dict) -> tuple[str | None, int]:
         return None, 0
 
 
-def render_memories(agent_row: dict) -> str | None:
+def render_memories(agent_row: dict, reader_ids: list[str]) -> str | None:
     """Render this agent's in-budget active memories as the ``agent-memory.md``
     document, or ``None`` when there is nothing to write.
 
@@ -1151,10 +1200,10 @@ def render_memories(agent_row: dict) -> str | None:
     Same never-raises posture as :func:`materialize_memories`: any failure
     (repo error, malformed row) is logged and answered with ``None``.
     """
-    return _rendered_memories_with_count(agent_row)[0]
+    return _rendered_memories_with_count(agent_row, reader_ids)[0]
 
 
-def materialize_memories(agent_row: dict, session_dir: Path) -> int:
+def materialize_memories(agent_row: dict, session_dir: Path, reader_ids: list[str]) -> int:
     """Write this agent's active memories into the session workdir.
 
     Called from ``ChatManager._spawn_live`` at the same pre-spawn seam as
@@ -1179,7 +1228,7 @@ def materialize_memories(agent_row: dict, session_dir: Path) -> int:
 
         from app.chat.workdir import AGENT_MEMORY_FILENAME
 
-        rendered, count = _rendered_memories_with_count(agent_row)
+        rendered, count = _rendered_memories_with_count(agent_row, reader_ids)
         claude_dir = session_dir / ".claude"
         if rendered is None:
             if claude_dir.is_dir() and not claude_dir.is_symlink():

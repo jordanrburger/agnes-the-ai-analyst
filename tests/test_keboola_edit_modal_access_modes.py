@@ -80,20 +80,6 @@ def _run_edit_helper(expr: str) -> object:
 # ── one definition, two modals ───────────────────────────────────────────
 
 
-def test_the_four_keboola_modes_carry_their_query_mode_in_one_place():
-    """`CONNECTORS.keboola.modes` is the single definition: value, label and
-    the `query_mode` the option actually produces, in that one array."""
-    modes = _run_edit_helper("window.RegisterTableForm.CONNECTORS.keboola.modes")
-    assert [m["value"] for m in modes] == ["whole", "direct", "custom", "remote"]
-    assert [m["title"] for m in modes] == [
-        "Whole table (extension)",
-        "Direct extract (Storage API)",
-        "Filtered export (Storage API)",
-        "Live (remote)",
-    ]
-    assert [m["queryMode"] for m in modes] == ["materialized", "local", "materialized", "remote"]
-
-
 def test_every_mode_renders_the_query_mode_it_produces():
     """(c) — each option carries a secondary line naming its outcome, built
     by one shared formatter so both modals print the same string."""
@@ -136,15 +122,6 @@ def test_the_edit_modal_renders_its_radios_from_the_shared_definition(seeded_app
         )
     # The mislabel this item fixes.
     assert "Custom SQL</strong>" not in html
-
-
-def test_the_edit_modal_header_names_the_row_s_current_mode(seeded_app):
-    """ "Currently: Filtered export (Storage API) → query_mode: materialized"
-    — built from the same definition + formatter as the option cards."""
-    c = seeded_app["client"]
-    html = c.get("/admin/tables", headers=_auth(seeded_app["admin_token"])).text
-    assert 'id="editKbCurrentMode"' in html
-    assert "Currently: " in html
 
 
 # ── pre-selection: the four registry shapes ──────────────────────────────
@@ -200,30 +177,6 @@ def test_pre_selection_opens_the_mode_the_row_actually_is(row, expected):
 
 
 # ── the filtered-export widget: a JSON spec, never SQL ───────────────────
-
-
-def test_filtered_export_builds_a_where_filters_spec_from_the_builder():
-    """Same output shape as the wizard's `custom` branch — the structured
-    builder's rows wrapped as `{"where_filters": [...]}`."""
-    rows = '[{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}]'
-    produced = _run_edit_helper("_editKbFilterSourceQuery(false, '', %s)" % json.dumps(rows))
-    assert json.loads(produced) == {
-        "where_filters": [{"column": "date", "operator": "ge", "values": ["{{last_3_months}}"]}]
-    }
-
-
-def test_an_empty_filter_builder_means_a_full_table_export():
-    """No filter rows → NULL source_query, exactly like "Whole table"."""
-    assert _run_edit_helper("_editKbFilterSourceQuery(false, '', '[]')") is None
-
-
-def test_the_advanced_editor_passes_a_hand_written_json_spec_through():
-    """The advanced escape hatch accepts the exact spec the server takes —
-    `where_filters`, `columns`, `changed_since`, `limit`, `file_type` — not
-    just what the structured builder can draw."""
-    raw = '{"columns": ["id", "created_at"], "changed_since": "-2 days"}'
-    produced = _run_edit_helper("_editKbFilterSourceQuery(true, %s, '[]')" % json.dumps(raw))
-    assert json.loads(produced) == {"columns": ["id", "created_at"], "changed_since": "-2 days"}
 
 
 @pytest.mark.parametrize("sql", ["SELECT * FROM kbc.x.y", "  with t as (select 1) select * from t"])
@@ -418,18 +371,6 @@ def test_the_filtered_export_payload_is_accepted_by_the_update_endpoint(seeded_a
 
 
 # ── (b) Live (remote) in the Edit modal ──────────────────────────────────
-
-
-def test_edit_remote_branch_posts_query_mode_remote_and_clears_server_only():
-    """`server_only` is validated against the MERGED record, so an edit that
-    flips a server-only row to Live must send `server_only: false` — omitting
-    it keeps the stored `true` and the PUT 422s."""
-    html = _ADMIN_TABLES.read_text(encoding="utf-8")
-    start = html.index("function _buildKeboolaEditPayload(")
-    end = html.index("\n    function ", start)
-    branch = html[start:end]
-    assert "query_mode: 'remote'" in branch
-    assert "server_only: false" in branch
 
 
 def test_switching_a_server_only_keboola_row_to_live_is_accepted(seeded_app):

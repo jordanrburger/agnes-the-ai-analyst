@@ -1,6 +1,6 @@
 # Manual acceptance runbook — Sarah's day one
 
-> Human-driven version of `test_sarah_day_one.py`. Use this when you want to
+> Use this when you want to
 > verify a fresh Agnes deployment by hand before flipping `chat.enabled: true`
 > on a customer instance. **About 30 minutes** end-to-end.
 >

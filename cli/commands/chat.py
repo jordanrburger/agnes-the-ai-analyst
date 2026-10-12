@@ -60,9 +60,10 @@ from typer.core import TyperGroup
 from cli.api_paths import encode_segment
 from cli.auth_errors import AuthError, emit
 from cli.client import AgnesTransportError, ApiSseError, api_get, api_post, api_post_sse
-from cli.config import conversation_link
 from cli.client import api_delete as _sandbox_api_delete
+from cli.config import conversation_link
 from cli.error_render import agent_not_found_access_hint, render_error
+from cli.lib.upload_name import safe_upload_name
 from cli.query_hints import chat_session_not_found_hint
 from cli.session_handoff import announce_session
 from cli.v2_client import V2ClientError, api_delete, api_get_json, api_get_stream, api_put_json
@@ -336,6 +337,73 @@ def chat_cost(
         typer.echo(f"  note: {note}")
 
 
+_STOP_EXEC_STATES = ("reserved", "delivered", "ambiguous")
+_STOP_MAX_TURNS = 8
+
+
+@chat_app.command("stop")
+def chat_stop(
+    chat_id: str = typer.Argument(..., help="Conversation id, e.g. from the /chats page URL."),
+    turn: list[str] = typer.Option(
+        [], "--turn", help="Turn id to stop; repeat for several. Default: every turn running or queued now."
+    ),
+    as_json: bool = typer.Option(False, "--json", help="Emit raw JSON."),
+) -> None:
+    """Ask the server to stop the running answer of one of YOUR conversations.
+
+    Mirrors ``POST /api/chat/sessions/<chat_id>/turns/cancel``. Works without
+    a live socket. A turn reports ``requested`` until the server has proof its
+    execution is over, and only then ``stopped`` — run the command again, or
+    watch the page, to see the confirmation. 404 if the conversation isn't
+    yours (or doesn't exist).
+    """
+    base = f"/api/chat/sessions/{encode_segment(chat_id)}"
+    turn_ids = list(dict.fromkeys(turn))
+    if len(turn_ids) > _STOP_MAX_TURNS:
+        typer.echo(f"Error: at most {_STOP_MAX_TURNS} --turn ids per request, got {len(turn_ids)}.", err=True)
+        raise typer.Exit(2)
+    if not turn_ids:
+        status = api_get(f"{base}/status")
+        if status.status_code == 404:
+            typer.echo(f"Error (404): {chat_session_not_found_hint()}", err=True)
+            raise typer.Exit(1)
+        if status.status_code != 200:
+            _fail(status)
+        body = status.json()
+        turn_ids = [t["turn_id"] for t in (body.get("turns") or []) if t.get("exec_state") in _STOP_EXEC_STATES]
+        if not turn_ids and not body.get("durable") and body.get("state") in ("running", "possibly_running"):
+            typer.echo(
+                "Error: this instance does not track turns (durable chat turns are off), so the CLI cannot stop "
+                "this answer. Stop it from the web page.",
+                err=True,
+            )
+            raise typer.Exit(1)
+        if not turn_ids:
+            for item in status.json().get("turns") or []:
+                if item.get("stop") == "unconfirmed":
+                    typer.echo(f"  {item.get('turn_id')}: Stop not confirmed - the answer may still be running")
+            typer.echo("Nothing is running in this conversation.")
+            return
+    data: dict = {"turns": []}
+    for start in range(0, len(turn_ids), _STOP_MAX_TURNS):
+        resp = api_post(f"{base}/turns/cancel", json={"turn_ids": turn_ids[start : start + _STOP_MAX_TURNS]})
+        if resp.status_code == 404:
+            typer.echo(f"Error (404): {chat_session_not_found_hint()}", err=True)
+            raise typer.Exit(1)
+        if resp.status_code not in (200, 202):
+            _fail(resp)
+        part = resp.json()
+        data = {**part, "turns": [*data["turns"], *(part.get("turns") or [])]}
+    if as_json:
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+    for item in data.get("turns") or []:
+        label = "Stop not confirmed" if item.get("state") == "unconfirmed" else item.get("state")
+        typer.echo(f"  {item.get('turn_id')}: {label}")
+    if any(item.get("state") == "requested" for item in data.get("turns") or []):
+        typer.echo("Stop requested — not confirmed until the server has proof the answer has ended.")
+
+
 @chat_app.command("upload")
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
@@ -397,7 +465,7 @@ def chat_upload(
     with file.open("rb") as fh:
         resp = api_post(
             "/api/chat/uploads",
-            files={"file": (file.name, fh, _guess_content_type(file))},
+            files={"file": (safe_upload_name(file.name), fh, _guess_content_type(file))},
             data=data,
         )
 
@@ -1935,6 +2003,10 @@ _PROMPT_POLL_S = 0.2
 
 def _run_interactive(session_id: str, label: str, *, owned: bool, history: list[dict] | None = None) -> None:
     typer.echo(f"Chatting with '{label}' — session {session_id}.")
+    if not owned:
+        link = conversation_link(None, session_id)
+        if link:
+            typer.echo(f"Open in the browser: {link}")
     typer.echo("Type a message and press enter. /exit or Ctrl-D to quit; Ctrl-C cancels an in-flight turn.")
     if history:
         _print_resume_history(history)

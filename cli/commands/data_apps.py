@@ -65,7 +65,7 @@ call replaces the whole audience list, it never adds to it.
 
 ``set-identity`` sets which identity the app's own server-side data calls run
 as (``owner`` — the creator, today's default — or ``viewer`` — the caller
-currently loading the app), and redeploys the app when it's already running.
+currently loading the app), and redeploys the app when it's already running. A draft inherits its parent app's data identity when it is created and follows later changes to it.
 Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
 instance answers a typed 501, surfaced as a friendly message.
 

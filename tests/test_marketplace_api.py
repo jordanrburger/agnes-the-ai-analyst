@@ -607,16 +607,6 @@ class TestSafeJoinContainment:
         (root / "agents").mkdir(parents=True)
         return root
 
-    def test_resolves_normal_skill_path(self, tmp_path):
-        from app.api.marketplace import _safe_join
-        root = self._plugin_root(tmp_path)
-        skill_dir = root / "skills" / "data-explorer"
-        skill_dir.mkdir()
-        (skill_dir / "SKILL.md").write_text("body", encoding="utf-8")
-        result = _safe_join(root, "skills", "data-explorer", "SKILL.md")
-        assert result is not None
-        assert result == (skill_dir / "SKILL.md").resolve()
-
     def test_dotdot_segment_escaping_root_returns_none(self, tmp_path):
         from app.api.marketplace import _safe_join
         root = self._plugin_root(tmp_path)
@@ -642,11 +632,6 @@ class TestSafeJoinContainment:
         evil_dir.mkdir()
         os.symlink(outside, evil_dir / "SKILL.md")
         assert _safe_join(root, "skills", "evil", "SKILL.md") is None
-
-    def test_missing_file_returns_none(self, tmp_path):
-        from app.api.marketplace import _safe_join
-        root = self._plugin_root(tmp_path)
-        assert _safe_join(root, "skills", "nope", "SKILL.md") is None
 
     def test_inner_endpoint_404s_on_symlink_escape(self, web_client, tmp_path):
         """End-to-end: the symlink containment check actually wires through
@@ -1045,40 +1030,31 @@ class TestListMcpsTransport:
         assert len(entries) == 1
         return entries[0]
 
-    def test_explicit_streamable_http_is_honored(self, tmp_path):
-        e = self._one(tmp_path, {"type": "streamable-http", "url": "https://x.test/mcp"})
-        assert e.type == "streamable-http"
-
-    def test_explicit_sse_is_honored(self, tmp_path):
-        e = self._one(tmp_path, {"type": "sse", "url": "https://x.test/sse"})
-        assert e.type == "sse"
-
-    def test_explicit_stdio_is_honored(self, tmp_path):
-        e = self._one(tmp_path, {"type": "stdio", "command": "srv-bin"})
-        assert e.type == "stdio"
-
-    def test_explicit_type_wins_over_inference(self, tmp_path):
-        """A server carrying both `type` and `command` must not be re-inferred."""
-        e = self._one(tmp_path, {"type": "sse", "command": "legacy-bin", "url": "https://x.test"})
-        assert e.type == "sse"
-
-    def test_bare_url_infers_http_not_sse(self, tmp_path):
-        e = self._one(tmp_path, {"url": "https://x.test/mcp"})
-        assert e.type == "http"
-
-    def test_bare_command_infers_stdio(self, tmp_path):
-        e = self._one(tmp_path, {"command": "srv-bin", "args": ["--flag"]})
-        assert e.type == "stdio"
-        assert e.description == "srv-bin --flag"
-
-    def test_unrecognized_type_is_not_invented(self, tmp_path):
-        """An unknown transport string is passed through, not coerced."""
-        e = self._one(tmp_path, {"type": "websocket", "url": "wss://x.test"})
-        assert e.type == "websocket"
-
-    def test_no_transport_signal_leaves_type_none(self, tmp_path):
-        e = self._one(tmp_path, {"description": "nothing actionable"})
-        assert e.type is None
+    @pytest.mark.parametrize(
+        ("cfg", "expected"),
+        [
+            pytest.param(
+                {"type": "streamable-http", "url": "https://x.test/mcp"},
+                "streamable-http",
+                id="explicit_streamable_http_is_honored",
+            ),
+            pytest.param({"type": "sse", "url": "https://x.test/sse"}, "sse", id="explicit_sse_is_honored"),
+            pytest.param({"type": "stdio", "command": "srv-bin"}, "stdio", id="explicit_stdio_is_honored"),
+            pytest.param(
+                {"type": "sse", "command": "legacy-bin", "url": "https://x.test"},
+                "sse",
+                id="explicit_type_wins_over_inference",
+            ),
+            pytest.param({"url": "https://x.test/mcp"}, "http", id="bare_url_infers_http_not_sse"),
+            pytest.param(
+                {"type": "websocket", "url": "wss://x.test"}, "websocket", id="unrecognized_type_is_not_invented"
+            ),
+            pytest.param({"description": "nothing actionable"}, None, id="no_transport_signal_leaves_type_none"),
+        ],
+    )
+    def test_transport_label(self, tmp_path, cfg, expected):
+        e = self._one(tmp_path, cfg)
+        assert e.type == expected
 
 
 

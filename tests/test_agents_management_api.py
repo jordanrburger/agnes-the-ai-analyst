@@ -199,31 +199,18 @@ def test_token_requires_selected_modes(mgmt_client, default_agent_id, selected_a
 # ---------------------------------------------------------------------------
 
 
-def test_create_slug_invalid_format(mgmt_client):
-    r = mgmt_client.post("/api/v1/agents", json={"name": "Bad", "slug": "Not_Valid!"})
+@pytest.mark.parametrize(
+    ("name", "slug", "code"),
+    [
+        pytest.param("Bad", "Not_Valid!", "invalid_slug", id="invalid_format"),
+        pytest.param("Default-ish", "default", "slug_reserved", id="reserved"),
+        pytest.param("Collision", "a7db705e-a711-402a-be8a-db292cb8c880", "invalid_slug", id="uuid_shaped"),
+    ],
+)
+def test_create_refuses_slug(mgmt_client, name, slug, code):
+    r = mgmt_client.post("/api/v1/agents", json={"name": name, "slug": slug})
     assert r.status_code == 400
-    assert r.json()["detail"]["code"] == "invalid_slug"
-
-
-def test_create_slug_reserved(mgmt_client):
-    r = mgmt_client.post("/api/v1/agents", json={"name": "Default-ish", "slug": "default"})
-    assert r.status_code == 400
-    assert r.json()["detail"]["code"] == "slug_reserved"
-
-
-def test_create_explicit_uuid_shaped_slug_rejected(mgmt_client):
-    """TEAG-220 (Devin review on PR #2865): `get_runnable_by_slug` checks the
-    caller's own slug namespace before falling back to an id lookup, so an
-    owned slug shaped like some OTHER agent's real id (always
-    `str(uuid.uuid4())`) would silently run THIS agent instead of the one a
-    caller meant to address by that id. Reject the shape outright at
-    create."""
-    r = mgmt_client.post(
-        "/api/v1/agents",
-        json={"name": "Collision", "slug": "a7db705e-a711-402a-be8a-db292cb8c880"},
-    )
-    assert r.status_code == 400
-    assert r.json()["detail"]["code"] == "invalid_slug"
+    assert r.json()["detail"]["code"] == code
 
 
 def test_create_with_uuid_shaped_name_does_not_auto_derive_a_colliding_slug(mgmt_client):

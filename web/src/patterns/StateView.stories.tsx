@@ -48,7 +48,7 @@ export const Failed: Story = {
   args: {
     state: 'failed',
     message: 'Could not load data packages. The server returned 500.',
-    action: <Button variant="outline">Retry</Button>,
+    action: <Button variant="secondary">Retry</Button>,
   },
 }
 

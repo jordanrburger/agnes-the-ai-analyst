@@ -40,7 +40,7 @@ function DataAppsIndexRoute() {
 
   return (
     <IndexPage
-      header={{ eyebrow: 'Data Apps', title: 'Data apps', subtitle: SUBTITLE }}
+      header={{ eyebrow: 'Data apps', title: 'Data apps', subtitle: SUBTITLE }}
       query={{
         data: page.data?.apps,
         isPending: page.isPending,

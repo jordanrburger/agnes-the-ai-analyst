@@ -228,6 +228,28 @@ class TestStrictJsonSchema:
         _strict_json_schema(schema)
         assert "additionalProperties" not in schema
 
+    def test_drops_the_constraints_anthropic_rejects_and_keeps_property_names(self):
+        from connectors.llm.anthropic_provider import _strict_json_schema
+        from src.corporate_memory.check_drafting import DRAFT_SCHEMA
+
+        out = _strict_json_schema(DRAFT_SCHEMA)
+        assert "maxItems" not in out["properties"]["checks"]
+        assert (
+            out["properties"]["checks"]["items"]["required"]
+            == DRAFT_SCHEMA["properties"]["checks"]["items"]["required"]
+        )
+        named = _strict_json_schema(
+            {
+                "type": "object",
+                "properties": {"maximum": {"type": "integer", "minimum": 1}, "tags": {"type": "array", "minItems": 1}},
+            }
+        )
+        assert named["properties"]["maximum"] == {"type": "integer"}
+        assert named["properties"]["tags"]["minItems"] == 1
+        literal = {"maximum": 5, "type": "object", "properties": {}}
+        kept = _strict_json_schema({"type": "object", "properties": {}, "const": literal, "enum": [literal]})
+        assert kept["const"] == literal and kept["enum"] == [literal]
+
     def test_non_object_schemas_untouched(self):
         from connectors.llm.anthropic_provider import _strict_json_schema
 
@@ -1007,20 +1029,16 @@ class TestOpenAICompatExtractor:
 class TestURLSanitization:
     """Tests for URL sanitization in logging."""
 
-    def test_sanitize_url_removes_path(self):
-        """Sanitized URL has no path component."""
-        result = _sanitize_url("https://api.example.com/v1/chat/completions")
-        assert result == "https://api.example.com"
-
-    def test_sanitize_url_removes_query(self):
-        """Sanitized URL has no query params."""
-        result = _sanitize_url("https://api.example.com/v1?token=secret123")
-        assert result == "https://api.example.com"
-
-    def test_sanitize_url_preserves_port(self):
-        """Sanitized URL preserves port number."""
-        result = _sanitize_url("http://localhost:8080/v1")
-        assert result == "http://localhost:8080"
+    @pytest.mark.parametrize(
+        ("url", "expected"),
+        [
+            pytest.param("https://api.example.com/v1/chat/completions", "https://api.example.com", id="path"),
+            pytest.param("https://api.example.com/v1?token=secret123", "https://api.example.com", id="query"),
+            pytest.param("http://localhost:8080/v1", "http://localhost:8080", id="port"),
+        ],
+    )
+    def test_sanitize_url(self, url, expected):
+        assert _sanitize_url(url) == expected
 
 
 # ===================================================================
@@ -1031,28 +1049,17 @@ class TestURLSanitization:
 class TestExtractJsonFromText:
     """Tests for the text-based JSON extraction helper."""
 
-    def test_direct_json(self):
-        """Plain JSON parses directly."""
-        result = _extract_json_from_text('{"key": "value"}')
-        assert result == {"key": "value"}
-
-    def test_markdown_fence_json(self):
-        """JSON wrapped in ```json fences is extracted."""
-        text = '```json\n{"key": "value"}\n```'
-        result = _extract_json_from_text(text)
-        assert result == {"key": "value"}
-
-    def test_markdown_fence_no_lang(self):
-        """JSON wrapped in ``` fences (no language) is extracted."""
-        text = '```\n{"key": "value"}\n```'
-        result = _extract_json_from_text(text)
-        assert result == {"key": "value"}
-
-    def test_brace_extraction_fallback(self):
-        """Fallback: extract JSON between first { and last }."""
-        text = 'Here is the result: {"key": "value"} -- done'
-        result = _extract_json_from_text(text)
-        assert result == {"key": "value"}
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param('{"key": "value"}', id="direct"),
+            pytest.param('```json\n{"key": "value"}\n```', id="fence-json"),
+            pytest.param('```\n{"key": "value"}\n```', id="fence-no-lang"),
+            pytest.param('Here is the result: {"key": "value"} -- done', id="brace"),
+        ],
+    )
+    def test_extracts(self, text):
+        assert _extract_json_from_text(text) == {"key": "value"}
 
     def test_no_json_raises_format_error(self):
         """No valid JSON raises LLMFormatError."""

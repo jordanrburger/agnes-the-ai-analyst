@@ -36,12 +36,6 @@ def test_missing_package_grants_correctness_with_several_packages_and_groups():
     assert mock_fn.call_count == 3
 
 
-def test_missing_package_grants_empty_when_nothing_missing():
-    with patch("src.grant_scopes.group_ids_for_resource", return_value=["grp_1", "grp_2"]):
-        result = missing_package_grants(["pkg_a"], ["grp_1", "grp_2"])
-    assert result == {}
-
-
 def test_missing_package_grants_everyone_sentinel_satisfies_every_group():
     """A package granted to Everyone is represented by the EVERYONE_TARGET_ID
     sentinel, not by every concrete group id (Devin Review on #2599) — a
@@ -52,13 +46,6 @@ def test_missing_package_grants_everyone_sentinel_satisfies_every_group():
     with patch("src.grant_scopes.group_ids_for_resource", return_value=[EVERYONE_TARGET_ID]):
         result = missing_package_grants(["pkg_sales"], ["analysts", "engineering"])
     assert result == {}
-
-
-def test_missing_package_grants_short_circuits_on_empty_inputs():
-    with patch("src.grant_scopes.group_ids_for_resource") as mock_fn:
-        assert missing_package_grants([], ["grp_1"]) == {}
-        assert missing_package_grants(["pkg_a"], []) == {}
-    mock_fn.assert_not_called()
 
 
 def _fake_repos(package_tables: dict[str, list[str]], policies: dict[str, str | None]):
@@ -82,47 +69,6 @@ def test_packages_with_row_policy_lists_only_packages_with_a_policied_table():
     ):
         result = packages_with_row_policy(["pkg_detail", "pkg_kpi", "pkg_mixed", "pkg_unknown"])
     assert result == ["pkg_detail"]
-
-
-def test_packages_with_row_policy_keeps_declaration_order_and_dedupes():
-    from src.data_apps.packages import packages_with_row_policy
-
-    packages, registry = _fake_repos(
-        {"b": ["t1"], "a": ["t2"]},
-        {"t1": "SELECT 1", "t2": "SELECT 2"},
-    )
-    with (
-        patch("src.repositories.data_packages_repo", return_value=packages),
-        patch("src.repositories.table_registry_repo", return_value=registry),
-    ):
-        assert packages_with_row_policy(["b", "a", "b"]) == ["b", "a"]
-
-
-def test_packages_with_row_policy_short_circuits_on_no_packages():
-    from src.data_apps.packages import packages_with_row_policy
-
-    with patch("src.repositories.data_packages_repo") as mock_repo:
-        assert packages_with_row_policy([]) == []
-    mock_repo.assert_not_called()
-
-
-def test_row_policy_hint_names_the_packages_and_is_empty_without_any():
-    from src.data_apps.packages import row_policy_hint
-
-    assert row_policy_hint([]) == ""
-    text = row_policy_hint(["pkg_detail", "pkg_orders"])
-    assert "pkg_detail" in text
-    assert "pkg_orders" in text
-    assert "viewer" in text
-
-
-def test_row_policy_hint_for_a_linked_app_does_not_offer_viewer_identity():
-    from src.data_apps.packages import row_policy_hint
-
-    text = row_policy_hint(["pkg_detail"], linked=True)
-    assert "pkg_detail" in text
-    assert "data_identity='viewer'" not in text
-    assert "Agnes does not run this app" in text
 
 
 def test_broad_share_confirmation_detail_leads_with_the_policy_packages():

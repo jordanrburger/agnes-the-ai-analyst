@@ -19,12 +19,17 @@ write, and `SCHEMA_VERSION` must not move.
    def downgrade() -> None: ...  # exact inverse
    ```
 
-2. Append the new revision id on its own line to
-   `migrations/shipped_revision_ids.txt` — the append-only manifest of
-   every id that ever shipped (issue #2086). `tests/test_alembic_revision_
-   ratchet.py` fails until the line is there, and it is NOT in the
-   impacted lane's selection for a migration-only diff, so do it now,
-   not after CI.
+2. Run `python3 scripts/dev/renumber_migration.py`. It creates the empty
+   marker file `migrations/shipped/<revision_id>` — the append-only directory
+   of every id that ever shipped (issue #2086) — and rewrites the one line of
+   `migrations/HEAD` to the new id, re-parenting your revision first if `main`
+   moved. `tests/test_alembic_revision_ratchet.py` (smoke set) fails until
+   both are there. When `migrations/HEAD` later conflicts with `main`, another
+   PR took your parent: merge `main` and run the same command — it renumbers
+   only your branch's own revisions, never one `main` already has, and
+   writes a boot repair in `migrations/renumbered/` for every old id a remote
+   branch carries, since its dev image may have applied it. See
+   `docs/migrations.md` → "Two pull requests on the same parent".
 3. Update `src/db_pg.py` `Base.metadata` (the SQLAlchemy models) to match
    the new structural change — same as always.
 4. Build the repository **PG-only**: `src/repositories/<name>_pg.py`, no
@@ -62,8 +67,9 @@ write, and `SCHEMA_VERSION` must not move.
 ## Steps
 
 1. A new table/column needs no test of its own; the Alembic roundtrip and drift gates in step 5 cover it.
-2. Alembic: new revision (up + down), chained to head; append its id to
-   `migrations/shipped_revision_ids.txt`.
+2. Alembic: new revision (up + down), chained to head; then run
+   `python3 scripts/dev/renumber_migration.py`, which adds the empty marker
+   file `migrations/shipped/<revision_id>` and rewrites `migrations/HEAD`.
 3. Update `src/db_pg.py` `Base.metadata`.
 4. Do NOT touch `src/db.py` / `SCHEMA_VERSION`.
 5. Green `test_db_schema_version_frozen.py` + `test_alembic_roundtrip.py`

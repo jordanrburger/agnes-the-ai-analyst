@@ -769,7 +769,7 @@ class TestInviteEmailDelivery:
         (plain HTTP) where navigator.clipboard may be undefined (#681)."""
         token = _seed_admin()
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
@@ -783,7 +783,7 @@ class TestInviteEmailDelivery:
         is not configured (#681)."""
         token = _seed_admin()
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200

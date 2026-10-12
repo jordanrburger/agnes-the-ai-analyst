@@ -157,7 +157,7 @@ def test_kai_transport_agent_of_an_admin_is_gated_on_grants(seeded_app):
 
     # No agent resolved → the owner's own admin authority, unchanged.
     with _upstream("app.api.mcp.tools_generator.call_tool_async"):
-        assert _call(None) == "ok"
+        assert _call(None).content[0].text == "ok"
     assert f"ping_{tag}" in _allowed_passthrough_names(owner_id)
 
 

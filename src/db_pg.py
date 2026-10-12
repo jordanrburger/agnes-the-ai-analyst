@@ -23,9 +23,11 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import functools
+import json
 import os
 import threading
 import time
+from pathlib import Path
 from typing import Iterator, Optional, TypedDict
 
 import sqlalchemy as sa
@@ -442,14 +444,7 @@ class _RenumberedRevisionRepair(TypedDict):
 #: the CURRENT chain — what ``alembic_version`` is re-stamped to once that
 #: DDL has landed, since a database that has both is schema-equivalent to
 #: one that walked the current chain in the current order.
-#:
-#: ``ensure_pg_at_head()`` applies a matching entry automatically at
-#: startup; ``assert_pg_at_head()`` never does — it only names the repair
-#: (see its STRANDED message). This map is append-only, like
-#: ``migrations/shipped_revision_ids.txt``: a past renumbering incident
-#: stays listed forever, because an operator's database may still be
-#: sitting on the stranded id years later.
-RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
+CATALOGED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
     "0077_facts_ingest_runs": _RenumberedRevisionRepair(
         apply=("0077_ontology_drafts",),
         stamp="0078_facts_ingest_runs",
@@ -512,6 +507,23 @@ RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
         ),
         stamp="0185_chat_session_origin",
     ),
+}
+
+
+RENUMBERED_REPAIRS_DIR = Path(__file__).resolve().parent.parent / "migrations" / "renumbered"
+
+
+def load_renumbered_revision_repairs(directory: Path) -> dict[str, _RenumberedRevisionRepair]:
+    repairs: dict[str, _RenumberedRevisionRepair] = {}
+    for path in sorted(directory.glob("*.json")):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        repairs[path.stem] = _RenumberedRevisionRepair(apply=tuple(data["apply"]), stamp=data["stamp"])
+    return repairs
+
+
+RENUMBERED_REVISION_REPAIRS: dict[str, _RenumberedRevisionRepair] = {
+    **load_renumbered_revision_repairs(RENUMBERED_REPAIRS_DIR),
+    **CATALOGED_REVISION_REPAIRS,
 }
 
 

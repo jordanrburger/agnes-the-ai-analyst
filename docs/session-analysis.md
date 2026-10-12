@@ -328,11 +328,11 @@ pseudonymized mode for it.
 
 ## Memory signals
 
-While the switch is on, the legacy `corporate_memory` section is hidden from
-`/admin/server-config` (`app/instance_config.py::legacy_corporate_memory_enabled`).
-The legacy extraction pipeline it used to retire — the `CLAUDE.local.md`
-collector, the transcript verification detector, next-action mining and memory
-mining — has been removed (#3838).
+The legacy corporate memory this switch used to retire — the `CLAUDE.local.md`
+collector, the transcript verification detector, next-action mining, memory
+mining, the `knowledge_items` store and the `corporate_memory` settings
+section — has been removed (#3838). With the switch off, no corporate memory
+is delivered.
 
 With `corporate_memory_v2.enabled` on (`instance.yaml`, off by default,
 Postgres-only), facet extraction runs the signals prompt version
@@ -345,9 +345,13 @@ something the answer depended on) and `knowledge_missing` (the organization has
 not decided or written down something the conversation needed; its subject is
 the open question). The prompt also lists what is not knowledge: what the
 assistant read from a written source and used as written, the state of the
-workspace (what is registered, synced or permitted, how the tools work), the
+workspace (what is registered, synced or permitted, how the tools work), what a
+document collection, knowledge base or fact graph contains, lacks or gets wrong,
+how an app, tool, pipeline or outside service behaved when the assistant used
+it (bugs included; a rule the user states about how the organization's own data
+arrives or is processed is still a signal), the
 results of one analysis, one-off details of a deal, the assistant's unconfirmed
-assumptions, refused requests and formatting preferences. Its transcript lines carry
+assumptions and guesses, refused requests and formatting preferences. Its transcript lines carry
 a `[tN]` turn marker (`src/session_analysis/prompt.py::render_marked_transcript`)
 so a signal can cite which turn it came from. With the switch off, extraction
 keeps prompt version 1, unchanged, with no `knowledge_signals` and no turn
@@ -365,7 +369,10 @@ instance with the switch on, and only there. Each
 (`src/corporate_memory/signal_pass.py`) that re-reads just the cited turns and
 produces a verbatim `evidence_quote` — checked against the excerpt text, never
 accepted on the model's word alone — plus a short `statement` and an
-`audience_hint`. Three more checks run in code rather than in the prompt: a
+`audience_hint`. The call is also given the subjects of the conversation's
+other excerptable entries, which are captured as their own signals, so two
+lessons taught in one message become two signals rather than one signal
+holding both and a duplicate. Three more checks run in code rather than in the prompt: a
 `user_taught` or `user_corrected` signal is dropped unless its quote comes from
 a user turn; a statement is dropped when it carries a number of 10 or more that
 the excerpt does not contain (so an invented fee or range cannot be stored);

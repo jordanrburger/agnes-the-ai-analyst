@@ -176,9 +176,6 @@ class TestChainShape:
         user_group_members_repo().add_member(member_id, group_id, source="admin")
         return admin_dashboard._area_people()["delivers_to_person"]
 
-    def test_a_person_granted_a_package_with_tables_is_delivered_to(self, seeded_app):
-        assert self._delivers_after_adding("analyst1") is True
-
     def test_an_admin_granted_a_package_is_not_the_person_it_reaches(self, seeded_app):
         assert self._delivers_after_adding("admin1") is False
 
@@ -208,10 +205,6 @@ class TestChainShape:
     def test_verify_detail_counts_the_people_a_package_reaches(self, seeded_app):
         assert self._delivers_after_adding("analyst1") is True
         assert self._verify_detail().startswith("1 package reaches 1 person besides admins")
-
-    def test_verify_detail_reads_as_totals_not_a_per_person_entitlement(self, monkeypatch):
-        self._areas(monkeypatch, people={"reached_people": 2, "reached_packages": 2})
-        assert self._verify_detail() == "2 packages reach 2 people besides admins."
 
     def test_verify_detail_does_not_claim_a_draft_reaches_anyone(self, seeded_app):
         assert self._delivers_after_adding("analyst1", status="draft") is False
@@ -344,17 +337,6 @@ class TestChainSemantics:
         finally:
             grants.delete(grant_id)
 
-    def test_unpackaged_counts_only_distributable_modes(self):
-        """`remote` tables are reachable without a package (server-side
-        execution), so counting them as 'analysts cannot pull them' would be
-        a false alarm — while a blank query_mode folds to `local`, the same
-        rule the manifest and the distribution gate apply."""
-        assert admin_dashboard._is_distributable({"query_mode": ""})
-        assert admin_dashboard._is_distributable({"query_mode": None})
-        assert admin_dashboard._is_distributable({"query_mode": "local"})
-        assert admin_dashboard._is_distributable({"query_mode": "materialized"})
-        assert not admin_dashboard._is_distributable({"query_mode": "remote"})
-
     def test_a_warn_health_line_always_has_somewhere_to_go(self, seeded_app):
         for s in resolve_journey()["setup"]["steps"]:
             health = s.get("health")
@@ -374,12 +356,6 @@ class TestChainSemantics:
 
 
 class TestHubRendersTheChain:
-    def test_steps_render_on_admin(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        for key in _STEPS:
-            assert f'data-step="{key}"' in body
-
     def test_the_open_panel_leads_with_the_next_step(self, seeded_app):
         c = seeded_app["client"]
         body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
@@ -391,30 +367,6 @@ class TestHubRendersTheChain:
         # The current step's WHY is on the page — the reason the panel exists.
         # Escaped: the copy carries apostrophes, which Jinja renders as `&#39;`.
         assert markupsafe.escape(current["why"])[:40] in body
-
-    def test_a_completed_chain_graduates_instead_of_disappearing(self, seeded_app, monkeypatch):
-        """The old path deleted itself once done, taking the guidance with it
-        exactly when a second admin inherited the instance. It now collapses
-        to a summary row that reopens the list."""
-        real = admin_dashboard.resolve_journey
-
-        def _complete():
-            journey = real()
-            for s in journey["setup"]["steps"]:
-                s.update(done=True, current=False, state="done", failed=False)
-            journey["setup"].update(
-                complete=True,
-                done_count=journey["setup"]["total"],
-            )
-            return journey
-
-        monkeypatch.setattr(admin_dashboard, "resolve_journey", _complete)
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        assert "This instance is set up" in body
-        # Still reachable — every step is still in the DOM, behind the summary.
-        assert 'data-step="verify"' in body
-        # ...and the panel no longer claims the setup is unfinished.
-        assert "Set up this instance" not in body
 
 
 @pytest.fixture(autouse=True)

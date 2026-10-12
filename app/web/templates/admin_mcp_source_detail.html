@@ -1,5 +1,5 @@
 {% extends "base_admin.html" %}
-{% block title %}MCP source detail — {{ config.INSTANCE_NAME }}{% endblock %}
+{% block title %}{% if source_missing %}MCP source not found{% else %}MCP source detail{% endif %} — {{ config.INSTANCE_NAME }}{% endblock %}
 
 {% block head_extra %}
 {# The edit form's three `<select>`s (transport/scope/auth-method) each get
@@ -93,7 +93,7 @@
   .src-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     margin-bottom: 18px;
     overflow: hidden;
   }
@@ -239,10 +239,16 @@
 {% endblock %}
 
 {% block admin_content %}
+{% if source_missing %}
+{% import "macros/_state.html" as state %}
+<a class="src-back" href="/admin/mcp-sources">&larr; All MCP sources</a>
+{{ state.panel('nothing_found', "This MCP source doesn't exist",
+               body='It may have been removed, or the link has a typo.') }}
+{% else %}
 <div class="mcp-detail-page">
   <a class="src-back" href="/admin/mcp-sources">&larr; All MCP sources</a>
 
-  {% set page_hero_eyebrow = "Agent Experience" %}
+  {% set page_hero_eyebrow = "Agent experience" %}
   {% set page_hero_title %}<span class="src-hero-title"><span id="hero-icon-slot" class="mcp-icon-slot mcp-icon-slot--lg"></span><span>MCP source &middot; <span id="hero-source-name">…</span></span></span>{% endset %}
   {% set page_hero_plain = True %}
   {% set page_hero_subtitle = "Configure the connection, introspect to discover tools, and curate which ones become materialized tables or passthrough lookups." %}
@@ -374,7 +380,7 @@
         </label>
 
         <div class="edit-form-actions">
-          {{ ds.button('Cancel', variant='secondary', id='edit-cancel-btn') }}
+          {{ ds.button('Cancel', variant='ghost', id='edit-cancel-btn') }}
           {{ ds.button('Save config', variant='primary', id='edit-save-btn') }}
         </div>
       </div>
@@ -477,6 +483,7 @@
           <tr><th>Issuer</th><td id="oauthclient-issuer" class="mono">—</td></tr>
           <tr><th>Client ID</th><td id="oauthclient-clientid" class="mono">—</td></tr>
           <tr><th>Client secret</th><td id="oauthclient-hassecret">—</td></tr>
+          <tr><th>Redirect URL</th><td id="oauthclient-redirect" class="mono">—</td></tr>
         </table>
       </div>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
@@ -1168,7 +1175,10 @@ function renderOauthClientCard() {
     status.style.color = "var(--ds-accent-success-ink)";
     registeredBlock.style.display = "block";
     document.getElementById("oauthclient-issuer").textContent = client.issuer || "—";
-    document.getElementById("oauthclient-clientid").textContent = client.client_id || "—";
+    document.getElementById("oauthclient-clientid").textContent = client.google_sign_in_client
+      ? (client.client_id || "—") + " (this instance's Google sign-in app: add the redirect URL to it in Google Cloud)"
+      : (client.client_id || "—");
+    document.getElementById("oauthclient-redirect").textContent = client.redirect_uri || "—";
     document.getElementById("oauthclient-hassecret").textContent =
       client.has_client_secret ? "set (confidential client)" : "none (public/PKCE-only client)";
     registerBtn.style.display = "none";
@@ -1207,6 +1217,7 @@ async function registerOauthClient(btnId) {
         document.getElementById("oauthclient-manual-authz").value = info.authorization_endpoint || "";
         document.getElementById("oauthclient-manual-token").value = info.token_endpoint || "";
         document.getElementById("oauthclient-manual-issuer").value = info.issuer || "";
+        document.getElementById("oauthclient-manual-scopes").value = info.scopes || "";
       }
       showOauthClientResult(msg, "err");
     }
@@ -1891,4 +1902,5 @@ if (CONNECT_ERROR || JUST_CONNECTED) {
   await loadRegistered();
 })();
 </script>
+{% endif %}
 {% endblock %}

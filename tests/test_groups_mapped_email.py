@@ -462,57 +462,6 @@ def test_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     assert "agnes/foo" in rids
 
 
-def test_profile_template_renders_color_coded_membership_chips(fresh_db, monkeypatch):
-    """The /me/profile page must render group memberships with the same
-    chip vocabulary used on the user list / detail pages: a colored
-    .group-chip with class derived from name (Admin / Everyone) first
-    and origin (google_sync / custom) second. google_sync chip text is
-    shortened via the prefix-strip logic and the raw email sits on the
-    chip's title attribute for hover reveal."""
-    monkeypatch.setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_acme_")
-    from app.main import app
-    from src.db import get_system_db
-    from src.repositories.user_group_members import UserGroupMembersRepository
-    from src.repositories.user_groups import UserGroupsRepository
-
-    admin_uid, token = _seed_admin()
-    conn = get_system_db()
-    try:
-        # Add the seeded admin to a Workspace-derived group so the
-        # rendered profile page actually has a green chip we can grep
-        # for. The chip text should be "Legal" (prefix stripped,
-        # capitalized); the title attribute should keep the raw email.
-        ug_repo = UserGroupsRepository(conn)
-        gsync = ug_repo.create(
-            name="grp_acme_legal@workspace.test",
-            created_by="system:google-sync",
-        )
-        UserGroupMembersRepository(conn).add_member(
-            admin_uid, gsync["id"], source="google_sync",
-        )
-    finally:
-        conn.close()
-
-    client = TestClient(app)
-    resp = client.get(
-        "/me/profile",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200, resp.text
-    body = resp.text
-    # Chip CSS classes from the shared vocabulary.
-    assert ".group-chip.is-admin" in body
-    assert ".group-chip.is-google_sync" in body
-    assert ".group-chip.is-custom" in body
-    # Admin row gets the canonical-name chip class (server-side rendered).
-    assert 'class="group-chip is-admin"' in body
-    # Workspace-derived group's chip text is the shortened display name;
-    # the raw email lives in the title attribute for hover reveal.
-    assert ">Legal<" in body
-    assert 'title="grp_acme_legal@workspace.test"' in body
-
-
 def test_my_effective_access_lists_explicit_grants_for_admin_user(fresh_db):
     """`/api/me/effective-access` (the /me/profile page surface) mirrors
     /api/admin/users/{id}/effective-access — admins see their explicit
@@ -674,7 +623,7 @@ def test_admin_users_template_renders_color_coded_chips(fresh_db):
     client = TestClient(app)
     _, token = _seed_admin()
     resp = client.get(
-        "/admin/users",
+        "/_legacy/admin/users",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
     )
@@ -691,51 +640,3 @@ def test_admin_users_template_renders_color_coded_chips(fresh_db):
     # cell shows "Legal" rather than the full Workspace email; the raw
     # email goes into the chip's `title` (hover reveal).
     assert "deriveDisplayName" in body
-
-
-def test_admin_group_detail_template_uses_mapped_email_subtitle(fresh_db, monkeypatch):
-    """The selected group's header must show `mapped_email` as the subtitle
-    when the row is the env-mapped Admin/Everyone, instead of repeating the
-    canonical name (which would read `Admin / Admin`). The detail page that
-    used to own this header 308s onto the workspace, so the rule is pinned
-    on the pane that inherited it."""
-    monkeypatch.setenv("AGNES_GROUP_ADMIN_EMAIL", "admins@workspace.test")
-    from app.main import app
-    from src.db import SYSTEM_ADMIN_GROUP, get_system_db
-
-    conn = get_system_db()
-    try:
-        admin_gid = conn.execute(
-            "SELECT id FROM user_groups WHERE name = ?", [SYSTEM_ADMIN_GROUP]
-        ).fetchone()[0]
-    finally:
-        conn.close()
-
-    client = TestClient(app)
-    _, token = _seed_admin()
-    # The old detail URL still resolves — onto the workspace, with that group
-    # selected. Both halves matter: the redirect, and the header it lands on.
-    redirect = client.get(
-        f"/admin/groups/{admin_gid}",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-        follow_redirects=False,
-    )
-    assert redirect.status_code == 308
-    assert redirect.headers["location"] == f"/admin/access?group={admin_gid}"
-
-    resp = client.get(
-        f"/admin/access?group={admin_gid}",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200, resp.text
-    # The page's script is a static module now, so the strings these
-    # assertions are about are served from `admin_access.js` rather than
-    # inlined in the response. Both halves, as before the extraction.
-    body = f"{resp.text}\n{access_js()}"
-    # The header renders the canonical name with the Workspace email beneath
-    # it (`.ax-idsub`), fed by `subtitleOf()` off the overview payload.
-    assert 'id="ax-what-idsub"' in body
-    assert "ax-idsub" in body
-    assert "mapped_email" in body

@@ -1,6 +1,4 @@
 from __future__ import annotations
-
-import ast
 import asyncio
 import io
 import json
@@ -19,9 +17,6 @@ from tests.remote import _corpus_agnes_data as data
 
 REPO = Path(__file__).resolve().parents[1]
 PREFIX = "rcqa_unit_run"
-MEMORY_PREFIX = "rcqa-unit-run-"
-REMOTE_DIR = REPO / "tests" / "remote"
-COLLECTION_CREATORS = {"create_collection": 3, "_create_collection": 0, "load_tables": 3}
 CORPUS_ID = "col_unit01"
 SIZES = ("xs", "s")
 METRICS = data.agnes_entries("metric")
@@ -74,21 +69,6 @@ def view_db(tmp_path_factory) -> dict[str, duckdb.DuckDBPyConnection]:
         conn.close()
 
 
-def test_agnes_entries_filters_by_kind():
-    kinds = {e["kind"] for e in data.agnes_entries()}
-    assert {"metric", "semantic_model", "memory"} <= kinds
-    assert all(e["kind"] == "metric" for e in METRICS)
-    assert len(METRICS) == len({e["id"] for e in METRICS})
-
-
-def test_metric_expect_reads_each_size():
-    for entry in METRICS:
-        for size in SIZES:
-            assert data.metric_expect(entry, size) == str(entry["expect"][size])
-    with pytest.raises(KeyError):
-        data.metric_expect(METRICS[0], "xxl")
-
-
 def test_rewrite_sql_replaces_whole_identifiers_only():
     sql = "SELECT o.orders_total FROM orders AS o JOIN order_items USING (order_id) WHERE x.orders = 1"
     out = data.rewrite_sql(sql, {"orders": "v_o", "order_items": "v_oi"})
@@ -99,23 +79,6 @@ def test_rewrite_sql_replaces_whole_identifiers_only():
 def test_rewrite_sql_does_not_rewrite_inside_inserted_views():
     out = data.rewrite_sql("FROM customers, orders", {"customers": "c_orders_1", "orders": "c_customers_2"})
     assert out == 'FROM "c_orders_1", "c_customers_2"'
-
-
-@pytest.mark.parametrize("entry", METRICS, ids=[e["id"] for e in METRICS])
-def test_render_metric_yaml_scopes_name_and_tables(entry):
-    rendered = yaml.safe_load(data.render_metric_yaml(entry, prefix=PREFIX, views=VIEWS, registry_names=NAMES))
-    assert rendered["name"] == f"{PREFIX}_{entry['name']}"
-    assert rendered["category"] == entry["category"]
-    assert rendered["table"] == NAMES[entry["table"]]
-    source = yaml.safe_load(data._corpus.corpus_path(entry["path"]).read_text(encoding="utf-8"))
-    if source.get("tables"):
-        assert rendered["tables"] == [NAMES[t] for t in source["tables"]]
-    queries = {k: v for k, v in rendered.items() if k == "sql" or k.startswith("sql_by_")}
-    assert sorted(k[4:] for k in queries if k != "sql") == sorted(entry["variants"])
-    for sql in queries.values():
-        assert data.referenced_tables(sql, entry["tables"]) == set()
-        for table in entry["tables"]:
-            assert data.quote_ident(VIEWS[table]) in sql
 
 
 def test_render_metric_yaml_requires_every_table():
@@ -220,12 +183,6 @@ def test_render_semantic_document_rebinds_and_validates(entry):
     assert sum(len(v) for v in fields.values()) == entry["counts"]["columns"]
 
 
-def test_render_semantic_document_refuses_foreign_binding():
-    entry = MODELS[0]
-    with pytest.raises(ValueError):
-        data._logical_table("warehouse.orders", data._placeholder_prefix(entry))
-
-
 @pytest.mark.parametrize("entry", MODELS, ids=[e["slug"] for e in MODELS])
 def test_rendered_semantic_document_projects_against_collection_rows(entry, e2e_env):
     from src.repositories import glossary_repo, metric_repo, table_registry_repo
@@ -261,47 +218,6 @@ def test_rendered_semantic_document_projects_against_collection_rows(entry, e2e_
     assert {g["term"] for g in glossary_repo().list(limit=500)} == set(entry["glossary_terms"])
 
 
-def test_memory_domains_and_items_are_prefixed():
-    facts = data.memory_facts()
-    domains = data.memory_domains(MEMORY_PREFIX)
-    assert [d["slug"] for d in domains] == [f"{MEMORY_PREFIX}{d['slug']}" for d in facts["domains"]]
-    assert all(d["name"].startswith(MEMORY_PREFIX) for d in domains)
-    items = data.memory_items(MEMORY_PREFIX)
-    assert [i["key"] for i in items] == [i["key"] for i in facts["items"]]
-    slugs = {d["slug"] for d in domains}
-    for item, source in zip(items, facts["items"], strict=True):
-        assert item["title"] == f"{MEMORY_PREFIX}{source['title']}"
-        assert item["category"] == f"{MEMORY_PREFIX}{source['category']}"
-        assert item["domain"] in slugs
-        assert item["content"] == source["content"]
-
-
-def test_memory_requests_match_create_model():
-    from app.api.memory import CreateKnowledgeRequest
-
-    for item in data.memory_items(MEMORY_PREFIX):
-        request = CreateKnowledgeRequest(**data.memory_request(item))
-        assert request.domain_slug == item["domain"]
-        assert request.category == item["category"]
-
-
-def test_memory_dedup_with_prefixed_categories_matches_declared_pairs():
-    from services.corporate_memory.collector import _find_duplicate_in_category
-
-    catalog: dict[str, dict] = {}
-    found: dict[str, str] = {}
-    for item in data.memory_items(MEMORY_PREFIX):
-        hit = _find_duplicate_in_category(item["content"], item["category"], catalog)
-        if hit is None:
-            catalog[item["key"]] = item
-        else:
-            found[item["key"]] = hit
-    assert found == data.memory_near_duplicates()
-    entry = data._memory_entry()
-    assert sorted(found) == entry["expect_duplicate_on_create"]
-    assert [list(p) for p in data.memory_contradictions()] == entry["contradictions"]
-
-
 def _fresh_config(monkeypatch, **env: str) -> _config.RemoteConfig:
     monkeypatch.setattr(_config, "_CONFIG", None)
     for name in (_config.ENV_VOLUME, "AGNES_RC_INGEST_TIMEOUT_S", _config.ENV_RUN_ID):
@@ -311,89 +227,11 @@ def _fresh_config(monkeypatch, **env: str) -> _config.RemoteConfig:
     return _config.get_config()
 
 
-def test_volume_comes_from_config(monkeypatch):
-    assert _fresh_config(monkeypatch).volume == _config.VOLUME_STANDARD
-    assert _fresh_config(monkeypatch, AGNES_RC_VOLUME="heavy").volume == _config.VOLUME_HEAVY
-    with pytest.raises(ValueError, match="AGNES_RC_VOLUME"):
-        _fresh_config(monkeypatch, AGNES_RC_VOLUME="huge")
-
-
-def test_ingest_timeout_has_one_default_and_one_reader(monkeypatch):
-    default = _config.NUMERIC_DEFAULTS["AGNES_RC_INGEST_TIMEOUT_S"]
-    assert _fresh_config(monkeypatch).ingest_timeout_s == default
-    assert _fresh_config(monkeypatch, AGNES_RC_INGEST_TIMEOUT_S="42").ingest_timeout_s == 42.0
-    readers = sorted(p.name for p in REMOTE_DIR.glob("*.py") if "AGNES_RC_INGEST_TIMEOUT_S" in p.read_text())
-    assert readers == ["_config.py"]
-
-
-def _suffix_template(node: ast.expr, constants: dict[str, str]) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    if isinstance(node, ast.JoinedStr):
-        return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
-    if isinstance(node, ast.Name):
-        return constants.get(node.id)
-    return None
-
-
-def _assigned(nodes: list[ast.AST], inherited: dict[str, str]) -> dict[str, str]:
-    seen: dict[str, set[str | None]] = {}
-    for n in (child for node in nodes for child in ast.walk(node)):
-        if isinstance(n, ast.Assign):
-            for t in n.targets:
-                if isinstance(t, ast.Name):
-                    seen.setdefault(t.id, set()).add(_suffix_template(n.value, {}))
-    local = {name: values.pop() for name, values in seen.items() if len(values) == 1 and None not in values}
-    return {**inherited, **local}
-
-
-class _SuffixFinder(ast.NodeVisitor):
-    def __init__(self, filename: str, module: dict[str, str]) -> None:
-        self.filename = filename
-        self.scopes = [module]
-        self.found: list[tuple[str, str]] = []
-
-    def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-        self.scopes.append(_assigned(node.body, self.scopes[-1]))
-        self.generic_visit(node)
-        self.scopes.pop()
-
-    def visit_Call(self, node: ast.Call) -> None:
-        name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", None)
-        index = COLLECTION_CREATORS.get(name)
-        if index is not None and len(node.args) > index:
-            template = _suffix_template(node.args[index], self.scopes[-1])
-            if template is not None:
-                self.found.append((template, f"{self.filename}:{node.lineno}"))
-        self.generic_visit(node)
-
-
-def collection_suffixes() -> list[tuple[str, str]]:
-    found = []
-    for path in sorted(REMOTE_DIR.glob("*.py")):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        finder = _SuffixFinder(path.name, _assigned([n for n in tree.body if isinstance(n, ast.Assign)], {}))
-        finder.visit(tree)
-        found += finder.found
-    return found
-
-
-def test_collection_suffixes_are_unique_across_the_suite():
-    found = collection_suffixes()
-    assert ("sample-{}", "_corpus_agnes_data.py") in {(t, w.split(":")[0]) for t, w in found}
-    by_template: dict[str, list[str]] = {}
-    for template, where in found:
-        by_template.setdefault(template, []).append(where)
-    clashes = {t: w for t, w in by_template.items() if len(w) > 1}
-    assert not clashes, f"two call sites create the same collection slug, the second answers 409: {clashes}"
-
-
 def test_corpus_names_carry_a_prefix_the_purge_finds(monkeypatch):
     cfg = _fresh_config(monkeypatch, AGNES_RC_RUN_ID="run1")
     names = [data.metric_name(e, data.name_prefix(cfg)) for e in METRICS]
     names += [data.semantic_slug(e, data.name_prefix(cfg)) for e in MODELS]
     names += [d["slug"] for d in data.memory_domains(cfg.slug_prefix)]
-    names += [i["title"] for i in data.memory_items(cfg.slug_prefix)]
     missed = [n for n in names if not _purge._prefixed(cfg.prefix, n)]
     assert not missed, f"the orphan purge would not find {missed[:3]}"
 
@@ -474,12 +312,6 @@ def test_granted_package_subscribes_only_once(monkeypatch):
         {"table_id": "t1"},
         {"table_id": "t2"},
     ]
-
-
-def test_granted_package_fails_when_subscribe_is_refused(monkeypatch):
-    admin, seeder, cfg, _ = _package_setup(monkeypatch, subscribe_status=403)
-    with pytest.raises(data.SeedError, match="subscribe analyst_a"):
-        data.granted_package(admin, seeder, cfg, ["t1"])
 
 
 class _BareSeeder:

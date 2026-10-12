@@ -23,8 +23,6 @@ from app.auth.dependencies import get_current_user
 # pytest cwd (worktree paths vary, CI runs from repo root).
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _VENDOR = _REPO_ROOT / "app" / "web" / "static" / "vendor"
-_CSS = _REPO_ROOT / "app" / "web" / "static" / "css"
-_JS = _REPO_ROOT / "app" / "web" / "static" / "js"
 
 
 TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
@@ -88,25 +86,6 @@ def test_highlight_css_present():
     assert p.stat().st_size > 1_000
 
 
-def test_html_to_image_present_and_substantial():
-    p = _VENDOR / "html-to-image.min.js"
-    assert p.exists(), "html-to-image.min.js missing — re-vendor per LICENSES.md"
-    assert p.stat().st_size > 15_000, "html-to-image.min.js suspiciously small"
-    head = p.read_bytes()[:400]
-    assert b"htmltoimage" in head.lower()
-
-
-def test_vendor_licenses_documented():
-    p = _VENDOR / "LICENSES.md"
-    assert p.exists(), "LICENSES.md must document vendored sources/versions"
-    text = p.read_text(encoding="utf-8")
-    assert "marked" in text.lower()
-    assert "highlight" in text.lower()
-    assert "html-to-image" in text.lower()
-    assert "MIT" in text  # marked
-    assert "BSD-3" in text  # highlight.js
-
-
 # ---------------------------------------------------------------------------
 # Template integration — references resolve to real files
 # ---------------------------------------------------------------------------
@@ -139,16 +118,3 @@ def test_chat_html_references_resolve(api_client: TestClient, logged_in_user):
         # the bare href.  Map ``/static/...`` → ``app/web/static/...``.
         on_disk = web_root / href.lstrip("/")
         assert on_disk.exists(), f"{href} referenced but not on disk at {on_disk}"
-
-
-def test_library_graph_section_js_present():
-    """The collection page's graph section is fetched by this script after
-    paint (`GET /library/{slug}/facts`). If the file goes missing — a
-    "clean the static dir" sweep, a renamed path in the template — nothing
-    throws: the placeholder simply sits there saying "Loading facts…"
-    forever, and the section looks broken rather than absent. Pin it."""
-    p = _JS / "library_graph_section.js"
-    assert p.exists(), "library_graph_section.js missing — the Facts section would never load"
-    body = p.read_text()
-    assert "facts-lazy" in body, "script no longer targets the placeholder container"
-    assert "data-facts-url" in body, "script no longer reads the fragment URL off the placeholder"

@@ -5,6 +5,7 @@ import contextlib
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
@@ -20,11 +21,17 @@ from src.repositories.chat_turns_pg import (
     EXEC_DELIVERED,
     FINALIZE_APPLIED,
     FINALIZE_FAILED,
+    MAX_STOP_ATTEMPTS,
+    REASON_STOPPED_BY_USER,
+    REASON_STOPPED_WITH_PREVIOUS,
     RESERVATION_FENCED,
     RESERVATION_OK,
     RESERVATION_OPEN_TURN,
     RESERVATION_QUIESCING,
     RESERVATION_UNTRACKED,
+    STOP_STATE_CONFIRMED,
+    STOP_STATE_REQUESTED,
+    STOP_STATE_UNCONFIRMED,
     Finalized,
 )
 
@@ -40,6 +47,8 @@ RELEASE_TIMEOUT_SECONDS = 5.0
 OPERATION_TIMEOUT_SECONDS = 10.0
 PREPARED_TTL_SECONDS = 30.0
 MAX_TRACKED_IDS = 20
+LATE_EVIDENCE_ATTEMPTS = 3
+LATE_EVIDENCE_RETRY_SECONDS = 1.0
 
 TEARDOWN_VERIFIED = "verified"
 TEARDOWN_NOT_VERIFIED = "not_verified"
@@ -103,6 +112,16 @@ def _gateway() -> str:
     return routing.this_gateway_id()
 
 
+def stop_state_of(row: dict[str, Any]) -> str | None:
+    if row.get("stop_requested_at") is None:
+        return None
+    if row.get("stop_confirmed_at") is not None:
+        return STOP_STATE_CONFIRMED
+    if int(row.get("stop_signal_attempts") or 0) >= MAX_STOP_ATTEMPTS or row.get("stop_expired"):
+        return STOP_STATE_UNCONFIRMED
+    return STOP_STATE_REQUESTED
+
+
 def derive_turn_states(rows: list[dict[str, Any]], owner: dict[str, Any] | None) -> list[dict[str, Any]]:
     executing_seq = min(
         (int(r["seq"]) for r in rows if r["exec_state"] in (EXEC_DELIVERED, EXEC_AMBIGUOUS)),
@@ -128,12 +147,19 @@ def derive_turn_states(rows: list[dict[str, Any]], owner: dict[str, Any] | None)
                 "state": state,
                 "exec_state": row["exec_state"],
                 "evidence": row["evidence"],
+                "stop": stop_state_of(row),
             }
         )
     return records
 
 
-def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | None:
+@dataclass(frozen=True)
+class TurnSnapshot:
+    records: list[dict[str, Any]]
+    tracked: bool
+
+
+def turn_snapshot(chat_id: str, turn_ids: list[str]) -> TurnSnapshot | None:
     if not enabled():
         return None
     try:
@@ -142,7 +168,12 @@ def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | No
         owner = repo.get_owner(chat_id)
     except RequiresPostgresBackend:
         return None
-    return derive_turn_states(rows, owner)
+    return TurnSnapshot(derive_turn_states(rows, owner), tracked=owner is not None or bool(rows))
+
+
+def turn_records(chat_id: str, turn_ids: list[str]) -> list[dict[str, Any]] | None:
+    snapshot = turn_snapshot(chat_id, turn_ids)
+    return snapshot.records if snapshot is not None else None
 
 
 class DurableTurns:
@@ -444,7 +475,70 @@ class DurableTurns:
         if deferred and pending is not None:
             pending.add_done_callback(lambda _f: self._schedule_fail_unanswered(live, turn_id, failure))
         live.durable_turns.discard(turn_id)
-        self._announce_turn(live, turn_id, exec_state="ended", evidence="verified" if verified else "unverified")
+        fields: dict[str, Any] = {"exec_state": "ended", "evidence": "verified" if verified else "unverified"}
+        fields.update(await self._stop_fields_after_done(live, turn_id, verified))
+        self._announce_turn(live, turn_id, **fields)
+
+    async def route_late_done(self, live: LiveSession, frame: dict[str, Any], completion: str) -> bool:
+        turn_id = frame.get("turn_id")
+        if not isinstance(turn_id, str) or not turn_id or not self.active(live):
+            return False
+        if turn_id in live.turns_undone or turn_id in live.durable_turns:
+            return False
+        task = asyncio.get_running_loop().create_task(self._record_late_evidence(live, turn_id, completion))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return True
+
+    async def _record_late_evidence(self, live: LiveSession, turn_id: str, completion: str) -> None:
+        verified = completion_verified(completion)
+        for attempt in range(LATE_EVIDENCE_ATTEMPTS):
+            try:
+                recorded = await asyncio.wait_for(
+                    asyncio.to_thread(
+                        self._repo().record_late_evidence,
+                        live.chat_id,
+                        turn_id,
+                        evidence=EVIDENCE_VERIFIED if verified else EVIDENCE_UNVERIFIED,
+                        evidence_source=completion if verified else "done_unverified",
+                    ),
+                    timeout=OPERATION_TIMEOUT_SECONDS,
+                )
+            except Exception:
+                logger.warning(
+                    "recording late evidence for turn %s in %s failed (attempt %d)",
+                    turn_id,
+                    live.chat_id,
+                    attempt + 1,
+                    exc_info=True,
+                )
+                await asyncio.sleep(LATE_EVIDENCE_RETRY_SECONDS * 2**attempt)
+                continue
+            if not recorded:
+                return
+            fields: dict[str, Any] = {"evidence": "verified" if verified else "unverified"}
+            fields.update(await self._stop_fields_after_done(live, turn_id, verified))
+            self._announce_turn(live, turn_id, **fields)
+            return
+        logger.warning("late evidence for turn %s in %s could not be recorded; giving up", turn_id, live.chat_id)
+
+    async def _stop_fields_after_done(self, live: LiveSession, turn_id: str, verified: bool) -> dict[str, Any]:
+        if not verified:
+            return {}
+        try:
+            turn = await asyncio.wait_for(
+                asyncio.to_thread(self._repo().get_turn, live.chat_id, turn_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
+        except Exception:
+            logger.warning("reading the stop state of %s in %s failed", turn_id, live.chat_id, exc_info=True)
+            return {}
+        stop = stop_state_of(turn) if turn is not None else None
+        if stop is None:
+            return {}
+        fields: dict[str, Any] = {"stop": stop}
+        if turn.get("outcome"):
+            fields["outcome"] = turn["outcome"]
+        return fields
 
     async def finalize(
         self,
@@ -562,13 +656,25 @@ class DurableTurns:
         stop_runner: Callable[[], Awaitable[LiveSession | None]] | None = None,
         partials: dict[str, dict[str, Any]] | None = None,
         clear_flag: bool = True,
+        stop_turn_id: str | None = None,
+        on_verified: Callable[[], None] | None = None,
     ) -> bool:
         repo = self._repo()
         gateway = _gateway()
         if not await asyncio.to_thread(repo.renew_owner, chat_id, gateway, generation, owner_lease_seconds()):
             return False
-        if not await asyncio.to_thread(repo.begin_quiesce, chat_id, gateway, generation, sandbox_id):
-            return False
+        if stop_turn_id is None:
+            if not await asyncio.to_thread(repo.begin_quiesce, chat_id, gateway, generation, sandbox_id):
+                return False
+        else:
+            if sandbox_id is None:
+                return False
+            begun = await asyncio.to_thread(
+                repo.begin_stop_quiesce, chat_id, gateway, generation, stop_turn_id, sandbox_id
+            )
+            if not begun.begun:
+                logger.info("stop of turn %s in %s not escalated: %s", stop_turn_id, chat_id, begun.reason)
+                return False
         disposed = await stop_runner() if stop_runner is not None else None
         verified = False
         allowed = sandbox_id is None
@@ -577,6 +683,8 @@ class DurableTurns:
                 teardown = await self.teardown_matching(sandbox_id)
             if teardown == TEARDOWN_VERIFIED:
                 allowed = verified = True
+                if on_verified is not None:
+                    on_verified()
             elif teardown == TEARDOWN_NOT_VERIFIED and self._isolated_on_new_handle(sandbox_id, disposed):
                 allowed = True
         if not allowed:
@@ -593,6 +701,7 @@ class DurableTurns:
             reason=reason,
             partials=partials,
             clear_flag=clear_flag,
+            **({"stop_turn_id": stop_turn_id} if stop_turn_id is not None else {}),
         )
         if recovered is not None:
             self._announce_recovered(chat_id, recovered)
@@ -606,6 +715,8 @@ class DurableTurns:
             fields: dict[str, Any] = {"exec_state": "quiesced"}
             if turn.outcome:
                 fields["outcome"] = turn.outcome
+            if turn.stop_confirmed:
+                fields["stop"] = STOP_STATE_CONFIRMED
             self._announce_turn(live, turn.turn_id, **fields)
 
     async def _recover_abandoned(self, chat_id: str, generation: int) -> None:
@@ -686,6 +797,86 @@ class DurableTurns:
                     await self._release_quietly(chat_id, generation)
                     return False
         return True
+
+    async def teardown_settled(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return False
+        try:
+            if await self.has_open_turns(live):
+                return False
+            return not await asyncio.to_thread(self._repo().has_unresolved_stops, live.chat_id)
+        except Exception:
+            logger.warning("reading the open turns of %s failed", live.chat_id, exc_info=True)
+            return False
+
+    async def stop_unconfirmed(self, live: LiveSession) -> bool:
+        if not self.active(live):
+            return False
+        try:
+            return bool(await asyncio.to_thread(self._repo().has_unconfirmed_stops, live.chat_id))
+        except Exception:
+            logger.warning("reading the stop state of %s failed", live.chat_id, exc_info=True)
+            return True
+
+    async def _stop_runner_for_stop(self, live: LiveSession) -> LiveSession | None:
+        live.cancel_teardown_pending = True
+        live.stop_teardown_pending = True
+        return await self._stop_local_runner(live)
+
+    async def stop_confirmed(self, chat_id: str, turn_id: str) -> bool:
+        try:
+            turn = await asyncio.wait_for(
+                asyncio.to_thread(self._repo().get_turn, chat_id, turn_id), timeout=OPERATION_TIMEOUT_SECONDS
+            )
+        except Exception:
+            logger.warning("reading turn %s of %s failed", turn_id, chat_id, exc_info=True)
+            return False
+        return bool(turn is not None and turn.get("stop_confirmed_at") is not None)
+
+    async def escalate_stop(self, chat_id: str, turn_id: str, live: LiveSession | None) -> bool:
+        if getattr(self._m._provider, "verifies_termination", False) is not True:
+            return False
+        turn = await asyncio.to_thread(self._repo().get_turn, chat_id, turn_id)
+        sandbox_id = turn.get("sandbox_id") if turn is not None else None
+        if (
+            turn is None
+            or not sandbox_id
+            or turn.get("stop_requested_at") is None
+            or turn.get("stop_confirmed_at") is not None
+            or turn["exec_state"] not in (EXEC_DELIVERED, EXEC_AMBIGUOUS)
+        ):
+            return False
+        if live is not None:
+            if not self.active(live) or live.fenced:
+                return False
+            recovered = await self.quiesce_and_recover(
+                chat_id,
+                live.owner_generation,
+                sandbox_id,
+                live.owner_generation,
+                REASON_STOPPED_WITH_PREVIOUS,
+                stop_runner=lambda: self._stop_runner_for_stop(live),
+                partials=self._m._partial_snapshot(live, REASON_STOPPED_BY_USER),
+                stop_turn_id=turn_id,
+                on_verified=lambda: setattr(live, "stop_teardown_verified", True),
+            )
+            if not recovered and live.state == SessionState.DEAD:
+                await self._release_quietly(chat_id, live.owner_generation)
+            return recovered
+        generation = await asyncio.to_thread(self._repo().acquire_owner, chat_id, _gateway(), owner_lease_seconds())
+        if generation is None:
+            return False
+        try:
+            return await self.quiesce_and_recover(
+                chat_id,
+                generation,
+                sandbox_id,
+                generation,
+                REASON_STOPPED_WITH_PREVIOUS,
+                stop_turn_id=turn_id,
+            )
+        finally:
+            await self._release_quietly(chat_id, generation)
 
     async def recover_before_respawn(self, live: LiveSession) -> None:
         if not self.active(live):

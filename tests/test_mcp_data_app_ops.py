@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp.foundation_tools import register_foundation_tools
 from cli.mcp import server
@@ -39,7 +39,7 @@ def harness():
         kwargs["transport"] = httpx.MockTransport(_handler)
         return real_client(*args, **kwargs)
 
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer t"})
     tools = {name: mcp._tool_manager.get_tool(name).fn for name in OPS_TOOLS}
     with patch("app.api.mcp.foundation_tools.httpx.AsyncClient", side_effect=_factory):
@@ -119,7 +119,7 @@ class TestFoundation:
         assert "IRREVERSIBLE" in harness["tools"]["data_app_delete"].__doc__
 
     def test_no_tool_sets_a_secret(self):
-        mcp = FastMCP("test")
+        mcp = MCPServer("test")
         register_foundation_tools(mcp, base_url="http://internal", headers_fn=dict)
         names = {t.name for t in asyncio.run(mcp.list_tools())}
         assert not {n for n in names if "secret" in n and ("set" in n or "put" in n) and "unset" not in n}

@@ -43,6 +43,23 @@ export function endpointText(source: MCPSourceDetail): string {
   return source.url || '—'
 }
 
+function parsedHost(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}
+
+export function subtitleText(source: MCPSourceDetail): string {
+  if (source.transport === 'stdio') {
+    return source.command ? `stdio · ${source.command}` : 'stdio'
+  }
+  const url = source.url || ''
+  const host = parsedHost(url)
+  return host ? `${source.transport} · ${host}` : (source.transport ?? '')
+}
+
 export function vaultStatus(source: MCPSourceDetail): { text: string; tone: 'ok' | 'muted' } {
   if (source.has_vault_secret) {
     const since = source.vault_secret_updated_at

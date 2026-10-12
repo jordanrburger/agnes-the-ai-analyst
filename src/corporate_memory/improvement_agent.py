@@ -13,20 +13,33 @@ from src.corporate_memory.improvement_decision import (
     fallback_decision,
 )
 from src.corporate_memory.improvement_prompt import collapse
+from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.corporate_memory.retrieval import Candidate, CandidateIndex, load_candidates
 from src.corporate_memory.review import auto_apply_if_allowed
+from src.grant_scopes import EVERYONE
 from src.knowledge_directive_scan import scan_for_agent_directives
-from src.repositories import improvement_proposals_repo, memory_domains_repo, memory_signals_repo
+from src.repositories import (
+    improvement_proposals_repo,
+    memory_domains_repo,
+    memory_signals_repo,
+    resource_grants_repo,
+    resource_source_tags_repo,
+    user_group_members_repo,
+    user_groups_repo,
+)
 from src.repositories.improvement_proposals_pg import normalise_statement
+from src.repositories.memory_signals_pg import KAI_MEMORY_SOURCE
 from src.session_analysis.record import SIGNALS_PROMPT_VERSION
 
 logger = logging.getLogger(__name__)
 
-IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
 MAX_SIGNALS_PER_RUN = 200
 CONVERSATION_PAGE_SIZE = 200
 MIN_CALL_SECONDS = 5.0
+DIRECT_LEASE_SECONDS = 300
+DIRECT_MAX_ATTEMPTS = 3
 SKIPPED_KINDS = frozenset({"knowledge_missing"})
+MEMORY_DOMAIN_RESOURCE = "memory_domain"
 PROPOSAL_NOT_OPEN = "proposal_not_open"
 
 
@@ -53,7 +66,31 @@ def _evidence(signal: dict) -> dict[str, Any]:
         "statement": signal.get("statement") or "",
         "evidence_quote": signal.get("evidence_quote") or "",
         "conversation_end": signal.get("conversation_end"),
+        "confirmed_by_user": signal.get("confirmed_by_user"),
+        "approved_upstream": signal.get("approved_upstream"),
     }
+
+
+def _domain_readers() -> dict[str, set[str]]:
+    readers: dict[str, set[str]] = {}
+    for grant in resource_grants_repo().list_all(resource_type=MEMORY_DOMAIN_RESOURCE):
+        reader = EVERYONE if grant.get("scope") == EVERYONE else grant["group_name"]
+        readers.setdefault(grant["resource_id"], set()).add(reader)
+    return readers
+
+
+def _offered_domains() -> list[dict[str, Any]]:
+    readers = _domain_readers()
+    return [
+        {"id": d["id"], "name": d["name"], "description": d.get("description"), "readers": sorted(readers[d["id"]])}
+        for d in memory_domains_repo().list(limit=200)
+        if d["id"] in readers
+    ]
+
+
+def _connection_domain_ids(connection_id: str) -> list[str]:
+    tags = resource_source_tags_repo().list_for_source(connection_id)
+    return [t["resource_id"] for t in tags if t["resource_type"] == MEMORY_DOMAIN_RESOURCE]
 
 
 class _Run:
@@ -63,10 +100,9 @@ class _Run:
         self.policy = policy
         self.proposals = improvement_proposals_repo()
         self.index = CandidateIndex(load_candidates(), embed=embed)
-        self.domains = [
-            {"id": d["id"], "name": d["name"], "description": d.get("description")}
-            for d in memory_domains_repo().list(limit=200)
-        ]
+        self.domains = _offered_domains()
+        self.system_groups = frozenset(g["name"] for g in user_groups_repo().list_all() if g.get("is_system"))
+        self.author_groups: dict[str, list[str]] = {}
         self.stats = {
             "conversations": 0,
             "signals": 0,
@@ -78,7 +114,24 @@ class _Run:
             "fallbacks": 0,
             "failed_conversations": 0,
             "stopped_early": False,
+            "direct_signals": 0,
+            "direct_exhausted": 0,
         }
+        self.touched: list[str] = []
+        self._last_touched: str | None = None
+
+    def _groups_of(self, user_id: str | None) -> list[str]:
+        if not user_id:
+            return []
+        if user_id not in self.author_groups:
+            names = user_group_members_repo().list_group_names_for_user(user_id)
+            self.author_groups[user_id] = sorted({n for n in names if n not in self.system_groups})
+        return self.author_groups[user_id]
+
+    def _touch(self, proposal_id: str) -> None:
+        self._last_touched = proposal_id
+        if proposal_id not in self.touched:
+            self.touched.append(proposal_id)
 
     def _after_write(self, proposal_id: str) -> None:
         if auto_apply_if_allowed(proposal_id) is not None:
@@ -92,20 +145,27 @@ class _Run:
                 raise
             return False
         self.stats["attached"] += 1
+        self._touch(proposal_id)
         self._after_write(proposal_id)
         return True
 
     def _write(self, decision: Decision, signal: dict) -> None:
+        domain_ids = list(decision.domain_ids)
+        if signal.get("source") == KAI_MEMORY_SOURCE:
+            domain_ids = _connection_domain_ids(signal["source_ref"])
         payload = {
             "title": decision.title,
             "statement": decision.statement,
             "entities": _entities(signal),
             "audience": "all",
             "audience_hint": signal.get("audience_hint"),
-            "domain_ids": list(decision.domain_ids),
+            "domain_ids": domain_ids,
             "conflict_item_ids": list(decision.conflict_item_ids),
             "reason": decision.reason,
+            CONFLICT_AWARE_KEY: True,
         }
+        if signal.get("approved_upstream"):
+            payload["approved_upstream"] = True
         findings = [f.to_dict() for f in scan_for_agent_directives(decision.statement)] if decision.statement else []
         proposal = self.proposals.create(
             action=decision.action,
@@ -116,28 +176,35 @@ class _Run:
             directive_findings=findings,
             evidence=[_evidence(signal)],
         )
-        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, decision.domain_ids))
+        self.index.add(Candidate("proposal", proposal["id"], decision.title, decision.statement, tuple(domain_ids)))
         self.stats["created"] += 1
+        self._touch(proposal["id"])
         if decision.fallback:
             self.stats["fallbacks"] += 1
         self._after_write(proposal["id"])
 
-    def handle(self, signal: dict, handled: set[str]) -> None:
+    def handle(self, signal: dict, handled: set[str]) -> str | None:
+        self._last_touched = None
         norm = normalise(signal.get("statement") or "")
         if signal.get("signal_kind") in SKIPPED_KINDS or not norm or norm in handled:
             self.stats["skipped"] += 1
-            return
+            return None
         existing = self.proposals.open_proposal_with_statement(norm)
         if existing is not None and self._attach(existing, signal):
             handled.add(norm)
-            return
+            return self._last_touched
         remaining = self.deadline - time.monotonic()
         if remaining < MIN_CALL_SECONDS:
             raise _Stop
         ranked = self.index.rank(f"{signal.get('subject')}. {signal.get('statement')}")
         try:
             decision = decide_signal(
-                signal, ranked, self.domains, self.extractor, policy=self.policy, timeout_s=remaining
+                {**signal, "author_groups": self._groups_of(signal.get("user_id"))},
+                ranked,
+                self.domains,
+                self.extractor,
+                policy=self.policy,
+                timeout_s=remaining,
             )
         except (LLMRateLimitError, LLMTimeoutError) as exc:
             raise _Stop from exc
@@ -150,14 +217,15 @@ class _Run:
         else:
             self._write(decision, signal)
         handled.add(norm)
+        return self._last_touched
 
     def snapshot(self) -> dict:
-        return {**self.stats, "uses_embeddings": self.index.uses_embeddings}
+        return {**self.stats, "uses_embeddings": self.index.uses_embeddings, "proposal_ids": list(self.touched)}
 
     def _conversation(self, signals_repo, conversation: dict, signals: list[dict]) -> bool:
         source, thread_id = conversation["source"], conversation["thread_id"]
         try:
-            handled = self.proposals.handled_statements(source=source, thread_id=thread_id)
+            handled = self.proposals.handled_statements(source=source, thread_id=thread_id, include_unconfirmed=False)
             for signal in signals:
                 self.handle({**signal, "conversation_end": conversation["conversation_end"]}, handled)
         except (_Stop, *ACCOUNT_LEVEL_LLM_ERRORS):
@@ -175,6 +243,56 @@ class _Run:
         )
         self.stats["conversations"] += 1
         return consumed
+
+    def drain_direct(self, signals_repo, max_signals: int) -> None:
+        failed: list[dict] = []
+        try:
+            self._drain_direct(signals_repo, max_signals, failed)
+        finally:
+            self._release(signals_repo, failed, refund=False)
+
+    def _drain_direct(self, signals_repo, max_signals: int, failed: list[dict]) -> None:
+        budget = max_signals
+        while budget > 0:
+            claimed = signals_repo.claim_direct(
+                limit=min(budget, CONVERSATION_PAGE_SIZE),
+                lease_seconds=DIRECT_LEASE_SECONDS,
+                max_attempts=DIRECT_MAX_ATTEMPTS,
+            )
+            if not claimed:
+                return
+            for index, signal in enumerate(claimed):
+                if time.monotonic() >= self.deadline:
+                    self.stats["stopped_early"] = True
+                    self._release(signals_repo, claimed[index:], refund=True)
+                    return
+                try:
+                    proposal_id = self.handle(signal, set())
+                except _Stop:
+                    self.stats["stopped_early"] = True
+                    self._release(signals_repo, claimed[index:], refund=True)
+                    return
+                except ACCOUNT_LEVEL_LLM_ERRORS:
+                    self._release(signals_repo, claimed[index:], refund=True)
+                    raise
+                except Exception:
+                    logger.exception("memory-improvement: direct signal %s failed; it will be released at the end of the run", signal["id"])
+                    failed.append(signal)
+                    continue
+                if not signals_repo.mark_direct_consumed(
+                    signal["id"], claimed_until=signal["claimed_until"], proposal_id=proposal_id
+                ):
+                    logger.warning("memory-improvement: direct signal %s was claimed by another run; not counted", signal["id"])
+                    continue
+                self.stats["direct_signals"] += 1
+                budget -= 1
+
+    def _release(self, signals_repo, signals: list[dict], *, refund: bool) -> None:
+        for signal in signals:
+            attempts = signals_repo.release_direct(signal["id"], claimed_until=signal["claimed_until"], refund=refund)
+            if not refund and attempts is not None and attempts >= DIRECT_MAX_ATTEMPTS:
+                logger.warning("memory-improvement: direct signal %s gave up after %s attempts", signal["id"], attempts)
+                self.stats["direct_exhausted"] += 1
 
     def drain(self, signals_repo, max_signals: int) -> None:
         budget = max_signals
@@ -219,10 +337,14 @@ def run_improvement(
     max_signals: int = MAX_SIGNALS_PER_RUN,
     policy: str | None = None,
     embed=None,
+    direct_only: bool = False,
 ) -> dict:
     run = _Run(extractor, deadline=deadline, policy=policy, embed=embed)
+    repo = memory_signals_repo()
     try:
-        run.drain(memory_signals_repo(), max_signals)
+        run.drain_direct(repo, max_signals)
+        if not direct_only and not run.stats["stopped_early"]:
+            run.drain(repo, max_signals)
     except ACCOUNT_LEVEL_LLM_ERRORS:
         logger.warning("memory-improvement: stopped by an account-level model error after %s", run.snapshot())
         raise

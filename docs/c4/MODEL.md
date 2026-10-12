@@ -125,6 +125,7 @@ Shared page building blocks (index, detail and form pages, dialogs, facet filter
   - ← `spaWallet` Wallet pages — Page patterns [in-process]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Page patterns [in-process]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Page patterns [in-process]
+  - ← `spaImprovement` Improvement page — Page patterns [in-process]
   - ← `spaCatalog` Catalog, connections and docs pages — Page patterns [in-process]
   - ← `spaArtifacts` Artifacts pages — Page patterns [in-process]
   - ← `spaPersonal` Personal pages — Page patterns [in-process]
@@ -200,15 +201,25 @@ Artifacts list, filters, preview and access requests, design- and content-system
   - → `spaPatterns` Page patterns — Page patterns [in-process]
   - → `apiStackApi` Stack and library API — Sharing [HTTPS]
 
+##### Improvement page — `spaImprovement`
+
+*Component · React*
+
+The /admin/improvement route family where admins and memory curators work the Improvement Loop: proposal review with evidence, check results and edit-then-approve, memory items with their revisions, evidence, checks and usage, conflicts, and for admins source gaps, moving a semantic proposal to memory and open knowledge questions. Access and every decision are enforced by the API; the page only hides the admin-only tabs from curators.
+
+- Uses:
+  - → `apiKnowledgeApi` Corporate memory and knowledge API — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
+  - → `apiSemanticApi` Semantic layer API — Semantic annotations [HTTPS]
+  - → `spaPatterns` Page patterns — Page patterns [in-process]
+
 ##### Personal pages — `spaPersonal`
 
 *Component · React*
 
-The caller's agent memories and memory mining, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
+The caller's agent memories, issue reports (reused by /admin/issues), the notification inbox and agent schedules and runs.
 
 - Uses:
   - → `apiAgentsApi` Agent profiles API — Agent memories and schedules [HTTPS]
-  - → `apiKnowledgeApi` Corporate memory and knowledge API — Memory mining [HTTPS]
   - → `apiIssues` Issue reports and support mirror — Issue reports [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Notification inbox [HTTPS]
   - → `spaPatterns` Page patterns — Page patterns [in-process]
@@ -278,7 +289,7 @@ instance.yaml (the static file plus the admin-writable overlay, re-read when its
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Resolves the role and loads instance.yaml at boot [in-process]
   - ← `apiEgressSafety` Egress allowlists and outbound safety — Falls back to the datasource-credentials vault for a remote-attach token [in-process]
-  - ← `apiIdentityApi` Users, groups and tokens API — SSO client secret and Okta key [in-process]
+  - ← `apiIdentityApi` Users, groups and tokens API — SSO client secret, Okta key and Entra client secret [in-process]
   - ← `apiRepositories` App-state repositories — Encrypts vault, SSO, source-credential and OAuth-token columns [in-process]
   - ← `apiSourceConnections` Source connections — Vault-encrypted connection and user credentials [in-process]
   - ← `apiAgentsApi` Agent profiles API — Agent credentials and encrypted trigger secrets [in-process]
@@ -312,7 +323,7 @@ The middleware wrapping every route on every role: request id, audit timing and 
 
 *Component · Python, Prometheus*
 
-The /metrics Prometheus exposition (HTTP, job queue, coordination and readiness collectors labelled by role and replica), JSON logging with request-to-job correlation, and the dev-only query panels. A collector never raises into a scrape.
+The /metrics Prometheus exposition (HTTP, job queue, chat start latency, coordination and readiness collectors labelled by role and replica), JSON logging with request-to-job correlation, and the dev-only query panels. A collector never raises into a scrape.
 
 - Uses:
   - → `apiLlmObservability` LLM observability and cost — OTLP export setup per entry point [in-process]
@@ -320,6 +331,7 @@ The /metrics Prometheus exposition (HTTP, job queue, coordination and readiness 
   - → `coordination` Coordination backend — Coordination health collector [Redis]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Sets up JSON logging, HTTP metrics, the /metrics route and dev debug panels [in-process]
+  - ← `gwChatManager` ChatManager — Chat start-latency histograms [in-process]
   - ← `wkRuntime` Job runtime — Claim, failure, duration and running-job metrics [in-process]
 
 ##### Egress allowlists and outbound safety — `apiEgressSafety`
@@ -386,11 +398,11 @@ Google OIDC, Microsoft Entra (single tenant enforced), runtime SSO presets (Entr
 
 *Component · Python*
 
-Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf, only in the built-in Microsoft sign-in callback and only when auth.microsoft.group_sync_enabled is set. A source error never clears memberships, and a source never touches groups it did not create.
+Mirrors identity-provider groups into user_group_members one source at a time: Google through the Admin SDK Directory with keyless domain-wide delegation, at sign-in and on a per-request staleness check at most every 15 minutes per user; Okta through its Management API on that staleness check; Entra through Graph transitiveMemberOf with the sign-in's delegated token, in the built-in Microsoft sign-in callback when auth.microsoft.group_sync_enabled is set and in the runtime SSO callback for the Entra preset when auth.sso.group_sync_enabled is set, and, once an admin connects an app registration, on that staleness check with app-only client credentials, all writing the same microsoft_sync rows. A source error never clears memberships, and a source never touches groups it did not create.
 
 - Uses:
   - → `googleWorkspace` Google Workspace — Directory groups.list [HTTPS]
-  - → `entra` Microsoft Entra ID — transitiveMemberOf [Microsoft Graph]
+  - → `entra` Microsoft Entra ID — transitiveMemberOf with the sign-in token or app-only client credentials [Microsoft Graph]
   - → `oidcIdp` OIDC identity provider — Okta users and groups [HTTPS]
   - → `appState` App state — Source-owned groups, memberships and sync snapshots [SQL]
 - Used by:
@@ -465,12 +477,13 @@ Table-grain checks (can_access_table, get_accessible_tables): restricted princip
 
 *Component · FastAPI*
 
-Groups, members and resource grants admin, /api/users, personal access tokens, service accounts, external SSO configuration, the Okta group source and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO and Okta secrets are write-only.
+Groups, members and resource grants admin, /api/users, personal access tokens, service accounts, external SSO configuration, the Okta and Entra group sources and the share-request queue. Membership rows carry a source so sign-in group sync cannot clobber admin-added members; SSO, Okta and Entra secrets are write-only.
 
 - Uses:
   - → `apiAccess` Access gates — Admin and resource gates [in-process]
-  - → `apiConfig` Runtime configuration, switches and secrets — SSO client secret and Okta key [in-process]
+  - → `apiConfig` Runtime configuration, switches and secrets — SSO client secret, Okta key and Entra client secret [in-process]
   - → `oidcIdp` OIDC identity provider — Validates SSO discovery and tests the Okta client [HTTPS]
+  - → `entra` Microsoft Entra ID — Tests the Entra group source client [Microsoft Graph]
   - → `appState` App state — Users, groups, members, grants and tokens [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Purges a deleted user's sessions, usage rows and transcripts [in-process]
   - → `gwChatApi` Chat API — Stops a deleted user's live chat sessions before the purge [in-process]
@@ -509,7 +522,7 @@ Every app-state repository, one module per table family: identity and grants, th
   - ← `apiAudit` Audit log — audit_log rows [in-process]
   - ← `apiGrants` Grant resolution — resource_grants, groups and memberships [in-process]
   - ← `apiRepoFactory` Repositories factory — Constructs the class registered for the active backend [in-process]
-  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, knowledge items, metrics and glossary [in-process]
+  - ← `apiKnowledgeSearch` Knowledge search — Candidate chunks, memory items, metrics and glossary [in-process]
 
 ##### App-state schema models — `apiAppStateSchema`
 
@@ -654,7 +667,7 @@ Per connection and table BigQuery enforcement: service reads with the connection
 
 *Component · FastAPI, Arrow*
 
-/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics and column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
+/api/catalog profiles, /api/v2 catalog, schema, sample and scan (the snapshot path, Arrow IPC), metrics CRUD with owners and contract-bound approvals (Postgres-only), certified queries whose parameterised SELECT is certified against a reference result run as the query's owner and certification requests with votes and an admin queue (Postgres-only), column-metadata CRUD, a read-only glossary (written only by the semantic projection), and the scheduled BigQuery metadata refresh. where_validator.py is the single predicate perimeter before BigQuery; the v2 quota is per process, so caps multiply per replica.
 
 - Uses:
   - → `apiQuery` Query API — Reuses the query guards and quota for sample and scan [in-process]
@@ -755,25 +768,26 @@ Webhook-driven Jira ingestion: fetches the full issue, stores raw JSON and attac
 
 *Component · FastAPI*
 
-Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, and the auto-draft sweep that spawns headless sessions. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager.
+Admin CRUD over semantic models and sources (Apache Ossie documents) with public export and search, the scheduled semantic-sources refresh, Keboola semantic sync, coverage and mutes, answer feedback, the auto-draft sweep that spawns headless sessions, and semantic findings and annotations. Documents are validated before save; the sweep is Postgres-only and a no-op without a local ChatManager. Every content read serves the effective document, the stored document with its active semantic annotations applied while the semantic_annotations switch is on; an admin's finding only opens a review proposal.
 
 - Uses:
-  - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents [in-process]
+  - → `apiSemanticEngine` Semantic layer engine — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
   - → `gwChatManager` ChatManager — Auto-draft sweep runs headless sessions [in-process]
-  - → `appState` App state — Semantic models, sources, feedback and mutes [SQL]
+  - → `appState` App state — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
 - Used by:
   - ← `apiWorkspaceTemplates` Workspace templates and prompts — Readable semantic models listed in CLAUDE.md [in-process]
   - ← `cliPull` Pull and distribution sync — Semantic-model bundle [HTTPS]
-  - ← `cliKnowledge` Knowledge, semantics and sources commands — Semantic models and feedback [HTTPS]
-  - ← `cliAdminData` Admin commands for data, access and the instance — Semantic models, sources, coverage and feedback [HTTPS]
+  - ← `cliKnowledge` Knowledge, semantics and sources commands — Semantic models, their annotations and feedback [HTTPS]
+  - ← `cliAdminData` Admin commands for data, access and the instance — Semantic models, sources, coverage, feedback, findings and annotations [HTTPS]
   - ← `spaAdminData` Admin pages for data, sources, agents and tokens — Semantic sources [HTTPS]
+  - ← `spaImprovement` Improvement page — Semantic annotations [HTTPS]
   - ← `spaCatalog` Catalog, connections and docs pages — Semantic models [HTTPS]
 
 ##### Semantic layer engine — `apiSemanticEngine`
 
 *Component · Python*
 
-Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Metastore, Snowflake semantic views and Databricks metric views), validates them against the pinned schema, stores them whole in semantic_models and projects metric_definitions, glossary_terms and column_metadata with a prune scoped to each source. Adapters only return documents and the importer validates and persists them; the Keboola Metastore login sync is a second writer that validates and stores its composed documents itself before projecting them.
+Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Metastore, Snowflake semantic views and Databricks metric views), validates them against the pinned schema, stores them whole in semantic_models and projects metric_definitions, glossary_terms and column_metadata with a prune scoped to each source. Adapters only return documents and the importer validates and persists them; the Keboola Metastore login sync is a second writer that validates and stores its composed documents itself before projecting them. Both sync paths reconcile semantic annotations against the new document at every sync, whatever the switch (a changed base suspends one, a missing object or model orphans it, none is deleted), and project the effective document. It also holds the effective-document merge every reader goes through and the annotation review that turns an approved finding into an annotation.
 
 - Uses:
   - → `gitHosts` Git hosts — Clones registered semantic-model repositories [git]
@@ -781,9 +795,10 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
   - → `snowflake` Snowflake — Semantic views [DuckDB Snowflake extension]
   - → `databricks` Databricks — Unity Catalog metric views [Statement Execution API]
   - → `apiEgressSafety` Egress allowlists and outbound safety — Git host, scheme and token allowlists [in-process]
-  - → `appState` App state — semantic_models and their projections [SQL]
+  - → `appState` App state — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
 - Used by:
-  - ← `apiSemanticApi` Semantic layer API — Fetches, validates, stores and projects documents [in-process]
+  - ← `apiSemanticApi` Semantic layer API — Fetches, validates, stores and projects documents; submits findings and reads effective documents [in-process]
+  - ← `wkMemoryCapture` Corporate memory capture — Applies an approved semantic finding as a semantic annotation [in-process]
 
 #### Knowledge and memory
 
@@ -791,23 +806,20 @@ Fetches Ossie documents (upload, git, or a connection adapter for the Keboola Me
 
 *Component · FastAPI*
 
-Corporate memory: knowledge items, voting, governance and contradictions, memory domains, opt-in and PII-scanned memory mining, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders approved items into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
+Corporate memory: memory domains, memory signals, the proposal review queue and memory items with their usage, moving a semantic-layer proposal to memory, open knowledge questions answered as memory signals, the items a person receives with their own dismissals and problem reports, the delivery bundle and the detection-run ledger, knowledge digests, unified /api/knowledge/search and the authoring suggestions queue. Renders the memory items that reach a caller into .claude/rules/km\_\*.md for both the laptop pull and the chat sandbox. Search resolves the caller's grants fail-closed before it fans out.
 
 - Uses:
   - → `apiKnowledgeSearch` Knowledge search — Fans one query over collections, knowledge and tables [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Collector, governance and contradiction detection [in-process]
-  - → `wkLlmClient` LLM extraction client — Auto-tagging and the detector dry run [in-process]
-  - → `wkAnonymize` Anonymization — Detects dialable contact details in notes [in-process]
-  - → `appState` App state — knowledge_items, memory domains, digests and suggestions [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
+  - → `appState` App state — memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions [SQL]
 - Used by:
   - ← `gwWorkspace` Workspace and profile staging — Corporate memory as .claude/rules/km\_\*.md [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — Next-action suggestion normalization [in-process]
   - ← `cliPull` Pull and distribution sync — Memory bundle, knowledge digests and knowledge packages [HTTPS]
   - ← `cliQuery` Query, catalog and snapshots — /api/knowledge/search [HTTPS]
   - ← `cliMcp` Stdio MCP server — knowledge_search tool [HTTPS]
   - ← `cliAdminContent` Admin commands for content and observability — Memory, memory domains and digests [HTTPS]
   - ← `spaAdminStore` Admin pages for the store and marketplaces — Studio domains, authoring suggestions and digests [HTTPS]
-  - ← `spaPersonal` Personal pages — Memory mining [HTTPS]
+  - ← `spaImprovement` Improvement page — Proposals, decisions, retargeting, checks, items, item usage, memory domains and open knowledge questions [HTTPS]
 
 ##### Collections and fact graph API — `apiCollectionsApi`
 
@@ -862,10 +874,10 @@ ingest_file routes one file: tabular files become parquet published atomically u
 
 *Component · Python, Postgres FTS*
 
-Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, knowledge items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
+Hybrid retrieval over the caller's granted Collection chunks (lexical overlap plus optional local embeddings), unified fan-out across chunks, memory items, table cards, metrics and glossary, and DuckDB full-text index maintenance. RBAC is the caller's job; an empty grant set returns nothing, never everything.
 
 - Uses:
-  - → `apiRepositories` App-state repositories — Candidate chunks, knowledge items, metrics and glossary [in-process]
+  - → `apiRepositories` App-state repositories — Candidate chunks, memory items, metrics and glossary [in-process]
   - → `appState` App state — BM25 indexes on the DuckDB backend [DuckDB]
 - Used by:
   - ← `apiRepositories` App-state repositories — BM25 indexes on the DuckDB backend [in-process]
@@ -878,13 +890,15 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 *Component · FastAPI*
 
-/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
+/api/v1/agents CRUD, scope grants and agent-PAT issuance, admin actions on others' agents, instructions, per-agent credentials, execution profile, unattended tool approvals, outbound webhooks, schedules, signed inbound triggers, voice settings and the remember tool, which with the owner's suggest action on a pending note stores explicit-capture memory signals and queues a direct improvement run. Management is owner-scoped and never accepts an agent PAT or a sandbox principal: creating, deleting and rescoping an agent and minting its PAT need an interactive session, while reads and some edits also accept the owner's user PAT. A memory write binds to the calling session, never the path id.
 
 - Uses:
   - → `apiAgentAuthority` Agent authority and runs — Owner grants intersected with the declared scope; trigger verification [in-process]
   - → `apiConfig` Runtime configuration, switches and secrets — Agent credentials and encrypted trigger secrets [in-process]
   - → `gwAgentRuns` Agent runs — Queues agent runs for schedules and triggers [job queue]
   - → `appState` App state — Agents, scope, agent PATs, schedules, triggers, webhooks and memories [SQL]
+  - → `wkMemoryCapture` Corporate memory capture — Stores explicit-capture memory signals from remember and a suggested note [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Queues a direct-only corporate-memory-improve run [job queue]
 - Used by:
   - ← `clientApp` Client application — Signed trigger webhooks [HTTPS + HMAC]
   - ← `apiBuilders` Builder assistants — Applies an agent patch through the agent validators [in-process]
@@ -930,6 +944,7 @@ Ticket-gated /api/broker/\*: the model proxy with per-agent model pin, monthly a
   - ← `gwAgentSessions` Agent sessions API — Flushes the broker usage ledger before reporting an agent's monthly usage [in-process]
   - ← `gwChatManager` ChatManager — Checks the token budget; mints kai-agent engine session tokens [in-process]
   - ← `gwProvider` Sandbox providers — Mints the engine session token; consumes the broker's run-budget refusal [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
 
 ##### Agent authority and runs — `apiAgentAuthority`
 
@@ -1332,7 +1347,6 @@ The /api/admin core (server-config overlay, table registry and access-policy aut
   - → `apiSourceAccess` BigQuery enforcement modes — Gates registry and data-project changes on BigQuery enforcement modes [in-process]
   - → `apiStore` Store guardrails — Store moderation re-runs, blocked-bundle purge and stuck-review reaping [in-process]
   - → `wkSessionCollector` Session collector — Runs the session collector on the scheduler's call [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
   - → `wkOrchestrator` SyncOrchestrator — Rebuilds the master views in the request after a remote Keboola row is registered, in every role; after a BigQuery materialization only when this process holds the worker role [in-process]
 - Used by:
   - ← `scheduler` Scheduler — run-\* maintenance endpoints [HTTP + bearer]
@@ -1433,7 +1447,7 @@ A per-processor runner over Claude Code and Codex session transcripts in /data/u
   - → `wkSessionAnalysis` Session facet analysis — Facet decisions shared with the chat driver [in-process]
   - → `stateDisk` Instance data disk — Parses session transcripts [File]
   - → `appState` App state — Processor state, knowledge, usage and usage_turns [SQL]
-  - → `wkMemoryCapture` Corporate memory capture — Captures memory signals; scores confidence and detects contradictions [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Captures memory signals [in-process]
   - → `gwChatManager` ChatManager — Exports stale web-chat sessions to JSONL transcripts [in-process]
 - Used by:
   - ← `apiManifest` Distribution and sync API — Runs the usage processor on an uploaded session [in-process]
@@ -1500,7 +1514,7 @@ publish_notification stores an inbox row and publishes on notify:{user}, which t
   - ← `apiWalletPayments` Agent wallet payments — Owner notices [in-process]
   - ← `apiVoice` Voice calls — Call presence notifications [in-process]
   - ← `gwAgentRuns` Agent runs — Notifies the owner when a run needs attention [in-process]
-  - ← `wkRuntime` Job runtime — admin-queue-notifications [in-process]
+  - ← `wkRuntime` Job runtime — admin-queue-notifications and sharepoint-crawl-watch [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Retries undelivered support reports and comments [in-process]
   - ← `wkDeliveries` Outbound deliveries — In-app notifications for mentions, expiry and agent results [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Notifies the author of a review verdict [in-process]
@@ -1666,7 +1680,7 @@ The /api/chat REST and WebSocket routes (sessions, streaming and join, uploads, 
   - → `gwRouting` Routing lease — Reads which replica owns a session [in-process]
   - → `gwFileIntake` File intake and previews — Upload type checks, office and deck previews, thumbnails [in-process]
   - → `gwArtifactChat` Ask Agnes in artifacts — Validates artifact bindings and grounds reader selections [in-process]
-  - → `gwGrounding` Answer grounding and suggestions — Sources verdict, document links, follow-ups and suggested starters [in-process]
+  - → `gwGrounding` Answer grounding and suggestions — Sources verdict, document links and suggested starters [in-process]
   - → `gwProvider` Sandbox providers — Lists, previews and downloads session files from the engine sandbox [in-process]
   - → `apiCollectionsIngest` Collections ingestion — Saves a session file or chat upload to the Library [in-process]
 - Used by:
@@ -1709,6 +1723,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - → `gwWorkspace` Workspace and profile staging — Prepares the session workdir before spawn [in-process]
   - → `gwArtifacts` Artifact harvest — Harvests the files a turn produced [in-process]
   - → `gwGrounding` Answer grounding and suggestions — Builds the sources block from the turn's tool calls [in-process]
+  - → `apiTelemetry` Metrics, logging and debug panels — Chat start-latency histograms [in-process]
   - → `gwAgentRuns` Agent runs — Records agent turns as agent_runs rows [in-process]
   - → `gwTurnHandoff` Turn handoff and model credentials — Publishes the turn record; reads broker-metered usage [in-process]
   - → `gwSlackBot` Slack bot — Streams a Slack-started turn back through SlackSinkBridge [in-process]
@@ -1729,6 +1744,7 @@ Owns every live chat and agent session on its replica: create, spawn through a s
   - ← `gwSlackBot` Slack bot — Runs a direct message or mention as a chat turn [in-process]
   - ← `wkRuntime` Job runtime — agent_response runs a turn on the live ChatManager [in-process]
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Runs the agent turn on the live ChatManager [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
 
 ##### Routing lease — `gwRouting`
 
@@ -1840,7 +1856,7 @@ Runs agents called as an API: one-shot and durable agent jobs with the agent_job
 
 *Component · Python*
 
-Checks what an answer claims against the tool calls in the chat: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters, memory follow-ups and the data overview. A declared source no tool call touched is still shown, marked unverified; the verdict is advisory and recomputed on read, never stored.
+Checks what an answer claims against the tool calls in the chat: resolves document claims to RBAC-safe links, derives artifact sources, and serves suggested starters and the data overview. A declared source no tool call touched is still shown, marked unverified; the verdict is advisory and recomputed on read, never stored.
 
 - Uses:
   - → `apiAccess` Access gates — Checks RBAC before linking a document [in-process]
@@ -1848,7 +1864,7 @@ Checks what an answer claims against the tool calls in the chat: resolves docume
   - → `appState` App state — table_registry, usage ranking and document rows [SQL]
   - → `apiCatalog` Catalog and table metadata API — Column schemas and accessible metric definitions for the data overview [in-process]
 - Used by:
-  - ← `gwChatApi` Chat API — Sources verdict, document links, follow-ups and suggested starters [in-process]
+  - ← `gwChatApi` Chat API — Sources verdict, document links and suggested starters [in-process]
   - ← `gwChatManager` ChatManager — Builds the sources block from the turn's tool calls [in-process]
 
 ##### Ask Agnes in artifacts — `gwArtifactChat`
@@ -1960,7 +1976,8 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `wkCrawler` SharePoint crawler — corpus-extraction, folder reindex, ACL sync [in-process]
   - → `wkFacts` Fact extraction — sharepoint-facts-extraction [in-process]
   - → `wkMarketplaceSync` Marketplace sync — marketplaces-sync [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — corporate-memory [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — corporate-memory-improve [in-process]
+  - → `wkMemoryChecks` Corporate memory checks — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
   - → `wkSessionCollector` Session collector — session-collector [in-process]
   - → `wkKnowledgePackaging` Knowledge packaging and digests — knowledge-packaging [in-process]
   - → `wkArtifactsJobs` Artifacts maintenance jobs — artifacts blob delete, reconcile, summarize, code-review and usage jobs [in-process]
@@ -1971,12 +1988,12 @@ Durable jobs: lane slots claim with claim_next (FOR UPDATE SKIP LOCKED, a fresh 
   - → `coordination` Coordination backend — Per-job leases such as artifacts-refresh [Redis]
   - → `wkProductJobs` Agent, support, voice and wallet jobs — agent_run, agent-job-sweep, support-sync, voice and wallet jobs [in-process]
   - → `wkDeliveries` Outbound deliveries — Webhook, artifact watch, mention, expiry and agent-job-deliveries jobs [in-process]
-  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, conversation-export, client-session projection and next-action mining [in-process]
+  - → `wkSessionAnalysis` Session facet analysis — session-facets, session-topics, conversation-export and client-session projection [in-process]
   - → `apiInstanceAdmin` Instance admin and operations — analytics-rebuild materializes the BigQuery extract [in-process]
   - → `apiCollectionsApi` Collections and fact graph API — collections-purge runs the derived-table purge [in-process]
   - → `apiCollectionsIngest` Collections ingestion — collections-purge re-ingests the file [in-process]
   - → `apiJiraConnector` Jira connector — jira-refresh updates \_meta; jira-org-refresh rebuilds organizations [in-process]
-  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications [in-process]
+  - → `apiNotify` Notifications and operator mirrors — admin-queue-notifications and sharepoint-crawl-watch [in-process]
 - Used by:
   - ← `apiAppFactory` App factory and process roles — Starts the worker loop when the worker role is enabled [in-process]
   - ← `apiManifest` Distribution and sync API — Queues data-refresh [job queue]
@@ -2254,7 +2271,6 @@ Deterministic regex tier plus an optional LLM entity-recognition tier that repla
   - → `appState` App state — Reads or provisions the anonymization/hmac_key vault row [SQL]
 - Used by:
   - ← `apiPolicies` Table access policies — agnes_hmac keyed by the instance anonymization key [in-process]
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Detects dialable contact details in notes [in-process]
   - ← `apiLlmObservability` LLM observability and cost — Anonymizes exported content [in-process]
   - ← `wkCrawler` SharePoint crawler — Anonymizes markdown before ingest [in-process]
   - ← `wkConvert` Document conversion — Builds its LLM client through the anonymization client factory [in-process]
@@ -2292,7 +2308,6 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - → `apiEgressSafety` Egress allowlists and outbound safety — Base-URL host allowlist [in-process]
   - → `apiLlmObservability` LLM observability and cost — One trace per call [in-process]
 - Used by:
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Auto-tagging and the detector dry run [in-process]
   - ← `apiCollectionsApi` Collections and fact graph API — Ontology drafting [in-process]
   - ← `apiBuilders` Builder assistants — Builder turn on the configured provider [in-process]
   - ← `apiArtifactsService` Artifacts service — Drafts decision suggestions [in-process]
@@ -2303,7 +2318,7 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
   - ← `wkProductJobs` Agent, support, voice and wallet jobs — Voice-call summary [in-process]
   - ← `wkConvert` Document conversion — Model tier and Vertex settings for scan OCR and vision [in-process]
   - ← `wkFacts` Fact extraction — Model tier and Vertex settings [in-process]
-  - ← `wkMemoryCapture` Corporate memory capture — Catalog refresh, signal extraction, tagging and contradiction detection [in-process]
+  - ← `wkMemoryCapture` Corporate memory capture — Signal extraction and improvement proposals [in-process]
   - ← `wkSessionAnalysis` Session facet analysis — Facet extraction [in-process]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Digest regeneration [in-process]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — Summary and code-review prompts [in-process]
@@ -2315,39 +2330,54 @@ A provider-agnostic structured-extraction client built from the instance ai bloc
 
 *Component · Python, LLM*
 
-Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy; corporate-memory-import copies legacy knowledge_items into memory_items; and the legacy corporate-memory job (a no-op when corporate_memory_v2 is on) sends every user's CLAUDE.local.md plus the catalog to one LLM call that must preserve item ids.
+Corporate memory capture and review: the signal pass over analysed conversations stores memory_signals; the improvement agent, run by the hourly corporate-memory-improve job and by a direct-only run an explicit remember or suggested note queues, decides each signal under a claim lease and drains explicit-capture signals one at a time; proposal review applies improvement proposals to memory_items within the user's curated domains, automatically under the auto approval policy, and hands an admin's decision on a semantic-layer proposal to the semantic layer engine, which writes the semantic annotation in the same transaction.
 
 - Uses:
-  - → `wkLlmClient` LLM extraction client — Catalog refresh, signal extraction, tagging and contradiction detection [in-process]
+  - → `wkLlmClient` LLM extraction client — Signal extraction and improvement proposals [in-process]
   - → `wkSessionAnalysis` Session facet analysis — Conversation records and knowledge-signal references [in-process]
   - → `wkAnonymize` Anonymization — Redacts contact details before storing [in-process]
-  - → `stateDisk` Instance data disk — Uploaded CLAUDE.local.md files and refresh hashes [File]
-  - → `appState` App state — knowledge_items, memory_signals and detection runs [SQL]
+  - → `appState` App state — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
+  - → `apiSemanticEngine` Semantic layer engine — Applies an approved semantic finding as a semantic annotation [in-process]
 - Used by:
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Collector, governance and contradiction detection [in-process]
-  - ← `apiInstanceAdmin` Instance admin and operations — Refreshes the corporate-memory catalog on the scheduler's call [in-process]
-  - ← `apiSessionPipeline` Session pipeline — Captures memory signals; scores confidence and detects contradictions [in-process]
-  - ← `wkRuntime` Job runtime — corporate-memory [in-process]
-  - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals; next-action mining scores confidence [in-process]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — Proposal review, item retirement, problem reports queued for the improvement agent, moving a semantic proposal to memory and answering an open knowledge question, which queues a direct-only corporate-memory-improve run [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Stores explicit-capture memory signals from remember and a suggested note [in-process]
+  - ← `apiAgentsApi` Agent profiles API — Queues a direct-only corporate-memory-improve run [job queue]
+  - ← `apiSessionPipeline` Session pipeline — Captures memory signals [in-process]
+  - ← `wkRuntime` Job runtime — corporate-memory-improve [in-process]
+  - ← `wkMemoryChecks` Corporate memory checks — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
+  - ← `wkSessionAnalysis` Session facet analysis — session-facets captures memory signals [in-process]
+
+##### Corporate memory checks — `wkMemoryChecks`
+
+*Component · Python, LLM*
+
+The corporate-memory-check job: drafts one or two questions with must and must-not phrases for each proposal addressed to everyone, runs each as a headless one-shot agent turn several times without the change and several times with it applied as a candidate overlay, and marks the proposal verified or unverified, including budget_exhausted when the day's cap is spent. Runs as the memory-check-runner system identity with the everyone scope, never Admin; its sessions are kept out of session analysis, signals, usage and history. Runs every ten minutes on processes that run chat; request_memory_checks queues a prioritised run for named proposals. An applied proposal's checks become its item's checks. The hourly corporate-memory-recheck job re-runs each item's checks with the item as delivered, under the same identity, lock and budget: a check that stops passing opens an update proposal with the failing run as evidence, an edited approval or a withdrawn Kai note requests one sooner, and items nobody used and nothing re-verified for stale_after_days are proposed for retirement.
+
+- Uses:
+  - → `gwChatManager` ChatManager — Runs each check attempt as a headless one-shot turn on the live ChatManager [in-process]
+  - → `apiBroker` Secret broker — Check turns are labelled memory_check_run and memory_check_draft so their cost lands in the ledger [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — Reads proposals and items; an applied proposal's checks become its item's checks; a failing or stale item gets an update or retire proposal [in-process]
+  - → `appState` App state — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
+- Used by:
+  - ← `wkRuntime` Job runtime — corporate-memory-check and corporate-memory-recheck, claimed only by a process that runs chat [in-process]
 
 ##### Session facet analysis — `wkSessionAnalysis`
 
 *Component · Python, LLM*
 
-Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, conversation-export, client-session projection and next-action mining. The export advances its watermark only after a 2xx.
+Conversation facet extraction (deterministic facets, one structured LLM call with the transcript fenced as untrusted, reconciliation where recorded fact overrides the model) and the Postgres-only jobs around it: session-facets, session-topics fit and assign, conversation-export and client-session projection. The export advances its watermark only after a 2xx.
 
 - Uses:
   - → `wkLlmClient` LLM extraction client — Facet extraction [in-process]
   - → `webhookReceivers` Webhook receivers — Conversation export as NDJSON batches to an allowlisted endpoint [HTTPS]
   - → `appState` App state — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - → `apiSessionTelemetry` Session telemetry and search — Conversation export records, client-session projection and usage events [in-process]
-  - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals; next-action mining scores confidence [in-process]
-  - → `apiKnowledgeApi` Corporate memory and knowledge API — Next-action suggestion normalization [in-process]
+  - → `wkMemoryCapture` Corporate memory capture — session-facets captures memory signals [in-process]
 - Used by:
   - ← `apiUsage` Usage and sessions admin API — Queues session-facets and session-topics-fit [job queue]
   - ← `apiSessionTelemetry` Session telemetry and search — Queues client-session-projection [job queue]
   - ← `apiSessionPipeline` Session pipeline — Facet decisions shared with the chat driver [in-process]
-  - ← `wkRuntime` Job runtime — session-facets, session-topics, conversation-export, client-session projection and next-action mining [in-process]
+  - ← `wkRuntime` Job runtime — session-facets, session-topics, conversation-export and client-session projection [in-process]
   - ← `wkMemoryCapture` Corporate memory capture — Conversation records and knowledge-signal references [in-process]
 
 ##### Session collector — `wkSessionCollector`
@@ -2655,9 +2685,9 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `apiManifest` Distribution and sync API — sync_state, table_registry and subscriptions [SQL]
   - ← `apiSourceConnections` Source connections — Connections; RBAC-filtered views of system tables [SQL]
   - ← `apiJiraConnector` Jira connector — Jira token and webhook secret from the vault [SQL]
-  - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback and mutes [SQL]
-  - ← `apiSemanticEngine` Semantic layer engine — semantic_models and their projections [SQL]
-  - ← `apiKnowledgeApi` Corporate memory and knowledge API — knowledge_items, memory domains, digests and suggestions [SQL]
+  - ← `apiSemanticApi` Semantic layer API — Semantic models, sources, feedback, mutes and semantic annotations [SQL]
+  - ← `apiSemanticEngine` Semantic layer engine — semantic_models, their projections, semantic_annotations and semantic improvement proposals [SQL]
+  - ← `apiKnowledgeApi` Corporate memory and knowledge API — memory_items with their usage and dismissals, proposals, memory_open_questions, memory signals from problem reports and answered questions, memory domains, digests and suggestions [SQL]
   - ← `apiCollectionsApi` Collections and fact graph API — Corpora, chunks, the fact graph and ontology drafts [SQL]
   - ← `apiCollectionsIngest` Collections ingestion — corpus_files, corpus_chunks and the derived table's registry row [SQL]
   - ← `apiKnowledgeSearch` Knowledge search — BM25 indexes on the DuckDB backend [DuckDB]
@@ -2716,7 +2746,8 @@ Users, groups, grants, table_registry, jobs, chat, knowledge, semantic models, a
   - ← `wkCrawler` SharePoint crawler — corpus_files, extraction_runs, connection state, mirrored groups and grants [SQL]
   - ← `wkAnonymize` Anonymization — Reads or provisions the anonymization/hmac_key vault row [SQL]
   - ← `wkFacts` Fact extraction — Graph facts, the LLM response cache and per-connection facts state [SQL]
-  - ← `wkMemoryCapture` Corporate memory capture — knowledge_items, memory_signals and detection runs [SQL]
+  - ← `wkMemoryCapture` Corporate memory capture — memory_signals with their claim leases, improvement proposals, memory_items and detection runs [SQL]
+  - ← `wkMemoryChecks` Corporate memory checks — memory_checks, check evaluations and runs, the llm_calls ledger for the daily budget [SQL]
   - ← `wkSessionAnalysis` Session facet analysis — Chat sessions and messages, facets, topics and export watermarks [SQL]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Corpus chunks and files, file corpora and knowledge_digests [SQL]
   - ← `wkMarketplaceSync` Marketplace sync — marketplace_registry rows and sync state [SQL]
@@ -2812,7 +2843,6 @@ DATA_DIR outside the extracts tree: the instance.yaml overlay and .env overlay, 
   - ← `gwFileIntake` File intake and previews — Caches rendered deck slides [File]
   - ← `gwArtifactChat` Ask Agnes in artifacts — Writes selection images into the user's uploads directory [File]
   - ← `wkCrawler` SharePoint crawler — Per-connection state files on the frozen DuckDB backend [File]
-  - ← `wkMemoryCapture` Corporate memory capture — Uploaded CLAUDE.local.md files and refresh hashes [File]
   - ← `wkSessionCollector` Session collector — Copies home-directory transcripts into /data/user_sessions [File]
   - ← `wkKnowledgePackaging` Knowledge packaging and digests — Packaged knowledge files under DATA_DIR/knowledge [File]
   - ← `wkMarketplaceSync` Marketplace sync — Marketplace clones [File]
@@ -2926,10 +2956,10 @@ agnes query, catalog, schema, describe, sample, explore, search and snapshot. sc
 
 *Component · Python*
 
-Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
+Commands over semantic models, the glossary, collections, the fact graph, in-app documentation, the memory items the user receives (list, dismiss, restore, report), connector attachments and the user's own data-source credentials, plus the bundled CLI skills. Thin REST clients; collection file and job paths and documentation slugs are percent-encoded, other ids are interpolated as typed.
 
 - Uses:
-  - → `apiSemanticApi` Semantic layer API — Semantic models and feedback [HTTPS]
+  - → `apiSemanticApi` Semantic layer API — Semantic models, their annotations and feedback [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Glossary [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — Collections and the fact graph [HTTPS]
   - → `apiOnboarding` Onboarding and self-service API — Documentation and the connector manifest [HTTPS]
@@ -3065,7 +3095,7 @@ agnes admin for the registry, metadata, grants and groups, source connections, d
   - → `wkLlmClient` LLM extraction client — agnes admin autodoc generates table descriptions [in-process]
   - → `appState` App state — Break-glass grants, metric import and database repair on the server host [SQL]
   - → `apiMcpSources` MCP sources — MCP sources and tool grants [HTTPS]
-  - → `apiSemanticApi` Semantic layer API — Semantic models, sources, coverage and feedback [HTTPS]
+  - → `apiSemanticApi` Semantic layer API — Semantic models, sources, coverage, feedback, findings and annotations [HTTPS]
   - → `apiCollectionsApi` Collections and fact graph API — SharePoint connections and extraction runs [HTTPS]
   - → `apiStackApi` Stack and library API — Data packages [HTTPS]
   - → `apiCatalog` Catalog and table metadata API — Table metadata and metric import [HTTPS]
@@ -3160,7 +3190,7 @@ The second agent client the CLI converges: config.toml with Agnes's MCP entry an
 - **Snowflake** — `snowflake`: Attached through DuckDB's snowflake extension for remote rows and materialized SQL; semantic views. Linked to: `agnes`, `apiDuckdbSessions`, `apiQuery`, `apiSemanticEngine`, `apiSourceConnections`, `wkOrchestrator`, `wkSnowflake`.
 - **Atlassian Jira** — `jira`: HMAC-signed webhooks plus REST fetches, SLA polls and consistency checks. Linked to: `agnes`, `apiJiraConnector`, `apiSourceConnections`.
 - **Microsoft SharePoint** — `sharepoint`: Per-drive Graph delta crawl with change notifications; item permissions mirrored into grants. Linked to: `agnes`, `apiCollectionsApi`, `wkCrawler`.
-- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `wkCrawler`.
+- **Microsoft Entra ID** — `entra`: Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`, `wkCrawler`.
 - **Google Workspace** — `googleWorkspace`: OIDC sign-in, Admin SDK group sync at sign-in and on a 15-minute staleness check, per-user OAuth for BigQuery passthrough. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiSourceAccess`, `apiSourceConnections`.
 - **OIDC identity provider** — `oidcIdp`: Okta or another OIDC provider configured at runtime for sign-in; the Okta Management API for group sync. Linked to: `agnes`, `apiAuthProviders`, `apiGroupSync`, `apiIdentityApi`.
 - **Anthropic API** — `anthropic`: Claude models, reached through the broker or by server-side components. Linked to: `agnes`, `apiBroker`, `gwChatManager`, `gwTurnHandoff`, `wkAnonymize`, `wkConvert`, `wkFacts`, `wkLlmClient`.

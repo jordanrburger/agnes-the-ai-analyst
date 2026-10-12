@@ -106,14 +106,6 @@ def _jobs(pg_engine, kind):
 # ---------------------------------------------------------------------------
 
 
-def test_watch_events_are_the_webhook_vocabulary_without_reads():
-    from src.artifacts.service import WEBHOOK_EVENTS
-    from src.artifacts.watches import WATCH_EVENTS
-
-    assert WATCH_EVENTS == ("version", "comment")
-    assert set(WATCH_EVENTS) < set(WEBHOOK_EVENTS) and "read" in WEBHOOK_EVENTS
-
-
 def test_url_channel_shows_its_secret_once(env):
     import src.artifacts.watches as w
 

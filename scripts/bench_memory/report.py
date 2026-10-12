@@ -6,14 +6,18 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from scripts.bench_memory import cost, locomo, longmemeval, scoring
+import httpx
+
+from scripts.bench_memory import agnes, cost, locomo, longmemeval, scoring
 from scripts.bench_memory.items import Item
 from scripts.bench_memory.run import (
     ALL_ARMS,
     ARM_NAMES,
+    E2E_ARM,
     NOTEBOOK_ARMS,
     Settings,
     _item_dir,
+    _segment,
     current_for,
     latest,
     read_jsonl,
@@ -103,13 +107,47 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
     return {purpose: dict(row) for purpose, row in totals.items()}
 
 
+def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
+    by_id = {item.item_id: item for item in items}
+    rows = [
+        r
+        for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl"))
+        if path.parent.name in {_segment(item_id) for item_id in by_id}
+        for r in read_jsonl(path)
+    ]
+    rows += [
+        r
+        for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
+        if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+    ]
+    admin = agnes.Admin(settings.base_url, settings.admin_token) if settings.admin_token else None
+    seen: Counter = Counter()
+    for row in rows:
+        seen.update(row.get("engine_models") or _session_models(admin, row.get("chat_session_id")))
+    return dict(seen)
+
+
+def _session_models(admin: agnes.Admin | None, session_id: str | None) -> list[str]:
+    if admin is None or not session_id:
+        return ["unrecorded"]
+    try:
+        calls = admin.session_calls(str(session_id))
+    except httpx.HTTPError:
+        return ["unrecorded"]
+    if agnes.turn_failure(calls):
+        return ["did not complete"]
+    return agnes.turn_models(calls) or ["unrecorded"]
+
+
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
     owners = {item.item_id: (item.owner, item.partner) for item in items if item.dataset == "locomo"}
     item_ids = {item.item_id for item in items}
+    current_rows: dict[str, list[dict]] = {}
     result: dict[str, Any] = {
         "tier": settings.tier,
         "answerer_model": settings.answerer_model,
         "judge_model": settings.judge_model,
+        "engine_models": engine_models(settings, items),
         "judges": {
             "locomo_j": scoring.J_JUDGE_SOURCE,
             "locomo_f1": scoring.F1_SOURCE,
@@ -167,6 +205,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
                 entry["outcomes"] = dict(outcomes)
             arm_result[dataset] = entry
         result["arms"][arm] = arm_result
+        current_rows[arm] = judged
     for arm in NOTEBOOK_ARMS:
         summary = _ingest_summary(settings, items, arm)
         if summary:
@@ -175,7 +214,51 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
     if e2e:
         result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
     result["harness_llm_cost"] = _harness_cost(settings, ledger)
+    result["spend"] = measured_spend(settings, items)
+    if settings.tier == "dev":
+        result["vs_previous"] = _vs_previous(settings, current_rows)
     return result
+
+
+def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
+    item_ids = {item.item_id for item in items}
+    instance = 0.0
+    for arm in NOTEBOOK_ARMS:
+        for item in items:
+            instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(_item_dir(settings, arm, item) / "ingest.jsonl"))
+    instance += sum(
+        (r.get("cost") or {}).get("cost_usd", 0.0)
+        for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl")
+        if r["item_id"] in item_ids
+    )
+    harness = sum(
+        row.get("cost_usd", 0.0)
+        for snapshot in read_jsonl(settings.run_dir / "harness_cost.jsonl")
+        for row in snapshot.values()
+    )
+    return {
+        "instance_usd": round(instance, 4),
+        "harness_usd": round(harness, 4),
+        "total_usd": round(instance + harness, 4),
+    }
+
+
+def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dict[str, Any] | None:
+    from scripts.bench_memory import dev
+
+    previous = dev.previous_run(settings.run_dir)
+    if previous is None:
+        return None
+    before = {
+        arm: latest([r for r in read_jsonl(previous / arm / "judged.jsonl") if r["j"]["label"] != "ERROR"])
+        for arm in NOTEBOOK_ARMS
+    }
+    now = {
+        arm: [r for r in rows if r["j"]["label"] != "ERROR"]
+        for arm, rows in current_rows.items()
+        if arm in NOTEBOOK_ARMS
+    }
+    return {"run": previous.name, "arms": dev.deltas(before, now)}
 
 
 def _cell(score: dict | None) -> str:
@@ -185,11 +268,20 @@ def _cell(score: dict | None) -> str:
     return f"{score['j']}{interval} (n={score['n']})"
 
 
+def settings_tier_is_dev(result: dict[str, Any]) -> bool:
+    return result.get("tier") == "dev"
+
+
 def markdown(result: dict[str, Any]) -> str:
     lines = [
         f"# Memory benchmark — tier `{result['tier']}`",
         "",
         f"Answerer `{result['answerer_model']}`; judge `{result['judge_model']}`.",
+        (
+            "Engine models in relays and end-to-end answers, counted per session (the kai engine's `LLM_MODEL_NAME`, "
+            f"read back from each session's `llm_calls` rows when the report is written): "
+            f"{json.dumps(result.get('engine_models') or {})}."
+        ),
         (
             "LoCoMo headline: categories 1–4, J judge (Mem0-paper prompt) with official token F1; adversarial "
             "(category 5) is scored separately with LongMemEval's abstention prompt. LongMemEval: official per-type "
@@ -258,6 +350,38 @@ def markdown(result: dict[str, Any]) -> str:
                 )
     if result.get("e2e_cost_usd") is not None:
         lines += ["", f"End-to-end answers, instance-side: ${result['e2e_cost_usd']}."]
+    spend = result.get("spend") or {}
+    if spend:
+        lines += [
+            "",
+            (
+                f"**Measured spend this run: ${spend['total_usd']:.2f}** "
+                f"(instance-side ${spend['instance_usd']:.2f}, harness-side ${spend['harness_usd']:.2f})."
+            ),
+        ]
+    comparison = result.get("vs_previous")
+    if comparison and comparison["arms"]:
+        lines += [
+            "",
+            f"## Change against the previous dev run ({comparison['run']})",
+            "",
+            (
+                "Paired over the same questions. With this few questions most moves are noise: read a change only "
+                "when its 95% interval excludes zero."
+            ),
+            "",
+            "| Arm | Dataset | n | Change (points) | 95% interval | Verdict |",
+            "|---|---|---|---|---|---|",
+        ]
+        for arm, datasets in comparison["arms"].items():
+            for dataset, d in datasets.items():
+                verdict = "noise" if d["noise"] else ("better" if d["delta"] > 0 else "worse")
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {d['n']} | {d['delta']:+.1f} | "
+                    f"{d['ci95'][0]:+.1f} to {d['ci95'][1]:+.1f} | {verdict} |"
+                )
+    elif settings_tier_is_dev(result):
+        lines += ["", "No previous dev run to compare with; this run is the baseline for the next one."]
     if result.get("harness_llm_cost"):
         lines += ["", "## Harness LLM cost", "", "| Purpose | Calls | Cost (USD) |", "|---|---|---|"]
         for purpose, row in sorted(result["harness_llm_cost"].items()):

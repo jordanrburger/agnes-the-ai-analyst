@@ -58,7 +58,11 @@ export const CONTAINMENT_COPY: Record<ContainmentControl, ControlCopy> = {
     confirm: 'Revoke mandate',
     tone: 'danger',
     stops: (scope) => `No new purchase can be made under ${scope}.`,
-    continues: [SIGNED_CONTINUE],
+    continues: [
+      SIGNED_CONTINUE,
+      'A payment the merchant already received can still be collected until its window ends',
+      'The agent keeps its other mandates',
+    ],
   },
   block_merchant: {
     title: 'Block a Merchant',

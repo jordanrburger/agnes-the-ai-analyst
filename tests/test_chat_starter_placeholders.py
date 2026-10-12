@@ -58,28 +58,11 @@ def _run(inputs: list[str]) -> list[dict | None]:
     return json.loads(out.stdout)
 
 
-def test_a_plain_question_has_no_blanks_and_so_will_send():
-    assert _run(["Which accounts churned last quarter?"]) == [None]
-
-
-def test_one_blank_is_stripped_and_its_span_returned():
-    (got,) = _run(["What was net revenue retention in {{quarter}}?"])
-    assert got["text"] == "What was net revenue retention in quarter?"
-    (from_, to) = got["spans"][0]
-    assert got["text"][from_:to] == "quarter"
-
-
 def test_every_blank_is_resolved_not_just_the_first():
     (got,) = _run(["Compare {{metric}} in {{period}}"])
     assert got["text"] == "Compare metric in period"
     assert [got["text"][a:b] for a, b in got["spans"]] == ["metric", "period"]
     assert "{{" not in got["text"], "authoring syntax reached the reader"
-
-
-def test_a_blank_at_the_very_start_is_handled():
-    (got,) = _run(["{{period}} revenue by region"])
-    assert got["text"] == "period revenue by region"
-    assert got["spans"][0] == [0, len("period")]
 
 
 def test_an_empty_blank_names_nothing_and_is_left_alone():

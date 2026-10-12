@@ -74,6 +74,7 @@ from src.mcp_tooling import (
     ensure_output_size,
     ensure_query_output_size,
     progressive_tool,
+    protect_knowledge_content,
     surface_tool_failure_reasons,
 )
 
@@ -350,6 +351,14 @@ def collections_search(query: str, k: int = 10, collection_id: str = "", path_pr
     literally and are case-sensitive; pass the ``path`` a file listing
     showed you, cut at the folder boundary (e.g. ``"00_Customers/Acme/"``).
 
+    **Widening when the folder fails.** Not every document sits in a
+    per-client folder: policies, templates, price lists and one-off files
+    often live elsewhere, or in another collection. When the folder cannot
+    be named, the file listing shows no matching ``path``, or the scoped
+    search comes back empty, call this again with no ``path_prefix`` and no
+    ``collection_id`` — that searches every collection you can read — before
+    telling the user the document is not there.
+
     A refused search (``search_query_too_broad``) carries a ``reason``:
     ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
     means the candidate limit filled before anything matched, so the search
@@ -489,7 +498,9 @@ def collection_file_read(collection_id: str, file_id: str, offset: int = 0) -> d
             the start, the previous response's ``next_offset`` to continue.
     """
     try:
-        return api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
+        return protect_knowledge_content(
+            api_get_json(f"/api/collections/{collection_id}/files/{file_id}/preview", offset=offset)
+        )
     except V2ClientError as exc:
         raise ValueError(_mcp_error("collection_file_read", exc)) from exc
 
@@ -871,15 +882,19 @@ def chat_upload_file(
 
     import httpx
 
+    from cli.client import error_detail
+    from cli.lib.upload_name import safe_upload_name
+
     with path.open("rb") as fh, httpx.Client() as c:
         r = c.post(
             f"{server_url}/api/chat/uploads",
             headers={"Authorization": f"Bearer {token}"},
             data=data,
-            files={"file": (path.name, fh, content_type)},
+            files={"file": (safe_upload_name(path.name), fh, content_type)},
             timeout=60,
         )
-    r.raise_for_status()
+    if r.status_code >= 400:
+        raise ValueError(f"Upload of '{path.name}' failed ({r.status_code}): {error_detail(r)}")
     return r.json()
 
 
@@ -1466,7 +1481,7 @@ def data_app_set_data_identity(
 
     Returns the updated app dict plus
     ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``. Mirrors
-    ``PATCH /api/data-apps/{slug}`` and ``agnes app set-identity``.
+    ``PATCH /api/data-apps/{slug}`` and ``agnes app set-identity``. A draft inherits its parent app's data identity when it is created and follows later changes to it.
     Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
     instance raises a ``requires_postgres_backend`` error.
     """

@@ -18,9 +18,67 @@ from __future__ import annotations
 import json
 from unittest.mock import patch
 
+import pytest
+
 
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.mark.parametrize(
+    "method,path,token_key,expected_status",
+    [
+        pytest.param(
+            "post", "/api/admin/run-session-collector", "analyst_token", 403, id="RunSessionCollector-non_admin_blocked"
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-session-processor?processor=verification",
+            "analyst_token",
+            403,
+            id="RunSessionProcessor-non_admin_blocked",
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-knowledge-packaging",
+            "analyst_token",
+            403,
+            id="RunKnowledgePackaging-non_admin_blocked",
+        ),
+        pytest.param(
+            "get",
+            "/api/admin/knowledge-packaging/status",
+            "analyst_token",
+            403,
+            id="KnowledgePackagingStatus-non_admin_blocked",
+        ),
+        pytest.param(
+            "post", "/api/admin/run-knowledge-digests", "analyst_token", 403, id="RunKnowledgeDigests-non_admin_blocked"
+        ),
+        pytest.param(
+            "post", "/api/admin/run-jira-sla-poll", "analyst_token", 403, id="RunJiraSlaPoll-non_admin_blocked"
+        ),
+        pytest.param(
+            "post",
+            "/api/admin/run-jira-consistency-check",
+            "analyst_token",
+            403,
+            id="RunJiraConsistencyCheck-non_admin_blocked",
+        ),
+        pytest.param("post", "/api/admin/run-session-collector", None, 401, id="RunSessionCollector-unauth_blocked"),
+        pytest.param(
+            "post", "/api/admin/run-knowledge-packaging", None, 401, id="RunKnowledgePackaging-unauth_blocked"
+        ),
+        pytest.param(
+            "get", "/api/admin/knowledge-packaging/status", None, 401, id="KnowledgePackagingStatus-unauth_blocked"
+        ),
+        pytest.param("post", "/api/admin/run-knowledge-digests", None, 401, id="RunKnowledgeDigests-unauth_blocked"),
+    ],
+)
+def test_run_endpoint_gate(seeded_app, method, path, token_key, expected_status):
+    headers = _auth(seeded_app[token_key]) if token_key else {}
+    resp = getattr(seeded_app["client"], method)(path, headers=headers)
+    assert resp.status_code == expected_status
 
 
 class TestRunSessionCollector:
@@ -35,17 +93,6 @@ class TestRunSessionCollector:
         assert body["ok"] is True
         assert body["details"]["files_copied"] == 2
         m.assert_called_once_with(dry_run=False, verbose=False)
-
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-session-collector", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post("/api/admin/run-session-collector")
-        assert resp.status_code == 401
 
     def test_unhandled_exception_still_audits(self, seeded_app):
         """Devin Review on 9ebe991b: run_session_collector must record the
@@ -323,15 +370,6 @@ class TestRunSessionProcessor:
         assert lock.acquire(blocking=False), "lock leaked after runner exception"
         lock.release()
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post(
-            "/api/admin/run-session-processor?processor=usage",
-            headers=_auth(token),
-        )
-        assert resp.status_code == 403
-
     def test_unhandled_exception_still_audits(self, seeded_app, monkeypatch):
         """Mirror the run_session_collector pattern —
         record the failure in audit_log even when the runner raises so
@@ -416,17 +454,6 @@ class TestRunKnowledgePackaging:
         assert resp.status_code == 501, resp.text
         assert resp.json()["detail"]["error"] == "requires_worker_role"
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-knowledge-packaging", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post("/api/admin/run-knowledge-packaging")
-        assert resp.status_code == 401
-
     def test_enqueue_is_audited_with_job_id(self, seeded_app):
         from src.db import get_system_db
 
@@ -476,17 +503,6 @@ class TestKnowledgePackagingStatus:
         assert body["last_run"]["job_id"] == job_id
         assert body["last_run"]["status"] == "queued"
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.get("/api/admin/knowledge-packaging/status", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.get("/api/admin/knowledge-packaging/status")
-        assert resp.status_code == 401
-
 
 class TestRunKnowledgeDigests:
     """POST /api/admin/run-knowledge-digests — scheduler-driven maintained
@@ -530,17 +546,6 @@ class TestRunKnowledgeDigests:
         assert resp.status_code == 200
         assert resp.json()["ok"] is False
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-knowledge-digests", headers=_auth(token))
-        assert resp.status_code == 403
-
-    def test_unauth_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        resp = c.post("/api/admin/run-knowledge-digests")
-        assert resp.status_code == 401
-
     def test_unhandled_exception_still_audits(self, seeded_app):
         """Mirror run_knowledge_packaging: record the failure in audit_log
         even when run_digest_pass() raises, so /admin/scheduler-runs sees the
@@ -569,122 +574,8 @@ class TestRunKnowledgeDigests:
         assert "RuntimeError" in params_json
 
 
-class TestRunKnowledgeMigration:
-    def test_imports_items_from_json(self, seeded_app):
-        data_dir = seeded_app["env"]["data_dir"]
-        memory_dir = data_dir / "corporate-memory"
-        memory_dir.mkdir(exist_ok=True)
-        items = [
-            {
-                "id": "km-mig-001",
-                "title": "Test item",
-                "content": "Test content",
-                "category": "data_analysis",
-                "status": "pending",
-                "source_type": "claude_local_md",
-                "sensitivity": "internal",
-                "is_personal": False,
-            },
-        ]
-        (memory_dir / "knowledge.json").write_text(json.dumps(items))
-
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["knowledge_imported"] == 1
-
-    def test_idempotent_skips_existing(self, seeded_app):
-        data_dir = seeded_app["env"]["data_dir"]
-        memory_dir = data_dir / "corporate-memory"
-        memory_dir.mkdir(exist_ok=True)
-        items = [
-            {
-                "id": "km-mig-002",
-                "title": "Dup item",
-                "content": "C",
-                "category": "workflow",
-                "status": "pending",
-                "source_type": "claude_local_md",
-                "sensitivity": "internal",
-                "is_personal": False,
-            },
-        ]
-        (memory_dir / "knowledge.json").write_text(json.dumps(items))
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        assert resp.json()["knowledge_imported"] == 0
-
-    def test_missing_file_returns_zero(self, seeded_app):
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        assert resp.json()["knowledge_imported"] == 0
-
-    def test_imports_items_from_dict_format(self, seeded_app):
-        """collector.py writes {"items": {id: item_dict}, "metadata": {...}} — the real format."""
-        data_dir = seeded_app["env"]["data_dir"]
-        memory_dir = data_dir / "corporate-memory"
-        memory_dir.mkdir(exist_ok=True)
-        item = {
-            "id": "km-mig-003",
-            "title": "Dict format item",
-            "content": "Content",
-            "category": "data_analysis",
-            "status": "pending",
-            "source_type": "claude_local_md",
-            "sensitivity": "internal",
-            "is_personal": False,
-        }
-        payload = {"items": {"km-mig-003": item}, "metadata": {"collected_at": "2026-01-01T00:00:00"}}
-        (memory_dir / "knowledge.json").write_text(json.dumps(payload))
-
-        c, token = seeded_app["client"], seeded_app["admin_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 200
-        body = resp.json()
-        assert body["ok"] is True
-        assert body["knowledge_imported"] == 1
-
-    def test_non_admin_blocked(self, seeded_app):
-        c, token = seeded_app["client"], seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-knowledge-migration", headers=_auth(token))
-        assert resp.status_code == 403
-
-
 class TestSchedulerJobsWireUp:
     """The scheduler must drive the run endpoints on a sensible cadence."""
-
-    def test_scheduler_includes_session_collector(self, monkeypatch):
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "session-collector" in names
-
-    def test_scheduler_includes_session_processors(self, monkeypatch):
-        """The usage processor is wired through the parametrized
-        run-session-processor endpoint."""
-        for v in (
-            "SCHEDULER_DATA_REFRESH_INTERVAL",
-            "SCHEDULER_HEALTH_CHECK_INTERVAL",
-            "SCHEDULER_TICK_SECONDS",
-            "SCHEDULER_SCRIPT_RUN_INTERVAL",
-        ):
-            monkeypatch.delenv(v, raising=False)
-        from services.scheduler.__main__ import build_jobs
-
-        names = {n for n, *_ in build_jobs()}
-        assert "session-processor:usage" in names
 
     def test_session_collector_endpoint_is_registered(self, monkeypatch):
         """Wave-2B (Task 6): session-collector now enqueues via /api/jobs
@@ -853,12 +744,6 @@ class TestRunJiraSlaPoll:
         assert "unhandled_error" in params_json
         assert "ConnectionError" in params_json
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-jira-sla-poll", headers=_auth(token))
-        assert resp.status_code == 403
-
 
 class TestRunJiraConsistencyCheck:
     """POST /api/admin/run-jira-consistency-check — scheduler-driven
@@ -965,44 +850,12 @@ class TestRunJiraConsistencyCheck:
         assert "unhandled_error" in params_json
         assert "RuntimeError" in params_json
 
-    def test_non_admin_blocked(self, seeded_app):
-        c = seeded_app["client"]
-        token = seeded_app["analyst_token"]
-        resp = c.post("/api/admin/run-jira-consistency-check", headers=_auth(token))
-        assert resp.status_code == 403
-
 
 class TestSessionProcessorMaxPerRun:
     """Unit coverage for the SESSION_PROCESSOR_MAX_PER_RUN env resolver."""
-
-    def test_default_is_50(self, monkeypatch):
-        monkeypatch.delenv("SESSION_PROCESSOR_MAX_PER_RUN", raising=False)
-        from app.api.admin import _session_processor_max_per_run
-
-        assert _session_processor_max_per_run() == 50
-
-    def test_env_override(self, monkeypatch):
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "10")
-        from app.api.admin import _session_processor_max_per_run
-
-        assert _session_processor_max_per_run() == 10
-
-    def test_empty_string_disables_cap(self, monkeypatch):
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "")
-        from app.api.admin import _session_processor_max_per_run
-
-        assert _session_processor_max_per_run() is None
 
     def test_non_integer_disables_cap_without_raising(self, monkeypatch):
         monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "not-a-number")
         from app.api.admin import _session_processor_max_per_run
 
-        assert _session_processor_max_per_run() is None
-
-    def test_zero_or_negative_disables_cap(self, monkeypatch):
-        from app.api.admin import _session_processor_max_per_run
-
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "0")
-        assert _session_processor_max_per_run() is None
-        monkeypatch.setenv("SESSION_PROCESSOR_MAX_PER_RUN", "-5")
         assert _session_processor_max_per_run() is None

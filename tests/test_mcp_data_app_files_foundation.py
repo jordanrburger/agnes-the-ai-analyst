@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp package not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 from app.api.mcp.foundation_tools import register_foundation_tools
 from src.data_apps.files import MCP_UPLOAD_MAX_BYTES
@@ -32,7 +32,7 @@ def harness():
         kwargs["transport"] = httpx.MockTransport(_handler)
         return real_client(*args, **kwargs)
 
-    mcp = FastMCP("test")
+    mcp = MCPServer("test")
     register_foundation_tools(mcp, base_url="http://internal", headers_fn=lambda: {"Authorization": "Bearer t"})
     tools = {
         name: mcp._tool_manager.get_tool(name).fn

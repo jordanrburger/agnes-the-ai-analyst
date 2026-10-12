@@ -569,6 +569,31 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _corporate_memory_check_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-check row")
+        return None
+    return _seconds_to_schedule(600)
+
+
+def _corporate_memory_recheck_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no corporate-memory-recheck row")
+        return None
+    return _seconds_to_schedule(3600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted on DuckDB).
@@ -583,6 +608,20 @@ def _artifacts_expiry_reminders_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
         return None
     return "every 15m"
+
+
+def _certified_queries_check_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no certified-queries-check row")
+        return None
+    from src.semantic.certified_query_checks import check_schedule
+
+    return check_schedule()
 
 
 def _wallet_reconcile_schedule() -> "str | None":
@@ -607,6 +646,18 @@ def _admin_queue_notifications_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
         return None
     return "every 5m"
+
+
+def _sharepoint_crawl_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
+        return None
+    return "every 1h"
 
 
 def _agent_job_deliveries_schedule() -> "str | None":
@@ -857,14 +908,6 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     # that hasn't turned the feature on — same posture as
     # ducklake-maintenance/jira-org-refresh above.
     "sharepoint-acl": {"kind": "sharepoint-acl-sync", "idempotency_key": "sharepoint-acl-sync"},
-    # 2026-08-30 plan, Task 7: broken-inheritance subtree sweep. The handler
-    # (connectors/sharepoint/acl_sync.py::run_subtree_sweep) no-ops when
-    # the sharepoint switch is false, same harmless-unconditional-enqueue
-    # posture as sharepoint-acl above.
-    "sharepoint-subtree-sweep": {
-        "kind": "sharepoint-subtree-sweep",
-        "idempotency_key": "sharepoint-subtree-sweep",
-    },
     # design 2026-09-08 §3.12, Task 11: conversation-corpus export push
     # sink. The handler (app/worker/kinds_conversation_export.py) no-ops
     # when observability.conversation_export.endpoint is unset, when the
@@ -897,6 +940,14 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
     },
+    "corporate-memory-check": {
+        "kind": "corporate-memory-check",
+        "idempotency_key": "corporate-memory-check",
+    },
+    "corporate-memory-recheck": {
+        "kind": "corporate-memory-recheck",
+        "idempotency_key": "corporate-memory-recheck",
+    },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
     # session_analysis.clustering is off, the embeddings extra is absent, or
@@ -914,6 +965,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "artifacts-expiry-reminders",
         "idempotency_key": "artifacts-expiry-reminders",
     },
+    "certified-queries-check": {
+        "kind": "certified-queries-check",
+        "idempotency_key": "certified-queries-check",
+    },
     "wallet-reconcile": {
         "kind": "wallet-reconcile",
         "idempotency_key": "wallet-reconcile",
@@ -921,6 +976,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "sharepoint-crawl-watch": {
+        "kind": "sharepoint-crawl-watch",
+        "idempotency_key": "sharepoint-crawl-watch",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -1116,30 +1175,6 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             "POST",
             _ENQUEUE_TIMEOUT_SEC,
             _ENQUEUE_BODIES["sharepoint-acl"],
-        ),
-        # 2026-08-31 plan, Task 2: broken-inheritance subtree sweep
-        # (connectors/sharepoint/acl_sync.py::run_subtree_sweep), moved from
-        # weekly to DAILY — the detection window this bounds (a newly
-        # broken-inheritance subtree going unnoticed) is now hours-scale
-        # policy (MUST NOT posture), so a week-long blind spot was too wide.
-        # 07:00 UTC is offset from every other daily row (marketplaces 03:00,
-        # store-blocked-purge 04:00, ducklake-maintenance 04:30, jira-org-
-        # refresh/store-lint-audit 05:00, audit-prune 05:30, retention-prune
-        # 05:45) so none of them fire on the same tick. The handler no-ops
-        # when the sharepoint switch is false (same posture as sharepoint-acl
-        # above); each connection additionally self-guards against a
-        # restart-refire via its own acl_sweep_last_full/
-        # acl_sync.sweep_interval_days check (connectors/sharepoint/
-        # acl_sync.py::_sweep_due, default 1 day) — the row firing daily
-        # no longer relies on that self-guard alone to bound the drift
-        # window, but it still prevents a redundant re-sweep within the day.
-        (
-            "sharepoint-subtree-sweep",
-            "daily 07:00",
-            "/api/jobs",
-            "POST",
-            _ENQUEUE_TIMEOUT_SEC,
-            _ENQUEUE_BODIES["sharepoint-subtree-sweep"],
         ),
         # Stuck-review reaper (#7). A submission stays at
         # status='pending_llm' until the BackgroundTasks worker writes
@@ -1411,6 +1446,32 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    check_sched = _corporate_memory_check_schedule()
+    if check_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-check",
+                check_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-check"],
+            )
+        )
+
+    recheck_sched = _corporate_memory_recheck_schedule()
+    if recheck_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-recheck",
+                recheck_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-recheck"],
+            )
+        )
+
     # design 2026-09-16: conversation-topic clustering. Only ONE row — the
     # fit is job-chained off the assign tick, not cron'd (see
     # _session_topics_schedule) — omitted entirely when
@@ -1444,6 +1505,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    certified_checks_sched = _certified_queries_check_schedule()
+    if certified_checks_sched is not None:
+        jobs.append(
+            (
+                "certified-queries-check",
+                certified_checks_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["certified-queries-check"],
+            )
+        )
+
     wallet_sched = _wallet_reconcile_schedule()
     if wallet_sched is not None:
         jobs.append(
@@ -1467,6 +1541,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    crawl_watch_sched = _sharepoint_crawl_watch_schedule()
+    if crawl_watch_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-crawl-watch",
+                crawl_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-crawl-watch"],
             )
         )
 

@@ -293,6 +293,10 @@ auth:
   # AGNES_GOOGLE_GROUP_PREFIX — neither has an instance.yaml key): when set,
   # only mirror/allow groups whose identifier starts with this
   # (case-insensitive) prefix.
+  #
+  # External SSO sign-in, Entra preset: see docs/auth-sso-entra.md.
+  # sso:
+  #   group_sync_enabled: false
 
 # --- Security (optional) ---
 # security:
@@ -542,6 +546,13 @@ auth:
 #   enabled: false
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
+#   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run
+#   check_runs_per_arm: 3         # runs without and with each proposal, 1-10
+#   check_margin: 0.5             # pass-rate lift a proposal must show, 0.1-1.0
+#   check_parallel_attempts: 4    # check attempts of one proposal run at once, 1-16
+#   recheck_interval_days: 14     # re-run each item's checks this often; 0 = only when asked
+#   stale_after_days: 90          # propose retiring items unused and not re-verified this long; 0 = never
+#   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
 # Opt-in day windows for the other unbounded audit/activity trails. EVERY
@@ -1091,63 +1102,6 @@ ai:
 #   # Default 144 (6 days).
 #   lint_audit_min_interval_hours: 144
 
-# --- Corporate Memory governance (optional) ---
-# Controls how AI-extracted knowledge is reviewed and distributed.
-# If not present, system operates in legacy mode (democratic wiki, no admin review).
-#
-# The corporate_memory.* schema is editable via /admin/server-config UI; you can
-# also continue to manage it via this YAML file. The UI surfaces every leaf with
-# a hint, so use it to discover the schema if this comment block has aged.
-#
-# corporate_memory:
-#   # Which OPTIONAL (approved, non-required) items are distributed to a
-#   # user's bundle (GET /api/memory/bundle, the per-domain markdown
-#   # `agnes pull` writes, and the matching sync-manifest md5). Required
-#   # (mandatory) items always reach their target audience regardless of
-#   # this setting — it only ever narrows the optional channel, never it.
-#   # "mandatory_only" — no optional channel at all; approved items stay
-#   #   catalog-browsable but are never bundled/synced
-#   # "admin_curated"  — same distribution as mandatory_only; voting is a
-#   #   feedback signal for admins only, it never triggers distribution
-#   # "hybrid"          — approved items are personally opt-in: only items
-#   #   the caller has upvoted (vote > 0) join their bundle (default)
-#   distribution_mode: "hybrid"
-#
-#   # How new AI-extracted items enter the system:
-#   # "review_queue" — nothing published without admin approval (default)
-#   # "auto_publish" — items go live immediately, admin intervenes retroactively
-#   # "threshold" — high-confidence auto-publish, low-confidence to review queue
-#   approval_mode: "review_queue"
-#
-#   auto_publish_min_confidence: 0.80
-#
-#   # Default review period for approved/mandatory items (months).
-#   # Not yet wired (#1971) — no scheduled job reads this or expires items
-#   # yet. Real item expiry is a standalone feature (see
-#   # docs/ADR-corporate-memory-v1.md -> "Knowledge Freshness & Expiry"),
-#   # out of scope for #1971's detection-observability/routing work.
-#   review_period_months: 6
-#
-#   # Send every admin a Notifications item for each new Corporate Memory
-#   # item that waits for review
-#   notify_on_new_items: true
-#
-#   extraction:
-#     model: "claude-haiku-4-5-20251001"
-#
-#   domain_owners:
-#     finance: ["cfo@company.com"]
-#     engineering: ["cto@company.com"]
-#     product: ["pm@company.com"]
-#
-#   domains:
-#     - finance
-#     - engineering
-#     - product
-#     - data
-#     - operations
-#     - infrastructure
-
 # --- Data profiler (optional) ---
 # profiler:
 #   sample_size: 500000              # If table > this, sample this many rows; otherwise use all
@@ -1354,6 +1308,9 @@ chat:
   # daily_anthropic_spend_usd). 0 disables.
   max_session_tokens: 2000000
   rate_messages_per_hour: 100
+  sidecar_max_parts: 40
+  sidecar_continuation_streak_cap: 40
+  sidecar_progress_ttl_hours: 24
   tool_calls_per_turn_budget: 50
   # How long the in-runner approval gate waits for the user to answer an
   # approval card (workspace-hook "ask" verdicts) before denying the
@@ -1649,6 +1606,8 @@ sharepoint:
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
 extraction:
+  image_transcription:
+    enabled: true
   # How many `corpus-extraction` jobs the extraction lane runs at once
   # (Stage 1 of Agnes-owned extraction parallelism). Different connections
   # only — the per-connection idempotency key

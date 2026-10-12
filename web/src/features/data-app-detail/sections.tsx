@@ -1,54 +1,55 @@
-import {
-  Badge,
-  Button,
-  ClipboardButton,
-  Label,
-  NumberInput,
-  Select,
-  TextInput,
-  type SelectItem,
-} from '@keboola/design'
-import { useMemo, useState } from 'react'
+import { Badge, Button, FileUpload, Label, TextInput } from '@keboola/design'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ApiClient } from '../../api/client'
 import { ApiError } from '../../api/errors'
 import {
+  CodeBlock,
   ConfirmAction,
   FactList,
   IndexBody,
-  Note,
+  StateView,
   type Column,
   type DetailSection,
   type Fact,
 } from '../../patterns'
 import { useAppToast } from '../../components/Toaster'
+import type { FormSections, SelectOption } from '../../patterns/FormPage'
 import { asBroadShareConfirmation, dataAppDetailApi } from './api'
-import { handoffPrompt } from './handoff'
+import {
+  DEPLOYMENTS_QUERY_KEY,
+  DETAIL_QUERY_KEY,
+  LOGS_QUERY_KEY,
+  READINESS_QUERY_KEY,
+  SECRETS_QUERY_KEY,
+  TABLES_QUERY_KEY,
+  FILES_QUERY_KEY,
+} from './keys'
 import type {
   DataAppDeployment,
   DataAppDetail,
+  DataAppFile,
   DataAppPatchResult,
   DataAppSecret,
   DataAppTable,
 } from './types'
 
-export const DETAIL_QUERY_KEY = (slug: string) => ['data-app', slug]
-export const LOGS_QUERY_KEY = (slug: string) => ['data-app-logs', slug]
-export const SECRETS_QUERY_KEY = (slug: string) => ['data-app-secrets', slug]
-export const DEPLOYMENTS_QUERY_KEY = (slug: string) => ['data-app-deployments', slug]
-export const TABLES_QUERY_KEY = (slug: string) => ['data-app-tables', slug]
-export const READINESS_QUERY_KEY = (slug: string) => ['data-app-readiness', slug]
-
-const VISIBILITY_LABEL: Record<DataAppDetail['visibility'], string> = {
-  private: 'Private',
-  shared: 'Specific groups',
-  workspace: 'Everyone',
-}
-
-const IDENTITY_OPTIONS: SelectItem[] = [
+const IDENTITY_OPTIONS: SelectOption[] = [
   { value: 'owner', label: "Owner — runs under the app owner's grants" },
   { value: 'viewer', label: "Viewer — runs under each viewer's own grants" },
+]
+
+const SLEEP_MODE_OPTIONS: SelectOption[] = [
+  { value: 'recreate', label: 'Recreate — rebuilds the idle container on the next request' },
+  { value: 'pause', label: 'Pause — freezes it and resumes faster' },
+]
+
+const SIZE_OPTIONS: SelectOption[] = [
+  { value: 'xsmall', label: 'Xsmall — 512m / 0.5 CPU' },
+  { value: 'small', label: 'Small — 1g / 1 CPU' },
+  { value: 'medium', label: 'Medium — 2g / 2 CPU' },
+  { value: 'large', label: 'Large — 4g / 4 CPU' },
 ]
 
 function identityNoteOwner(ownerEmail: string): string {
@@ -64,71 +65,19 @@ function errMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function isImageFile(name: string): boolean {
+  return /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(name)
+}
+
 interface SectionsContext {
   api: ApiClient
   canManage: boolean
   isAdmin: boolean
+  form: FormSections
 }
 
-function ReadinessChip({ api, app }: { api: ApiClient; app: DataAppDetail }) {
-  const client = useMemo(() => dataAppDetailApi(api), [api])
-  const [shown, setShown] = useState(false)
-  const readiness = useQuery({
-    queryKey: READINESS_QUERY_KEY(app.slug),
-    queryFn: () => client.readiness(app.slug),
-    enabled: shown,
-  })
-  return (
-    <span className="tw:inline-flex tw:items-center tw:gap-2">
-      {shown && readiness.data && (
-        <Badge variant="pill" color={readiness.data.ready ? 'green-inverse' : 'gray-inverse'}>
-          {readiness.data.ready ? 'ready' : 'not ready'}
-        </Badge>
-      )}
-      <Button
-        type="button"
-        variant="outline"
-        size="small"
-        onClick={() => {
-          setShown(true)
-          void readiness.refetch()
-        }}
-      >
-        Refresh
-      </Button>
-    </span>
-  )
-}
-
-export function factsSection(app: DataAppDetail, api?: ApiClient): DetailSection {
-  const facts: Fact[] = [
-    { label: 'Slug', value: <code>{app.slug}</code> },
-    {
-      label: 'State',
-      value:
-        app.kind === 'linked' ? (
-          <Badge variant="pill" color="gray-inverse">
-            linked
-          </Badge>
-        ) : (
-          <span className="tw:inline-flex tw:items-center tw:gap-2">
-            <Badge
-              variant="pill"
-              color={app.state === 'running' ? 'green-inverse' : 'gray-inverse'}
-            >
-              {app.state}
-            </Badge>
-            {api && <ReadinessChip api={api} app={app} />}
-          </span>
-        ),
-    },
-  ]
-  if (app.state_detail) facts.push({ label: 'Error', value: app.state_detail, tone: 'warn' })
-  facts.push({
-    label: app.kind === 'linked' ? 'Source' : 'Owner',
-    value: app.kind === 'linked' ? 'Keboola' : app.owner_email,
-  })
-  facts.push({ label: 'Description', value: app.effective_description || '—' })
+export function factsSection(app: DataAppDetail): DetailSection {
+  const facts: Fact[] = [{ label: 'Slug', value: <code>{app.slug}</code> }]
   if (app.kind !== 'linked') {
     facts.push({
       label: 'Deployed SHA',
@@ -145,75 +94,53 @@ export function factsSection(app: DataAppDetail, api?: ApiClient): DetailSection
       <code>{app.url}</code>
     ),
   })
-  facts.push({
-    label: 'Sharing',
-    value: (
-      <Badge variant="pill" color={app.visibility === 'private' ? 'gray-inverse' : 'blue-inverse'}>
-        {VISIBILITY_LABEL[app.visibility]}
-      </Badge>
-    ),
-  })
-  if (app.data_package_ids.length > 0) {
-    facts.push({
-      label: 'Data packages',
-      value: app.data_package_ids.map((id, i) => (
-        <span key={id}>
-          <code>{id}</code>
-          {i < app.data_package_ids.length - 1 ? ' ' : ''}
-        </span>
-      )),
-    })
+  return {
+    id: 'facts',
+    title: 'Details',
+    frame: true,
+    body: <FactList facts={facts} layout="grid" />,
   }
-  return { id: 'facts', title: 'Details', body: <FactList facts={facts} layout="grid" /> }
-}
-
-function HandoffSection({ app }: { app: DataAppDetail }) {
-  const prompt = handoffPrompt(app.slug, app.data_package_ids)
-  return (
-    <div className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-      <ClipboardButton text={prompt} tooltip="Copied — paste into Claude Code" variant="secondary">
-        Open in your local AI
-      </ClipboardButton>
-      <span className="tw:text-sm tw:text-muted-foreground">
-        Copies a prompt to your clipboard — paste it into your own Claude Code session.
-      </span>
-    </div>
-  )
 }
 
 function IdentitySection({
   api,
   app,
   canEdit,
+  form,
 }: {
   api: ApiClient
   app: DataAppDetail
   canEdit: boolean
+  form: FormSections
 }) {
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
-      <Note tone="neutral">
-        {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
-      </Note>
-      {canEdit && <IdentityForm api={api} app={app} />}
-    </div>
+  const note = (
+    <p>
+      {app.data_identity === 'viewer' ? IDENTITY_NOTE_VIEWER : identityNoteOwner(app.owner_email)}
+    </p>
   )
+  if (!canEdit) return note
+  return <IdentityForm api={api} app={app} form={form} intro={note} />
 }
 
-function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function IdentityForm({
+  api,
+  app,
+  form,
+  intro,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+  intro: ReactNode
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
-  const [value, setValue] = useState<'owner' | 'viewer'>(app.data_identity)
-  const [serverValue, setServerValue] = useState(app.data_identity)
-  if (serverValue !== app.data_identity) {
-    setServerValue(app.data_identity)
-    setValue(app.data_identity)
-  }
   const [confirmation, setConfirmation] = useState<{
     hint: string
-    identity: 'owner' | 'viewer'
+    resolve: (confirmed: boolean) => void
   } | null>(null)
-  const [result, setResult] = useState<{ message: string; error: boolean } | null>(null)
+  const [generation, setGeneration] = useState(0)
+  const toast = useAppToast()
 
   const patch = useMutation({
     mutationFn: (vars: { identity: 'owner' | 'viewer'; confirmBroadShare: boolean }) =>
@@ -222,64 +149,74 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         confirm_broad_share: vars.confirmBroadShare,
       }),
     onSuccess: (patched: DataAppPatchResult) => {
-      setConfirmation(null)
       const redeploy = (patched.redeploy ?? {}) as {
         triggered?: boolean
         ok?: boolean
         detail?: string
       }
       if (!redeploy.triggered) {
-        setResult({ message: 'Saved. No redeploy was needed.', error: false })
+        toast('Saved. No redeploy was needed.', 'success')
       } else if (redeploy.ok) {
-        setResult({ message: 'Saved — redeploy triggered.', error: false })
+        toast('Saved — redeploy triggered.', 'success')
       } else {
-        setResult({
-          message:
-            'Saved, but the redeploy failed' + (redeploy.detail ? ': ' + redeploy.detail : '.'),
-          error: true,
-        })
+        toast(
+          'Saved, but the redeploy failed' + (redeploy.detail ? ': ' + redeploy.detail : '.'),
+          'error',
+        )
       }
       void queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
     },
-    onError: (error: unknown, vars) => {
-      const needed = asBroadShareConfirmation(error)
-      if (needed) {
-        setConfirmation({ hint: needed.hint, identity: vars.identity })
-        return
-      }
-      if (error instanceof ApiError && error.status === 501) {
-        setResult({ message: 'Requires the Postgres app-state backend.', error: true })
-        return
-      }
-      setResult({ message: 'Failed: ' + errMessage(error), error: true })
-    },
   })
+
+  const save = async (identity: 'owner' | 'viewer') => {
+    try {
+      await patch.mutateAsync({ identity, confirmBroadShare: false })
+    } catch (error) {
+      const needed = asBroadShareConfirmation(error)
+      if (!needed) {
+        if (error instanceof ApiError && error.status === 501) {
+          throw new Error('Requires the Postgres app-state backend.', { cause: error })
+        }
+        throw error
+      }
+      const confirmed = await new Promise<boolean>((resolve) =>
+        setConfirmation({ hint: needed.hint, resolve }),
+      )
+      if (!confirmed) {
+        setConfirmation(null)
+        setGeneration((g) => g + 1)
+        throw new Error('Not saved: the change was not confirmed.', { cause: error })
+      }
+      try {
+        await patch.mutateAsync({ identity, confirmBroadShare: true })
+      } finally {
+        setConfirmation(null)
+      }
+    }
+  }
 
   return (
     <>
-      <form
-        className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          setResult(null)
-          setConfirmation(null)
-          patch.mutate({ identity: value, confirmBroadShare: false })
-        }}
-      >
-        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-          <Label htmlFor="dda-identity">Data identity</Label>
-          <Select
-            id="dda-identity"
-            items={IDENTITY_OPTIONS}
-            value={value}
-            onValueChange={(next) => setValue(next as 'owner' | 'viewer')}
-          />
-        </div>
-        <Button type="submit" variant="primary" disabled={patch.isPending}>
-          Save
-        </Button>
-      </form>
-      {result && <Note tone={result.error ? 'warn' : 'neutral'}>{result.message}</Note>}
+      {form.body(
+        {
+          id: 'identity',
+          title: 'Data identity',
+          intro,
+          fields: [
+            {
+              kind: 'select',
+              name: 'data_identity',
+              label: 'Data identity',
+              required: true,
+              options: IDENTITY_OPTIONS,
+            },
+          ],
+          values: { data_identity: app.data_identity },
+          submitDisabled: patch.isPending,
+          onSubmit: (values) => save(values.data_identity === 'viewer' ? 'viewer' : 'owner'),
+        },
+        `${app.slug}:${generation}`,
+      )}
       <ConfirmAction
         open={confirmation !== null}
         title="This change needs confirmation"
@@ -287,62 +224,39 @@ function IdentityForm({ api, app }: { api: ApiClient; app: DataAppDetail }) {
         confirmLabel="Proceed anyway"
         busy={patch.isPending}
         tone="danger"
-        onCancel={() => setConfirmation(null)}
-        onConfirm={() =>
-          confirmation && patch.mutate({ identity: confirmation.identity, confirmBroadShare: true })
-        }
+        onCancel={() => confirmation?.resolve(false)}
+        onConfirm={() => confirmation?.resolve(true)}
       />
     </>
   )
 }
 
-function ActionsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function ReadinessSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
-  const queryClient = useQueryClient()
-  const toast = useAppToast()
-  const invalidate = () =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) }),
-      queryClient.invalidateQueries({ queryKey: LOGS_QUERY_KEY(app.slug) }),
-    ])
-
-  const deploy = useMutation({
-    mutationFn: () => client.deploy(app.slug, app.is_draft === true),
-    onSuccess: () => {
-      toast('Deployed', 'success')
-      return invalidate()
-    },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+  const [shown, setShown] = useState(false)
+  const readiness = useQuery({
+    queryKey: READINESS_QUERY_KEY(app.slug),
+    queryFn: () => client.readiness(app.slug),
+    enabled: shown,
   })
-  const stop = useMutation({
-    mutationFn: () => client.stop(app.slug),
-    onSuccess: () => {
-      toast('Stopped', 'success')
-      return invalidate()
-    },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-
   return (
-    <div>
-      <div className="tw:flex tw:flex-wrap tw:gap-2">
-        <Button
-          type="button"
-          variant="primary"
-          disabled={deploy.isPending}
-          onClick={() => deploy.mutate()}
-        >
-          {deploy.isPending ? 'Working…' : 'Deploy'}
-        </Button>
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={stop.isPending}
-          onClick={() => stop.mutate()}
-        >
-          {stop.isPending ? 'Working…' : 'Stop'}
-        </Button>
-      </div>
+    <div className="tw:flex tw:items-center tw:gap-2">
+      {shown && readiness.data && (
+        <Badge variant="pill" color={readiness.data.ready ? 'green-inverse' : 'gray-inverse'}>
+          {readiness.data.ready ? 'ready' : 'not ready'}
+        </Badge>
+      )}
+      <Button
+        type="button"
+        variant="secondary"
+        size="small"
+        onClick={() => {
+          setShown(true)
+          void readiness.refetch()
+        }}
+      >
+        Check readiness
+      </Button>
     </div>
   )
 }
@@ -353,150 +267,119 @@ function LogsSection({ api, slug }: { api: ApiClient; slug: string }) {
     queryKey: LOGS_QUERY_KEY(slug),
     queryFn: () => client.logs(slug, 200),
   })
+  if (logs.isPending) return <StateView state="loading" message="Loading logs…" />
   let text: string
-  if (logs.isPending) text = 'Loading…'
-  else if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
+  if (logs.isError) text = 'Failed to load logs: ' + errMessage(logs.error)
   else text = logs.data.logs || '(no logs yet)'
-  return (
-    <pre className="tw:m-0 tw:max-h-96 tw:overflow-auto tw:whitespace-pre-wrap tw:break-all tw:rounded-md tw:bg-muted tw:p-3 tw:font-mono tw:text-xs">
-      {text}
-    </pre>
-  )
+  return <CodeBlock code={text} label="Logs" />
 }
 
-function DescriptionOverrideSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+function DescriptionOverrideSection({
+  api,
+  app,
+  form,
+}: {
+  api: ApiClient
+  app: DataAppDetail
+  form: FormSections
+}) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const [value, setValue] = useState(app.description_override ?? '')
 
-  const patch = useMutation({
-    mutationFn: () => client.patch(app.slug, { description: value, confirm_broad_share: false }),
-    onSuccess: () => {
-      toast('Saved', 'success')
-      return queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+  return form.body(
+    {
+      id: 'description-override',
+      title: 'Description override',
+      intro: (
+        <p>
+          The ingest sync refreshes this app&apos;s description; a value here pins your own and
+          won&apos;t be clobbered.
+        </p>
+      ),
+      fields: [
+        {
+          kind: 'text',
+          name: 'description',
+          label: 'Description override',
+          placeholder: 'Custom description…',
+        },
+      ],
+      values: { description: app.description_override ?? '' },
+      onSubmit: async (values) => {
+        const description = typeof values.description === 'string' ? values.description : ''
+        await client.patch(app.slug, { description, confirm_broad_share: false })
+        toast('Saved', 'success')
+        await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+      },
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-
-  return (
-    <div className="tw:flex tw:flex-col tw:gap-3">
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        The ingest sync refreshes this app&apos;s description; a value here pins your own and
-        won&apos;t be clobbered.
-      </p>
-      <form
-        className="tw:flex tw:flex-wrap tw:items-center tw:gap-3"
-        onSubmit={(e) => {
-          e.preventDefault()
-          patch.mutate()
-        }}
-      >
-        <TextInput
-          aria-label="Description override"
-          value={value}
-          placeholder="Custom description…"
-          onValueChange={setValue}
-          className="tw:min-w-64 tw:flex-1"
-        />
-        <Button type="submit" variant="primary" disabled={patch.isPending}>
-          Save
-        </Button>
-      </form>
-    </div>
+    app.slug,
   )
 }
-
-const SLEEP_MODE_OPTIONS: SelectItem[] = [
-  { value: 'recreate', label: 'Recreate — rebuilds the idle container on the next request' },
-  { value: 'pause', label: 'Pause — freezes it and resumes faster' },
-]
-
-const SIZE_OPTIONS: SelectItem[] = [
-  { value: 'xsmall', label: 'Xsmall — 512m / 0.5 CPU' },
-  { value: 'small', label: 'Small — 1g / 1 CPU' },
-  { value: 'medium', label: 'Medium — 2g / 2 CPU' },
-  { value: 'large', label: 'Large — 4g / 4 CPU' },
-]
 
 function SettingsSection({
   api,
   app,
   isAdmin,
+  form,
 }: {
   api: ApiClient
   app: DataAppDetail
   isAdmin: boolean
+  form: FormSections
 }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const queryClient = useQueryClient()
   const toast = useAppToast()
-  const [idleTimeout, setIdleTimeout] = useState(app.idle_timeout_s ?? 1800)
-  const [sleepMode, setSleepMode] = useState(app.sleep_mode ?? 'recreate')
-  const [size, setSize] = useState(app.size ?? '')
 
-  const patch = useMutation({
-    mutationFn: () =>
-      client.patch(app.slug, {
-        idle_timeout_s: idleTimeout,
-        sleep_mode: sleepMode as 'recreate' | 'pause',
-        ...(isAdmin && size ? { size } : {}),
-        confirm_broad_share: false,
-      }),
-    onSuccess: () => {
-      toast('Settings saved', 'success')
-      return queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+  return form.body(
+    {
+      id: 'settings',
+      title: 'Runtime settings',
+      submitLabel: 'Save settings',
+      intro: (
+        <p>
+          Idle timeout and sleep mode apply live. Size is baked into the container, so it takes
+          effect after a redeploy.
+        </p>
+      ),
+      fields: [
+        { kind: 'number', name: 'idle_timeout_s', label: 'Idle timeout (seconds)', min: 0 },
+        {
+          kind: 'select',
+          name: 'sleep_mode',
+          label: 'Sleep mode',
+          required: true,
+          options: SLEEP_MODE_OPTIONS,
+        },
+        isAdmin
+          ? { kind: 'select', name: 'size', label: 'Size', options: SIZE_OPTIONS }
+          : {
+              kind: 'readonly',
+              name: 'size',
+              label: 'Size',
+              value: app.resources
+                ? `${app.resources.memory} / ${app.resources.cpus ?? '—'} CPU`
+                : '—',
+            },
+      ],
+      values: {
+        idle_timeout_s: app.idle_timeout_s ?? 1800,
+        sleep_mode: app.sleep_mode ?? 'recreate',
+        size: app.size ?? '',
+      },
+      onSubmit: async (values) => {
+        await client.patch(app.slug, {
+          idle_timeout_s: typeof values.idle_timeout_s === 'number' ? values.idle_timeout_s : 1800,
+          sleep_mode: values.sleep_mode === 'pause' ? 'pause' : 'recreate',
+          ...(isAdmin && values.size ? { size: values.size as string } : {}),
+          confirm_broad_share: false,
+        })
+        toast('Settings saved', 'success')
+        await queryClient.invalidateQueries({ queryKey: DETAIL_QUERY_KEY(app.slug) })
+      },
     },
-    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
-  })
-
-  return (
-    <form
-      className="tw:flex tw:flex-col tw:gap-4"
-      onSubmit={(e) => {
-        e.preventDefault()
-        patch.mutate()
-      }}
-    >
-      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
-        Idle timeout and sleep mode apply live. Size is baked into the container, so it takes effect
-        after a redeploy.
-      </p>
-      <div className="tw:flex tw:flex-wrap tw:gap-4">
-        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-          <Label htmlFor="dda-idle-timeout">Idle timeout (seconds)</Label>
-          <NumberInput
-            id="dda-idle-timeout"
-            value={idleTimeout}
-            onValueChange={(v) => setIdleTimeout(Number(v) || 0)}
-          />
-        </div>
-        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-          <Label htmlFor="dda-sleep-mode">Sleep mode</Label>
-          <Select
-            id="dda-sleep-mode"
-            items={SLEEP_MODE_OPTIONS}
-            value={sleepMode}
-            onValueChange={setSleepMode}
-          />
-        </div>
-        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
-          <Label htmlFor="dda-size">Size</Label>
-          {isAdmin ? (
-            <Select id="dda-size" items={SIZE_OPTIONS} value={size} onValueChange={setSize} />
-          ) : (
-            <span className="tw:text-sm">
-              {app.resources ? `${app.resources.memory} / ${app.resources.cpus ?? '—'} CPU` : '—'}
-            </span>
-          )}
-        </div>
-      </div>
-      <div>
-        <Button type="submit" variant="primary" disabled={patch.isPending}>
-          Save settings
-        </Button>
-      </div>
-    </form>
+    app.slug,
   )
 }
 
@@ -543,7 +426,7 @@ function SecretsSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
       cell: (s) => (
         <Button
           type="button"
-          variant="outline"
+          variant="secondary"
           size="small"
           disabled={unset.isPending}
           onClick={() => unset.mutate(s.name)}
@@ -632,7 +515,7 @@ function DeploymentsSection({ api, app }: { api: ApiClient; app: DataAppDetail }
         !app.is_draft && (d.state === 'succeeded' || d.state === 'superseded') ? (
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             size="small"
             disabled={rollback.isPending}
             onClick={() => rollback.mutate(d.id)}
@@ -696,6 +579,117 @@ function DataTablesSection({ api, app }: { api: ApiClient; app: DataAppDetail })
   )
 }
 
+function FileThumbnail({ file }: { file: DataAppFile }) {
+  if (!isImageFile(file.path)) return <code>{file.path}</code>
+  return (
+    <span className="tw:flex tw:items-center tw:gap-2">
+      <img src={file.url} alt={file.path} className="tw:h-8 tw:w-8 tw:rounded tw:object-cover" />
+      <code>{file.path}</code>
+    </span>
+  )
+}
+
+function bytesLabel(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function FilesSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
+  const client = useMemo(() => dataAppDetailApi(api), [api])
+  const queryClient = useQueryClient()
+  const toast = useAppToast()
+  const [picked, setPicked] = useState<File | null>(null)
+
+  const list = useQuery({
+    queryKey: FILES_QUERY_KEY(app.slug),
+    queryFn: () => client.files(app.slug),
+  })
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: FILES_QUERY_KEY(app.slug) })
+
+  const upload = useMutation({
+    mutationFn: (file: File) => client.putFile(app.slug, file.name, file),
+    onSuccess: () => {
+      setPicked(null)
+      toast('File uploaded', 'success')
+      return invalidate()
+    },
+    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+  })
+
+  const remove = useMutation({
+    mutationFn: (path: string) => client.deleteFile(app.slug, path),
+    onSuccess: () => {
+      toast('File deleted', 'success')
+      return invalidate()
+    },
+    onError: (e: unknown) => toast('Failed: ' + errMessage(e), 'error'),
+  })
+
+  const columns: Column<DataAppFile>[] = [
+    { id: 'path', header: 'File', cell: (f) => <FileThumbnail file={f} /> },
+    { id: 'size', header: 'Size', cell: (f) => bytesLabel(f.size_bytes) },
+    { id: 'uploader', header: 'Uploaded by', cell: (f) => f.uploaded_by ?? '—' },
+    { id: 'updated', header: 'Updated', cell: (f) => f.updated_at ?? '—' },
+    {
+      id: 'actions',
+      header: '',
+      cell: (f) => (
+        <Button
+          type="button"
+          variant="secondary"
+          size="small"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate(f.path)}
+        >
+          Delete file
+        </Button>
+      ),
+    },
+  ]
+
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-4">
+      <p className="tw:m-0 tw:text-sm tw:text-muted-foreground">
+        Files this app can read at runtime, served at{' '}
+        <code>/apps/{app.slug}/_files/&lt;path&gt;</code>.
+      </p>
+      <IndexBody
+        columns={columns}
+        rows={list.data?.files ?? []}
+        rowKey={(f) => f.path}
+        state={list.isPending ? 'loading' : 'ready'}
+        tableClassName="ds-table"
+        messages={{ loading: 'Loading…', empty: 'No files yet.' }}
+        view="table"
+      />
+      <form
+        className="tw:flex tw:flex-wrap tw:items-end tw:gap-3"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (picked) upload.mutate(picked)
+        }}
+      >
+        <div className="tw:flex tw:min-w-64 tw:flex-col tw:gap-1">
+          <Label htmlFor="dda-file-picker">Upload a file</Label>
+          <FileUpload
+            maxFiles={1}
+            multiple={false}
+            onFilesChange={(files) => setPicked(files[0] ?? null)}
+          >
+            <FileUpload.DropZone inputId="dda-file-picker" />
+            {picked && <FileUpload.FileList files={[picked]} onRemove={() => setPicked(null)} />}
+          </FileUpload>
+        </div>
+        <Button type="submit" variant="primary" disabled={upload.isPending || !picked}>
+          {upload.isPending ? 'Uploading…' : 'Upload'}
+        </Button>
+      </form>
+    </div>
+  )
+}
+
 function DeleteSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
   const client = useMemo(() => dataAppDetailApi(api), [api])
   const toast = useAppToast()
@@ -747,26 +741,33 @@ function DeleteSection({ api, app }: { api: ApiClient; app: DataAppDetail }) {
 }
 
 export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSection[] {
-  const sections: DetailSection[] = [
-    { id: 'handoff', title: 'Open in your local AI', body: <HandoffSection app={app} /> },
-  ]
+  const sections: DetailSection[] = []
   if (app.kind === 'hosted') {
     sections.push({
       id: 'identity',
       title: 'Data identity',
-      body: <IdentitySection api={ctx.api} app={app} canEdit={ctx.canManage && !app.is_draft} />,
+      body: (
+        <IdentitySection
+          api={ctx.api}
+          app={app}
+          canEdit={ctx.canManage && !app.is_draft}
+          form={ctx.form}
+        />
+      ),
+    })
+  }
+  if (app.kind !== 'linked') {
+    sections.push({
+      id: 'readiness',
+      title: 'Readiness',
+      body: <ReadinessSection api={ctx.api} app={app} />,
     })
   }
   if (ctx.canManage && app.kind === 'hosted') {
     sections.push({
-      id: 'actions',
-      title: 'Actions',
-      body: <ActionsSection api={ctx.api} app={app} />,
-    })
-    sections.push({
       id: 'settings',
       title: 'Runtime settings',
-      body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} />,
+      body: <SettingsSection api={ctx.api} app={app} isAdmin={ctx.isAdmin} form={ctx.form} />,
     })
     if (!app.is_draft) {
       sections.push({
@@ -788,6 +789,11 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
       })
     }
     sections.push({
+      id: 'files',
+      title: 'Files',
+      body: <FilesSection api={ctx.api} app={app} />,
+    })
+    sections.push({
       id: 'logs',
       title: 'Logs',
       body: <LogsSection api={ctx.api} slug={app.slug} />,
@@ -802,12 +808,12 @@ export function mainSections(app: DataAppDetail, ctx: SectionsContext): DetailSe
     sections.push({
       id: 'description-override',
       title: 'Description override',
-      body: <DescriptionOverrideSection api={ctx.api} app={app} />,
+      body: <DescriptionOverrideSection api={ctx.api} app={app} form={ctx.form} />,
     })
   }
   return sections
 }
 
-export function asideSections(app: DataAppDetail, api?: ApiClient): DetailSection[] {
-  return [factsSection(app, api)]
+export function asideSections(app: DataAppDetail): DetailSection[] {
+  return [factsSection(app)]
 }

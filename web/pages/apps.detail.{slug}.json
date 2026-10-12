@@ -13,7 +13,8 @@
   "staged": {
     "heads": {
       "jinja": [
-        "app/web/templates/data_app_detail.html"
+        "app/web/templates/data_app_detail.html",
+        "app/web/static/css/filter_toolbar.css"
       ],
       "react": [
         "web/src/routes/apps/detail.$slug.tsx",

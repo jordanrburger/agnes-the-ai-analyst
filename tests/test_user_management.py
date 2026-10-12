@@ -241,27 +241,6 @@ def test_deactivated_user_cannot_authenticate(app_client, fresh_db):
     assert resp.status_code in (401, 403)
 
 
-def test_admin_users_page_renders_for_admin(app_client, fresh_db):
-    admin_id, token = _seed_admin(fresh_db)
-    resp = app_client.get(
-        "/admin/users",
-        headers={"Accept": "text/html"},
-        cookies={"access_token": token},
-    )
-    assert resp.status_code == 200
-    # One head for the whole section, section-level ("People" — matching the
-    # nav row); the tab strip below it names the sub-view, so People and
-    # Tokens read as one place. Groups is no longer a third tab here: it moved
-    # to Access, where a grant is written.
-    assert 'class="page-header__title">People<' in resp.text
-    # PLAIN, not the hero card. This page is a workspace an admin stands in
-    # and filters, exactly as /library is, so it wears /library's head — the
-    # name, one sentence, nothing drawn around them.
-    assert "page-header--plain" in resp.text
-    assert "page-header--hero" not in resp.text
-    assert 'class="tab-strip"' in resp.text
-
-
 class TestAdminUsersGroupFilterDropdown:
     """Custom design-system dropdown on /admin/users' "Filter by group"
     select (#1055). `#group-filter` stays a real `<select>` in the DOM
@@ -271,51 +250,10 @@ class TestAdminUsersGroupFilterDropdown:
     the two is a CSS theme decision (paper-skin.css), not a template one.
     """
 
-    def test_native_select_still_renders_for_existing_js_wiring(self, app_client, fresh_db):
-        _, token = _seed_admin(fresh_db)
-        resp = app_client.get(
-            "/admin/users",
-            headers={"Accept": "text/html"},
-            cookies={"access_token": token},
-        )
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<select id="group-filter" class="group-filter ds-dropdown-native" aria-label="Filter by group">' in text
-        assert '<option value="">All groups</option>' in text
-
-    def test_custom_dropdown_mirrors_the_server_rendered_groups(self, app_client, fresh_db):
-        from src.db import get_system_db
-        from src.repositories.user_groups import UserGroupsRepository
-
-        conn = get_system_db()
-        gid = UserGroupsRepository(conn).create(name="Data Team")["id"]
-        conn.close()
-
-        _, token = _seed_admin(fresh_db)
-        resp = app_client.get(
-            "/admin/users",
-            headers={"Accept": "text/html"},
-            cookies={"access_token": token},
-        )
-        assert resp.status_code == 200
-        text = resp.text
-        # Custom dropdown wrapper — accessible button+menu contract.
-        assert 'data-ds-dropdown-target="group-filter"' in text
-        assert 'id="group-filter-dd-btn"' in text
-        assert 'aria-haspopup="menu"' in text
-        assert 'aria-controls="group-filter-dd-menu"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        # The dynamic group shows up in BOTH the native select and the
-        # custom dropdown's menu, options in lockstep.
-        assert f'<option value="{gid}">Data Team</option>' in text
-        assert f'data-value="{gid}"' in text
-        assert ">Data Team<" in text
-
     def test_dropdown_js_module_is_loaded(self, app_client, fresh_db):
         _, token = _seed_admin(fresh_db)
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Accept": "text/html"},
             cookies={"access_token": token},
         )
@@ -338,7 +276,7 @@ def test_admin_users_page_denies_non_admin(app_client, fresh_db):
     finally:
         conn.close()
     resp = app_client.get(
-        "/admin/users",
+        "/_legacy/admin/users",
         headers={"Accept": "text/html"},
         cookies={"access_token": token},
         follow_redirects=False,
@@ -588,7 +526,7 @@ class TestPeopleOutcomeColumns:
     def test_the_page_renders_both_columns(self, app_client, fresh_db):
         _admin_id, token = _seed_admin(fresh_db)
         resp = app_client.get(
-            "/admin/users",
+            "/_legacy/admin/users",
             headers={"Accept": "text/html"},
             cookies={"access_token": token},
         )

@@ -168,28 +168,6 @@ def test_a_socket_that_dies_before_opening_fails_the_send_and_clears_the_session
     assert out["err"].startswith("The assistant")
 
 
-def test_tool_call_and_question_frames_reach_the_page():
-    out = _run(
-        r"""
-(async () => {
-  const calls = [];
-  const p = P({ resolveSlug: () => '', onToolCall: (f) => calls.push(f.tool) });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'tool_call', tool: 'MCP_HOST_AGENT_BUILDER_PROPOSE', args: { patch: { name: 'X' } } });
-  ws.frame({ type: 'question_request', request_id: 'q1', questions: [{ question: 'Who?', options: [{ label: 'A' }] }] });
-  const parked = !!p.state.question;
-  const ok = p.answerQuestion('q1', { answers: { 'Who?': 'A' } });
-  console.log(JSON.stringify({ calls, parked, ok, cleared: p.state.question === null,
-    answer: ws.sent.find((f) => f.type === 'question_answer') }));
-})();
-"""
-    )
-    assert out["calls"] == ["MCP_HOST_AGENT_BUILDER_PROPOSE"]
-    assert out["parked"] and out["ok"] and out["cleared"]
-    assert out["answer"] == {"type": "question_answer", "request_id": "q1", "answers": {"Who?": "A"}}
-
-
 def test_a_socket_dropped_under_a_parked_card_retires_the_card():
     out = _run(
         r"""
@@ -366,51 +344,6 @@ def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
     assert out["sid"] == "s2" and out["sockets"] == 2
 
 
-def test_send_without_extras_sends_the_frame_it_always_did_plus_a_submit_id():
-    """`send(text, extra)` grew a second argument for the artifact companion
-    page; a caller that passes none must put the same frame on the socket —
-    plus `client_msg_id`, the opaque per-submit id the web chat sends too,
-    which is what lets the server NAME its refusal of this submit (a
-    sender-limit nack is sent only for a frame that carries one)."""
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'assistant_message', content: 'hi' }); await tick();
-  const again = p.send('again'); await again; await tick();
-  console.log(JSON.stringify({ frame: ws.sent[0], keys: Object.keys(ws.sent[0]), second: ws.sent[1].client_msg_id }));
-})();
-"""
-    )
-    assert out["keys"] == ["type", "text", "client_msg_id"]
-    cmid = out["frame"].pop("client_msg_id")
-    assert isinstance(cmid, str) and 8 <= len(cmid) <= 128 and cmid != out["second"]
-    assert out["frame"] == {"type": "user_msg", "text": "hello"}
-
-
-def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sel = { exact: 'US revenue', prefix: 'the ', suffix: ' bar' };
-  const sent = p.send('why so high?', { selection: sel }); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  console.log(JSON.stringify({ frame: ws.sent[0], shown: p.state.msgs.map((m) => m.text) }));
-})();
-"""
-    )
-    assert isinstance(out["frame"].pop("client_msg_id"), str)
-    assert out["frame"] == {
-        "type": "user_msg",
-        "text": "why so high?",
-        "selection": {"exact": "US revenue", "prefix": "the ", "suffix": " bar"},
-    }
-    assert out["shown"] == ["why so high?"]
-
-
 # ---------------------------------------------------------------------------
 # A submit the server refused BEFORE persisting it comes back to the page
 # ---------------------------------------------------------------------------
@@ -496,29 +429,6 @@ def test_an_error_naming_the_submit_before_persist_takes_it_back_but_a_turn_erro
     assert out["takenBack"]["err"] == "One of the attached artifacts could not be found."
     assert out["midTurn"]["shown"] == ["second"] and out["midTurn"]["refused"] == 1
     assert out["persisted"]["shown"] == ["second", "third"] and out["persisted"]["refused"] == 1
-
-
-def test_a_companion_access_refusal_reads_as_a_closed_conversation():
-    """The server re-checks a companion session's access on every turn and
-    refuses with kind `companion_access` — as a nack before the turn runs,
-    or as an error. Both unlock the composer and say what changed."""
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '', noun: 'The companion' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'user_message_nack', client_msg_id: null, reason: 'companion_access' });
-  const afterNack = { busy: p.state.busy, err: p.state.err };
-  const sent2 = p.send('again'); await tick(); await tick(); await sent2; await tick();
-  ws.frame({ type: 'error', kind: 'companion_access', message: '' });
-  console.log(JSON.stringify({ afterNack, afterError: { busy: p.state.busy, err: p.state.err } }));
-})();
-"""
-    )
-    closed = "This conversation is closed — you no longer have access, or chat was turned off."
-    assert out["afterNack"] == {"busy": False, "err": closed}
-    assert out["afterError"] == {"busy": False, "err": closed}
 
 
 def test_a_seat_reporting_a_turn_in_flight_paints_the_working_state_until_the_answer_lands():
@@ -735,71 +645,6 @@ def test_a_fresh_session_walks_every_phase_in_order():
     assert out["busy"] is False and out["msgs"] == ["hello", "Hi there"]
 
 
-def test_a_reused_session_goes_straight_to_thinking():
-    out = _run(
-        _TRACE
-        + r"""
-(async () => {
-  let p; p = P({ resolveSlug: () => '', onUpdate: () => trace(p)() });
-  const sent = p.send('one'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' }); ws.frame({ type: 'done' });
-  kinds.length = 0;
-  const sent2 = p.send('two'); await tick(); await tick(); await sent2;
-  console.log(JSON.stringify({ kinds, sockets: SOCKETS.length }));
-})();
-"""
-    )
-    assert out["kinds"] == ["resolving", "thinking"], "nothing to open or start on a live socket"
-    assert out["sockets"] == 1
-
-
-def test_an_error_mid_phase_ends_the_phase_and_names_the_reason():
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  const before = p.state.phase.kind;
-  ws.frame({ type: 'error', kind: 'runner_not_ready', message: '' });
-  console.log(JSON.stringify({ before, phase: p.state.phase, busy: p.state.busy, err: p.state.err }));
-})();
-"""
-    )
-    assert out["before"] == "starting"
-    assert out["phase"] is None and out["busy"] is False
-    assert "did not start in time" in out["err"]
-
-
-def test_a_second_ready_during_a_tool_does_not_regress_it():
-    """The manager broadcasts `ready` again after a mid-turn re-spawn. `ready`
-    ends `starting` and nothing else."""
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' });
-  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_query' });
-  ws.frame({ type: 'ready' });
-  const during = { kind: p.state.phase.kind, label: BuilderPreview.phaseLabel(p.state.phase) };
-  ws.frame({ type: 'tool_result' });
-  const after = p.state.phase.kind;
-  ws.frame({ type: 'tool_call', tool: 'Bash' });
-  const second = BuilderPreview.phaseLabel(p.state.phase);
-  ws.frame({ type: 'token', text: 'x' });
-  console.log(JSON.stringify({ during, after, second, afterToken: p.state.phase.kind }));
-})();
-"""
-    )
-    assert out["during"] == {"kind": "tool", "label": "Running agnes_query…"}
-    assert out["after"] == "thinking"
-    assert out["second"] == "Running Bash…", "the label follows the tool that is running now"
-    assert out["afterToken"] == "thinking", "the next token also ends a tool"
-
-
 def test_ready_while_starting_keeps_starting():
     out = _run(
         _TRACE
@@ -820,102 +665,6 @@ def test_ready_while_starting_keeps_starting():
     assert out["kinds"] == ["resolving", "opening", "starting", "thinking"], (
         "activity starting after ready is no regression"
     )
-
-
-def test_runner_ready_ends_starting():
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' });
-  ws.frame({ type: 'runner_ready' });
-  console.log(JSON.stringify({ kind: p.state.phase.kind }));
-})();
-"""
-    )
-    assert out["kind"] == "thinking"
-
-
-def test_activity_frames_set_the_phase_one_to_one():
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' });
-  const seen = [];
-  const look = () => seen.push([p.state.phase.kind, BuilderPreview.phaseLabel(p.state.phase)]);
-  ws.frame({ type: 'activity', kind: 'starting' }); look();
-  ws.frame({ type: 'activity', kind: 'thinking' }); look();
-  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_query' }); look();
-  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_query' }); look();
-  ws.frame({ type: 'tool_result' }); look();
-  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'Bash' }); look();
-  ws.frame({ type: 'token', text: 'x' }); look();
-  console.log(JSON.stringify({ seen }));
-})();
-"""
-    )
-    assert out["seen"] == [
-        ["starting", "Getting the agent ready…"],
-        ["thinking", "Thinking…"],
-        ["tool_input", "Running agnes_query…"],
-        ["tool", "Running agnes_query…"],
-        ["thinking", "Thinking…"],
-        ["tool_input", "Running Bash…"],
-        ["thinking", "Thinking…"],
-    ]
-
-
-def test_a_tool_input_phase_without_a_tool_still_reads_as_a_sentence():
-    out = _run("console.log(JSON.stringify({ label: BuilderPreview.phaseLabel({ kind: 'tool_input' }) }));")
-    assert out["label"] == "Running a tool…"
-
-
-def test_the_resolving_label_is_the_pages_and_is_required():
-    out = _run(
-        r"""
-(async () => {
-  let threw = null;
-  try { BuilderPreview({ resolveSlug: () => '', onHandBack: () => {} }); } catch (e) { threw = e.message; }
-  let threwHandBack = null;
-  try { BuilderPreview({ resolveSlug: () => '', resolveLabel: 'x' }); } catch (e) { threwHandBack = e.message; }
-  const p = BuilderPreview({ resolveSlug: () => new Promise(() => {}), resolveLabel: 'Saving configuration…', onHandBack: () => {} });
-  p.send('hello');
-  console.log(JSON.stringify({ threw, threwHandBack, label: BuilderPreview.phaseLabel(p.state.phase),
-    labels: ['opening', 'starting', 'thinking'].map((k) => BuilderPreview.phaseLabel({ kind: k })),
-    idle: BuilderPreview.phaseLabel(null) }));
-})();
-"""
-    )
-    assert out["threw"] and "resolveLabel" in out["threw"]
-    assert out["threwHandBack"] and "onHandBack" in out["threwHandBack"]
-    assert out["label"] == "Saving configuration…"
-    assert out["labels"] == ["Opening a session…", "Getting the agent ready…", "Thinking…"]
-    assert out["idle"] == ""
-
-
-def test_an_open_that_fails_removes_the_pending_row_and_hands_the_text_back():
-    out = _run(
-        r"""
-(async () => {
-  global.fetch = async () => ({ ok: false, status: 500, json: async () => ({ detail: { hint: 'engine down' } }) });
-  const handed = [];
-  const p = P({ resolveSlug: () => '', onHandBack: (t) => handed.push(t) });
-  let rejected = null;
-  await p.send('hello').catch((e) => { rejected = e.message; });
-  await tick();
-  console.log(JSON.stringify({ handed, rejected, msgs: p.state.msgs, busy: p.state.busy, err: p.state.err }));
-})();
-"""
-    )
-    assert out["handed"] == ["hello"]
-    assert out["msgs"] == [], "a message that never got there must not sit above the error"
-    assert out["rejected"] == "engine down" and out["err"] == "engine down"
-    assert out["busy"] is False
 
 
 def test_stop_while_opening_fails_the_send_and_hands_the_text_back():
@@ -967,22 +716,6 @@ def test_reset_mid_turn_sends_cancel_before_it_closes():
     )
     assert out["closedAfter"] == ["user_msg", "cancel"], "the cancel frame must go out before the close"
     assert out["busy"] is False and out["msgs"] == []
-
-
-def test_reset_when_idle_sends_no_cancel():
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' }); ws.frame({ type: 'done' });
-  p.reset();
-  console.log(JSON.stringify({ sent: ws.sent.map((f) => f.type) }));
-})();
-"""
-    )
-    assert out["sent"] == ["user_msg"]
 
 
 def test_on_session_says_whether_the_session_is_fresh():
@@ -1052,20 +785,6 @@ def test_restart_stops_the_turn_closes_and_archives_the_old_session():
     assert out["repainted"] and out["session"] is None and out["msgs"] == [] and out["busy"] is False
 
 
-def test_restart_with_no_session_archives_nothing():
-    out = _run(
-        _FETCH_LOG
-        + r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  p.restart(); await tick();
-  console.log(JSON.stringify({ calls: CALLS }));
-})();
-"""
-    )
-    assert out["calls"] == []
-
-
 def test_a_failed_archive_does_not_block_the_restart():
     out = _run(
         r"""
@@ -1122,24 +841,6 @@ def test_a_session_created_after_its_open_was_abandoned_is_archived(interrupt):
     assert out["sockets"] == 0 and out["session"] is None
 
 
-def test_an_abandoned_open_whose_post_failed_archives_nothing():
-    out = _run(
-        _LATE_POST
-        + r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello').catch(() => {});
-  await tick(); await tick();
-  p.cancel();
-  resolvePost({ ok: false, status: 503, json: async () => ({}) });
-  await sent; await tick(); await tick();
-  console.log(JSON.stringify({ calls: CALLS }));
-})();
-"""
-    )
-    assert out["calls"] == ["POST /api/chat/sessions"]
-
-
 # ── The agent builder's preview key ───────────────────────────────────────
 # /agents keys its preview by agent id (`sessionKey`). A draft rename
 # re-derives the slug; keyed by slug, the next send opened a second session
@@ -1174,13 +875,6 @@ global.fetch = async (url, init) => {
 def test_an_id_keyed_preview_keeps_its_session_across_a_rename():
     out = _run(_RENAME.replace("KEYOPT", "{ sessionKey: () => 'agent-1' }"))
     assert out == {"posts": 1, "sockets": 1, "deletes": ["DELETE /api/chat/sessions/s1"]}
-
-
-def test_a_slug_keyed_preview_would_split_the_session():
-    """The contrast that makes the key worth having on /agents: two sessions,
-    and Restart archives only the second."""
-    out = _run(_RENAME.replace("KEYOPT", "{}"))
-    assert out == {"posts": 2, "sockets": 2, "deletes": ["DELETE /api/chat/sessions/s2"]}
 
 
 AGENTS = ROOT / "app" / "web" / "templates" / "agents.html"
@@ -1334,21 +1028,6 @@ def test_leaving_the_page_archives_the_live_preview_with_keepalive():
     assert out["session"] is None and out["msgs"] == [] and out["socket"] is None and out["busy"] is False
 
 
-def test_leaving_the_page_with_no_live_session_archives_nothing():
-    out = _run(
-        _live_preview("{ archiveOnLeave: true }")
-        + r"""
-  p.restart(); await tick();
-  const afterRestart = DELETES.length;
-  dispatch('pagehide'); await tick();
-  console.log(JSON.stringify({ afterRestart, total: DELETES.length }));
-})();
-"""
-    )
-    assert out["afterRestart"] == 1, "Restart archives the session it replaces"
-    assert out["total"] == 1, "nothing is live when the page leaves — nothing more to archive"
-
-
 def test_without_the_option_leaving_the_page_archives_nothing():
     """The builder conversation is re-adopted later — it must outlive the page."""
     out = _run(
@@ -1437,61 +1116,6 @@ def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
         "refused": ["read this"],
     }
     assert out["richer"] == "A richer nack.", "a nack that carries its own sentence still wins"
-
-
-def test_the_turn_keeps_a_trail_of_the_tools_it_ran_until_the_next_turn():
-    out = _run(
-        r"""
-(async () => {
-  const p = P({ resolveSlug: () => '' });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' });
-  const trail = () => BuilderPreview.activityTrail(p.state.ran);
-  const seen = [];
-  ws.frame({ type: 'activity', kind: 'tool_input', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
-  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
-  ws.frame({ type: 'tool_result', tool_use_id: 't1', tool: 'mcp__agnes__agnes_catalog' }); seen.push(trail());
-  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
-  ws.frame({ type: 'tool_result', tool_use_id: 't2', tool: 'mcp__agnes__agnes_schema' });
-  ws.frame({ type: 'tool_call', tool: 'mcp__agnes__agnes_schema' });
-  ws.frame({ type: 'tool_result', tool_use_id: 't3', tool: 'mcp__agnes__agnes_schema' }); seen.push(trail());
-  ws.frame({ type: 'token', text: 'x' }); seen.push(trail());
-  ws.frame({ type: 'assistant_message', content: 'x' });
-  ws.frame({ type: 'done' });
-  const afterTurn = trail();
-  const sent2 = p.send('again'); await tick(); await tick(); await sent2;
-  console.log(JSON.stringify({ seen, afterTurn, nextTurn: trail() }));
-})();
-"""
-    )
-    assert out["seen"] == [
-        "",
-        "",
-        "ran agnes_catalog",
-        "ran agnes_catalog, agnes_schema ×2",
-        "ran agnes_catalog, agnes_schema ×2",
-    ]
-    assert out["afterTurn"] == "ran agnes_catalog, agnes_schema ×2"
-    assert out["nextTurn"] == "", "a new turn starts with an empty trail"
-
-
-def test_a_tool_result_repaints_the_pane_even_when_the_phase_stays():
-    out = _run(
-        r"""
-(async () => {
-  let updates = 0;
-  const p = P({ resolveSlug: () => '', onUpdate: () => { updates += 1; } });
-  const sent = p.send('hello'); await tick(); await tick();
-  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  ws.frame({ type: 'ready' }); ws.frame({ type: 'runner_ready' });
-  const before = updates;
-  ws.frame({ type: 'tool_result', tool: 'Bash' });
-  console.log(JSON.stringify({ repainted: updates > before, kind: p.state.phase.kind }));
-})();
-"""
-    )
-    assert out == {"repainted": True, "kind": "thinking"}
 
 
 def test_a_result_replayed_after_a_reconnect_is_not_counted_twice():

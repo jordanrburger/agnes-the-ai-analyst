@@ -49,7 +49,10 @@ from app.api.mcp_policy import (
     caller_authority,
     check_mutating,
     connection_scope_ids,
+    credential_read_refusal,
     credential_agent_id,
+    driver_may_use_tool,
+    enforce_driver_grant,
     enforce_passthrough_access,
     enforce_per_user_credential,
     enforce_personal_sign_in,
@@ -58,13 +61,12 @@ from app.api.mcp_policy import (
     upstream_failure_text,
     sign_in_plan,
     source_unavailable_text,
-    user_may_use_tool,
     uses_personal_login,
     visible_mcp_source_ids,
 )
 from app.auth.access import _user_group_ids
 from app.auth.dependencies import get_current_user
-from connectors.mcp.client import call_tool_async, credential_origin
+from connectors.mcp.client import PerUserCredentialUnavailable, call_tool_async, credential_origin
 from src.agent_credentials import AgentCredentialUnavailable
 from src.audit_helpers import log_safe
 from src.mcp_tool_shape import transport_schema_code
@@ -187,12 +189,10 @@ def docker_listing(authority: CallerAuthority) -> DockerListing:
 
 def _driver_may_see(tool: dict[str, Any], source: dict[str, Any], authority: CallerAuthority) -> bool:
     try:
-        user_id, uses_driver_login = sign_in_plan(source, authority)
+        user_id, _ = sign_in_plan(source, authority)
     except AgentCredentialUnavailable:
         return False
-    if user_id is None:
-        return False
-    return not uses_driver_login or user_may_use_tool(tool, user_id)
+    return user_id is not None and driver_may_use_tool(tool, authority)
 
 
 def _visible_passthrough_tools(
@@ -253,10 +253,11 @@ def _visible_passthrough_tools(
     return [t for t in rows if t.get("source_id") in allowed_sources]
 
 
-def _may_call(tool: dict[str, Any], *, is_admin: bool, group_ids: list[str]) -> bool:
+def _may_call(tool: dict[str, Any], authority: CallerAuthority, group_ids: list[str]) -> bool:
     try:
-        check_mutating(tool, is_admin=is_admin, group_ids=group_ids)
-    except MutatingNotAllowed:
+        check_mutating(tool, is_admin=authority.is_admin, group_ids=group_ids)
+        enforce_driver_grant(tool, authority)
+    except (MutatingNotAllowed, GrantDenied):
         return False
     return True
 
@@ -270,7 +271,7 @@ def visible_passthrough_sources(user: Any) -> list[dict[str, Any]]:
             "name": tool["exposed_name"],
             "description": tool.get("description") or "",
             "mutating": bool(tool.get("mutating")),
-            "allowed": _may_call(tool, is_admin=authority.is_admin, group_ids=group_ids),
+            "allowed": _may_call(tool, authority, group_ids),
         }
         tools_by_source.setdefault(tool["source_id"], []).append(entry)
     if not tools_by_source:
@@ -482,6 +483,8 @@ async def invoke_passthrough_tool(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except AgentCredentialUnavailable as exc:
         raise HTTPException(status_code=403, detail=str(SignInUnavailable(source.get("name") or source["id"]))) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     try:
         result = await call_tool_async(
@@ -493,6 +496,8 @@ async def invoke_passthrough_tool(
         )
     except SourceUrlRefused as exc:
         raise _source_url_refused(exc, source, authority) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     except Exception as exc:
         logger.exception("passthrough call to %s failed", tool_id)
         raise HTTPException(

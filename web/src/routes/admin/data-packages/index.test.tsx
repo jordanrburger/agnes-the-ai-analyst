@@ -1,237 +1,181 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 
-// The page renders at its real route so the recomposed route — hooks plus one
-// <IndexPage> in `sections` mode — is exercised exactly as production mounts
-// it (see KnowledgeDigestsPage.test.tsx for the same pattern against the
-// pilot's single-list mode).
-const INDEX = '/admin/data-packages'
+const share = (name: string) => ({
+  grant_id: `g-${name}`,
+  group_id: `grp-${name}`,
+  group_name: name,
+  requirement: 'available',
+})
 
-type Handler = (req: Request) => Response | Promise<Response>
-const handlers = new Map<string, Handler>()
-
-function json(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  })
+const OVERVIEW = {
+  packages: [
+    {
+      id: 'p1',
+      name: 'Alpha',
+      description: '',
+      drilldown_url: '/admin/data-packages/p1',
+      category: 'Sales',
+      sharing: [],
+      source_types: [],
+      table_count: 2,
+    },
+    {
+      id: 'p2',
+      name: 'Beta',
+      description: '',
+      drilldown_url: '/admin/data-packages/p2',
+      category: null,
+      sharing: [share('Analysts')],
+      source_types: [],
+      table_count: 9,
+    },
+  ],
+  domains: [
+    {
+      id: 'd1',
+      name: 'Onboarding',
+      description: '',
+      drilldown_url: '/admin/corporate-memory/d1',
+      items_count: 4,
+      required_count: 0,
+      sharing: [],
+    },
+  ],
+  unpackaged_tables: [],
 }
 
 beforeEach(() => {
-  handlers.clear()
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-    const req = new Request(input, init)
-    const url = new URL(req.url)
-    const handler = handlers.get(`${req.method} ${url.pathname}`)
-    if (!handler) return json({ detail: `unhandled ${req.method} ${url.pathname}` }, 500)
-    return handler(req)
+    const url = new URL(new Request(input, init).url)
+    return url.pathname === '/api/admin/data-packages/overview'
+      ? new Response(JSON.stringify(OVERVIEW), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      : new Response('{}', { status: 500 })
   })
 })
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
-const REVENUE = {
-  id: 'pkg_0123456789ab',
-  name: 'Revenue',
-  description: 'Money in',
-  category: 'Finance',
-  table_count: 4,
-  source_types: ['keboola'],
-  drilldown_url: '/admin/data-packages/pkg_0123456789ab',
-  sharing: [
-    { grant_id: 'g1', group_id: 'grp_1', group_name: 'Finance team', requirement: 'required' },
-  ],
-}
-const SALES = {
-  id: 'dom_0123456789ab',
-  name: 'Sales',
-  description: 'Curated knowledge for the Sales domain.',
-  items_count: 3,
-  required_count: 1,
-  drilldown_url: '/corporate-memory#dom_0123456789ab',
-  sharing: [],
-}
-const UNPACKAGED = [
-  { id: 'tbl_1', name: 'orders_raw' },
-  { id: 'tbl_2', name: 'orders_staging' },
-]
-
-function overviewBody(overrides: Record<string, unknown> = {}) {
-  return {
-    packages: [REVENUE],
-    domains: [SALES],
-    unpackaged_tables: UNPACKAGED,
-    ...overrides,
-  }
-}
-
-const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 0))))
-
-function mount(overrides: Record<string, Handler> = {}) {
-  handlers.set('GET /api/admin/data-packages/overview', () => json(overviewBody()))
-  for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  })
-  // Node's Request rejects relative URLs, hence the absolute base in tests only.
+function mount(url = '/admin/data-packages') {
   const api = createApiClient('csrf-test', 'http://localhost')
   const bootstrap: Bootstrap = {
-    user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+    user: { id: 'u-me', email: 'ada@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'csrf-test',
-    instance: { name: 'Agnes', brand: 'Agnes' },
-    route: INDEX,
-    routes: [
-      {
-        path: INDEX,
-        spa: true,
-        section_tabs: [
-          { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
-          { label: 'Data packages', href: INDEX, active: true, chain: true },
-        ],
-      },
-    ],
+    instance: { name: 'Acme Analyst', brand: 'Agnes' },
+    route: '/admin/data-packages',
+    routes: [{ path: '/admin/data-packages', spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [INDEX] }))
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} />
+  const history = createMemoryHistory({ initialEntries: [url] })
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <RouterProvider router={createAppRouter(bootstrap, api, history)} />
     </QueryClientProvider>,
   )
+  return { history }
 }
 
-describe('DataPackagesIndexRoute', () => {
-  it('renders the page title', async () => {
+const names = () =>
+  screen
+    .getAllByRole('row')
+    .map((r) => within(r).queryAllByRole('cell')[0]?.textContent ?? '')
+    .filter((t) => t !== '')
+
+async function pick(user: ReturnType<typeof userEvent.setup>, label: string, option: string) {
+  await user.click(screen.getByRole('button', { name: /^Display/ }))
+  await user.click(await screen.findByRole('combobox', { name: label }))
+  await user.click(await screen.findByRole('option', { name: option }))
+}
+
+describe('data packages: one list grouped by kind', () => {
+  it('renders both kinds as sections by default', async () => {
     mount()
-    expect(await screen.findByRole('heading', { level: 1, name: 'Data' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: /^Data packages/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /^Memory domains/ })).toBeInTheDocument()
+    expect(screen.getAllByRole('table')).toHaveLength(2)
   })
 
-  it('shows the unpackaged-tables notice with its fix-it link', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    expect(screen.getByText('2 tables in no package')).toBeTruthy()
-    const link = screen.getByRole('link', { name: 'Assign these tables →' })
-    expect(link.getAttribute('href')).toBe('/admin/tables?unpackaged=1')
+  it('groups one table by sharing, not-shared first, and keeps it in the URL', async () => {
+    const user = userEvent.setup()
+    const { history } = mount()
+    await screen.findByRole('button', { name: /^Data packages/ })
+    await pick(user, 'Grouping', 'Sharing')
+    await waitFor(() => expect(history.location.search).toContain('group=sharing'))
+    expect(screen.getAllByRole('table')).toHaveLength(1)
+    expect(screen.getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument()
+    const groups = screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)
+    expect(groups[0]).toContain('Not shared')
+    expect(groups[0]).toContain('2')
+    expect(groups[1]).toContain('Shared')
+    expect(screen.getAllByRole('cell', { name: 'Data package' })).toHaveLength(2)
+    expect(screen.getByRole('cell', { name: 'Memory domain' })).toBeInTheDocument()
+    expect(screen.getByRole('cell', { name: '9 tables' })).toBeInTheDocument()
   })
 
-  it('omits the notice with no unpackaged tables', async () => {
-    mount({
-      'GET /api/admin/data-packages/overview': () => json(overviewBody({ unpackaged_tables: [] })),
-    })
-    await screen.findByText('Revenue')
-    expect(screen.queryByText(/in no package/)).toBeNull()
-  })
-
-  it('says so in both sections when the overview request fails', async () => {
-    mount({
-      'GET /api/admin/data-packages/overview': () => json({ detail: 'boom' }, 500),
-    })
-    const failed = await screen.findAllByText(/^Failed to load: /)
-    expect(failed).toHaveLength(2)
-  })
-
-  it('titles both sections', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    expect(screen.getByRole('heading', { level: 2, name: 'Data Packages' })).toBeTruthy()
-    expect(screen.getByRole('heading', { level: 2, name: 'Memory Domains' })).toBeTruthy()
-  })
-
-  it('carries the head actions', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    expect(
-      screen.getByRole('link', { name: 'Suggest packages by bucket' }).getAttribute('href'),
-    ).toBe('/admin/tables?group_by_bucket=1')
-    expect(screen.getByRole('link', { name: '+ New package' }).getAttribute('href')).toBe(
-      '/admin/data-packages/new?from=admin',
+  it('keeps search and filters in the URL, so a reload or a shared link shows the same list', async () => {
+    const user = userEvent.setup()
+    const { history } = mount('/admin/data-packages?shared=Shared')
+    expect(await screen.findByRole('cell', { name: /Beta/ })).toBeInTheDocument()
+    expect(screen.queryByRole('cell', { name: /Alpha/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('cell', { name: /Onboarding/ })).not.toBeInTheDocument()
+    await user.type(
+      screen.getByRole('searchbox', { name: 'Search data packages and memory domains' }),
+      'be',
     )
+    await waitFor(() => expect(history.location.search).toContain('q=be'))
+    expect(history.location.search).toContain('shared=Shared')
   })
 
-  it('reads the unfiltered head count apart from the toolbar count', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    const head = document.querySelector('.apg-sechead__count')
-    expect(head?.textContent).toBe('1 package')
-    const toolbar = document.querySelector('.fbar__count')
-    expect(toolbar?.textContent).toBe('1 package')
+  it('ignores a grouping or ordering it does not know', async () => {
+    mount('/admin/data-packages?group=bogus&order=nope')
+    await screen.findByRole('button', { name: /^Data packages/ })
+    expect(screen.getAllByRole('table')).toHaveLength(2)
+    expect(screen.queryByText('(changed)')).not.toBeInTheDocument()
   })
 
-  it('reads "0 packages" in the head with none', async () => {
-    mount({
-      'GET /api/admin/data-packages/overview': () => json(overviewBody({ packages: [] })),
-    })
-    await screen.findByText('No Data Packages yet')
-    expect(document.querySelector('.apg-sechead__count')?.textContent).toBe('0 packages')
+  it('reads the grouping and ordering from the URL, and orders within groups', async () => {
+    mount('/admin/data-packages?group=none&order=contents')
+    await screen.findByRole('columnheader', { name: 'Kind' })
+    await screen.findByRole('cell', { name: /Alpha/ })
+    expect(names().map((n) => n.split(/Data package|Memory domain/)[0])).toEqual([
+      'Beta',
+      'Onboarding',
+      'Alpha',
+    ])
   })
 
-  it('labels both search boxes', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    expect(screen.getByLabelText('Search data packages')).toBeTruthy()
-    expect(screen.getByLabelText('Search memory domains')).toBeTruthy()
+  it('shows the changed dot and resets to kind grouping and name ordering', async () => {
+    const user = userEvent.setup()
+    const { history } = mount('/admin/data-packages?group=none&order=contents')
+    await screen.findByRole('columnheader', { name: 'Kind' })
+    await user.click(screen.getByRole('button', { name: /Display.*changed/ }))
+    await user.click(await screen.findByRole('button', { name: 'Reset to default' }))
+    await waitFor(() => expect(history.location.search).not.toContain('group='))
+    expect(history.location.search).not.toContain('order=')
+    expect(await screen.findByRole('button', { name: /^Memory domains/ })).toBeInTheDocument()
   })
 
-  it('reads the domain head count and its toolbar count', async () => {
-    mount()
-    await screen.findByText('Sales')
-    expect(screen.getByText('1 domain', { selector: '.apg-sechead__count' })).toBeTruthy()
-    expect(screen.getByText('1 domain', { selector: '.fbar__count' })).toBeTruthy()
-  })
-
-  it('shows the empty state and no search box with zero packages', async () => {
-    mount({
-      'GET /api/admin/data-packages/overview': () => json(overviewBody({ packages: [] })),
-    })
-    await screen.findByText('No Data Packages yet')
-    expect(screen.getByRole('link', { name: 'Create the first one' })).toBeTruthy()
-    expect(screen.queryByLabelText('Search data packages')).toBeNull()
-  })
-
-  it('keeps the header row and shows the no-results strip when search matches nothing', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    await userEvent.type(screen.getByLabelText('Search data packages'), 'zzz')
-    expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
-    expect(screen.queryByText('Revenue')).toBeNull()
-    expect(screen.getByText('No packages match these filters.').className).toBe('adp-noresults')
-    const table = document.querySelector('table.adp-table')
-    expect(table?.nextElementSibling?.textContent).toBe('No packages match these filters.')
-  })
-
-  it('carries the legacy table classes and a five-column colgroup', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    const table = document.querySelector('.data-table-wrap table') as HTMLTableElement
-    expect(table.className).toBe('data-table adp-table data-table--pinned-actions')
-    expect(table.querySelectorAll('col')).toHaveLength(5)
-  })
-
-  it('wraps each list in an index-section with the page class', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    const sections = document.querySelectorAll('section.index-section.adp-section')
-    expect(sections).toHaveLength(2)
-  })
-
-  it('renders without the scroll-cue module present', async () => {
-    vi.stubGlobal('AgnesTableScrollCue', undefined)
-    mount()
-    await screen.findByText('Revenue')
-    await settle()
-  })
-
-  it('renders the section tab strip from the bootstrap', async () => {
-    mount()
-    await screen.findByText('Revenue')
-    const tabs = document.querySelector('.admin-tabs')
-    expect(tabs).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'Data packages' }).getAttribute('aria-selected')).toBe(
-      'true',
-    )
+  it('narrows only the kind that has the filtered category when flat', async () => {
+    const user = userEvent.setup()
+    mount('/admin/data-packages?group=none')
+    await screen.findByRole('cell', { name: /Alpha/ })
+    await user.click(screen.getByRole('button', { name: /^Filter/ }))
+    await user.click(await screen.findByRole('button', { name: /Category/ }))
+    await user.click(await screen.findByRole('checkbox', { name: 'Sales' }))
+    await user.click(screen.getByRole('button', { name: 'Done' }))
+    const rows = names().map((n) => n.split(/Data package|Memory domain/)[0])
+    expect(rows).toEqual(['Alpha', 'Onboarding'])
   })
 })

@@ -23,6 +23,7 @@
     instructions_not_accessible: 'You do not have access to this agent\'s instructions',
     voice_not_configured: 'Calls are not available on this instance right now',
     agent_voice_disabled: 'This agent does not take calls right now',
+    agent_owner_deactivated: 'This agent is paused: its owner\'s account is deactivated',
     instructions_unavailable: 'This agent\'s instructions are unavailable right now',
     instructions_too_long: 'This agent\'s instructions are too long to use in a call',
     requires_postgres_backend: 'Calls need the Postgres app-state backend, which this instance does not run',
@@ -456,7 +457,10 @@
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ lang: (window.navigator && window.navigator.language) || null })
+      body: JSON.stringify({
+        lang: (window.navigator && window.navigator.language) || null,
+        chat_session_id: c.chatSessionId || null
+      })
     }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (body) {
         if (!r.ok) throw callError(r.status, body);
@@ -479,7 +483,7 @@
     scheduleHide();
   }
 
-  function start(slug, name) {
+  function start(slug, name, opts) {
     if (!slug) return false;
     if (C && C.phase !== 'ended') { toast('You are already on a call.'); return false; }
     if (presence && presence.phase !== 'ended') { toast('You are already on a phone call.'); return false; }
@@ -491,7 +495,8 @@
     presence = null;
     var c = {
       phase: 'ringing', slug: slug, name: name || slug, channel: 'browser', ctx: ctx,
-      muted: false, playing: [], playhead: 0, callId: null, ws: null, ring: null
+      muted: false, playing: [], playhead: 0, callId: null, ws: null, ring: null,
+      chatSessionId: (opts && opts.chatSessionId) || null
     };
     C = c;
     if (ctx.state === 'suspended') ctx.resume().catch(function () { });

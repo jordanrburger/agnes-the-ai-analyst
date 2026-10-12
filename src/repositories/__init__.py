@@ -128,8 +128,6 @@ __all__ = [
     "user_curated_subscriptions_repo",
     "store_submissions_repo",
     "store_lint_repo",
-    # Knowledge
-    "knowledge_repo",
     # Data packages / memory / recipes / subscriptions
     "data_packages_repo",
     "authoring_suggestions_repo",
@@ -211,6 +209,12 @@ __all__ = [
     "resource_source_tags_repo",
     # Semantic-layer feedback queue (F4.5) — Postgres-only
     "semantic_feedback_repo",
+    "metric_owners_repo",
+    "certified_queries_repo",
+    "certification_requests_repo",
+    "metric_reference_links_repo",
+    "metric_approvals_repo",
+    "metric_execution_policies_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
     # Per-chat upload visibility (TEAG-212) — Postgres-only
@@ -220,8 +224,11 @@ __all__ = [
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     "memory_signals_repo",
+    "semantic_annotations_repo",
     "memory_items_repo",
     "memory_item_usage_repo",
+    "memory_checks_repo",
+    "memory_open_questions_repo",
     "improvement_proposals_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
@@ -271,8 +278,6 @@ __all__ = [
     # Session facets (0122_session_facets) — Postgres-only
     "session_facets_repo",
     "client_sessions_repo",
-    # Knowledge item follow-ups (0123_knowledge_item_follow_ups) — Postgres-only
-    "knowledge_follow_ups_repo",
     # Human annotations on a session (0138_session_annotations) — Postgres-only
     "session_annotations_repo",
     # Named filter sets on the sessions browser (0144_session_saved_views) — Postgres-only
@@ -526,17 +531,6 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "store_lint": {
         DUCKDB: ("src.repositories.store_lint", "StoreLintRepository"),
         PG: ("src.repositories.store_lint_pg", "StoreLintPgRepository"),
-    },
-    # knowledge
-    "knowledge": {
-        DUCKDB: ("src.repositories.knowledge", "KnowledgeRepository"),
-        PG: ("src.repositories.knowledge_pg", "KnowledgePgRepository"),
-    },
-    # Knowledge item follow-ups (0123_knowledge_item_follow_ups, spec
-    # 2026-09-16 §2.1) — POSTGRES-ONLY under the A3 ratchet: a side table of
-    # the frozen knowledge pair, so no DuckDB sibling and no DuckDB step.
-    "knowledge_follow_ups": {
-        PG: ("src.repositories.knowledge_follow_ups_pg", "KnowledgeFollowUpsPgRepository"),
     },
     # data packages / memory / recipes / subscriptions
     "data_packages": {
@@ -820,6 +814,24 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Scopes which
     # chat(s) an uploaded file is delivered into; see
     # src/repositories/chat_uploads_pg.py.
+    "metric_owners": {
+        PG: ("src.repositories.metric_owners_pg", "MetricOwnersPgRepository"),
+    },
+    "certified_queries": {
+        PG: ("src.repositories.certified_queries_pg", "CertifiedQueriesPgRepository"),
+    },
+    "certification_requests": {
+        PG: ("src.repositories.certification_requests_pg", "CertificationRequestsPgRepository"),
+    },
+    "metric_approvals": {
+        PG: ("src.repositories.metric_approvals_pg", "MetricApprovalsPgRepository"),
+    },
+    "metric_reference_links": {
+        PG: ("src.repositories.metric_reference_links_pg", "MetricReferenceLinksPgRepository"),
+    },
+    "metric_execution_policies": {
+        PG: ("src.repositories.metric_execution_policies_pg", "MetricExecutionPoliciesPgRepository"),
+    },
     "chat_uploads": {
         PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
     },
@@ -875,11 +887,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "memory_signals": {
         PG: ("src.repositories.memory_signals_pg", "MemorySignalsPgRepository"),
     },
+    "semantic_annotations": {
+        PG: ("src.repositories.semantic_annotations_pg", "SemanticAnnotationsPgRepository"),
+    },
     "memory_items": {
         PG: ("src.repositories.memory_items_pg", "MemoryItemsPgRepository"),
     },
     "memory_item_usage": {
         PG: ("src.repositories.memory_item_usage_pg", "MemoryItemUsagePgRepository"),
+    },
+    "memory_checks": {
+        PG: ("src.repositories.memory_checks_pg", "MemoryChecksPgRepository"),
+    },
+    "memory_open_questions": {
+        PG: ("src.repositories.memory_open_questions_pg", "MemoryOpenQuestionsPgRepository"),
     },
     "improvement_proposals": {
         PG: ("src.repositories.improvement_proposals_pg", "ImprovementProposalsPgRepository"),
@@ -1180,6 +1201,30 @@ def metric_repo() -> Any:
     return _build("metric")
 
 
+def metric_owners_repo() -> Any:
+    return _build("metric_owners")
+
+
+def metric_approvals_repo() -> Any:
+    return _build("metric_approvals")
+
+
+def metric_execution_policies_repo() -> Any:
+    return _build("metric_execution_policies")
+
+
+def certified_queries_repo() -> Any:
+    return _build("certified_queries")
+
+
+def certification_requests_repo() -> Any:
+    return _build("certification_requests")
+
+
+def metric_reference_links_repo() -> Any:
+    return _build("metric_reference_links")
+
+
 def glossary_repo() -> Any:
     return _build("glossary")
 
@@ -1298,21 +1343,6 @@ def store_submissions_repo() -> Any:
 
 def store_lint_repo() -> Any:
     return _build("store_lint")
-
-
-# knowledge
-def knowledge_repo() -> Any:
-    return _build("knowledge")
-
-
-# Knowledge item follow-ups (spec 2026-09-16 §2.1) — POSTGRES-ONLY. Raises
-# RequiresPostgresBackend on a DuckDB-backed instance, naming the feature the
-# way the 501 body and the CLI hint read it.
-def knowledge_follow_ups_repo() -> Any:
-    try:
-        return _build("knowledge_follow_ups")
-    except RequiresPostgresBackend:
-        raise RequiresPostgresBackend("knowledge follow-ups") from None
 
 
 # data packages / memory / recipes / subscriptions
@@ -1643,12 +1673,24 @@ def memory_signals_repo() -> Any:
     return _build("memory_signals")
 
 
+def semantic_annotations_repo() -> Any:
+    return _build("semantic_annotations")
+
+
 def memory_items_repo() -> Any:
     return _build("memory_items")
 
 
 def memory_item_usage_repo() -> Any:
     return _build("memory_item_usage")
+
+
+def memory_checks_repo() -> Any:
+    return _build("memory_checks")
+
+
+def memory_open_questions_repo() -> Any:
+    return _build("memory_open_questions")
 
 
 def improvement_proposals_repo() -> Any:

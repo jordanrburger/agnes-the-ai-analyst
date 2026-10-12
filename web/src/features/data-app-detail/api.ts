@@ -1,11 +1,13 @@
 import type { ApiClient } from '../../api/client'
-import { ApiError, unwrap } from '../../api/errors'
+import { ApiError, errorDetail, unwrap } from '../../api/errors'
 import type {
   BroadShareConfirmation,
   DataAppDeployment,
   DataAppDeploymentsList,
   DataAppDeployResult,
   DataAppDetail,
+  DataAppFilePutResult,
+  DataAppFilesList,
   DataAppLogs,
   DataAppPatchPayload,
   DataAppPatchResult,
@@ -16,6 +18,27 @@ import type {
   DataAppStopResult,
   DataAppTable,
 } from './types'
+
+async function readBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json()
+  } catch {
+    return null
+  }
+}
+
+async function putRawFile(slug: string, path: string, file: File): Promise<DataAppFilePutResult> {
+  const url = `/api/data-apps/${encodeURIComponent(slug)}/files/${encodeURIComponent(path)}`
+  const response = await fetch(url, {
+    method: 'PUT',
+    credentials: 'include',
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+    body: file,
+  })
+  const body = await readBody(response)
+  if (!response.ok) throw new ApiError(errorDetail(body, response), response.status)
+  return body as DataAppFilePutResult
+}
 
 export function asBroadShareConfirmation(error: unknown): BroadShareConfirmation | null {
   if (!(error instanceof ApiError) || error.status !== 409) return null
@@ -102,6 +125,16 @@ export function dataAppDetailApi(api: ApiClient) {
           error?: unknown
           response: Response
         }>,
+      ),
+    files: (slug: string): Promise<DataAppFilesList> =>
+      unwrap(api.GET('/api/data-apps/{slug}/files', { params: { path: { slug } } })),
+    putFile: (slug: string, path: string, file: File): Promise<DataAppFilePutResult> =>
+      putRawFile(slug, path, file),
+    deleteFile: (slug: string, path: string): Promise<void> =>
+      unwrap(
+        api.DELETE('/api/data-apps/{slug}/files/{path}', {
+          params: { path: { slug, path } },
+        }),
       ),
   }
 }

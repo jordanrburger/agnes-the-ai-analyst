@@ -18,7 +18,7 @@ import {
 import {
   MARKETPLACE_COLUMNS,
   marketplaceRowActions,
-  matchesFilter,
+  searchText,
 } from '../../features/marketplaces/columns'
 import type {
   CreateMarketplaceRequest,
@@ -201,7 +201,7 @@ function MarketplacesRoute() {
     <IndexPage
       notice={<UngrantedNote count={ungranted} />}
       header={{
-        eyebrow: 'Agent Experience',
+        eyebrow: 'Agent experience',
         title: 'Marketplaces',
         subtitle:
           'Admin-managed git repos cloned nightly. Synced plugins surface in the Claude Code marketplace feed.',
@@ -218,7 +218,7 @@ function MarketplacesRoute() {
         placeholder: 'Filter by slug, name, or URL…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       primaryAction={{ label: '+ Add marketplace', onClick: () => setCreating(true) }}
       body={{

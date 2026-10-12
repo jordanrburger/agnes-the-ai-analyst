@@ -88,7 +88,7 @@
   cursor: pointer;
 }
 .gdw-found__row:last-child { border-bottom: 0; }
-.gdw-found__row:hover { background: var(--ds-surface-dim); }
+.gdw-found__row:hover { background: var(--ds-state-hover); }
 .gdw-found__row:focus-visible { outline: var(--ds-focus-outline); outline-offset: -2px; }
 .gdw-found__who { font-size: 13px; font-weight: 600; color: var(--ds-text-primary); }
 .gdw-found__mail { font-size: 12px; color: var(--ds-text-muted); }

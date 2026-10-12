@@ -631,6 +631,13 @@
         // apart. `detail` is either a plain string (legacy path-safety
         // errors) or our structured {error, hint} body (chat-session
         // freshness -- app/api/admin_sessions.py::transcript).
+        var notFoundDetail = res.body && res.body.detail;
+        if (res.status === 404 && (!(notFoundDetail && notFoundDetail.hint) || notFoundDetail.error === 'session_not_found')) {
+          document.getElementById('td-not-found').hidden = false;
+          document.getElementById('td-download').style.display = 'none';
+          eventsRoot.style.display = 'none';
+          return;
+        }
         var detail = res.body && res.body.detail;
         var message = (detail && typeof detail === 'object' && detail.hint)
           || (typeof detail === 'string' ? detail : null)

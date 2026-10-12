@@ -68,8 +68,7 @@ class _RepoStub:
     def get_message_by_client_msg_id(self, session_id, client_msg_id):
         return None
 
-    def get_slack_thread_session(self, slack_channel_id, slack_thread_ts):
-        """Minimal impl: look up a chat_sessions row by channel+thread_ts."""
+    def get_slack_thread_session(self, slack_channel_id, slack_thread_ts, user_email=None):
         from datetime import datetime
 
         from app.chat.types import ChatSession, Surface
@@ -83,8 +82,9 @@ class _RepoStub:
             "FROM chat_sessions s LEFT JOIN chat_messages m ON m.session_id = s.id "
             "WHERE s.surface = 'slack_thread' "
             "AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE "
-            "GROUP BY ALL",
-            [slack_channel_id, slack_thread_ts],
+            "AND (? IS NULL OR s.user_email = ?) "
+            "GROUP BY ALL ORDER BY s.started_at, s.id LIMIT 1",
+            [slack_channel_id, slack_thread_ts, user_email, user_email],
         ).fetchone()
         if not row:
             return None
@@ -716,36 +716,47 @@ class TestSendEphemeralToUser:
         assert captured["json"] == {"channel": "C1", "user": "U1", "text": "nope"}
         assert captured["headers"]["Authorization"] == "Bearer xoxb-test"
 
-    def test_no_token_is_noop(self, monkeypatch):
+    def test_no_token_is_noop(self, monkeypatch, caplog):
         import asyncio
 
         import services.slack_bot.sender as sender_mod
 
         monkeypatch.delenv("SLACK_BOT_TOKEN", raising=False)
-        # Must not raise even though no HTTP client is patched.
+        posted = []
+
+        class _FakeClient:
+            def __init__(self, *a, **k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, headers=None, json=None):
+                posted.append(url)
+
+        monkeypatch.setattr(sender_mod.httpx, "AsyncClient", _FakeClient)
         asyncio.run(sender_mod.send_ephemeral_to_user("C1", "U1", "nope"))
+        assert posted == []
+        assert "SLACK_BOT_TOKEN missing" in caplog.text
 
 
 class TestStripBotMention:
-    def test_strips_leading_mention(self):
+    @pytest.mark.parametrize(
+        ("text", "bot_id", "expected"),
+        [
+            pytest.param("<@U07BOT> what is revenue?", "U07BOT", "what is revenue?", id="leading_mention"),
+            pytest.param("hey <@U07BOT> hello", "U07BOT", "hey  hello", id="mid_text_mention"),
+            pytest.param("  hello  ", None, "hello", id="no_bot_id_returns_trimmed"),
+            pytest.param("<@U07BOT|agnes> hi", "U07BOT", "hi", id="angle_with_label"),
+        ],
+    )
+    def test_strip_bot_mention(self, text, bot_id, expected):
         from services.slack_bot.events import _strip_bot_mention
 
-        assert _strip_bot_mention("<@U07BOT> what is revenue?", "U07BOT") == "what is revenue?"
-
-    def test_strips_mid_text_mention(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("hey <@U07BOT> hello", "U07BOT") == "hey  hello".strip()
-
-    def test_no_bot_id_returns_trimmed(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("  hello  ", None) == "hello"
-
-    def test_handles_angle_with_label(self):
-        from services.slack_bot.events import _strip_bot_mention
-
-        assert _strip_bot_mention("<@U07BOT|agnes> hi", "U07BOT") == "hi"
+        assert _strip_bot_mention(text, bot_id) == expected
 
 
 class TestChannelAllowlist:
@@ -1010,6 +1021,35 @@ def test_mention_ownership_reject_ephemeral(monkeypatch):
     assert mgr.created == []
 
 
+def test_mention_human_thread_stays_its_first_starters_after_a_racing_second_session(monkeypatch):
+    import asyncio
+
+    import services.slack_bot.events as ev
+
+    posts = []
+
+    async def _fake_ep(ch, u, txt):
+        posts.append(txt)
+
+    monkeypatch.setattr(ev, "send_ephemeral_to_user", _fake_ep)
+    conn = get_system_db()
+    _ensure_schema(conn)
+    _seed_bound_chat_user(conn, email="first@x", slack_id="U_FIRST")
+    _seed_bound_chat_user(conn, email="racer@x", slack_id="U_RACER")
+    _allow_channel(conn)
+    conn.execute(
+        "INSERT INTO chat_sessions(id, user_email, surface, slack_channel_id, slack_thread_ts, title, started_at) "
+        "VALUES ('s_first', 'first@x', 'slack_thread', 'C_OK', '9.21', NULL, TIMESTAMP '2026-01-01 00:00:00'), "
+        "('s_racer', 'racer@x', 'slack_thread', 'C_OK', '9.21', NULL, TIMESTAMP '2026-01-01 00:00:01')"
+    )
+    mgr = _FakeMgr()
+    app = _FakeApp(conn=conn, mgr=mgr)
+    event = {"channel": "C_OK", "ts": "9.22", "thread_ts": "9.21", "user": "U_RACER", "text": "<@U07BOT> hi"}
+    asyncio.run(ev._handle_mention(app, event))
+    assert len(posts) == 1
+    assert mgr.created == [] and mgr.sent == []
+
+
 def test_mention_same_thread_reuses_session(monkeypatch):
     """A second mention in the same thread by the OWNER must NOT be rejected
     (no ownership reject) and proceeds to send. (Real dedup to a single row is
@@ -1129,12 +1169,6 @@ def test_mention_routed_channel_gets_agent_header_and_reaction(monkeypatch):
 
 
 def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
-    """Design doc §12 — a FRESH routing to an agent whose scope holds an
-    access-policied table posts a one-time, channel-visible notice: a
-    routed thread runs entirely as the agent's OWNER, so every mention here
-    answers with the owner's row slice through that policy, never the
-    mentioner's own — unlike this same agent's API/chat/delegated-turn
-    callers, who are filtered by their OWN identity instead."""
 
     import services.slack_bot.events as ev
     from src.repositories.table_registry import TableRegistryRepository
@@ -1176,7 +1210,6 @@ def test_mention_routed_channel_with_policied_scope_gets_a_notice(monkeypatch):
     channel, thread_ts, text = notices[0]
     assert channel == "C_OK" and thread_ts == "9.51"
     assert "orders" in text
-    assert "owner" in text.lower()
 
 
 def test_mention_routed_channel_without_policied_scope_gets_no_notice(monkeypatch):
@@ -1267,9 +1300,7 @@ def test_mention_routed_existing_thread_with_messages_gets_no_second_header(monk
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.7", "user": "U_OK", "text": "<@U07BOT> follow-up"})
     )
-    # No second slack-context header — but follow-ups on a shared routed
-    # thread carry sender attribution so the agent knows WHO is asking.
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_OK>]\nfollow-up"
+    assert mgr.sent and mgr.sent[0][1] == "follow-up"
     assert reactions == [("C_OK", "9.7", "eyes")]
 
 
@@ -1348,11 +1379,7 @@ def test_mention_routed_but_foreign_thread_rejected_without_ack(monkeypatch):
     assert mgr.created == []
 
 
-def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
-    """A routed session is created AS THE AGENT'S OWNER — session row, sink
-    owner, and (downstream) sandbox workspace all key off one identity, so
-    the same bound agent presents identical rails regardless of who mentions
-    it and never inherits a mentioner's personal CLAUDE.local.md."""
+def test_mention_routed_session_runs_as_the_mentioner(monkeypatch):
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1378,18 +1405,14 @@ def test_mention_routed_session_runs_as_the_agents_owner(monkeypatch):
     mgr = _FakeMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.10", "user": "U_OK", "text": "<@U07BOT> draft"}))
-    assert mgr.create_kwargs[0]["user_email"] == "boss@x"
+    assert mgr.create_kwargs[0]["user_email"] == "u@x"
     assert mgr.create_kwargs[0]["agent_id"] == "ag_router-owner"
     sink = mgr.attached[0][1]
-    assert sink._owner == "boss@x"
-    # The mentioner still appears as sender attribution in the context header.
+    assert sink._owner == "u@x"
     assert "sender=<@U_OK>" in mgr.sent[0][1]
 
 
 def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
-    """Routed threads belong to the agent's owner, so ANY gated channel
-    member may continue them — the reviewer-asks-for-a-revision flow. The
-    turn carries the new sender's attribution."""
     import asyncio
 
     import services.slack_bot.events as ev
@@ -1426,7 +1449,10 @@ def test_mention_routed_thread_continued_by_second_gated_user(monkeypatch):
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.11", "user": "U_SECOND", "text": "<@U07BOT> shorten it"})
     )
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_SECOND>]\nshorten it"
+    assert mgr.create_kwargs[0]["user_email"] == "second@x"
+    assert mgr.create_kwargs[0]["agent_id"] == "ag_router-shared"
+    assert mgr.sent and mgr.sent[0][1].startswith("[slack context: channel=C_OK thread_ts=9.11 ")
+    assert mgr.sent[0][1].endswith("shorten it")
 
 
 def test_mention_prebinding_human_thread_keeps_working_for_its_starter(monkeypatch):
@@ -1534,7 +1560,9 @@ def test_mention_service_thread_survives_unbinding(monkeypatch):
     asyncio.run(
         ev._handle_mention(app, {"channel": "C_OK", "ts": "9.13", "user": "U_OK", "text": "<@U07BOT> tweak it"})
     )
-    assert mgr.sent and mgr.sent[0][1] == "[slack sender=<@U_OK>]\ntweak it"
+    assert mgr.create_kwargs[0]["user_email"] == "u@x"
+    assert mgr.create_kwargs[0]["agent_id"] == agent_id
+    assert mgr.sent and mgr.sent[0][1].endswith("tweak it")
 
 
 def test_mention_service_thread_refuses_agent_widened_after_unbinding(monkeypatch):
@@ -1621,7 +1649,7 @@ def test_mention_cap_hit_gets_ephemeral_not_silence(monkeypatch):
     mgr = _CapMgr()
     app = _FakeApp(conn=conn, mgr=mgr)
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.14", "user": "U_OK", "text": "<@U07BOT> busy"}))
-    assert posts and "at capacity" in posts[-1]
+    assert posts == [ev._AT_CAPACITY_MESSAGE]
     assert mgr.sent == []
 
 
@@ -1667,7 +1695,7 @@ def test_mention_cap_hit_on_api_replica_gets_ephemeral_not_silence(monkeypatch):
     app = _FakeApp(conn=conn, mgr=None)  # api-role replica: no ChatManager
     asyncio.run(ev._handle_mention(app, {"channel": "C_OK", "ts": "9.20", "user": "U_OK", "text": "<@U07BOT> busy"}))
     assert produced, "the producer forward should have been attempted"
-    assert posts and "at capacity" in posts[-1]
+    assert posts == [ev._AT_CAPACITY_MESSAGE]
 
 
 def test_mention_binding_skipped_when_owner_lost_chat_grant(monkeypatch):

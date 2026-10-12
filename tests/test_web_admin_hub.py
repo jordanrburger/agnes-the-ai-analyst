@@ -67,41 +67,6 @@ class TestOverviewWearsTheAdminPagePattern:
     lens of one — so the two head rules it does share are pinned here.
     """
 
-    def test_head_is_the_shared_plain_variant_with_no_eyebrow(self) -> None:
-        assert "page_hero_plain = True" in _HUB_SRC, (
-            "Overview must open on the plain page head every other admin page uses — "
-            "a card above a page whose body is panels puts a card around the cards."
-        )
-        assert "page_hero_eyebrow" not in _HUB_SRC, (
-            "the rail's own header already says Admin; an eyebrow restates the row the reader used to get here."
-        )
-
-    def test_the_setup_chain_is_the_shared_collapsible_section_card(self, seeded_app) -> None:
-        """`.dsec` (section_card.css) rather than a page-local panel: it is what
-        makes the chain collapsible on ANY instance, keyboard- and
-        screen-reader-correct with no JS, and answers its own question while
-        closed (the fraction + bar ride the component's summary slot)."""
-        assert "css/section_card.css" in _HUB_SRC
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        assert 'class="dsec aov-setup' in body
-        # A disclosure, so "put it away" costs no script and survives keyboard use.
-        assert "<details" in body and "<summary>" in body
-        # ...and the progress read-out is in the head, where a closed panel can
-        # still be read.
-        assert 'role="progressbar"' in body
-
-    def test_a_step_is_one_row_not_a_block(self, seeded_app) -> None:
-        """The compactness is the redesign. A four-column grid puts each step's
-        name, its count sentence and its link in their own column; the old block
-        stacked seven elements per step and needed its own border to look
-        organised."""
-        assert "grid-template-columns: 18px 200px minmax(0, 1fr) auto" in _HUB_SRC
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        assert 'class="aov-step__title"' in body
-        # The retired per-step block anatomy must not come back.
-        for retired in ("aj-step__facts", "aj-step__health", "aj-step__why", "aj__meter"):
-            assert retired not in body, f".{retired} is the pre-redesign step block"
-
     def test_a_healthy_step_does_not_render_a_green_all_is_well_line(self, seeded_app) -> None:
         """`ok` health lines are resolved (the service still owns them) and
         deliberately NOT drawn: green reassurance under five finished steps
@@ -127,14 +92,6 @@ class TestOverviewWearsTheAdminPagePattern:
         # the stripe and the bordered "why" quote were dropped.
         assert "border-left:" not in _HUB_SRC, "the per-row severity stripe is retired"
 
-    def test_a_screen_reader_still_gets_each_step_state(self, seeded_app) -> None:
-        """The state words came off the screen (a tick says "done", a numeral
-        says "later"), so the glyph is aria-hidden and the word has to survive
-        for anyone who cannot see it."""
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        assert 'class="aov-sr"' in body
-        assert "— done" in body or "— step" in body or "— not checked" in body
-
 
 class TestGridDeletionLeftNothingStranded:
     """The card grid was the ONLY link to several surfaces. Deleting it
@@ -143,11 +100,6 @@ class TestGridDeletionLeftNothingStranded:
 
     def _body(self, seeded_app) -> str:
         return seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-
-    def test_ordinary_admin_destinations_still_reachable(self, seeded_app):
-        body = self._body(seeded_app)
-        for href in ("/admin/users", "/admin/server-config", "/admin/tables"):
-            assert f'href="{href}"' in body, f"{href} is no longer linked from /admin"
 
     def test_sync_is_reached_from_the_surface_that_owns_it(self, seeded_app):
         """/admin/sync is deliberately OFF the nav — a sync run is per-source,
@@ -160,11 +112,6 @@ class TestGridDeletionLeftNothingStranded:
         entry = next((e for e in ADMIN_NAV_OFFNAV if e["href"] == "/admin/sync"), None)
         assert entry is not None, "/admin/sync left ADMIN_NAV_OFFNAV without gaining a nav row"
         assert entry.get("reached_from"), "an off-nav page must record the door it IS reached from"
-
-    def test_chat_sessions_moved_into_the_sidebar(self, seeded_app):
-        """Registered in app/api/admin_chat.py, not the web router — it was
-        invisible to the sidebar's inventory until the grid was retired."""
-        assert 'href="/admin/chat"' in self._body(seeded_app)
 
     def test_api_docs_moved_into_the_sidebar_footer(self, seeded_app):
         """Not /admin routes at all, so they ride a footer DISCLOSURE rather than
@@ -180,17 +127,3 @@ class TestGridDeletionLeftNothingStranded:
             assert f'href="{href}"' in body, f"{href} lost its home in the sidebar"
         assert 'id="railDocsTrigger"' in body
         assert 'id="railDocsPanel" role="menu" aria-label="API docs" hidden' in body
-
-    def test_studio_row_follows_its_instance_flag(self, seeded_app, monkeypatch):
-        """A conditional nav item — no longer the only one. Studio is OFF by
-        default since the admin cleanup, so the assertion flipped: what this
-        guards is that the row still FOLLOWS the flag in both directions rather
-        than becoming unconditional (which is how it would come back on a
-        default-off instance and link to a redirect).
-
-        The other four conditional rows are covered in
-        tests/test_retired_admin_surfaces.py."""
-        assert 'href="/admin/studio"' not in self._body(seeded_app)
-
-        monkeypatch.setenv("AGNES_STUDIO_ENABLED", "1")
-        assert 'href="/admin/studio"' in self._body(seeded_app)

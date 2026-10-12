@@ -242,7 +242,7 @@ def _strip_title(raw: str) -> Optional[str]:
 # message often starts with — stripped from the fallback title's source line.
 # Digits are deliberately NOT in the class: "2024 revenue by region" must keep
 # its year.
-_ATTACHMENT_LINE = re.compile(r"^\s*\[Attached (?:image|file): uploads/[^\]\n]+\]\s*$")
+_ATTACHMENT_LINE = re.compile(r"^\s*\[Attached (?:image|file): uploads/([^\]\n]+)\]\s*$")
 _LEADING_MARKUP = re.compile(r"^[\s#>*\-•`]+")
 # Bold and code markers anywhere in the line ("**Draft** the section").
 # Single "*" and underscores stay: ``count(*)`` and ``orders_2024`` are
@@ -301,13 +301,18 @@ def fallback_title(user_message: str) -> Optional[str]:
     if not user_message:
         return None
     line = ""
+    attached_name = ""
     for raw_line in user_message.splitlines():
-        if _ATTACHMENT_LINE.match(raw_line):
+        attached = _ATTACHMENT_LINE.match(raw_line)
+        if attached:
+            attached_name = attached_name or attached.group(1).split(" — ")[0].strip()
             continue
         candidate = _INLINE_MARKUP.sub("", _LEADING_MARKUP.sub("", raw_line)).strip()
         if candidate:
             line = candidate
             break
+    if not line:
+        line = attached_name
     if not line:
         return None
     sentence = _FIRST_SENTENCE.match(line)
@@ -384,6 +389,7 @@ def _generate_title_sync(
             resp = client.messages.create(
                 model=model,
                 max_tokens=_TITLE_MAX_TOKENS,
+                thinking={"type": "disabled"},
                 system=_SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": _title_request(user_message)}],
             )

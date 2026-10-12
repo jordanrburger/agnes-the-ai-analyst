@@ -192,15 +192,6 @@ def test_state_signed_with_one_secret_rejected_with_another(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_authorize_requires_auth(seeded_app):
-    # Unauthenticated hits redirect to login (see the dedicated test below);
-    # what must NOT happen is anonymous access reaching the flow itself.
-    source_id = _seed_oauth_source()
-    r = seeded_app["client"].get(f"/api/mcp/sources/{source_id}/oauth/authorize", follow_redirects=False)
-    assert r.status_code == 303
-    assert r.headers["location"].startswith("/login")
-
-
 def test_authorize_redirects_friendly_for_unknown_source(seeded_app):
     """authorize is a browser navigation — every human-reachable failure
     lands back on /me/connections with a fixed banner code, never a raw
@@ -483,21 +474,6 @@ def test_callback_rejects_missing_code_or_state(seeded_app):
     assert "connect_error" in r.headers["location"]
 
 
-def test_callback_surfaces_as_error_param(seeded_app):
-    hdr = _analyst_hdr(seeded_app)
-    r = seeded_app["client"].get(
-        "/api/mcp/oauth-client/callback",
-        params={"error": "access_denied", "error_description": "user declined"},
-        headers=hdr,
-        follow_redirects=False,
-    )
-    assert r.status_code == 303
-    # The redirect carries a fixed CODE from CONNECT_ERROR_MESSAGES — the
-    # AS's own error/error_description text must never ride along.
-    assert "connect_error=as_denied" in r.headers["location"]
-    assert "declined" not in r.headers["location"]
-
-
 def test_callback_rejects_tampered_state(seeded_app):
     source_id = _seed_oauth_source(source_id="src_oauth_cb_tamper")
     hdr = _analyst_hdr(seeded_app)
@@ -733,6 +709,32 @@ def test_authorize_joins_query_with_ampersand_when_endpoint_has_params(seeded_ap
     location = r.headers["location"]
     assert location.startswith("https://as.example.com/authorize?tenant=t1&")
     assert location.count("?") == 1
+
+
+def test_authorize_asks_google_for_offline_access(seeded_app, monkeypatch):
+    from src.repositories import mcp_source_oauth_clients_repo
+
+    source_id = _seed_oauth_source(source_id="src_oauth_google")
+    mcp_source_oauth_clients_repo().upsert(
+        "src_oauth_google",
+        issuer="https://accounts.google.com",
+        client_id="agnes-client",
+        client_secret="agnes-secret",
+        registration_access_token=None,
+        authorization_endpoint="https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint="https://oauth2.googleapis.com/token",
+        scopes="https://www.googleapis.com/auth/calendar.readonly",
+    )
+    monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
+    r = seeded_app["client"].get(
+        f"/api/mcp/sources/{source_id}/oauth/authorize",
+        headers=_analyst_hdr(seeded_app),
+        follow_redirects=False,
+    )
+    assert r.status_code == 302, r.text
+    qs = parse_qs(urlparse(r.headers["location"]).query)
+    assert qs["access_type"] == ["offline"]
+    assert qs["prompt"] == ["consent"]
 
 
 def test_callback_missing_public_url_redirects_instead_of_409(seeded_app, monkeypatch):

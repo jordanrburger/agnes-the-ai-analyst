@@ -1,18 +1,3 @@
-"""The one-release CLI aliases are gone — and the one hidden synonym that was
-never a deprecation stays.
-
-`cli/deprecation.py` describes the policy: a renamed path lives one release as
-a hidden alias that prints the new path, then goes. These are the aliases that
-policy retired. An old spelling now fails the way any unknown command does, so
-a script that still uses one breaks loudly instead of running through a shim
-nobody remembers.
-
-The semantic-layer aliases are pinned next to their canonical commands in
-`tests/test_cli_semantic_consolidation.py`; `connectors`/`connector`/`artefacts`
-in `tests/test_vocabulary_canon.py`. This module covers the rest and the
-counter-example.
-"""
-
 from __future__ import annotations
 
 import pytest

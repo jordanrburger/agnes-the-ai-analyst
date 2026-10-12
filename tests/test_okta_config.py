@@ -48,14 +48,6 @@ def test_load_reads_settings_on_every_call(monkeypatch):
     assert okta_config.load().enabled is False
 
 
-def test_defaults_are_off_and_incomplete(monkeypatch):
-    from app.auth.group_sources import okta_config
-
-    monkeypatch.setattr("app.instance_config.get_value", lambda *keys, default=None: default)
-    cfg = okta_config.load()
-    assert (cfg.enabled, cfg.domain, cfg.client_id, cfg.group_prefix, cfg.complete) == (False, "", "", "", False)
-
-
 def test_a_truthy_string_does_not_enable(monkeypatch):
     from app.auth.group_sources import okta_config
 

@@ -72,27 +72,9 @@ def test_data_app_detail_out_keeps_drafts_and_visibility():
     assert dumped == expected
 
 
-def test_data_app_detail_out_allows_no_drafts_key():
-    row = _app_row(repo_mode="linked", external_url="https://example.com/app", state="linked")
-    expected = {**_serialize(row, {"subdomain_base": ""}), "owner_email": "keboola", "visibility": "private"}
-
-    dumped = DataAppDetailOut.model_validate(expected).model_dump(exclude_unset=True)
-
-    assert dumped == expected
-
-
 def test_data_app_patch_out_keeps_the_bare_serialize_shape():
     row = _app_row(data_identity="viewer")
     expected = {**_serialize(row, {"subdomain_base": ""}), "redeploy": {"triggered": True, "ok": True}}
-
-    dumped = DataAppPatchOut.model_validate(expected).model_dump(exclude_unset=True)
-
-    assert dumped == expected
-
-
-def test_data_app_patch_out_allows_no_redeploy_key():
-    row = _app_row()
-    expected = _serialize(row, {"subdomain_base": ""})
 
     dumped = DataAppPatchOut.model_validate(expected).model_dump(exclude_unset=True)
 

@@ -228,9 +228,21 @@ def _dispatch(
             str(exc) or "the session was gone before the prompt was sent",
         )
         return False
-    except Exception:
-        logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
-        agent_jobs.settle_from_outcome(claim.job_id, generation)
+    except Exception as exc:
+        if str(exc) == "message_too_long":
+            _fail_unsent(
+                repo,
+                claim,
+                chat_id,
+                turn_id,
+                generation,
+                "message_too_long",
+                "message exceeds the current character limit",
+            )
+            _kill_quietly(manager, loop, chat_id)
+        else:
+            logger.warning("agent_run %s: sending the prompt failed; resolving", claim.job_id, exc_info=True)
+            agent_jobs.settle_from_outcome(claim.job_id, generation)
         return False
     finally:
         _detach_quietly(manager, loop, chat_id, sink)

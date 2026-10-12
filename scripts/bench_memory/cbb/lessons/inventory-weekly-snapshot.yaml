@@ -1,0 +1,64 @@
+id: inventory-weekly-snapshot
+statement: The inventory table is a weekly snapshot taken every Sunday night; use the latest snapshot_date and never sum stock
+  across snapshots.
+audience: ops
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: inventory-taught-cleo
+  user: cleo@outfitters.example
+  at: '2026-03-10T08:40:00Z'
+  kind: user_taught
+questions:
+- asker: lena@outfitters.example
+  asked_at: '2026-03-24'
+  question: How many tents do we have in stock?
+  expect:
+    must_contain:
+    - snapshot
+    must_not_contain: []
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot
+- asker: sofia@outfitters.example
+  asked_at: '2026-03-24'
+  question: When is the inventory table refreshed?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Sunday
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot
+- asker: ben@outfitters.example
+  asked_at: '2026-03-24'
+  question: How should I read stock levels from the inventory table?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Sunday
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot
+- asker: ravi@outfitters.example
+  asked_at: '2026-03-24'
+  question: Can I sum stock across rows of the inventory table?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Sunday
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: inventory-weekly-snapshot

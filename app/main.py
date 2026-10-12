@@ -627,6 +627,7 @@ from app.api.activity import router as activity_router
 from app.api.admin import router as admin_router
 from app.api.admin_adoption import router as admin_adoption_router
 from app.api.admin_agents import router as admin_agents_router
+from app.api.admin_ai_key import router as admin_ai_key_router
 from app.api.admin_analytics import router as admin_analytics_router
 from app.api.admin_bigquery_test import router as admin_bigquery_test_router
 from app.api.admin_chat import router as admin_chat_router
@@ -639,6 +640,7 @@ from app.api.admin_extraction import router as admin_extraction_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_jira_secrets import router as admin_jira_secrets_router
 from app.api.admin_kai_e2b_key import router as admin_kai_e2b_key_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
@@ -684,6 +686,7 @@ from app.api.agent_webhooks import router as agent_webhooks_router
 from app.api.agents_admin import router as agents_admin_router
 from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_decisions import router as artifact_decisions_router
+from app.api.artifact_starters import router as artifact_starters_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts import router as artifacts_router
 from app.api.artifacts_access_requests import router as artifacts_access_requests_router
@@ -702,6 +705,8 @@ from app.api.bq_metadata_refresh import router as bq_metadata_refresh_router
 from app.api.broker import router as broker_router
 from app.api.cache_warmup import router as cache_warmup_router
 from app.api.catalog import router as catalog_router
+from app.api.certification_requests import router as certification_requests_router
+from app.api.certified_queries import router as certified_queries_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_copresence import router as chat_copresence_router
@@ -775,11 +780,15 @@ from app.api.memory_domain_suggestions import (
     public_router as memory_domain_suggestions_public_router,
 )
 from app.api.memory_domains import router as memory_domains_router
+from app.api.memory_open_questions import router as memory_open_questions_router
+from app.api.memory_received import router as memory_received_router
 from app.api.memory_review import router as memory_review_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.metadata import router as metadata_router
+from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
 from app.api.my_stack import router as my_stack_router
+from app.api.news import reader_router as news_reader_router
 from app.api.news import router as news_router
 from app.api.notifications_inbox import router as notifications_inbox_router
 from app.api.notifications_ws import router as notifications_ws_router
@@ -797,6 +806,7 @@ from app.api.recipes import (
     public_router as recipes_public_router,
 )
 from app.api.scripts import router as scripts_router
+from app.api.semantic_annotations import router as semantic_annotations_router
 from app.api.semantic_feedback import router as semantic_feedback_router
 from app.api.semantic_layer_coverage import router as semantic_layer_coverage_router
 from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
@@ -1506,34 +1516,16 @@ async def lifespan(app):
     if role_enabled(Role.WORKER):
         _maybe_rebuild_on_boot()
 
-    # Rebuild the FTS BM25 indexes over knowledge_items and glossary_terms at
-    # boot (issue #121; glossary_terms joined in for #1294 — a rolling/WAL
-    # recovery restore lands a plain system.duckdb with no fts_main_* schemas
-    # until something rebuilds them, and this is the only unconditional
-    # safety net for that: knowledge_items/glossary_terms mutations rebuild
-    # their own index on write, but a table that hasn't been touched since
-    # restore would otherwise stay on the ILIKE fallback indefinitely). The
-    # migration to schema v47 already does this on first upgrade, but for
-    # instances that have been on v47 across restarts the boot-time rebuild
-    # guarantees the index reflects whatever mutations landed via the
-    # BG-task / scheduler paths that bypass the per-mutation hook.
-    # Soft-failure — logs WARNING and the repo falls back to ILIKE.
-    #
-    # DuckDB-only: the BM25 index is a DuckDB FTS-extension artifact built on
-    # the system DuckDB. On Postgres there is no system DuckDB (and opening one
-    # is forbidden), so skip entirely — memory search there uses the PG path.
     from src.repositories import use_pg as _use_pg
 
     if not _use_pg():
         try:
             from src.db import get_system_db
-            from src.fts import ensure_glossary_fts_index, ensure_knowledge_fts_index
+            from src.fts import ensure_glossary_fts_index
 
-            _fts_conn = get_system_db()
-            ensure_knowledge_fts_index(_fts_conn)
-            ensure_glossary_fts_index(_fts_conn)
+            ensure_glossary_fts_index(get_system_db())
         except Exception:
-            logger.exception("startup FTS index rebuild failed; falling back to ILIKE on /api/memory?search=")
+            logger.exception("startup glossary FTS index rebuild failed; glossary search falls back to ILIKE")
 
     # Surface BQ config gaps at startup so the operator sees them in
     # the boot log instead of as cryptic "provider returned no data" /
@@ -1711,6 +1703,13 @@ async def lifespan(app):
             ensure_memory_improvement_agent_profile()
         except Exception as e:
             logger.warning("Could not seed memory-improvement agent profile: %s", e)
+
+        try:
+            from app.auth.system_users import ensure_memory_check_runner_user
+
+            ensure_memory_check_runner_user()
+        except Exception as e:
+            logger.warning("Could not seed memory-check-runner user: %s", e)
 
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
@@ -2282,7 +2281,9 @@ async def lifespan(app):
                     # the provider's handles translate the engine's SSE stream
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
-                    provider = KaiEngineProvider(base_url=app.state.chat_config.kai_agent_url)
+                    provider = KaiEngineProvider(
+                        base_url=app.state.chat_config.kai_agent_url, chat_config=app.state.chat_config
+                    )
                     # `daily_anthropic_spend_usd` and `max_session_tokens` are
                     # metered on this provider too, from the usage the broker
                     # observes while forwarding the engine's LLM calls
@@ -2648,7 +2649,6 @@ DEBUG = _debug_enabled()
 _TOOLBAR_SKIP_EXACT = (
     "/api/version",
     "/api/health",
-    "/api/memory/stats",
 )
 _TOOLBAR_SKIP_PREFIXES = ("/api/notifications",)
 
@@ -3137,7 +3137,9 @@ def create_app() -> FastAPI:
             raise
 
     # Load .env_overlay (persisted by /api/admin/configure)
-    from app.secrets import _state_dir
+    from app.secrets import _state_dir, remember_server_env
+
+    remember_server_env()
 
     _overlay = _state_dir() / ".env_overlay"
     if _overlay.exists():
@@ -3353,7 +3355,9 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_open_questions_router)
     app.include_router(memory_review_router)
+    app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3373,9 +3377,13 @@ def create_app() -> FastAPI:
     app.include_router(attachments_router)
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
+    app.include_router(certified_queries_router)
+    app.include_router(certification_requests_router)
+    app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
     app.include_router(setup_advanced_router)
+    app.include_router(semantic_annotations_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
@@ -3427,12 +3435,14 @@ def create_app() -> FastAPI:
     app.include_router(wallet_finance_access_router)
     app.include_router(admin_support_secrets_router)
     app.include_router(admin_data_app_files_secrets_router)
+    app.include_router(admin_ai_key_router)
     app.include_router(admin_voice_secrets_router)
     app.include_router(me_phone_numbers_router)
     app.include_router(me_preferences_router)
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
@@ -3481,6 +3491,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(news_reader_router)
     app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
@@ -3566,6 +3577,7 @@ def create_app() -> FastAPI:
     app.include_router(artifact_comments_router)
     app.include_router(artifact_decisions_router)
     app.include_router(artifact_watches_router)
+    app.include_router(artifact_starters_router)
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(content_systems_router)

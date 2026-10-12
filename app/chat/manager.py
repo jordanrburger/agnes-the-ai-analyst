@@ -46,6 +46,7 @@ from app.chat.artifact_companion import (
     CompanionRefused,
     CompanionResolution,
 )
+from app.chat.artifact_selection import grounded_target_of
 from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
@@ -57,7 +58,7 @@ from app.chat.artifact_sources import (
     strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
-from app.chat.config import ChatConfig, concurrency_cap, foundation_mcp_enabled, sandbox_rails_url
+from app.chat.config import ChatConfig, concurrency_cap_for, foundation_mcp_enabled, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
 from app.chat.durable_turns import ChatTurnQuiescing, DurableTurns, TurnAlreadySettled
 from app.chat.frame_seq import stamp_frame
@@ -75,13 +76,14 @@ from app.chat.replay import append_frame
 from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status, session_counts_toward_cap
 from app.chat.sources import verdict as sources_verdict
-from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
+from app.chat.turn_context import TurnRecord, publish_turn, read_turn, turn_labels
 from app.chat.turn_usage import drain_turn_timing, drain_turn_usage
 from app.chat.types import RELAY_PROTOCOL_VERSION, ChatSession, DuplicateClientMessage, SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from app.observability import metrics as _metrics
 from app.services.journey import mark_journey_by_email
 from src.agent_runs import COMPLETION_UNVERIFIED, COMPLETIONS, completion_verified, summarize_answer
 from src.audit_helpers import log_safe
@@ -976,6 +978,7 @@ class LiveSession:
     #: pair that both end one turn.
     turn_run: ChatRun | None = None
     run_bindings: dict[str, str] = field(default_factory=dict)
+    deferred_turn_opens: dict[str, tuple[str | None, str, str | None]] = field(default_factory=dict)
     #: The last ``(state, outcome)`` pair published on the owner's session
     #: status channel (see ``app/chat/session_status.py``), or ``None``
     #: before the first publish. Change detection lives here rather than in
@@ -1139,6 +1142,14 @@ class LiveSession:
     inbound_last_seq: int = 0
     run_for_turn: dict[str, str] = field(default_factory=dict)
     cancel_teardown_pending: bool = False
+    stop_teardown_pending: bool = False
+    stop_strand_warned: bool = False
+    stop_teardown_verified: bool = False
+    turns_opened: int = 0
+    turn_opened_at: float | None = None
+    turn_is_first: bool = False
+    turn_first_token_observed: bool = False
+    turn_model_start_seconds: float | None = None
 
     def __post_init__(self) -> None:
         if self.profile == ARTIFACT_COMPANION_SLUG:
@@ -1305,9 +1316,24 @@ def _apply_unpaired_approval(unpaired: dict[str, str], frame: dict) -> None:
 #: cancelled and nothing should be retried.
 CANCEL_LOOKUP_FAILED = "cancel_lookup_failed"
 CANCEL_DELIVERED = "delivered"
+STOP_RECONNECT_CLOSE_CODE = 1012
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+CANCEL_NOT_RUNNING = "not_running"
+
+
+def _turn_user_text(recent_messages: list[Any], turn_id: str | None) -> str | None:
+    users = [m for m in recent_messages if getattr(m, "role", None) == "user"]
+    if not users:
+        return None
+    if turn_id:
+        for m in users:
+            if getattr(m, "turn_id", None) == turn_id:
+                return m.content
+    if all(getattr(m, "turn_id", None) is None for m in users):
+        return users[0].content
+    return None
 
 
 def _executing_turn_id(live: LiveSession) -> str | None:
@@ -1850,6 +1876,7 @@ class ChatManager:
         this method exists to have fixed (#2594); it would be a poor fix
         that an OTLP hiccup could undo.
         """
+        self._start_turn_latency_clock(live)
         user_id = None
         with contextlib.suppress(Exception):
             # Best-effort, like every other identity read on this path:
@@ -1861,7 +1888,7 @@ class ChatManager:
             agent_id = getattr(self._repo.get_session(live.chat_id), "agent_id", None)
         try:
             surface = str(getattr(live.surface, "value", live.surface) or "")
-            workload = workload_for_surface(surface)
+            workload, purpose = turn_labels(surface, live.user_email)
             live.turn_span = _otel.start_turn_span(
                 session_id=live.chat_id,
                 turn_id=live.turn_id,
@@ -1883,6 +1910,7 @@ class ChatManager:
                     surface=surface,
                     workload=workload,
                     message_id=message_id,
+                    purpose=purpose,
                 ),
             )
         except Exception:
@@ -1904,6 +1932,48 @@ class ChatManager:
             with contextlib.suppress(Exception):
                 actor_user_id = (users_repo().get_by_email(actor_email) or {}).get("id")
         self._open_agent_run(live, agent_id=agent_id, user_id=actor_user_id, prompt=prompt)
+
+    @staticmethod
+    def _start_turn_latency_clock(live: LiveSession) -> None:
+        live.turn_opened_at = time.perf_counter()
+        live.turn_is_first = live.turns_opened == 0
+        live.turns_opened += 1
+        live.turn_first_token_observed = False
+        live.turn_model_start_seconds = None
+
+    def _observe_turn_start_latency(self, live: LiveSession, frame: dict, arrived: float) -> None:
+        if live.turn_opened_at is None:
+            return
+        ftype = frame.get("type")
+        is_token = ftype == "token" and not live.turn_first_token_observed
+        is_thinking = ftype == "activity" and frame.get("kind") == "thinking" and live.turn_model_start_seconds is None
+        if not (is_token or is_thinking):
+            return
+        elapsed = max(0.0, arrived - live.turn_opened_at)
+        engine = "kai" if getattr(self._provider, "provides_own_credentials", False) is True else "runner"
+        surface = str(getattr(live.surface, "value", live.surface) or "")
+        turn = "first" if live.turn_is_first else "subsequent"
+        if is_thinking:
+            live.turn_model_start_seconds = elapsed
+            _metrics.record_chat_model_start(engine, surface, turn, elapsed)
+            return
+        live.turn_first_token_observed = True
+        _metrics.record_chat_first_token(engine, surface, turn, elapsed)
+        logger.info(
+            "chat turn start latency",
+            extra={
+                "event": "chat_turn_start_latency",
+                "session_id": live.chat_id,
+                "turn_id": _executing_turn_id(live),
+                "engine": engine,
+                "surface": surface,
+                "turn": turn,
+                "first_token_seconds": round(elapsed, 3),
+                "model_start_seconds": (
+                    None if live.turn_model_start_seconds is None else round(live.turn_model_start_seconds, 3)
+                ),
+            },
+        )
 
     def _open_agent_run(
         self,
@@ -1977,7 +2047,9 @@ class ChatManager:
         except Exception:
             logger.debug("tool span close failed for %s (non-fatal)", live.chat_id, exc_info=True)
 
-    def _close_turn(self, live: LiveSession, frame: dict, *, reason: str | None = None) -> None:
+    def _close_turn(
+        self, live: LiveSession, frame: dict, *, turn_id: str | None = None, reason: str | None = None
+    ) -> None:
         """End the turn span with what the turn cost, and close the
         ``agent_runs`` row this turn opened. Idempotent (both handles are
         taken off the session first, so a ``done`` following an
@@ -1993,6 +2065,7 @@ class ChatManager:
         whatever ``turn_error_kind`` made it, because none of these is an
         error the turn itself reported.
         """
+        turn_id = turn_id if turn_id is not None else _executing_turn_id(live)
         # Taken off the session BEFORE the span bookkeeping, which returns
         # early when there is no span to end: a run whose span never opened
         # (a tracer that raised) still has to be closed. Nothing else will
@@ -2045,7 +2118,7 @@ class ChatManager:
                     cost_usd=cost,
                     error_kind=live.turn_error_kind,
                 )
-                self._mark_turn_closed(live)
+                self._mark_turn_closed(live, turn_id)
         except Exception:
             logger.debug("turn close failed for %s (non-fatal)", live.chat_id, exc_info=True)
         self._close_agent_run(live, run, frame, usage, cost, reason=reason)
@@ -2092,7 +2165,7 @@ class ChatManager:
             cost_usd=cost,
         )
 
-    def _mark_turn_closed(self, live: LiveSession) -> None:
+    def _mark_turn_closed(self, live: LiveSession, turn_id: str | None) -> None:
         """Re-publish the turn record with ``ended_at`` set (same key, same
         TTL, every other field unchanged) so a reader outside this turn —
         memory provenance is the one that matters (finding B) — can tell the
@@ -2106,7 +2179,7 @@ class ChatManager:
         without.
         """
         record = read_turn(live.chat_id)
-        if record is None or record.turn_id != str(live.turn_id):
+        if record is None or record.turn_id != str(turn_id):
             return  # already overwritten by a newer turn; nothing to close
         publish_turn(live.chat_id, replace(record, ended_at=datetime.now(UTC).isoformat()))
 
@@ -2331,6 +2404,140 @@ class ChatManager:
             return False
         finally:
             inbound.publish_kill_ack(chat_id, op_id, ok=verified is True, reason=reason)
+
+    async def signal_turn_cancel(self, chat_id: str, turn_id: str) -> str:
+        live = self._live.get(chat_id)
+        if live is None or live.handle is None:
+            if live is None:
+                this_gw = routing.this_gateway_id()
+                owner = await asyncio.to_thread(routing.owner_of, chat_id)
+                if owner is not None and owner != this_gw:
+                    await inbound.publish_control(chat_id, "cancel", extra={"turn_id": turn_id, "signal_only": "1"})
+                    return CANCEL_PUBLISHED
+            return CANCEL_NO_RUNNER
+        payload = json.dumps({"type": "cancel", "turn_id": turn_id}) + "\n"
+        async with live._stdin_lock:
+            if turn_id not in live.turns_undone:
+                return CANCEL_TURN_CHANGED
+            live.handle.stdin.write(payload.encode("utf-8"))
+            await live.handle.stdin.drain()
+        return CANCEL_DELIVERED
+
+    @staticmethod
+    async def _within(awaitable: Any, timeout: float) -> bool:
+        task = asyncio.ensure_future(awaitable)
+        try:
+            done, _pending = await asyncio.wait({task}, timeout=timeout)
+        except BaseException:
+            task.cancel()
+            raise
+        if task not in done:
+            task.cancel()
+            task.add_done_callback(lambda t: t.cancelled() or t.exception())
+            return False
+        if task.cancelled():
+            return False
+        if task.exception() is not None:
+            logger.warning("stop teardown: a harvest step failed", exc_info=task.exception())
+            return False
+        return True
+
+    async def _harvest_for_stop(self, chat_id: str, turn_id: str, in_flight: asyncio.Task | None) -> None:
+        deadline = agent_run_cancel.teardown_deadline_seconds()
+        in_flight_budget = max(0.05, deadline * 0.4)
+        final_budget = max(0.05, deadline * 0.1)
+        cancel_budget = max(0.05, deadline * 0.05)
+        if in_flight is not None:
+            await asyncio.wait({in_flight}, timeout=in_flight_budget)
+            if not in_flight.done():
+                logger.warning(
+                    "stop teardown: cancelling the in-flight harvest of %s (turn %s); outputs not yet uploaded are lost",
+                    chat_id,
+                    turn_id,
+                )
+                in_flight.cancel()
+                await asyncio.wait({in_flight}, timeout=cancel_budget)
+        if not await self._within(self.harvest_session_now(chat_id), final_budget):
+            logger.warning("stop teardown: the final harvest of %s (turn %s) did not finish; proceeding", chat_id, turn_id)
+
+    async def _finish_settled_stop_teardown(self, chat_id: str, live: LiveSession) -> None:
+        async with self._get_session_lock(chat_id):
+            if self._live.get(chat_id) is not live or live.state != SessionState.DEAD:
+                return
+            if not live.stop_teardown_pending or not await self._durable.teardown_settled(live):
+                return
+            if await self._durable.stop_unconfirmed(live):
+                if not live.stop_strand_warned:
+                    live.stop_strand_warned = True
+                    logger.warning(
+                        "stop of %s ended without proof that its sandbox stopped; the session stays registered "
+                        "until it is reconnected or this gateway restarts",
+                        chat_id,
+                    )
+                return
+            live.cancel_teardown_pending = False
+            live.stop_teardown_pending = False
+            await self._release_sinks_after_stop(live)
+            await self._kill_locked(chat_id, reason="stop_teardown", sandbox_destroyed=live.stop_teardown_verified)
+
+    async def _release_sinks_after_stop(self, live: LiveSession) -> None:
+        try:
+            await self._broadcast(live, {"type": "done", "completion": COMPLETION_UNVERIFIED})
+        except Exception:
+            logger.warning("stop teardown: the terminal frame for %s could not be sent", live.chat_id, exc_info=True)
+        sinks = [entry.sink for entry in live.sinks]
+        live.sinks = []
+        for sink in sinks:
+            try:
+                await sink.close(code=STOP_RECONNECT_CLOSE_CODE, reason="stop_teardown")
+            except TypeError:
+                await self._safe_close(sink)
+            except Exception:
+                logger.debug("stop teardown: closing a sink of %s failed", live.chat_id, exc_info=True)
+
+    async def stop_turn_teardown(self, chat_id: str, op_id: str = "", *, turn_id: str) -> bool:
+        recovered = False
+        interrupted: BaseException | None = None
+        try:
+            async with self._get_session_lock(chat_id):
+                closed_by_us = chat_id not in self._harvest_closed
+                in_flight = self._close_harvests(chat_id)
+                try:
+                    await self._harvest_for_stop(chat_id, turn_id, in_flight)
+                    live = self._live.get(chat_id)
+                    barrier = live._stdin_lock if live is not None else contextlib.nullcontext()
+                    async with barrier:
+                        try:
+                            recovered = await self._durable.escalate_stop(chat_id, turn_id, live)
+                        except BaseException as exc:
+                            interrupted = exc
+                            logger.warning(
+                                "stop escalation for %s was interrupted; reconciling", chat_id, exc_info=True
+                            )
+                        if not recovered and live is not None and live.stop_teardown_pending:
+                            recovered = await self._durable.stop_confirmed(chat_id, turn_id)
+                    if live is not None and self._live.get(chat_id) is live:
+                        if recovered:
+                            live.cancel_teardown_pending = False
+                            live.stop_teardown_pending = False
+                            await self._release_sinks_after_stop(live)
+                            await self._kill_locked(
+                                chat_id, reason="stop_teardown", sandbox_destroyed=live.stop_teardown_verified
+                            )
+                        elif live.state != SessionState.DEAD:
+                            live.cancel_teardown_pending = False
+                            live.stop_teardown_pending = False
+                finally:
+                    if closed_by_us:
+                        self._harvest_closed.discard(chat_id)
+            if interrupted is not None and not isinstance(interrupted, Exception):
+                raise interrupted
+            return recovered
+        except Exception:
+            logger.exception("stop teardown failed for %s", chat_id)
+            return False
+        finally:
+            inbound.publish_kill_ack(chat_id, op_id, ok=recovered, reason="" if recovered else "stop_not_applied")
 
     async def terminate_unowned_for_cancel(self, chat_id: str, *, turn_id: str | None, run_id: str | None) -> bool:
         async with self._get_session_lock(chat_id):
@@ -2674,21 +2881,13 @@ class ChatManager:
         if not self._config.enabled:
             raise RuntimeError("chat.enabled is false")
         self._refuse_if_shutting_down("create a session")
-        # De-dupe Slack DM / thread to existing live session — BEFORE the
-        # concurrency cap, matching the producer twin's documented order
-        # (resolve_or_create_slack_session: "De-dupes FIRST — an existing
-        # DM/thread session must always be forwardable; returning it can
-        # never add to the cap"). Cap-first refused follow-up turns in
-        # threads the bot was already talking in, which channel→agent
-        # bindings made routine: every routed thread pools on the agent
-        # owner's cap, so a moderately busy bound channel hit it fast.
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
         if surface == Surface.SLACK_DM and slack_channel_id:
             existing = self._repo.get_slack_dm_session(slack_channel_id)
             if existing is not None:
                 return existing
         if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
-            existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+            existing = self._repo.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
             if existing is not None:
                 return existing
         # ONE enumeration for the two questions this method asks about the
@@ -2723,7 +2922,7 @@ class ChatManager:
             # raises the cap in /admin/server-config must not have to restart the
             # app (which kills every running conversation) to hand out the slot.
             # See app/chat/config.concurrency_cap.
-            cap = concurrency_cap(self._config)
+            cap = concurrency_cap_for(self._config, user_email)
             if active >= cap:
                 raise ConcurrencyCapHit(
                     f"user {user_email} has {active} active sessions; cap = {cap}",
@@ -3082,9 +3281,7 @@ class ChatManager:
         try:
             await self._drain_live_sessions(deadline, _remaining)
         finally:
-            await self._durable.release_all(
-                5.0 if _remaining() is None else max(min(_remaining() or 0.0, 5.0), 0.1)
-            )
+            await self._durable.release_all(5.0 if _remaining() is None else max(min(_remaining() or 0.0, 5.0), 0.1))
             await self._settle_bound_outcomes(_remaining())
             await self._settle_audit_writes(_remaining())
 
@@ -3564,7 +3761,9 @@ class ChatManager:
         # that guess — a turn that finished in between (or a ticket minted by a
         # replica with no manager, which always reports False) is reconciled
         # here instead of leaving a spinner nothing will ever clear.
-        await ws.send_json(stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await ws.send_json(
+            stamp_frame(live.chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     def _load_agent_row(self, agent_id: str | None) -> dict | None:
         """Best-effort load of an `agents` row for spawn-time profile
@@ -3909,7 +4108,9 @@ class ChatManager:
         # its memories. Never raises — see agent_profile.materialize_memories.
         if agent_row is not None:
             if companion is None:
-                agent_profile.materialize_memories(agent_row, session_dir)
+                agent_profile.materialize_memories(
+                    agent_row, session_dir, agent_profile.memory_reader_ids(session)
+                )
             # A companion materializes NO notebook (B1): not the pinned
             # agent's — it contributes instructions only — and not the
             # reader's default agent's either, which would otherwise ride
@@ -3923,8 +4124,11 @@ class ChatManager:
             # memories on the line above.
             self._narrow_session_memory_rules(session, agent_row, session_dir)
 
-        from app.chat.memory_rules import record_session_memory_delivery
+        from app.chat.memory_rules import record_session_memory_delivery, render_check_session_rules
 
+        check_files = await asyncio.to_thread(render_check_session_rules, session)
+        if check_files is not None:
+            self._workdir_mgr.override_session_memory_rules(session_dir, session.user_email, check_files)
         record_session_memory_delivery(session)
         handle = await self._spawn_runner(session, session_dir)
         import time as _t
@@ -3980,7 +4184,9 @@ class ChatManager:
             # inbound_task's docstring for why this is NOT part of `tasks`.
             live.inbound_task = asyncio.create_task(self._inbound_consumer_loop(live))
             if agent_row is not None:
-                agent_profile.record_snapshot(chat_id, agent_row)
+                agent_profile.record_snapshot(
+                    chat_id, agent_row, None if session.is_co_session else session.user_email
+                )
             return live
         except Exception:
             self._live.pop(chat_id, None)
@@ -5091,7 +5297,9 @@ class ChatManager:
         # hosts the runner — is what corrects it (review on #2466;
         # without it a joiner reconnecting mid-answer saw no spinner/Stop
         # control).
-        await sink.send_json(stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight}))
+        await sink.send_json(
+            stamp_frame(chat_id, {"type": "ready", "turn_in_flight": live.turn_in_flight, "heartbeat": True})
+        )
 
     # Per-message and total character budgets for the restored-conversation
     # transcript. Generous enough to carry a real working session, bounded so
@@ -5634,12 +5842,39 @@ class ChatManager:
             if frame.get("type") in _RUN_END_FRAME_TYPES:
                 await self._handle_run_end_frame(live, frame)
                 continue
+            if frame.get("type") == "done" and await self._durable.route_late_done(
+                live, frame, self._done_completion(frame)
+            ):
+                continue
             # Arrival mark for the chat.tool_call duration fallback — taken
             # before the fan-out below, so a slow sink on THIS frame never
             # reads as tool time (the producers' own ``emitted_at`` stamps
             # are preferred; see _audit_tool_call_finished).
             arrived = time.perf_counter()
             live.last_activity = datetime.now(UTC)
+            if frame.get("type") == "continue_attachment_delivery":
+                text = str(frame.get("text") or "")
+                if text:
+                    sender = live.user_email
+                    try:
+                        await self._enforce_sender_limits(sender, live.chat_id, live, text=text)
+                    except Exception:
+                        logger.warning(
+                            "kai engine: chunked-delivery continuation for %s refused by sender limits, "
+                            "stopping the chain",
+                            live.chat_id,
+                            exc_info=True,
+                        )
+                    else:
+                        try:
+                            await self._deliver_local_user_message(live, text, sender_email=sender)
+                        except Exception:
+                            logger.warning(
+                                "kai engine: could not queue a chunked-delivery continuation for %s",
+                                live.chat_id,
+                                exc_info=True,
+                            )
+                continue
             if frame.get("type") in ("tool_call", "approval_request"):
                 # A secret argument (a link password) is blanked on EVERY
                 # frame that carries the call's arguments, before anything
@@ -5875,8 +6110,10 @@ class ChatManager:
                     if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
                         session_row = self._repo.get_session(live.chat_id)
                         subject_ref = getattr(session_row, "profile_subject_id", None)
+                    turn_user_text = _turn_user_text(recent_messages, _executing_turn_id(live))
                     if (
                         subject_ref
+                        or grounded_target_of(turn_user_text) is not None
                         or declares_artifacts(frame["sources"])
                         or has_artifact_uses(turn_parts)
                         or any(has_artifact_uses(p) for p in prior_parts)
@@ -5888,7 +6125,16 @@ class ChatManager:
                         identity: Any = content_principal(session_row, owner) if owner else None
                         if identity is not None:
                             cache = ArtifactResolver(identity)
-                            attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                            attach_artifact_sources(
+                                frame["sources"],
+                                turn_parts,
+                                identity,
+                                cache=cache,
+                                user_text=turn_user_text,
+                                prior_parts=prior_parts,
+                                content=frame.get("content"),
+                                subject_ref=subject_ref,
+                            )
                             frame["artifacts"] = conversation_artifacts(
                                 [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
                             )
@@ -5912,6 +6158,7 @@ class ChatManager:
                 _apply_unpaired_approval(live.unpaired_approvals, frame)
             if ftype == "done":
                 frame["completion"] = self._done_completion(frame)
+            self._observe_turn_start_latency(live, frame, arrived)
             await self._broadcast(live, frame)
             # Accumulate in-flight turn frames for mid-turn replay and partial
             # save. tool_result MUST ride along: a reconnect mid-turn replays
@@ -6134,7 +6381,7 @@ class ChatManager:
                 self._flush_pending_tool_audits(live)
                 # Closes a turn that ended without an assistant frame (a
                 # cancelled or errored turn); a no-op after one.
-                self._close_turn(live, frame)
+                self._close_turn(live, frame, turn_id=finished_turn_id)
                 live.turn_buffer.clear()
                 live.live_activity = None
                 live.unpaired_approvals.clear()
@@ -6147,6 +6394,23 @@ class ChatManager:
                 # see _schedule_artifact_harvest.
                 self._schedule_artifact_harvest(live, finished_turn_id)
                 self._schedule_bound_outcome(live.chat_id, finished_turn_id)
+                if live.turns_undone:
+                    next_turn_id = live.turns_undone[0]
+                    deferred = live.deferred_turn_opens.pop(next_turn_id, None)
+                    if deferred is not None:
+                        next_message_id, next_prompt, next_sender_email = deferred
+                        live.turn_id = next_turn_id
+                        live.turn_tool_calls = 0
+                        live.turn_tool_spans = {}
+                        live.turn_error_kind = None
+                        live.turn_error_message = None
+                        live.turn_unattended_denials = 0
+                        live.turn_unattended_denied_tool = None
+                        live.last_turn_outcome = None
+                        self._open_turn(
+                            live, message_id=next_message_id, prompt=next_prompt, sender_email=next_sender_email
+                        )
+                        live.turn_in_flight = True
             if ftype == "tool_call":
                 self._audit_tool_call_started(live, frame, arrived)
                 self._open_tool_span(live, frame)
@@ -6326,14 +6590,18 @@ class ChatManager:
         harvest did. The flag is cleared by `kill()`, by which point the
         session's pump is gone and nothing can schedule another.
         """
+        task = self._close_harvests(session_id)
+        if task is not None:
+            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
+    def _close_harvests(self, session_id: str) -> asyncio.Task | None:
         self._harvest_closed.add(session_id)
         self._harvest_rerun.discard(session_id)
         self._harvest_rerun_turn_ids.pop(session_id, None)
         task = self._harvest_tasks.get(session_id)
-        if task is not None and not task.done():
-            logger.info("quiesce_harvests: waiting for the in-flight harvest of %s", session_id)
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        return task if task is not None and not task.done() else None
 
     async def harvest_session_now(self, session_id: str, *, turn_id: str | None = None) -> HarvestSummary:
         """Serialized entry point for :meth:`_harvest_session_locked` — see
@@ -6975,7 +7243,9 @@ class ChatManager:
         live.current_wait = new_wait
         live.tasks.append(new_wait)
 
-    async def _enforce_sender_limits(self, sender: str, chat_id: str, live: LiveSession | None) -> None:
+    async def _enforce_sender_limits(
+        self, sender: str, chat_id: str, live: LiveSession | None, text: str | None = None
+    ) -> None:
         """Sender-keyed daily-budget / per-session-token / rate-limit gate
         shared by both send_user_message's direct-owner path and the
         forward-to-owner path (wave-2F task 4, ``_forward_inbound_message``).
@@ -7012,7 +7282,7 @@ class ChatManager:
                         logger.warning("sender-limit notice: sink send failed for %s", chat_id)
 
             on_limit = _notify
-        await enforce_sender_limits(self._repo, self._config, sender, chat_id, on_limit=on_limit)
+        await enforce_sender_limits(self._repo, self._config, sender, chat_id, text=text, on_limit=on_limit)
 
     async def _enforce_concurrency_cap_on_resume(self, sender: str, chat_id: str, live: LiveSession) -> bool:
         """The per-user concurrency cap's OTHER enforcement point (TEAG-214
@@ -7058,7 +7328,7 @@ class ChatManager:
             open_ids, _ = self._open_session_ids(sender)
             active_ids = self._cap_counted_ids(open_ids)
             active = len(active_ids)
-            cap = concurrency_cap(self._config)
+            cap = concurrency_cap_for(self._config, sender)
             if active >= cap:
                 message = f"user {sender} has {active} active sessions; cap = {cap}"
                 for entry in [e for e in list(live.sinks) if e.participant_email == sender]:
@@ -7069,6 +7339,20 @@ class ChatManager:
                 raise ConcurrencyCapHit(message, active=active, cap=cap, session_ids=tuple(sorted(active_ids)))
             self._resuming_chat_ids.add(chat_id)
             return True
+
+    async def _text_with_voice_handoff(self, live: LiveSession, text: str) -> str:
+        from app.chat.kai_engine_provider import KaiEngineHandle
+
+        if isinstance(live.handle, KaiEngineHandle):
+            return text
+        from src.voice.lifecycle import engine_handoff_context
+
+        try:
+            seed = await asyncio.to_thread(engine_handoff_context, live.chat_id)
+        except Exception:
+            logger.warning("voice handoff lookup failed for %s", live.chat_id, exc_info=True)
+            return text
+        return f"{seed}\n\n{text}" if seed else text
 
     async def _deliver_local_user_message(
         self,
@@ -7134,6 +7418,8 @@ class ChatManager:
         await self._refresh_native_exec_profile(live)
         await self._refuse_cancelled_delivery(live, turn_id)
         queued_turn_id: str | None = None
+        new_turn_id: str | None = None
+        opened_own_turn = False
         write_started = False
         try:
             async with live._stdin_lock:
@@ -7162,22 +7448,26 @@ class ChatManager:
                 # an unended span is never exported at all. Closing it first
                 # is a no-op in the ordinary case, where the answer already
                 # closed it.
-                self._close_turn(live, {"type": "done"})
-                live.turn_id = turn_id or str(uuid4())
-                live.turn_tool_calls = 0
-                live.turn_tool_spans = {}
-                live.turn_error_kind = None
-                live.turn_error_message = None
-                live.turn_unattended_denials = 0
-                live.turn_unattended_denied_tool = None
-                # A fresh turn starts with a clean slate: the previous
-                # turn's cancel or budget stall must not colour the idle
-                # status this one ends on.
-                live.last_turn_outcome = None
-                self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
+                new_turn_id = turn_id or str(uuid4())
+                if live.turns_undone:
+                    live.turn_id = new_turn_id
+                    live.deferred_turn_opens[new_turn_id] = (message_id, text, sender_email)
+                else:
+                    opened_own_turn = True
+                    self._close_turn(live, {"type": "done"})
+                    live.turn_id = new_turn_id
+                    live.turn_tool_calls = 0
+                    live.turn_tool_spans = {}
+                    live.turn_error_kind = None
+                    live.turn_error_message = None
+                    live.turn_unattended_denials = 0
+                    live.turn_unattended_denied_tool = None
+                    live.last_turn_outcome = None
+                    self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
                 # The turn id rides the frame so a turn-targeted cancel can
                 # name a turn the runner has queued rather than started.
-                payload = json.dumps({"type": "user_msg", "text": text, "turn_id": live.turn_id}) + "\n"
+                wire_text = await self._text_with_voice_handoff(live, text)
+                payload = json.dumps({"type": "user_msg", "text": wire_text, "turn_id": live.turn_id}) + "\n"
                 # Queued BEFORE the write, still under the lock (so the queue
                 # order is the stdin order): `drain()` can yield under write
                 # back-pressure, and a runner that already started this turn
@@ -7243,8 +7533,18 @@ class ChatManager:
                 live.turns_undone.remove(queued_turn_id)
             if queued_turn_id is not None:
                 await self._durable.settle_failed_delivery(live, queued_turn_id, write_started)
-            live.turn_error_kind = "delivery_failed"
-            self._close_turn(live, {"type": "done"})
+            was_still_deferred = new_turn_id is not None and new_turn_id in live.deferred_turn_opens
+            if new_turn_id is not None:
+                live.deferred_turn_opens.pop(new_turn_id, None)
+            revealed_while_waiting = (
+                not opened_own_turn
+                and not was_still_deferred
+                and new_turn_id is not None
+                and live.turn_id == new_turn_id
+            )
+            if opened_own_turn or revealed_while_waiting:
+                live.turn_error_kind = "delivery_failed"
+                self._close_turn(live, {"type": "done"}, turn_id=new_turn_id)
             raise
         live.turn_buffer.clear()
         live.live_activity = None
@@ -7435,6 +7735,7 @@ class ChatManager:
         # A new (or no) runner has no turns in flight: whatever the old one
         # held is gone with it, and a redelivery re-queues it.
         live.turns_undone.clear()
+        live.deferred_turn_opens.clear()
         live.run_bindings.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
@@ -7901,7 +8202,7 @@ class ChatManager:
                 "message": "The delegating session is no longer live.",
             }
 
-        if _artifact_bound(live):
+        if _artifact_bound(live) or is_artifact_profile(getattr(live, "profile", None)):
             # B2: a delegated child runs the TARGET agent's owner-derived
             # authority, budget and memories (see the docstring) — an
             # identity escape from a conversation that must stay the
@@ -7964,6 +8265,22 @@ class ChatManager:
             )
         except SourceAccessRefusal:
             return self._private_delegation_denied(chat_id, target_slug, caller_email)
+
+        from app.auth.run_identity import agent_owner_paused
+
+        if agent_owner_paused(target, caller_user_id):
+            write_audit(
+                user_email=caller_email,
+                action="chat.delegation_denied",
+                details={"session_id": chat_id, "target_slug": target_slug, "reason": "agent_owner_deactivated"},
+            )
+            return {
+                "status": "denied",
+                "reason": "agent_owner_deactivated",
+                "agent_slug": target_slug,
+                "answer": None,
+                "message": f"Agent '{target_slug}' is paused: its owner's account is deactivated.",
+            }
 
         from app.api.broker_agent_policy import check_budget
 
@@ -8291,22 +8608,33 @@ class ChatManager:
                             # LiveSession.inbound_task) — stop consuming
                             # instead of racing the pending cancellation.
                             return
-                        if command == "cancel":
+                        if command == "cancel" and entry.get("signal_only") and entry.get("turn_id"):
+                            try:
+                                await self.signal_turn_cancel(chat_id, str(entry["turn_id"]))
+                            except Exception:
+                                logger.exception("inbound consumer: remote stop signal failed for %s", chat_id)
+                        elif command == "cancel":
                             try:
                                 await self.cancel(
                                     chat_id,
                                     expected_turn_id=entry.get("turn_id") or None,
                                     run_id=entry.get("run_id") or None,
+                                    running_only=bool(entry.get("running_only")),
                                 )
                             except Exception:
                                 logger.exception("inbound consumer: remote cancel failed for %s", chat_id)
                         elif command == agent_run_cancel.CONTROL_CANCEL_TEARDOWN:
-                            torn_down = await self.cancel_teardown(
-                                chat_id,
-                                str(entry.get("op_id") or ""),
-                                turn_id=entry.get("turn_id") or None,
-                                run_id=entry.get("run_id") or None,
-                            )
+                            if entry.get("chat_turn") and entry.get("turn_id"):
+                                torn_down = await self.stop_turn_teardown(
+                                    chat_id, str(entry.get("op_id") or ""), turn_id=str(entry["turn_id"])
+                                )
+                            else:
+                                torn_down = await self.cancel_teardown(
+                                    chat_id,
+                                    str(entry.get("op_id") or ""),
+                                    turn_id=entry.get("turn_id") or None,
+                                    run_id=entry.get("run_id") or None,
+                                )
                             if torn_down:
                                 return
                         elif command == "approval":
@@ -8648,7 +8976,7 @@ class ChatManager:
         # SR-10: key all per-user budget/rate checks on the actual SENDER,
         # not the session owner — each co-driver has their own daily/rate window.
         sender = sender_email or live.user_email
-        await self._enforce_sender_limits(sender, chat_id, live)
+        await self._enforce_sender_limits(sender, chat_id, live, text=text)
         # TEAG-214 Devin finding ("Idle turns bypass concurrency cap"): the
         # cap was only ever checked at create_session — a NEW row. A session
         # already exempt from the cap (idle, or awaiting_answer) was never
@@ -8910,7 +9238,14 @@ class ChatManager:
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
 
-    async def cancel(self, chat_id: str, *, expected_turn_id: str | None = None, run_id: str | None = None) -> str:
+    async def cancel(
+        self,
+        chat_id: str,
+        *,
+        expected_turn_id: str | None = None,
+        run_id: str | None = None,
+        running_only: bool = False,
+    ) -> str:
         """Cancel ``chat_id``'s in-flight turn. Returns what happened, one of
         :data:`CANCEL_DELIVERED`, :data:`CANCEL_TURN_CHANGED`,
         :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
@@ -8950,7 +9285,15 @@ class ChatManager:
                 this_gw = routing.this_gateway_id()
                 owner = await asyncio.to_thread(routing.owner_of, chat_id)
                 if owner is not None and owner != this_gw:
-                    target = {k: v for k, v in {"turn_id": expected_turn_id, "run_id": run_id}.items() if v}
+                    target = {
+                        k: v
+                        for k, v in {
+                            "turn_id": expected_turn_id,
+                            "run_id": run_id,
+                            "running_only": "1" if running_only else None,
+                        }.items()
+                        if v
+                    }
                     await inbound.publish_control(chat_id, "cancel", **({"extra": target} if target else {}))
                     return CANCEL_PUBLISHED
             return CANCEL_NO_RUNNER
@@ -8959,6 +9302,8 @@ class ChatManager:
             frame["turn_id"] = expected_turn_id
         payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
+            if running_only and not live.turns_undone:
+                return CANCEL_NOT_RUNNING
             # Inside the lock, never before it: this is the only point at
             # which "the turn I mean is still outstanding" is still true when
             # the cancel frame goes out.
@@ -9151,9 +9496,7 @@ class ChatManager:
             if result.status in (FINALIZE_APPLIED, FINALIZE_ALREADY):
                 return True
             if result.status in (FINALIZE_FENCED, FINALIZE_FAILED):
-                logger.warning(
-                    "session %s: dropped a write for turn %s (%s)", live.chat_id, turn_id, result.status
-                )
+                logger.warning("session %s: dropped a write for turn %s (%s)", live.chat_id, turn_id, result.status)
                 return False
         self._repo.append_message(session_id=live.chat_id, role="assistant", **message)
         return True
@@ -9257,7 +9600,9 @@ class ChatManager:
         # this session may still hold belong to a runner that is gone.
         self._publish_status(live, outcome="error", state="idle")
 
-    async def _kill_locked(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
+    async def _kill_locked(
+        self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True, sandbox_destroyed: bool = False
+    ) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
@@ -9338,7 +9683,7 @@ class ChatManager:
         await self._release_routing_lease(chat_id)
         live.state = SessionState.DEAD
         await self._partial_save(live, reason=reason)
-        if live.handle is not None:
+        if live.handle is not None and not sandbox_destroyed:
             await live.handle.kill()
             if getattr(self._provider, "sandbox_outlives_handle", False) is True:
                 try:
@@ -9915,6 +10260,8 @@ class ChatManager:
 
         for chat_id, live in list(self._live.items()):
             if live.state == SessionState.DEAD and live.cancel_teardown_pending:
+                if live.stop_teardown_pending and await self._durable.teardown_settled(live):
+                    await self._finish_settled_stop_teardown(chat_id, live)
                 continue
             if live.state == SessionState.DEAD:
                 # 3x-crash respawn marks a session DEAD without popping it
@@ -10083,16 +10430,8 @@ class ChatManager:
                         except Exception:
                             logger.debug("destroy sandbox %s failed (already gone?)", session.sandbox_id)
                         self._repo.clear_sandbox_ref(session.id)
-                        # Drop any in-memory entry
                         self._live.pop(session.id, None)
                         self._drop_run_dispatch(session.id)
-                        # This sweep destroys the sandbox directly rather than
-                        # going through kill() (the usual _release_routing_lease
-                        # call site), so without an explicit release here the
-                        # routing lease would only self-heal at its own TTL
-                        # (_ROUTING_LEASE_TTL_SEC, ~180s) instead of freeing
-                        # immediately. Best-effort: a release failure must not
-                        # break the rest of the sweep.
                         try:
                             await self._release_routing_lease(session.id)
                         except Exception:
@@ -10238,13 +10577,21 @@ def _seed_daily_tokens_from_db_if_needed(
 #: ``_SENDER_LIMIT_MESSAGES``, the WebSocket reader loops in app/api/chat.py),
 #: so they are named here rather than re-typed.
 SENDER_LIMIT_REASONS = frozenset(
-    {"daily_budget_exhausted", "max_session_tokens_exhausted", "rate_limit_exceeded", "companion_access_revoked"}
+    {
+        "daily_budget_exhausted",
+        "max_session_tokens_exhausted",
+        "rate_limit_exceeded",
+        "companion_access_revoked",
+        "message_too_long",
+    }
 )
 #: The ``kind`` of the ``error`` frame ``enforce_sender_limits`` broadcasts for
 #: each of those refusals, in the same order. A sink that shares its delivery
 #: channel with a handler that already explains the refusal (the Slack
 #: slash command's ``EphemeralCommandSink``) uses this to post it once.
-SENDER_LIMIT_FRAME_KINDS = frozenset({"daily_budget", "max_session_tokens", "rate_limit", "companion_access"})
+SENDER_LIMIT_FRAME_KINDS = frozenset(
+    {"daily_budget", "max_session_tokens", "rate_limit", "companion_access", "message_too_long"}
+)
 
 
 class CompanionTurnRefused(RuntimeError):
@@ -10409,6 +10756,7 @@ async def enforce_sender_limits(
     sender: str,
     chat_id: str,
     *,
+    text: str | None = None,
     on_limit=None,
 ) -> None:
     """Sender-keyed daily-budget / per-session-token / rate-limit gate —
@@ -10421,6 +10769,20 @@ async def enforce_sender_limits(
     api-role thin producer passes nothing (no local socket to put it on).
     The raised ``RuntimeError`` reasons are unchanged either way.
     """
+    from app.instance_config import chat_message_max_chars
+
+    max_chars = chat_message_max_chars()
+    if text is not None and len(text) > max_chars:
+        if on_limit is not None:
+            await on_limit(
+                {
+                    "type": "error",
+                    "kind": "message_too_long",
+                    "message": f"Message exceeds {max_chars:,} characters. Upload longer documents as files.",
+                    "max_chars": max_chars,
+                }
+            )
+        raise RuntimeError("message_too_long")
     # Enforce daily Anthropic spend cap — see daily_token_totals. ``0``
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
@@ -10643,7 +11005,7 @@ async def enforce_concurrency_cap_on_resume(
         # Same fail-open-to-serving posture as resolve_or_create_slack_session.
         logger.warning("producer-side cap-on-resume check for %s failed — allowing the resume", sender, exc_info=True)
         return
-    cap = concurrency_cap(config)
+    cap = concurrency_cap_for(config, sender)
     if active >= cap:
         raise ConcurrencyCapHit(f"user {sender} has {active} active sessions; cap = {cap}", active=active, cap=cap)
 
@@ -10668,6 +11030,10 @@ def resolve_or_create_slack_session(
     then creates the row. Raises ``ConcurrencyCapHit`` / ``RuntimeError``
     with the same semantics as ``create_session``.
     """
+    if agent_id:
+        from src.voice.instructions import assert_email_may_use
+
+        assert_email_may_use(user_email, agent_id)
     if not config.enabled:
         raise RuntimeError("chat.enabled is false")
     if surface == Surface.SLACK_DM and slack_channel_id:
@@ -10675,7 +11041,7 @@ def resolve_or_create_slack_session(
         if existing is not None:
             return existing
     if surface == Surface.SLACK_THREAD and slack_channel_id and slack_thread_ts:
-        existing = repo.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+        existing = repo.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         if existing is not None:
             return existing
     try:
@@ -10684,7 +11050,7 @@ def resolve_or_create_slack_session(
         # Same fail-open-to-serving posture as _active_count_for_user.
         logger.warning("producer-side session count for %s failed — allowing create", user_email, exc_info=True)
         active = 0
-    cap = concurrency_cap(config)
+    cap = concurrency_cap_for(config, user_email)
     if active >= cap:
         raise ConcurrencyCapHit(
             f"user {user_email} has {active} active sessions; cap = {cap}",
@@ -10753,7 +11119,7 @@ async def produce_inbound_user_message(
         )
         return
     sender = sender_email or session.user_email
-    await enforce_sender_limits(repo, config, sender, chat_id)
+    await enforce_sender_limits(repo, config, sender, chat_id, text=text)
     # TEAG-214 Devin finding ("Forwarded messages bypass conversation cap"):
     # this is the one persist point every forwarded/producer-side send shares
     # (a cross-gateway forward from send_user_message, or an api-role replica

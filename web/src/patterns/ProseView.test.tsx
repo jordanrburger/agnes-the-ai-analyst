@@ -12,7 +12,7 @@ interface Doc {
 
 function view(
   markdown: string,
-  extra: Partial<React.ComponentProps<typeof ProseView<Doc>>> = {},
+  extra: Omit<Partial<React.ComponentProps<typeof ProseView<Doc>>>, 'html'> = {},
   query?: QueryLike<Doc>,
 ) {
   return render(
@@ -315,7 +315,7 @@ describe('ProseBlock', () => {
           isPending: false,
           isError: false,
         }}
-        header={(item) => ({ title: item.name })}
+        header={(item) => ({ eyebrow: 'Plugin', title: item.name })}
         sections={(item) => [
           { id: 'readme', title: 'README', body: <ProseBlock source={item.readme} /> },
         ]}

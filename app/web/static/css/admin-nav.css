@@ -152,8 +152,8 @@
    Both in `var(--space-4)`, the same token the container uses, so the two
    cannot drift. */
 html[data-ui-layout="rail"] .admin-split {
-    margin-left: calc(-1 * var(--space-4));
-    width: calc(100% + var(--space-4));
+    margin-left: calc(-1 * var(--page-gutter, var(--space-4)));
+    width: calc(100% + var(--page-gutter, var(--space-4)));
 }
 
 .admin-split.admin-split--single,
@@ -182,12 +182,8 @@ html[data-ui-layout="rail"] .admin-split.admin-split--single {
        doing the primary job while dressed as a subordinate one is what read
        as unpolished beside it. Same ladder, same type, same pill. */
     --admin-nav-row-h: 34px;
-    /* See the header comment: sunken, not dim, because these rows are hovered
-       against the page canvas rather than against a white panel. */
-    --admin-nav-hover-bg: var(--ds-surface-sunken);
-    /* The one accent in the column. Same value the main rail spends on the
-       same meaning. */
-    --admin-nav-active-bg: var(--ds-primary-light);
+    --admin-nav-hover-bg: var(--ds-state-hover);
+    --admin-nav-active-bg: var(--ds-state-selected-bg);
 
     border-right: 1px solid var(--ds-border);
     /* Symmetric, and TIGHT — the pills define this column's visual edge, so

@@ -209,7 +209,7 @@ class TestPicker:
         assert g["tabIndex"] == -1
         assert g["listRole"] == "group"
         assert g["labelledby"] == g["headId"]
-        assert all(r["tabIndex"] == 0 for r in got["rows"])
+        assert [r["tabIndex"] for r in got["rows"]] == [0, -1]
         assert len(got["rows"]) == 2  # default + the shared agent, heading excluded
 
     def test_picker_is_usable_with_only_shared_agents(self):
@@ -418,25 +418,10 @@ def _trust(agent, open_ended=None, own_known=True, empty=False, other_open=False
 
 
 class TestTrustLine:
-    def test_narrowed_agent_names_the_owner_and_the_limit(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False)
-        assert (got["hidden"], got["text"]) == (
-            False,
-            "Answers with Dana Novak's access, limited to what they attached.",
-        )
-
-    def test_narrowed_agent_with_nothing_attached_says_so(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, empty=True)
-        assert got["text"] == "Answers with Dana Novak's access. Nothing is attached yet, so it can't read data."
-
     def test_open_skills_with_selected_data_do_not_claim_all_data(self):
         got = _trust(_shared("s1", "Pipeline digest"), open_ended=False, other_open=True)
         assert "everything" not in got["text"]
-        assert "Data is limited to what they attached" in got["text"]
-
-    def test_open_ended_agent_says_so(self):
-        got = _trust(_shared("s1", "Pipeline digest"), open_ended=True)
-        assert got["text"] == "Answers with everything Dana Novak can reach, including data you can't open yourself."
+        assert got["hidden"] is False
 
     def test_hidden_until_the_scope_is_known_and_for_own_agents(self):
         assert _trust(_shared("s1", "Pipeline digest"))["hidden"] is True

@@ -363,6 +363,5 @@ def test_in_run_purchase_of_a_deactivated_funding_user_is_refused(env):
     _parent, child = _delegated_child("caller@test.com", "ag_a", "ag_p")
     users_repo().update("caller_c", active=False)
     r = env["client"].post("/api/v1/wallet/purchases", headers=_broker_headers(child), json=_body())
-    assert r.status_code == 403, r.text
-    assert r.json()["detail"]["code"] == "wallet_requires_agent"
+    assert r.status_code == 401, r.text
     assert _purchase_rows(env) == []

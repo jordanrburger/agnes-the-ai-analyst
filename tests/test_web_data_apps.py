@@ -31,10 +31,10 @@ def web_env(e2e_env, monkeypatch, shared_app):
     """Real user/token/group rows + TestClient(app), data_apps enabled."""
     from app.auth.jwt import create_access_token
     from src.db import get_system_db
-    from src.repositories.users import UserRepository
     from src.repositories.access_tokens import AccessTokenRepository
-    from src.repositories.user_groups import UserGroupsRepository
     from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+    from src.repositories.users import UserRepository
 
     data_dir = e2e_env["data_dir"]
     monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
@@ -42,7 +42,7 @@ def web_env(e2e_env, monkeypatch, shared_app):
     state = data_dir / "state"
     state.mkdir(parents=True, exist_ok=True)
     (state / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": True}}))
-    import app.instance_config as instance_config
+    from app import instance_config
 
     instance_config._instance_config = None
 
@@ -115,7 +115,7 @@ def _create_app_row(slug="myapp", owner_id="owner1", name="My App", state="stopp
 
 def test_list_page_requires_login(web_env):
     c = web_env["client"]
-    resp = c.get("/apps", follow_redirects=False)
+    resp = c.get("/_legacy/apps", follow_redirects=False)
     assert resp.status_code in (302, 307, 401, 403)
     if resp.status_code in (302, 307):
         assert "/login" in resp.headers.get("location", "")
@@ -123,7 +123,7 @@ def test_list_page_requires_login(web_env):
 
 def test_list_page_renders_for_authenticated_user(web_env):
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "Data apps" in resp.text
 
@@ -131,7 +131,7 @@ def test_list_page_renders_for_authenticated_user(web_env):
 def test_list_page_shows_owned_app_row(web_env):
     _create_app_row(slug="myapp", owner_id="owner1", name="My App", state="running")
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "myapp" in resp.text
     assert "My App" in resp.text
@@ -142,7 +142,7 @@ def test_list_page_shows_owned_app_row(web_env):
 def test_list_page_hides_apps_from_stranger(web_env):
     _create_app_row(slug="secretapp", owner_id="owner1", name="Secret")
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["other_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["other_pat"]))
     assert resp.status_code == 200
     assert "secretapp" not in resp.text
 
@@ -168,22 +168,23 @@ def test_list_page_hides_drafts(web_env):
         conn.close()
 
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "parentapp" in resp.text
     assert "parentapp--init" not in resp.text
 
 
 def test_list_page_disabled_shows_empty_state(web_env):
-    import app.instance_config as instance_config
     from pathlib import Path
+
+    from app import instance_config
 
     state_dir = Path(web_env["data_dir"]) / "state"
     (state_dir / "instance.yaml").write_text(yaml.dump({"data_apps": {"enabled": False}}))
     instance_config._instance_config = None
 
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["owner_pat"]))
     assert resp.status_code == 200
     assert "enable" in resp.text.lower()
     assert "data_apps" in resp.text or "instance config" in resp.text.lower()
@@ -221,9 +222,9 @@ def test_detail_page_for_granted_non_owner_hides_deploy_and_logs(web_env):
     _create_app_row(slug="granted1", owner_id="owner1", state="running")
 
     from src.db import get_system_db
-    from src.repositories.user_groups import UserGroupsRepository
-    from src.repositories.user_group_members import UserGroupMembersRepository
     from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
 
     conn = get_system_db()
     try:
@@ -255,14 +256,6 @@ def test_detail_page_missing_app_404s(web_env):
     assert resp.status_code == 404
 
 
-def test_detail_page_renders_for_admin_with_deploy_button(web_env):
-    _create_app_row(slug="adminview", owner_id="owner1", state="stopped")
-    c = web_env["client"]
-    resp = c.get("/apps/detail/adminview", headers=_auth(web_env["admin_pat"]))
-    assert resp.status_code == 200
-    assert 'id="dda-deploy-btn"' in resp.text
-
-
 # ---------------------------------------------------------------------------
 # Sharing + data identity (TCRD-291) — the Library's reusable Share dialog,
 # wired onto the data-app detail page, plus the owner/viewer data-identity
@@ -288,24 +281,6 @@ def _grant_data_app(slug: str, user_id: str, group_name: str) -> None:
         ResourceGrantsRepository(conn).create(group_id=gid, resource_type="data_app", resource_id=slug)
     finally:
         conn.close()
-
-
-def test_detail_page_owner_sees_share_chip_and_identity_toggle(web_env):
-    """The owner is a manager: the Sharing chip is an interactive control
-    (``data-share-open``) and the hosted, non-draft app offers the data
-    identity toggle."""
-    _create_app_row(slug="ownershare", owner_id="owner1", state="stopped")
-    c = web_env["client"]
-    resp = c.get("/apps/detail/ownershare", headers=_auth(web_env["owner_pat"]))
-    assert resp.status_code == 200
-    assert 'id="dda-vis"' in resp.text
-    assert "data-share-open" in resp.text
-    assert 'data-share-type="data_app"' in resp.text
-    assert 'data-share-id="ownershare"' in resp.text
-    assert 'id="dda-identity"' in resp.text
-    assert 'id="dda-identity-save"' in resp.text
-    # share_dialog.js's assets ride along only when the caller may re-share.
-    assert "share_dialog.js" in resp.text
 
 
 def test_detail_page_granted_viewer_sees_readonly_chip_and_no_toggle(web_env):
@@ -346,7 +321,7 @@ def _identity_note(page_html: str) -> str:
     import html as _html
     import re
 
-    m = re.search(r'<p class="dda-identity-note" id="dda-identity-note">(.*?)</p>', page_html, re.S)
+    m = re.search(r'<p class="dda-identity-note" id="dda-identity-note">(.*?)</p>', page_html, re.DOTALL)
     assert m, "identity note not rendered"
     return _html.unescape(" ".join(m.group(1).split()))
 
@@ -386,15 +361,6 @@ def test_detail_page_renders_when_data_identity_absent_from_serialized_row(web_e
 # Route-collision regression: /apps/detail/{slug} must hit the web detail
 # page, NOT the ingress proxy's `/apps/{slug}/{path:path}` catch-all.
 # ---------------------------------------------------------------------------
-
-
-def test_bare_apps_path_hits_list_page_not_proxy(web_env):
-    c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["owner_pat"]))
-    assert resp.status_code == 200
-    assert "Data apps" in resp.text
-    assert "content-type" in {k.lower() for k in resp.headers.keys()}
-    assert "text/html" in resp.headers["content-type"]
 
 
 def test_apps_detail_path_does_not_collide_with_proxy_catchall(web_env):
@@ -456,7 +422,7 @@ def _create_linked_row(slug="kbc-sales", name="Sales", url="https://example.com/
 def test_list_page_shows_linked_row_with_external_open(web_env):
     c = web_env["client"]
     _create_linked_row()
-    resp = c.get("/apps", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 200
     assert "kbc-sales" in resp.text
     assert "https://example.com/apps/sales" in resp.text  # Open → external URL
@@ -474,17 +440,6 @@ def test_detail_linked_hides_deploy_shows_override_form(web_env):
     assert "dda-desc-form" in resp.text
     # opens at the external URL
     assert "https://example.com/apps/sales" in resp.text
-
-
-def test_admin_linked_apps_page_renders_for_an_admin(web_env):
-    """Publishing apps from an already-connected server is its own errand, and
-    its own page: the MCP builder covers the server being connected NOW, this
-    covers the one connected weeks ago. Both render the same panel."""
-    c = web_env["client"]
-    resp = c.get("/admin/linked-apps", headers=_auth(web_env["admin_pat"]))
-    assert resp.status_code == 200, resp.text
-    assert 'id="la-view"' in resp.text
-    assert "linked_apps_panel.js" in resp.text, "the page does not load the shared panel"
 
 
 def test_the_old_new_linked_app_path_lands_on_that_page(web_env):
@@ -522,7 +477,7 @@ def test_list_page_hides_soft_deleted_linked_apps(web_env):
     _create_linked_row(slug="kbc-gone-abc123", name="Gone")
     _hide_linked_row("kbc-gone-abc123")
     c = web_env["client"]
-    resp = c.get("/apps", headers=_auth(web_env["admin_pat"]))
+    resp = c.get("/_legacy/apps", headers=_auth(web_env["admin_pat"]))
     assert resp.status_code == 200
     assert "kbc-gone-abc123" not in resp.text
 
@@ -572,7 +527,7 @@ def test_app_publishing_calls_real_access_endpoints():
 def _set_data_apps_config(data_dir, **overrides):
     """Rewrite the `data_apps` overlay `web_env` wrote and drop the cached
     config, so a test can vary the serving configuration."""
-    import app.instance_config as instance_config
+    from app import instance_config
 
     cfg = {"enabled": True, **overrides}
     (data_dir / "state" / "instance.yaml").write_text(yaml.dump({"data_apps": cfg}))
@@ -788,7 +743,7 @@ def test_detail_identity_cards_are_the_radio_control(web_env):
     page = web_env["client"].get("/apps/detail/idradio", headers=_auth(web_env["owner_pat"])).text
     assert 'role="radiogroup"' in page
     assert 'id="dda-identity"' in page
-    assert "<select id=\"dda-identity\"" not in page
+    assert '<select id="dda-identity"' not in page
     assert page.count('type="radio" name="dda-identity"') == 2
     assert 'type="radio" name="dda-identity" value="owner" class="dda-mode__input" checked' in page
     assert 'id="dda-identity-save"' in page
@@ -937,9 +892,9 @@ def test_detail_long_values_break_at_separators_not_mid_word(web_env):
     _create_app_row(slug="wbrpage", owner_id="owner1", state="running")
     page = web_env["client"].get("/apps/detail/wbrpage", headers=_auth(web_env["owner_pat"])).text
     assert 'document.createElement("wbr")' in page
-    assert 'breakable(file.path)' in page
+    assert "breakable(file.path)" in page
     assert 'breakable(file.uploaded_by || "—")' in page
-    assert 'breakable(item.name)' in page
+    assert "breakable(item.name)" in page
     assert 'breakable(item.triggered_by || "—")' in page
     assert "overflow-wrap: break-word" in page
     assert ".dda-table td code { overflow-wrap: anywhere; }" not in page

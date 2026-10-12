@@ -70,7 +70,7 @@ export function StepError({
         role="alert"
         actions={
           link ? (
-            <Button asChild variant="outline" size="small">
+            <Button asChild variant="secondary" size="small">
               <a href={link.href} target="_blank" rel="noopener noreferrer">
                 {link.label}
               </a>
@@ -262,7 +262,7 @@ export function GrantStep({
         state="empty"
         message="No groups exist yet. Create one on the Access page, then give it access from this source's page."
         action={
-          <Button asChild variant="outline" size="small">
+          <Button asChild variant="secondary" size="small">
             <a href="/admin/access" target="_blank" rel="noopener noreferrer">
               Open Access
             </a>
@@ -305,12 +305,30 @@ export function ResultStep({ entry, lines }: { entry: CatalogEntry; lines: strin
   )
 }
 
-export function OAuthDone({ entry }: { entry: CatalogEntry }) {
+export interface OAuthDoneProps {
+  entry: CatalogEntry
+  signInRedirectUri: string | null
+}
+
+export function OAuthDone({ entry, signInRedirectUri }: OAuthDoneProps) {
   return (
     <div className={STACK}>
       <StepHeading entry={entry}>
         {`${entry.name} is set up. Nobody has signed in yet, so no tools are available.`}
       </StepHeading>
+      {signInRedirectUri && (
+        <Alert variant="warning">
+          <div className={STACK}>
+            <span>
+              {`People sign in to ${entry.name} with this instance's Google sign-in app. Before anyone connects, add this URL to that app's authorized redirect URIs in Google Cloud, and enable the ${entry.name} MCP API in the same project.`}{' '}
+              <a href={entry.docs_url} target="_blank" rel="noopener noreferrer">
+                {entry.name} docs
+              </a>
+            </span>
+            <CopyValue label="Redirect URL to add" value={signInRedirectUri} />
+          </div>
+        </Alert>
+      )}
       <p style={NOTE}>
         An OAuth token belongs to a person, and a server's tools can only be read with one. Connect
         your own account now to pick which tools are on and who can use them right away, or leave it
@@ -333,7 +351,7 @@ export function OAuthManual({ entry, detail, onSave }: OAuthManualProps) {
   const [authz, setAuthz] = useState(detail.authorizationEndpoint)
   const [tokenUrl, setTokenUrl] = useState(detail.tokenEndpoint)
   const [issuer, setIssuer] = useState(detail.issuer)
-  const [scopes, setScopes] = useState('')
+  const [scopes, setScopes] = useState(detail.scopes)
   const found = detail.authorizationEndpoint !== ''
 
   return (

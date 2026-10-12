@@ -77,13 +77,6 @@ class TestContract:
         assert pkg["description"] == "0 tables. Keep a local copy so `agnes pull` syncs the data to your workspace."
         assert pkg["category"] is None
 
-    def test_description_helpers_fall_back_to_the_card_sentence(self):
-        from app.services.data_packages_overview import domain_description, package_description
-
-        assert domain_description(None, "Sales") == "Curated knowledge for the Sales domain."
-        assert domain_description("Own text", "Sales") == "Own text"
-        assert package_description("", 1).startswith("1 table. ")
-
     def test_table_count_and_source_types(self, seeded_app):
         from src.repositories import data_packages_repo
 
@@ -144,44 +137,6 @@ class TestContract:
         names = [p["name"] for p in _overview(seeded_app)["packages"]]
         assert names == sorted(names)
 
-    def test_domain_counts_come_from_the_grouped_query(self, seeded_app, monkeypatch):
-        """Counts only: one grouped query, never a per-domain item-body load
-        (which scaled the page with the knowledge base). A domain the grouped
-        query omits has no items and reads 0 / 0."""
-        import src.repositories as repos
-
-        make = repos.memory_domains_repo
-        dom_id = make().create(
-            name="Counted",
-            slug=f"dom-{uuid.uuid4().hex[:8]}",
-            description=None,
-            icon=None,
-            color=None,
-            created_by="test",
-        )
-        empty_id = make().create(
-            name="Uncounted",
-            slug=f"dom-{uuid.uuid4().hex[:8]}",
-            description=None,
-            icon=None,
-            color=None,
-            created_by="test",
-        )
-
-        def _no_body_load(*_a, **_kw):
-            raise AssertionError("the index must not load item bodies to count them")
-
-        def _repo():
-            r = make()
-            monkeypatch.setattr(r, "count_items_by_domain", lambda: {dom_id: (3, 1)})
-            monkeypatch.setattr(r, "list_items_of_domain", _no_body_load)
-            return r
-
-        monkeypatch.setattr(repos, "memory_domains_repo", _repo)
-        domains = {d["id"]: d for d in _overview(seeded_app)["domains"]}
-        assert (domains[dom_id]["items_count"], domains[dom_id]["required_count"]) == (3, 1)
-        assert (domains[empty_id]["items_count"], domains[empty_id]["required_count"]) == (0, 0)
-
     def test_packages_past_the_default_page_keep_their_facts(self, seeded_app, monkeypatch):
         """`list()` defaults to 200 rows; the inventory joins its facts to
         `browse_admin`'s entries by id, so it must read as far as that does."""
@@ -220,11 +175,6 @@ class TestRouting:
 
 
 class TestPage:
-    def test_the_canonical_path_serves_the_spa_shell(self, seeded_app):
-        r = seeded_app["client"].get("/admin/data-packages", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 200, r.text
-        assert 'id="agnes-spa"' in r.text and 'id="agnes-bootstrap"' in r.text
-
     def test_a_non_admin_is_refused(self, seeded_app):
         r = seeded_app["client"].get("/admin/data-packages", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 403

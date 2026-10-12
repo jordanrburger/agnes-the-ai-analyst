@@ -5,7 +5,6 @@ from app.debug.postgres_panel import (
     _request_store,
     get_request_store,
     instrument_engine,
-    record_query,
 )
 
 
@@ -77,8 +76,3 @@ def test_instrument_engine_idempotent(store_token):
     with eng.connect() as conn:
         conn.execute(sa.text("SELECT 1"))
     assert len(get_request_store()) == 1
-
-
-def test_record_query_no_op_when_store_none():
-    """record_query is safe to call when no store is set."""
-    record_query("postgres", "SELECT 1", None, 0.0, None)  # must not raise

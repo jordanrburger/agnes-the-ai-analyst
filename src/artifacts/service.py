@@ -848,6 +848,7 @@ class ArtifactsService:
                     number,
                     queries_key=queries_key,
                     queries_hash=queries.hash,
+                    metrics=[*queries.metric_usage(), *queries.certified_usage()],
                 )
             if state == "live":
                 head = self.repo.recompute_head(conn, artifact_id)
@@ -861,7 +862,25 @@ class ArtifactsService:
         if state == "live":
             enqueue_index(artifact_id)
             self._request_code_review(artifact_id)
+            if queries is not None:
+                self._enqueue_first_certified_checks(queries)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
+
+    @staticmethod
+    def _enqueue_first_certified_checks(queries: Manifest) -> None:
+        usage = queries.certified_usage()
+        if not usage:
+            return
+        try:
+            from src.repositories import certified_queries_repo
+            from src.semantic.certified_query_checks import enqueue_check
+
+            repo = certified_queries_repo()
+            for certification_id in dict.fromkeys(u["certification_id"] for u in usage):
+                if repo.get_check(certification_id) is None:
+                    enqueue_check(certification_id)
+        except Exception:
+            log.warning("artifacts: could not enqueue the first certified query check", exc_info=True)
 
     def _store_extracted_cover(self, artifact_id: str, number: int, html: str) -> tuple[str | None, str | None]:
         try:
@@ -1911,9 +1930,17 @@ class ArtifactsService:
         """
         if queries is None:
             return None
+        from src.artifacts.certified_entries import pin_entry as pin_certified
+        from src.artifacts.verified_metrics import pin_entry
         from src.repositories import table_registry_repo
 
-        return validate_manifest(queries, remote_allowed=remote_allowed, catalog=table_registry_repo())
+        return validate_manifest(
+            queries,
+            remote_allowed=remote_allowed,
+            catalog=table_registry_repo(),
+            metric_pinner=pin_entry,
+            certified_pinner=pin_certified,
+        )
 
     def set_visibility(self, *, actor: Any, artifact_id: str, visibility: str) -> dict:
         """Switch between an instance-only and a public link."""

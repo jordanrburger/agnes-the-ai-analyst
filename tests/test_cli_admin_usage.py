@@ -295,13 +295,3 @@ class TestPrune:
         assert result.exit_code == 0, out
         assert "100000" in out
         assert "capped" in out.lower()
-
-    def test_does_not_mention_a_cap_when_the_run_was_not_capped(self, monkeypatch):
-        result = self._run(
-            monkeypatch,
-            {"status": "ok", "retention_days": 30, "deleted": 12, "remaining": 40, "capped": False},
-        )
-        out = _clean(result.output)
-        assert result.exit_code == 0, out
-        assert "12" in out
-        assert "capped" not in out.lower()

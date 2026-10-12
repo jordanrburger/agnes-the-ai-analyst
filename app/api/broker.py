@@ -1218,7 +1218,7 @@ def _completion_context(
     """
     return LlmCallContext(
         workload=turn.workload if turn else "chat",
-        purpose="completion",
+        purpose=turn.purpose if turn and turn.purpose else "completion",
         session_id=row.get("session_id"),
         turn_id=turn.turn_id if turn else None,
         user_id=caller_user_id or (turn.user_id if turn else None),

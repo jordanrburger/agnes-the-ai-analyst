@@ -198,6 +198,7 @@ What runs on the host:
 | `http_check` | `/readyz` (status code), `/api/health` (body — that endpoint is always 200), and the port-80 ACME redirect |
 | `tls` | certificate expiry for the domain and any alias |
 | `postgres` | both side-cars, via Autodiscovery on the `postgres` image: liveness, connection headroom, database size, XID wraparound |
+| `openmetrics` | the app's chat start latency (`agnes.chat.first_token_seconds`, `agnes.chat.model_start_seconds`) from its `/metrics`, configured by the `com.datadoghq.ad.checks` label on the `app` service in `docker-compose.yml`, so it changes with the app image, not with the module |
 
 Three things to know:
 
@@ -1041,7 +1042,7 @@ Try it: `./scripts/dev/mtier-smoke.sh`.
 
 The `worker` role runs the durable job queue's worker runtime instead of
 handling HTTP traffic: three lanes — heavy (`data-refresh`, `jira-refresh`),
-light (`marketplaces-sync`, `session-collector`, `corporate-memory`) and
+light (`marketplaces-sync`, `session-collector`, `corporate-memory-improve`) and
 agent (`agent_response`, four slots, so long agent turns never queue behind
 scheduled maintenance) — each claim rows off the `jobs` table with a lease + retry lifecycle and
 run the corresponding handler. The scheduler now enqueues these kinds via
@@ -1735,6 +1736,14 @@ Under the default kai-agent provider the Agnes server itself needs only:
 - 2 GB RAM (FastAPI + ChatManager + chat_repo + WS connections)
 - 1 vCPU for small teams; bump if you regularly host 50+ concurrent WS
   clients
+
+The engine's chat model is also the deployment's to set: the engine reads
+`LLM_MODEL_NAME` from its own environment at boot and falls back to an older
+default of its own when it is unset. Agnes ships `claude-opus-5-5`; the
+Terraform module writes it from `kai_agent_model`, and a compose deployment
+puts the line in the engine's env file. The `/admin/server-config` overview
+shows the model the last chat turn ran on and warns when it is not current.
+See [`on-prem-deployment.md`](on-prem-deployment.md) → *Pin the chat model*.
 
 The engine sidecar (and whatever sandbox infrastructure it manages) is
 sized by the deployment, not by the Agnes app. Under the docker provider,

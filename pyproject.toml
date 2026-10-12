@@ -365,11 +365,6 @@ dev = [
     "hypothesis>=6.100.0",
     "faker>=24.0.0",
     "beautifulsoup4>=4.12",
-    # jsonschema is a core dependency now (see [project].dependencies —
-    # app/chat/structured_output.py needs it in production), so no separate
-    # dev-extra entry here. It also covers the corporate-memory
-    # extraction-tool golden fixtures under tests/test_corporate_memory_v1.py
-    # (extraction.json, correction.json, confidence_calibration.json).
     # NOTE: fastapi-debug-toolbar moved to the `server` extra (build-once —
     # ships in the production image, inert unless DEBUG=1). See `server` above.
     # Browser automation for the cloud-chat E2E suite (tests/e2e/test_chat_web.py).
@@ -406,11 +401,6 @@ dev = [
     # above (mirrored here so `.[dev]` — what CI installs — pulls it in
     # too; see the matching entry in `[tool.uv] dev-dependencies` below).
     "boto3>=1.34",
-    # aiohttp for tests/test_telegram_bot.py — that module imports
-    # `from aiohttp import web` at module scope, so without this the test file
-    # skips through its guarded import and the very ImportError the `telegram`
-    # extra exists to prevent goes untested in CI. Same reasoning, and the same
-    # mirroring, as the boto3 entry above.
     "aiohttp>=3.14.3",
     # mypy — required, not optional tooling: tests/test_exhaustiveness_gate.py
     # runs it over the typed core (scripts/typecheck-core.sh) so that
@@ -516,9 +506,6 @@ dev-dependencies = [
     "pixeltable-pgserver>=0.5.1",
     "fakeredis>=2.20",
     "boto3>=1.34",
-    # Mirrors the dev extra above — without it a `uv sync` environment still
-    # skips tests/test_telegram_bot.py, which is the case the telegram extra
-    # exists to catch.
     "aiohttp>=3.14.3",
     # Mirrors the dev extra above for the same reason: a `uv sync` venv must
     # also carry the ruff the post-edit hook expects (#2295).

@@ -164,12 +164,39 @@ def test_agent_scoped_session_tokens_get_stack_surface(fresh_db):
 def test_mcp_oauth_mints_scope_claim(fresh_db):
     """Both MCP-OAuth mint sites tag their access tokens with scope='mcp-oauth'
     so the resolver's surface stamp actually fires."""
-    import inspect
+    import asyncio
+    import time
 
-    from app.auth import mcp_oauth
+    from mcp.shared.auth import OAuthClientInformationFull
 
-    src = inspect.getsource(mcp_oauth)
-    assert src.count('extra_claims={"scope": "mcp-oauth"}') == 2
+    from app.auth.jwt import verify_token
+    from app.auth.mcp_oauth import AgnesMCPOAuthProvider
+    from src.repositories import oauth_clients_repo, users_repo
+
+    users_repo().create(id="oauth-user", email="oauth@test.com", name="OAuth")
+    oauth_clients_repo().save_auth_code(
+        code="code-1",
+        client_id="client-1",
+        scopes=[],
+        code_challenge="challenge",
+        redirect_uri="http://localhost/cb",
+        redirect_uri_provided_explicitly=True,
+        expires_at=time.time() + 60,
+        subject="oauth-user",
+    )
+    provider = AgnesMCPOAuthProvider()
+    client = OAuthClientInformationFull(client_id="client-1", redirect_uris=["http://localhost/cb"])
+
+    async def _flow():
+        code = await provider.load_authorization_code(client, "code-1")
+        first = await provider.exchange_authorization_code(client, code)
+        refresh = await provider.load_refresh_token(client, first.refresh_token)
+        second = await provider.exchange_refresh_token(client, refresh, [])
+        return first, second
+
+    first, second = asyncio.run(_flow())
+    assert verify_token(first.access_token)["scope"] == "mcp-oauth"
+    assert verify_token(second.access_token)["scope"] == "mcp-oauth"
 
 
 # ---------------------------------------------------------------------------
@@ -391,15 +418,20 @@ def test_require_admin_all_surface_denies_non_admin_regardless_of_surface(monkey
     assert exc_info.value.status_code == 403
 
 
-def test_chat_scope_mint_sites_carry_the_claim():
+def test_chat_scope_mint_sites_carry_the_claim(fresh_db, monkeypatch):
     """Every session-JWT mint site that should be stack-narrowed carries the
     scope claim the resolver keys on. Guards against a silent revert in any
     one site (e.g. broker.py dropping scope='chat' would restore god-mode for
     brokered admin solo sessions without failing any other test)."""
-    import inspect
+    from types import SimpleNamespace
 
     import app.api.broker as broker_mod
-    from app.auth import access as access_mod
+    from app.auth.jwt import verify_token
+    from src.repositories import users_repo
 
-    assert '"scope": "chat"' in inspect.getsource(access_mod.mint_session_jwt)
-    assert '"scope": "chat"' in inspect.getsource(broker_mod._mint_identity_jwt)
+    users_repo().create(id="chat-user", email="chat@test.com", name="Chat")
+    session = SimpleNamespace(is_co_session=False, agent_id=None, user_email="chat@test.com")
+    monkeypatch.setattr(broker_mod, "chat_session_repo", lambda: SimpleNamespace(get_session=lambda _sid: session))
+    claims = verify_token(broker_mod._mint_identity_jwt("sess-1"))
+    assert claims["scope"] == "chat"
+    assert claims["chat_session_id"] == "sess-1"

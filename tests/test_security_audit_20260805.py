@@ -480,7 +480,6 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'agnes search "\{', "CLI help text showing a quoted search term"),
     (r'label = f\'"\{query\}"\'', "CLI display label for a quoted search term"),
     (r"return f'\"\{escaped\}\"'", "dotenv value quoting (see the escaping above it)"),
-    (r"vocab_list", "LLM prompt: a quoted vocabulary list, never executed"),
     (
         r'^scripts/bench_extraction/stages/jev\.py:\d+:\s*"has_finding": ',
         "extraction-bench Jev stage: an English claim sent to a judge model, where the quotes set off a "

@@ -554,7 +554,37 @@ SWITCHES: tuple[Switch, ...] = (
             "The rebuilt corporate memory. Session analysis records what users teach, "
             "correct or find missing as memory signals (GET /api/memory/signals). Adds one "
             "LLM call per lesson found, not per conversation. Needs `session_analysis` on. "
-            "Postgres-only. While on, the legacy `corporate_memory` settings are hidden."
+            "Postgres-only. While off, no corporate memory is delivered."
+        ),
+    ),
+    Switch(
+        name="memory_trust_upstream_approval",
+        config_keys=("corporate_memory_v2", "trust_upstream_approval"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Applies a create or update proposal that came from a note Keboola Kai already approved without a "
+            "second person, when its memory check passes, it names one domain, has no conflict or directive "
+            "finding and an organisation-wide audience. Inert until memory checks exist. Needs "
+            "`corporate_memory_v2` on."
+        ),
+    ),
+    Switch(
+        name="semantic_annotations",
+        config_keys=("semantic_layer", "annotations_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Semantic annotations: an admin's reviewed caveats and corrections to a semantic model a source owns, "
+            "kept apart from the source's document and merged into every reader. Postgres-only."
         ),
     ),
     Switch(
@@ -621,23 +651,6 @@ SWITCHES: tuple[Switch, ...] = (
             "Artifacts: self-contained HTML/Markdown documents published at a stable "
             "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
             "and design systems. Off by default."
-        ),
-    ),
-    Switch(
-        name="artifacts_list_preview",
-        config_keys=("features", "artifacts_list_preview"),
-        env_var="",
-        kind="bool",
-        default=False,
-        effect="live",
-        category="product",
-        editable=True,
-        description=(
-            "Offers every user two new artifacts lists to compare, /artifacts-preview (a "
-            "sidebar) and /artifacts-filters (search and filters): a banner on /artifacts "
-            "invites them and each page collects visits and a thumbs vote with an optional, "
-            "admin-visible comment. Off hides the banner, both pages and the feedback API. "
-            "Requires artifacts and the Postgres app-state backend."
         ),
     ),
     Switch(
@@ -888,6 +901,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sso_group_sync",
+        config_keys=("auth", "sso", "group_sync_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Mirror the signed-in user's Entra ID group memberships (Microsoft Graph "
+            "GET /me/transitiveMemberOf/microsoft.graph.group) into user_group_members "
+            "(source='microsoft_sync', groups keyed entra:<object-id>) on every sign-in "
+            "through the external SSO provider's Microsoft Entra ID preset. Separate from "
+            "microsoft_group_sync because the SSO tenant is usually a different "
+            "organization than the microsoft provider's tenant, with its own admin consent. "
+            "Off by default: turning it on adds the delegated Graph permission "
+            "GroupMember.Read.All to the scope requested at /auth/sso/login on the next "
+            "sign-in, no restart. The customer's Entra admin must add that permission to "
+            "the app registration and grant admin consent first, or Entra refuses the "
+            "sign-in (see docs/auth-sso-entra.md). A Graph error or an empty result leaves "
+            "existing memberships untouched. AGNES_MICROSOFT_GROUP_PREFIX does not apply "
+            "to this path. No effect on the Okta and generic OIDC presets."
+        ),
+    ),
+    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
@@ -957,6 +995,27 @@ SWITCHES: tuple[Switch, ...] = (
             "shown a setup path that cannot work for them. This hides UI ONLY: the MCP protocol "
             "endpoints (/api/mcp/http, /api/mcp/sse) keep serving in-network clients regardless "
             "of this switch."
+        ),
+    ),
+    Switch(
+        name="metric_governance",
+        config_keys=("features", "metric_governance_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Metric governance: metric approvals and owners, the Metrics catalog "
+            "(/metric-catalog), and verified numbers from metrics in Artifacts "
+            "and certified queries (plus the requests that will join them). Off by "
+            "default. Off: /metric-catalog answers 404, /api/metric-approvals/* and "
+            "/api/admin/metric-owners/* answer 404 feature_disabled, metric "
+            "responses carry no approval block, /api/certified-queries* and "
+            "/api/admin/certified-quer* answer 404 feature_disabled, publishing a "
+            "metric or certified query entry in an Artifact's queries.json is "
+            "refused and existing ones are served as unverified, and the All metrics tab of /semantic-layer works as before."
         ),
     ),
     Switch(
@@ -1148,6 +1207,22 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="image_transcription",
+        config_keys=("extraction", "image_transcription", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Transcribe images uploaded to collections using the scan OCR model-provider "
+            "selection. Enabled by default to preserve existing image search. Turning it "
+            "off prevents image uploads from reaching the model provider and leaves them "
+            "pending until transcription is enabled and they are reprocessed."
+        ),
+    ),
+    Switch(
         name="extraction_facts",
         config_keys=("extraction", "facts", "enabled"),
         env_var="AGNES_EXTRACTION_FACTS_ENABLED",
@@ -1220,6 +1295,24 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "The scheduler re-reads it every minute, so a change applies within about a minute."
+        ),
+    ),
+    Switch(
+        name="telemetry_session_download",
+        config_keys=("features", "telemetry_session_download"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Offer Download in /me/activity for a session received over telemetry "
+            "(agnes telemetry enable), which has no uploaded file. The session is rebuilt "
+            "as JSONL from its stored events and served only to the person who owns it. "
+            "Off: telemetry sessions are listed without a Download link and "
+            "/profile/sessions/<file> serves uploaded files only, as before. Needs a "
+            "Postgres-backed instance; on DuckDB there are no stored sessions."
         ),
     ),
     Switch(

@@ -592,8 +592,11 @@ async def _refresh_oauth_token_with_lease(
     from app.coordination.factory import coordination
     from src.repositories import mcp_source_oauth_clients_repo, mcp_user_oauth_tokens_repo
 
-    tokens_repo = mcp_user_oauth_tokens_repo()
-    row = tokens_repo.get(source_id, user_id)
+    try:
+        tokens_repo = mcp_user_oauth_tokens_repo()
+        row = tokens_repo.get(source_id, user_id)
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(source_id) from exc
     if row is None:
         return None
     if not _needs_refresh(row):
@@ -646,6 +649,7 @@ async def _refresh_oauth_token_with_lease(
 
     try:
         from app.secrets_vault import VaultKeyNotConfiguredError
+        from connectors.mcp.google_oauth import client_secret_for
         from connectors.mcp.oauth_client import (
             OAuthTokenError,
             build_oauth_http_client,
@@ -673,7 +677,7 @@ async def _refresh_oauth_token_with_lease(
                 token_set = await refresh_access_token(
                     token_endpoint=client_row["token_endpoint"],
                     client_id=client_row["client_id"],
-                    client_secret=client_row.get("client_secret"),
+                    client_secret=client_secret_for(client_row),
                     refresh_token=refresh_token,
                     client=http_client,
                 )
@@ -763,7 +767,10 @@ async def _resolve_oauth_access_token(
         return None
     from src.repositories import mcp_user_oauth_tokens_repo
 
-    row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    try:
+        row = mcp_user_oauth_tokens_repo().get(source_id, caller_user_id)
+    except Exception as exc:
+        raise PerUserCredentialUnavailable(source_id) from exc
     if row is None:
         return None
     if not _needs_refresh(row):

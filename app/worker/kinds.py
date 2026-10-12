@@ -164,22 +164,6 @@ distribution mirror, and the api-role write conversions) map onto:
   makes an accidental/scheduled claim on an instance that hasn't turned the
   feature on harmless, identical to ``ducklake-maintenance``'s and
   ``corpus-extraction``'s no-op postures above.
-- ``sharepoint-subtree-sweep`` (LIGHT) — 2026-08-30 plan, Task 7. Walks each
-  mirrored scope's folder tree, probing ``hasUniqueRoleAssignments`` per
-  folder, to find and exclude broken-inheritance subtrees (spec §3(b),
-  §6.2) — a full pass over a large library is MULTI-HOUR (§6.2's cost
-  model), but that bounds the SWEEP, not its lease (see the "Lease/retry
-  tuning" note below): it gets the same small, heartbeat-protected lease
-  (``AGNES_SP_SWEEP_LEASE_S``) as every other long-running kind, plus
-  NO automatic retry, same "an operator looks at a failed multi-hour run"
-  rationale as ``corpus-extraction`` above. The walk/probe/persist body
-  lives entirely in ``connectors.sharepoint.acl_sync.run_subtree_sweep``
-  (own ``sharepoint.enabled`` gate, own per-connection cadence
-  self-guard) — this kind's handler is a thin delegate. Registered
-  UNCONDITIONALLY, same no-op posture as ``sharepoint-acl-sync`` above. Its
-  output (each mirrored scope's ``excluded_subtrees``) is read straight off
-  the connection's scope rows by the built-in crawler, which HONORS the
-  exclusions itself.
 - ``sharepoint-facts-extraction`` (EXTRACTION — shares ``corpus-extraction``'s
   lane) — run one fact-extraction pass over a connection's ALREADY-INDEXED
   corpus, without a crawl. Before this kind existed, ``maybe_run_after_crawl``
@@ -1670,6 +1654,8 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             artifact,
             actor_user_id=payload.get("requested_by"),
             by_principal=bool(payload.get("requested_by_principal")),
+            only=payload.get("only"),
+            auto=bool(payload.get("auto")),
         )
         log_safe(
             user_id=payload.get("requested_by"),
@@ -1686,6 +1672,12 @@ def _run_artifacts_refresh(payload: dict) -> dict:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+
+
+def _run_artifacts_filtered_run(payload: dict) -> dict:
+    from src.artifacts.filtered_runs import filtered_runs
+
+    return filtered_runs().run_job(payload)
 
 
 #: Wall-clock budget for one ``knowledge-packaging`` run (TCRD-296 synthesis
@@ -1904,11 +1896,13 @@ def _run_sharepoint_folder_reindex(payload: dict) -> dict:
 
     from app.auth.access import can_access_collection
     from connectors.sharepoint.folder_reindex import run_folder_reindex
-    from src.agent_scope_intersection import resolve_agent_authority
+    from src.agent_scope_intersection import resolve_caller_authority
 
     agent_id = payload.get("requested_by_agent")
     if agent_id:
-        allowed = resolve_agent_authority(str(agent_id)).get("collection", frozenset())
+        allowed = resolve_caller_authority(str(agent_id), payload.get("requested_by_caller")).get(
+            "collection", frozenset()
+        )
         return run_folder_reindex(payload, can_access=lambda collection_id: collection_id in allowed)
     requested_by = str(payload["requested_by"])
     return run_folder_reindex(
@@ -1929,14 +1923,8 @@ def _run_sharepoint_acl_sync(payload: dict) -> dict:
 
 
 def _run_sharepoint_subtree_sweep(payload: dict) -> dict:
-    """Thin delegate to ``connectors.sharepoint.acl_sync.run_subtree_sweep``
-    — the walk/probe/persist body (broken-inheritance subtree detection,
-    2026-08-30 plan, Task 7) lives entirely in that module; this handler
-    imports and calls it and does not reimplement any of its logic, same as
-    every other kind in this file."""
-    from connectors.sharepoint.acl_sync import run_subtree_sweep
-
-    return run_subtree_sweep(payload)
+    logger.info("sharepoint-subtree-sweep job skipped: the subtree sweep is retired")
+    return {"skipped": "subtree_sweep_retired"}
 
 
 def _run_sharepoint_facts_extraction(payload: dict) -> dict:
@@ -2060,6 +2048,18 @@ def _run_corporate_memory_improve(payload: dict) -> dict:
     from app.worker.kinds_corporate_memory import run_corporate_memory_improve
 
     return run_corporate_memory_improve(payload)
+
+
+def _run_corporate_memory_checks(payload: dict) -> dict:
+    from app.worker.kinds_memory_checks import run_corporate_memory_checks
+
+    return run_corporate_memory_checks(payload)
+
+
+def _run_corporate_memory_rechecks(payload: dict) -> dict:
+    from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
+
+    return run_corporate_memory_rechecks(payload)
 
 
 def _run_session_topics_assign(payload: dict) -> dict:
@@ -2196,6 +2196,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_certified_queries_check(payload: dict) -> dict:
+    from app.worker.kinds_certified_query_checks import run_certified_queries_check
+
+    return run_certified_queries_check(payload)
+
+
 def _run_wallet_reconcile(payload: dict) -> dict:
     from app.worker.kinds_wallet_reconcile import run_wallet_reconcile
 
@@ -2206,6 +2212,12 @@ def _run_admin_queue_notifications(payload: dict) -> dict:
     from app.services.admin_queue_notify import run_admin_queue_notifications
 
     return run_admin_queue_notifications(payload)
+
+
+def _run_sharepoint_crawl_watch(payload: dict) -> dict:
+    from app.services.sharepoint_crawl_watch import run_sharepoint_crawl_watch
+
+    return run_sharepoint_crawl_watch(payload)
 
 
 def _run_agent_job_deliveries(payload: dict) -> dict:
@@ -2549,6 +2561,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="artifacts-filtered-run",
+            handler=_run_artifacts_filtered_run,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=60,
+        )
+    )
+    register_kind(
+        JobKind(
             name="artifact-mention-deliver",
             handler=_run_artifact_mention_deliver,
             lane=LIGHT_LANE,
@@ -2571,6 +2592,15 @@ def register_all_kinds() -> None:
     )
     register_kind(
         JobKind(
+            name="certified-queries-check",
+            handler=_run_certified_queries_check,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
             name="wallet-reconcile",
             handler=_run_wallet_reconcile,
             lane=LIGHT_LANE,
@@ -2582,6 +2612,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-crawl-watch",
+            handler=_run_sharepoint_crawl_watch,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
@@ -2921,6 +2960,24 @@ def register_all_kinds() -> None:
                 lease_seconds=_AGENT_RUN_START_LEASE_S,
                 retry_in_seconds=None,
                 takes_claim=True,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-check",
+                handler=_run_corporate_memory_checks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-recheck",
+                handler=_run_corporate_memory_rechecks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
             )
         )
     else:

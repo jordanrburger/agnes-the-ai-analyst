@@ -55,7 +55,6 @@ _FROZEN_DUCKDB_REPO_MODULES: frozenset[str] = frozenset(
         "glossary",
         "idempotency",
         "jobs",
-        "knowledge",
         "knowledge_digests",
         "llm_usage",
         "marketplace_plugins",

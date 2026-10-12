@@ -27,9 +27,10 @@ Answer in this order and stop at the first that fits:
 
 Name the case you used (new feature, uncovered feature, or which exception) in the PR description.
 
-To see whether a feature is covered, find the tests that exercise it:
-`git grep -n "<route, command or function>" tests/ connectors/*/tests` and
-`python3 scripts/dev/impacted_tests.py --json`.
+To see whether a feature is covered, run
+`python3 scripts/dev/feature_coverage.py --feature <path or name>`. It reads the latest measurement
+of `main` and, without one, says it fell back to a static proxy; it names the tests that cover the
+feature and which case applies. `--uncovered` lists every feature with no test.
 
 ## 2. When an existing test fails after your change
 
@@ -110,6 +111,11 @@ information, not a task: never add a test only to kill a mutant. The mutation sc
 the weekly report shows, never a target.
 
 ## 8. Never written
+
+`tests/test_test_value_ratchet.py` fails CI on the kinds it can detect in a new test: no assertion,
+a copy or near copy of another test in the same file, a read of one source file with a string
+assertion, a fixed sleep, a started process, an own app. Never raise a count in
+`tests/test_value_ratchet_frozen.json` to get past it.
 
 | Kind | Instead |
 |---|---|

@@ -20,7 +20,7 @@ import secrets
 import threading
 from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 
@@ -169,6 +169,21 @@ class ChatRepository:
             self._messages_pg = None
             self._workdirs_pg = None
             self._participants_pg = None
+
+    @property
+    def _conn(self) -> Any:
+        if self._shared_conn is None:
+            return None
+        cursor = getattr(self._thread_cursors, "cursor", None)
+        if cursor is None:
+            cursor = self._shared_conn.cursor()
+            self._thread_cursors.cursor = cursor
+        return cursor
+
+    @_conn.setter
+    def _conn(self, conn: duckdb.DuckDBPyConnection | None) -> None:
+        self._shared_conn = conn
+        self._thread_cursors = threading.local()
 
     # --- sessions ----------------------------------------------------------
 
@@ -365,16 +380,24 @@ class ChatRepository:
         self,
         slack_channel_id: str,
         slack_thread_ts: str,
+        user_email: Optional[str] = None,
     ) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
-            return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+            return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
+        params: list[Any] = [slack_channel_id, slack_thread_ts]
+        user_clause = ""
+        if user_email is not None:
+            user_clause = " AND s.user_email = ?"
+            params.append(user_email)
         row = self._conn.execute(
             _SESSION_SELECT
             + " WHERE s.surface = 'slack_thread'"
             + " AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE"
-            + _SESSION_GROUP,
-            [slack_channel_id, slack_thread_ts],
+            + user_clause
+            + _SESSION_GROUP
+            + " ORDER BY s.started_at, s.id LIMIT 1",
+            params,
         ).fetchone()
         return _row_to_session(row) if row else None
 

@@ -1680,30 +1680,6 @@ def test_double_crash_dies_after_three(manager: ChatManager):
     asyncio.run(go())
 
 
-def test_active_count_for_user_matches_private(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.chat.manager import ChatManager
-    from app.chat.types import SessionState
-
-    mgr = ChatManager.__new__(ChatManager)  # bypass __init__; we set only _live
-    mgr._resuming_chat_ids = set()
-    # turn_id=None on each: none of these has ever had a turn, so
-    # session_counts_toward_cap short-circuits to True regardless of state —
-    # this test is about the ACTIVE/IDLE/DEAD split, not the cap's newer
-    # idle-after-a-turn/awaiting-answer exclusion (see
-    # test_a_conversation_that_finished_a_turn_does_not_count_toward_the_cap
-    # below for that).
-    mgr._live = {
-        "a": SimpleNamespace(user_email="x@e.com", state=SessionState.ACTIVE, turn_id=None),
-        "b": SimpleNamespace(user_email="x@e.com", state=SessionState.IDLE, turn_id=None),
-        "c": SimpleNamespace(user_email="y@e.com", state=SessionState.ACTIVE, turn_id=None),
-        "d": SimpleNamespace(user_email="x@e.com", state=SessionState.DEAD, turn_id=None),
-    }
-    assert mgr.active_count_for_user("x@e.com") == 2
-    assert mgr.active_count_for_user("x@e.com") == mgr._active_count_for_user("x@e.com")
-
-
 # ---------------------------------------------------------------------------
 # Task 7 tests: per-turn frame buffer — mid-turn sink replay + partial save
 # ---------------------------------------------------------------------------
@@ -2299,55 +2275,29 @@ def test_failed_notice_persist_does_not_set_the_dedup_flag(manager: ChatManager)
     asyncio.run(_run())
 
 
-def test_kill_midturn_with_pending_question_persists_timeout_notice(manager: ChatManager):
-    """kill() firing while a question card is still open (e.g. an idle-TTL
-    reap or an explicit session delete racing QuestionGate's own timeout)
-    must resolve it through the SAME durable notice a graceful timeout would
-    have left — not the generic "this answer was interrupted" marker, which
-    names no next step (#2834 / TEAG-215)."""
-
+@pytest.mark.parametrize(
+    ("kind", "card_id", "kill_reason"),
+    [
+        pytest.param("question", "ques-1", "idle_ttl", id="question"),
+        pytest.param("approval", "appr-1", "ws_disconnect", id="approval"),
+    ],
+)
+def test_kill_midturn_with_a_pending_card_persists_timeout_notice(
+    manager: ChatManager, kind: str, card_id: str, kill_reason: str
+):
     async def _run():
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         ws = FakeWS()
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
 
         await manager.send_user_message(s.id, "hello")
-        _open_card(live, "question", "ques-1")
+        _open_card(live, kind, card_id)
 
-        await manager.kill(s.id, reason="idle_ttl")
-
-        msgs = manager._repo.list_messages(s.id)
-        assistant_rows = [m for m in msgs if m.role == "assistant"]
-        assert assistant_rows, "expected a persisted notice after kill mid-question"
-        notice = assistant_rows[-1]
-        assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
-        interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
-        assert interrupted, f"expected interrupted=True in tool_calls, got {notice.tool_calls}"
-        assert interrupted[0].get("reason") == "human_input_timeout", (
-            f"expected the timeout reason, not the raw kill reason — got {interrupted[0].get('reason')!r}"
-        )
-
-    asyncio.run(_run())
-
-
-def test_kill_midturn_with_pending_approval_persists_timeout_notice(manager: ChatManager):
-    """Same as the question case above, for a pending approval card — the
-    two gates share one stop signal and one user-facing notice, so the
-    persisted marker must agree (#2834 / TEAG-215)."""
-
-    async def _run():
-        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
-        ws = FakeWS()
-        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
-
-        await manager.send_user_message(s.id, "hello")
-        _open_card(live, "approval", "appr-1")
-
-        await manager.kill(s.id, reason="ws_disconnect")
+        await manager.kill(s.id, reason=kill_reason)
 
         msgs = manager._repo.list_messages(s.id)
         assistant_rows = [m for m in msgs if m.role == "assistant"]
-        assert assistant_rows, "expected a persisted notice after kill mid-approval"
+        assert assistant_rows, f"expected a persisted notice after kill mid-{kind}"
         notice = assistant_rows[-1]
         assert notice.content == turn_stopped_no_answer_message(), f"expected the durable copy, got {notice.content!r}"
         interrupted = [tc for tc in (notice.tool_calls or []) if isinstance(tc, dict) and tc.get("interrupted") is True]
@@ -6291,13 +6241,14 @@ def test_a_dead_web_sink_does_not_suppress_the_confirmation_required_nudge(manag
     asyncio.run(_run())
 
 
-def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(manager: ChatManager):
-    """The post-broadcast correction only covers the pump iteration that
-    raised the frame. A browser that leaves LATER — while the turn is still
-    parked at its tool-call budget — would otherwise leave nobody holding it
-    and nobody told (review on #2460, same wider-window gap as
-    #1157's approval/question fix)."""
-
+@pytest.mark.parametrize(
+    ("pump", "slack_method"),
+    [
+        pytest.param(_pump_one_confirmation_required, "_post_confirmation_required", id="confirmation_required"),
+        pytest.param(_pump_one_approval_request, "_post_approval_request", id="approval_request"),
+    ],
+)
+def test_a_browser_leaving_later_still_nudges_the_slack_thread(manager: ChatManager, pump, slack_method: str):
     class RecordingSlack:
         def __init__(self):
             self.nudges = []
@@ -6305,8 +6256,10 @@ def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(m
         async def send_json(self, frame):
             pass
 
-        async def _post_confirmation_required(self, data):
-            self.nudges.append(data)
+    async def _record(self, data):
+        self.nudges.append(data)
+
+    setattr(RecordingSlack, slack_method, _record)
 
     async def _run():
         from tests.chat_fakes import FakeWS
@@ -6320,15 +6273,13 @@ def test_a_browser_leaving_later_still_nudges_the_slack_thread_about_the_stall(m
         live = _attach_fake_live_with_fake_handle(
             manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
         )
-        await _pump_one_confirmation_required(manager, live)
+        await pump(manager, live)
         assert slack.nudges == [], "a browser was watching — no nudge expected yet"
 
-        # The browser goes away while the turn is still parked.
         await manager.detach_sink(s.id, web)
 
         assert slack.nudges, "nobody can see the stall any more and nobody was told"
         assert slack.nudges[0]["attended"] is False
-        # Idempotent: a second detach must not re-post.
         await manager.detach_sink(s.id, web)
         assert len(slack.nudges) == 1
 
@@ -6463,49 +6414,6 @@ def test_the_kill_switch_is_settable_again(manager: ChatManager):
         sess2 = manager._repo.get_session(s2.id)
         await manager._spawn_runner(sess2, Path("/tmp"))
         assert captured["env"]["AGNES_APPROVALS"] == "off"
-
-    asyncio.run(_run())
-
-
-def test_a_browser_leaving_later_still_nudges_the_slack_thread(manager: ChatManager):
-    """The post-broadcast correction only covers the pump iteration that raised
-    the request. A browser that leaves LATER — while the card is still pending
-    — would otherwise leave nobody holding it and nobody told: the same stall,
-    in a wider window (Devin Review on #1157)."""
-
-    class RecordingSlack:
-        def __init__(self):
-            self.nudges = []
-
-        async def send_json(self, frame):
-            pass
-
-        async def _post_approval_request(self, data):
-            self.nudges.append(data)
-
-    async def _run():
-        from tests.chat_fakes import FakeWS
-
-        web = FakeWS()
-        web.supports_approvals = True
-        slack = RecordingSlack()
-        s = await manager.create_session(
-            user_email="u@x", surface=Surface.SLACK_DM, slack_channel_id="C1", slack_thread_ts=None
-        )
-        live = _attach_fake_live_with_fake_handle(
-            manager, s.id, "u@x", web, surface=Surface.SLACK_DM.value, extra_sinks=(slack,)
-        )
-        await _pump_one_approval_request(manager, live)
-        assert slack.nudges == [], "a browser was holding the card — no nudge expected yet"
-
-        # The browser goes away while the card is still pending.
-        await manager.detach_sink(s.id, web)
-
-        assert slack.nudges, "nobody can answer any more and nobody was told"
-        assert slack.nudges[0]["attended"] is False
-        # Idempotent: a second detach must not re-post.
-        await manager.detach_sink(s.id, web)
-        assert len(slack.nudges) == 1
 
     asyncio.run(_run())
 
@@ -7512,6 +7420,138 @@ def test_cancel_without_an_expected_turn_id_is_unchanged(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_a_queued_turns_span_is_not_stolen_by_a_later_delivery(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+
+        await manager._deliver_local_user_message(live, "first", turn_id="turn-b")
+        live.turn_tool_calls = 3
+
+        await manager._deliver_local_user_message(live, "[Agnes: continuing delivery]", turn_id="turn-c")
+
+        assert live.turn_tool_calls == 3, "the queued delivery must not reset the executing turn's bookkeeping"
+        assert "turn-c" in live.deferred_turn_opens
+        assert list(live.turns_undone) == ["turn-b", "turn-c"]
+
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert live.turn_id == "turn-c"
+        assert live.turn_tool_calls == 0
+        assert "turn-c" not in live.deferred_turn_opens
+        assert list(live.turns_undone) == ["turn-c"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
+        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
+        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
+    from tests.chat_fakes import FakeWS
+
+    conn = migrated_system_db()
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    cfg = ChatConfig(
+        enabled=True,
+        concurrency_per_user=5,
+        daily_anthropic_spend_usd=1.0,
+        max_session_tokens=10**9,
+        rate_messages_per_hour=10**6,
+    )
+    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
+        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_a_running_only_cancel_leaves_an_idle_session_untouched(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED, CANCEL_NOT_RUNNING
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        assert await manager.cancel(s.id, running_only=True) == CANCEL_NOT_RUNNING
+        assert b"cancel" not in b"".join(live.handle._stdin_buf)
+        assert not any(m.tool_calls for m in manager._repo.list_messages(s.id))
+
+        live.turns_undone.append("turn-a")
+        assert await manager.cancel(s.id, running_only=True) == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
 def test_an_answer_for_a_card_this_session_never_raised_is_refused(manager: ChatManager):
     """Devin review round 3, second half: ONE rule for both runtimes. The
     native gate lives in another process, so the manager uses its own registry
@@ -7656,3 +7696,84 @@ def test_only_a_permanent_delete_tears_down_without_exporting_a_transcript(
     chat_id = asyncio.run(_run())
 
     assert calls == ([chat_id] if exported else [])
+
+
+def test_message_length_refusal_preserves_history_and_reads_live_limit(manager, monkeypatch):
+    from app import instance_config
+
+    settings = {"chat": {"max_message_chars": 5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    for invalid_limit in (True, 1.5):
+        settings["chat"]["max_message_chars"] = invalid_limit
+        assert instance_config.chat_message_max_chars() == 100000
+    settings["chat"]["max_message_chars"] = 5
+
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        await manager.attach(session.id, ws)
+        with pytest.raises(RuntimeError, match="^message_too_long$"):
+            await manager.send_user_message(session.id, "é" * 6)
+        assert not manager._repo.list_messages(session.id)
+        assert any(frame.get("kind") == "message_too_long" for frame in ws.sent)
+        await manager.send_user_message(session.id, "é" * 5)
+        settings["chat"]["max_message_chars"] = 6
+        await manager.send_user_message(session.id, "é" * 6)
+        contents = [message.content for message in manager._repo.list_messages(session.id) if message.role == "user"]
+        assert contents == ["é" * 5, "é" * 6]
+        await manager.kill(session.id, reason="test_done")
+        handle.emit_eof()
+
+    asyncio.run(_run())
+
+
+def test_forwarded_message_and_agent_inputs_share_live_character_limit(manager, monkeypatch):
+    from pydantic import ValidationError
+
+    from app import instance_config
+    from app.api.agent_runtime import AgentResponseRequest
+    from app.api.agent_sessions import SendSessionMessageBody
+    from app.chat.manager import produce_inbound_user_message
+
+    settings = {"chat": {"max_message_chars": 5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+
+    async def _run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.API)
+        with pytest.raises(RuntimeError, match="^message_too_long$"):
+            await produce_inbound_user_message(manager._repo, manager._config, session.id, "é" * 6)
+        assert not manager._repo.list_messages(session.id)
+        await produce_inbound_user_message(manager._repo, manager._config, session.id, "é" * 5)
+        assert [message.content for message in manager._repo.list_messages(session.id)] == ["é" * 5]
+
+    asyncio.run(_run())
+    for model in (SendSessionMessageBody, AgentResponseRequest):
+        assert model(input="é" * 5).input == "é" * 5
+        with pytest.raises(ValidationError) as refused:
+            model(input="é" * 6)
+        assert refused.value.errors()[0]["type"] == "message_too_long"
+    settings["chat"]["max_message_chars"] = 6
+    for model in (SendSessionMessageBody, AgentResponseRequest):
+        assert model(input="é" * 6).input == "é" * 6
+
+
+def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):
+    from app import instance_config
+    from tests.chat_fakes import FakeWS
+
+    monkeypatch.setattr(instance_config, "_instance_config", {"chat": {"max_message_chars": 5}})
+
+    async def _run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, session.id, "u@x", FakeWS())
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "123456"})
+        await _wait_until(lambda: live.handle.pump_parked)
+        assert not manager._repo.list_messages(session.id)
+        assert b"123456" not in b"".join(live.handle._stdin_buf)
+        live.handle.emit_eof()
+        await pump
+
+    asyncio.run(_run())

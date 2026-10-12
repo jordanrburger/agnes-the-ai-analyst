@@ -107,6 +107,17 @@ def test_a_conflict_is_reported(monkeypatch):
     assert "proposal_not_open" in result.output
 
 
+def test_an_approval_without_a_note_names_the_note_option(monkeypatch):
+    from cli.commands import memory_admin
+
+    monkeypatch.setattr(
+        memory_admin, "api_patch", lambda *_a, **_k: _Resp(422, {"detail": {"error": "verification_note_required"}})
+    )
+    result = CliRunner().invoke(memory_admin.memory_admin_app, ["proposals", "approve", "prop_1", "--yes"])
+    assert result.exit_code == 1
+    assert "--note" in result.output
+
+
 def test_items_retire(monkeypatch):
     from cli.commands import memory_admin
 

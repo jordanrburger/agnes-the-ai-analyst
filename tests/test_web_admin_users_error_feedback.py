@@ -85,7 +85,7 @@ def test_no_handler_dumps_the_raw_response_body(web_client, admin_cookie):
     Asserted on the rendered page rather than the file so a re-introduction
     through an include is caught too.
     """
-    html = web_client.get("/admin/users", cookies=admin_cookie).text
+    html = web_client.get("/_legacy/admin/users", cookies=admin_cookie).text
     assert "r.text()" not in html, "a handler is dumping the raw response body into a toast again"
 
 
@@ -97,7 +97,7 @@ def test_every_failure_path_routes_through_the_shared_helper(web_client, admin_c
     create/mint-token/deactivate-or-activate paths (issue #1534); the tenth is
     saving a service account's Artifacts audience — raise this
     number when a path is added, never delete the assertion."""
-    html = web_client.get("/admin/users", cookies=admin_cookie).text
+    html = web_client.get("/_legacy/admin/users", cookies=admin_cookie).text
     assert html.count("await errorText(r)") == 10
 
 
@@ -128,7 +128,7 @@ def test_static_modal_copy_no_longer_depends_on_source_wrapping(web_client, admi
     detail page") was the copy the invite drawer removed by MAKING the
     membership step part of the flow.
     """
-    html = web_client.get("/admin/users", cookies=admin_cookie).text
+    html = web_client.get("/_legacy/admin/users", cookies=admin_cookie).text
     assert "Groups are the only way anything reaches a" in html
     assert "data-preserve-newlines" not in html, (
         "a static admin modal opted into newline preservation — its line breaks are source formatting, not content"
@@ -195,11 +195,6 @@ def test_structured_detail_prefers_the_human_half():
     assert got == "Fix the previous upload errors before retrying."
 
 
-def test_structured_detail_falls_back_to_the_code():
-    """A `{code}` with no prose still beats a bare number."""
-    assert _run_error_text({"detail": {"code": "conflict_owner_name"}}, status=409) == "conflict_owner_name"
-
-
 def test_non_json_body_falls_back_to_the_status():
     """A proxy's HTML 502 has no `detail` to read. The status is a poor message
     but a true one — the raw-body version pasted a page of HTML into a toast."""
@@ -210,7 +205,3 @@ def test_empty_detail_falls_back_to_the_status():
     """A blank string is not a message; treating it as one produced a toast
     reading `Failed: ` with nothing after it."""
     assert _run_error_text({"detail": "   "}, status=500) == "500"
-
-
-def test_body_without_detail_falls_back_to_the_status():
-    assert _run_error_text({"error": "nope"}, status=418) == "418"

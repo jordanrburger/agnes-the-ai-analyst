@@ -260,7 +260,7 @@ function PendingChip({
         {onRetry && entry.state === 'error' && entry.commentId && (
           <Button
             type="button"
-            variant="outline"
+            variant="secondary"
             aria-label={'Retry ' + entry.file.name}
             onClick={() => onRetry(entry.key)}
           >
@@ -408,7 +408,7 @@ export function IssueDetailSheetBody({
         {errors.length > 0 && (
           <section className="tw:flex tw:flex-col tw:gap-2">
             <h3 className="tw:text-sm tw:font-semibold">Recent errors</h3>
-            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:break-anywhere">
+            <ul className="tw:flex tw:flex-col tw:gap-1 tw:font-mono tw:text-xs tw:wrap-anywhere">
               {errors.map((line, index) => (
                 <li key={index}>{line}</li>
               ))}

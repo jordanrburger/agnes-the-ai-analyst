@@ -24,7 +24,7 @@ import {
   LEAVER_FACET_KEY,
   LEAVER_FACET_VALUE,
   leaverText,
-  matchesAgent,
+  agentSearchText,
   PENDING_UNREADABLE_TEXT,
   WAITING_FACET_KEY,
   WAITING_FACET_VALUE,
@@ -32,7 +32,7 @@ import {
 import type { AdminAgentRow } from '../../../features/admin-agents/types'
 
 const SUBTITLE =
-  "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
+  "Every agent people have built on this instance, whoever owns it. An agent works within its owner's access, plus anything an admin granted it directly — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves."
 
 const QUERY_KEY = ['admin-agents'] as const
 const LEAVERS_ONLY: FacetSelection = { [LEAVER_FACET_KEY]: [LEAVER_FACET_VALUE] }
@@ -202,9 +202,8 @@ function AdminAgentsRoute() {
                 tone="warn"
                 id="adm-ag-leavers"
                 action={{
-                  label: 'Show only these →',
+                  label: 'Show only these',
                   href: '/admin/agents?owner=left',
-                  variant: 'primary',
                 }}
               >
                 {leaverText(inventory.leaver_count, inventory.leaver_tokens)}
@@ -215,10 +214,10 @@ function AdminAgentsRoute() {
       }
       intro={
         <p className="apg-sec-desc">
-          An agent reaches only what its owner can reach, narrowed to what the owner attached —
-          sharing one with a group lends the owner's access, never the group's. Change who can use
-          an agent on <a href="/admin/access">Access</a>; the agent itself is edited by its owner on
-          their own Agents page.
+          An agent reaches what its owner can, narrowed to what the owner attached, plus anything an
+          admin granted it directly. Someone it's shared with gets answers with their own access,
+          limited to the agent's. Change who can use an agent on <a href="/admin/access">Access</a>;
+          the agent itself is edited by its owner on their own Agents page.
         </p>
       }
       sections={
@@ -237,7 +236,7 @@ function AdminAgentsRoute() {
             placeholder: 'Search agents, owners…',
             value: term,
             onChange: setTerm,
-            matches: matchesAgent,
+            searchText: agentSearchText,
           }}
           facets={{
             label: 'Filter agents',

@@ -20,7 +20,7 @@ with a named message. Waiting without a signal and a deadline is never right.
 python3 scripts/dev/pr_next_step.py <N>          # verdict, state, next step
 python3 scripts/dev/pr_next_step.py <N> --json   # the same, for a script
 python3 scripts/dev/pr_next_step.py <N> --ship   # the person wants this change shipped: a draft may go ready
-python3 scripts/dev/pr_next_step.py <N> --watch  # re-check every minute until it is not WAIT
+python3 scripts/dev/pr_next_step.py <N> --watch  # re-check every minute until the state changes or it is not WAIT
 ```
 
 You rarely start it by hand. A `PostToolUse` hook (`.claude/settings.json`,
@@ -29,8 +29,11 @@ and `.codex/hooks.json` through `scripts/codex_hook.py`) runs it after every
 verdict in your context. A PR opened without `--draft` also gets a reminder
 that it is now on its way to merge, and how to put it back in draft. When the verdict is WAIT, start `--watch` in the
 background and let it wake you: it checks once a minute and exits as soon as
-the verdict is ACT, ESCALATE or DONE, or after 60 minutes of WAIT, so it
-always ends. When it stops on the 60-minute limit it says so: do not start
+the state changes (`ci-pending` to `awaiting-queue` to `in-queue` each wake
+you) or the verdict is ACT, ESCALATE or DONE, so it always ends. A new WAIT
+means start it again. A WAIT with a deadline is watched until the deadline
+passes, when it escalates or moves on (`devin-settling` moves on); one without
+a deadline stops after 60 minutes in the same state and says so: do not start
 another watch, tell the human. Do not end your turn on a WAIT without it.
 The hooks run the script with the repository's `.venv` Python when there is
 one, since it needs Python 3.11 or newer.
@@ -66,6 +69,7 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `closed` | DONE | `state == CLOSED` | Nothing, unless it was closed by mistake. |
 | `conflicts` | ACT | `mergeable == CONFLICTING` | `git fetch origin && git merge origin/main`, resolve, push. |
 | `ci-failed` | ACT | any check on the head is FAILURE, ERROR, CANCELLED, TIMED_OUT, ACTION_REQUIRED or STARTUP_FAILURE | See *Red CI* below. Auto-merge never gets past a red required check, so arming it or waiting for approval does nothing. |
+| `release-cut-ejected` | ESCALATE | a `release-cut` PR the merge queue took out for any reason but a conflict | Read the merge-group run. A cut goes back in by a person's hand (`gh pr merge <N> --merge`), never armed auto-merge. Tell the human you work for. |
 | `queue-ejected-checks` | ACT | last `RemovedFromMergeQueueEvent.reason == failed_checks`, after the last push | Read the merge-group run (`gh run list --workflow ci.yml --event merge_group --limit 5`). The ejection turns auto-merge off (seen on #3796, Agent guidance: wait, act or escalate on a PR). Your change: fix and push; the classifier leads you back to arming it. Not your change: name the failing test in the PR body and arm it again: `gh pr merge <N> --merge --auto`. |
 | `queue-ejected-conflict` | ACT | reason `merge_conflict` | Merge `origin/main`, resolve, push. |
 | `queue-ejected-manual` | ESCALATE | any other reason | Someone took it out on purpose. Do not re-queue; ask the human you work for. |
@@ -83,11 +87,16 @@ anything, so nothing merges half-fixed. The classifier leads you back to
 | `devin-security-verdict` | ESCALATE | Devin's latest verdict says `Devin Review: N security issue`, and no current approval came after it | The bridge never approves on a security verdict, and resolving threads does not clear it. Ask a teammate to review the fix and approve. |
 | `devin-verdict-unthreaded` | ESCALATE | Devin's latest verdict lists issues, no Devin thread comes from a review at that commit, and no current approval came after it | The findings are not where the thread rules can see them. Read the review, fix and push, or ask a teammate to review and approve. |
 | `ci-pending` | WAIT 60 min | required `test` or `docker-build` not finished | Wait. `test` takes 6–29 min; shards time out at 45. The 60 min count from each pending required check's own start (from the push before it starts), so a re-run gets its own hour and a stalled check is not hidden by one that started later. After that: escalate (a run parked in `queued` or `action_required` needs a maintainer). |
+| `approval-needs-human` | ESCALATE | not approved, and the author is a bot or not an organization member (GraphQL `author.__typename` is not `User`, or `authorAssociation` is not `MEMBER`/`OWNER`) | The bridge never approves such a PR, so do not wait for it. Ask a teammate to review and approve. A release cut never gets here: `release-cut-unapproved` comes first. |
 | `bridge-stalled` | ESCALATE | not approved and the bridge's newest *successful* scheduled run is over 30 min old | The bridge is a 10-minute cron; it has stopped or every run fails. Tell the human you work for. |
 | `awaiting-approval` | WAIT 30 min | Devin done, its threads settled, not yet approved | The bridge approves on its next poll (seen: 8–19 min). After 30 min: read its log for your PR (below), then escalate. |
+| `release-cut-conflicts` | ESCALATE | a `release-cut` PR conflicts with `main`, or the merge queue ejected it on a conflict | A conflicting cut is closed and re-dispatched, never resolved by hand. Tell the human you work for. |
+| `release-cut-armed` | ACT | a `release-cut` PR has auto-merge armed and is not queued | A cut is queued by a person, never by armed auto-merge, which a force-push would inherit. Disarm it: `gh pr merge <N> --disable-auto`. |
+| `release-cut-unapproved` | WAIT 30 min | a `release-cut` PR, not approved | `release-cut-approve.yml` approves a cut, not the Devin bridge, and only that approval starts the cut's CI, which GitHub parks (`action_required`) for a bot-opened PR. So this comes before the CI states: a parked check is not red CI. After 30 min from the last push: look at its runs; without its `RELEASE_CUT_APPROVE_TOKEN` a person approves the cut and starts its CI. |
 | `stacked-armed` | ACT | the PR sits on another open PR's branch and auto-merge is armed (or it is queued) | Auto-merge would merge it into the parent's branch. Disarm it: `gh pr merge <N> --disable-auto`. |
 | `stacked` | WAIT | the PR's base is another open PR's head branch | CI does not run on it (`ci.yml` runs on PRs to `main` and `integration` only), so verify with the impacted lane locally. Follow the parent with this command; its verdict is this PR's deadline. When the parent merges, GitHub retargets this PR to `main`, CI runs, and the normal states apply. |
 | `base-without-parent` | ESCALATE | the base is not the default branch and no open PR has it as its head | Nothing will retarget it. Ask the human you work for whether it should land on that base or be retargeted to `main`. |
+| `release-cut-to-queue` | ESCALATE | the PR carries the `release-cut` label, is approved and green, and is neither armed nor queued | A person queues a cut (`gh pr merge <N> --merge`), never armed auto-merge, which a force-push would inherit. Tell the human you work for. |
 | `auto-merge-off` | ACT | approved, Devin done, required checks green, auto-merge not armed | `gh pr merge <N> --merge --auto`. |
 | `in-queue` | WAIT 60 min | `mergeQueueEntry` present | The queue tests `main` + your PR and merges. Seen: 13–54 min. After 60 min: escalate. |
 | `awaiting-queue` | WAIT 15 min | auto-merge armed, approved and green, not in the queue | The queue picks it up. After 15 min: escalate. |
@@ -133,8 +142,8 @@ gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$
 (the app) analyses a push, posts findings and resolves its own threads. The
 bridge (`devin-clean-approves.yml`, a cron in this repo) only reads what Devin
 left — the latest verdict and whether every Devin thread is resolved — and
-approves or dismisses. The `devin-*` states are about Devin; `bridge-stalled`
-and `awaiting-approval` are about the bridge.
+approves or dismisses. The `devin-*` states are about Devin; `bridge-stalled`,
+`approval-needs-human` and `awaiting-approval` are about the bridge.
 
 **The bridge's approval** is a review `APPROVED` by `github-actions[bot]`
 whose body starts "Approved for an organization member's pull request on
@@ -152,7 +161,9 @@ gh run view <run-id> --log | grep '#<N>:'
 ```
 
 A PR by a bot or an outside collaborator is never approved by the bridge; it
-needs a human approval.
+needs a human approval, which is `approval-needs-human`. The bridge itself
+decides membership from the repository's outside collaborators;
+`authorAssociation` gives the same answer and only routes the PR to a person.
 
 **Ejection reasons** are only in GraphQL (`RemovedFromMergeQueueEvent.reason`);
 the REST timeline shows `removed_from_merge_queue` with no reason.

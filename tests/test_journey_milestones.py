@@ -42,15 +42,6 @@ def test_first_asked_is_marked_server_side_at_the_persist():
     assert len(calls) == 2, f"expected both persist paths to mark it, found {len(calls)}"
 
 
-def test_the_browser_is_no_longer_the_only_writer():
-    """The client-side write may stay — it is the fast path that ticks the row
-    without waiting for a reload — but it must not be the ONLY one, which is
-    what made the milestone surface-dependent."""
-    from app.services import journey
-
-    assert hasattr(journey, "mark_journey_by_email")
-
-
 def test_mark_journey_by_email_never_raises_into_the_caller(monkeypatch):
     """It runs inside the chat persist. A bookkeeping failure there must cost an
     onboarding tick, never the message the user actually sent."""

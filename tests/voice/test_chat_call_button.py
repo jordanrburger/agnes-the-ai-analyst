@@ -42,3 +42,4 @@ def test_chat_page_has_no_call_button_without_voice(monkeypatch):
     html = _page(monkeypatch, enabled=False, ready=False)
     assert 'id="chat-call-btn"' not in html
     assert 'id="ag-voice-config"' not in html
+

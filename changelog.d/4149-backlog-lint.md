@@ -1,0 +1,2 @@
+### Internal
+- `scripts/backlog/lint_issue.py` lints a GitHub issue against the `check: lint` rules of the backlog `rules.yml`: title, type, area and allowlisted labels, Priority and Effort fields, readiness label, header line, required sections per kind, EARS criteria, Done-when checklist, sweep table, parent and the agent footer. It reads an issue with `--issue N` (read-only `gh`) or a draft from `--title`/`--body-file`/`--kind`, prints one JSON report and exits 1 when an `error` rule fails, 2 on a missing or invalid rules file.

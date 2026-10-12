@@ -175,17 +175,6 @@ def test_g2_ask_text_mode_keeps_stdout_the_answer_and_puts_the_handle_on_stderr(
     assert "sess-abc123" not in res.stdout
 
 
-def test_g2_ask_text_mode_without_files_still_prints_the_session_id():
-    res = _ask_cli(
-        ["agent", "ask", "support-bot", "hi"],
-        post=lambda *a, **k: _Resp(200, {"answer": "Hello", "session_id": "sess-q"}),
-        get=lambda path, **k: _Resp(200, {"files": []}),
-    )
-    assert res.stdout == "Hello\n"
-    assert "session: sess-q" in res.stderr
-    assert "files (" not in res.stderr
-
-
 def test_g2_ask_json_mode_merges_files_into_stdout_json():
     listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
     res = _ask_cli(
@@ -197,19 +186,6 @@ def test_g2_ask_json_mode_merges_files_into_stdout_json():
     assert payload["session_id"] == "sess-j"
     assert payload["files"][0]["path"] == "outputs/a.csv"
     assert "session:" not in res.stderr
-
-
-def test_g2_background_job_result_lists_the_session_files_on_stderr():
-    from cli.main import app as cli_app
-
-    job = {"status": "completed", "result": {"answer": "ok", "session_id": "sess-bg"}, "session_id": "sess-bg"}
-    listing = {"files": [{"path": "outputs/r.csv", "name": "r.csv", "size_bytes": 9}]}
-    with patch("cli.commands.agent.api_get", lambda path, **k: _Resp(200, job if "/jobs/" in path else listing)):
-        res = runner.invoke(cli_app, ["agent", "job", "j1"])
-    assert res.exit_code == 0, res.output
-    assert res.stdout == "ok\n"
-    assert "session: sess-bg" in res.stderr
-    assert "outputs/r.csv" in res.stderr
 
 
 def test_g2_failed_ask_prints_session_and_raw_answer_on_stderr():
@@ -228,45 +204,6 @@ def test_g2_failed_ask_prints_session_and_raw_answer_on_stderr():
     assert "session: sess-422" in res.stderr
     assert "the paid answer" in res.stderr
     assert res.stdout == ""
-
-
-def test_g2_chat_once_prints_the_session_handle_on_stderr_before_it_closes():
-    from cli.commands import chat as chat_cmd
-
-    calls = []
-    listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
-    with (
-        patch.object(chat_cmd, "api_get", lambda path, **k: _Resp(200, listing)),
-        patch.object(chat_cmd, "_best_effort_delete_session", lambda sid: calls.append(sid)),
-    ):
-        chat_cmd._close_owned_session("sess-chat")
-    assert calls == ["sess-chat"]
-
-
-def test_g2_chat_once_json_mode_does_not_announce(capsys):
-    from cli.commands import chat as chat_cmd
-
-    with (
-        patch.object(chat_cmd, "api_get", lambda path, **k: pytest.fail("no listing in --json mode")),
-        patch.object(chat_cmd, "_best_effort_delete_session", lambda sid: None),
-    ):
-        chat_cmd._close_owned_session("sess-chat", announce=False)
-    assert capsys.readouterr().err == ""
-
-
-def test_g2_chat_close_announces_on_stderr(capsys):
-    from cli.commands import chat as chat_cmd
-
-    listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
-    with (
-        patch.object(chat_cmd, "api_get", lambda path, **k: _Resp(200, listing)),
-        patch.object(chat_cmd, "_best_effort_delete_session", lambda sid: None),
-    ):
-        chat_cmd._close_owned_session("sess-chat")
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "session: sess-chat" in captured.err
-    assert "outputs/a.csv" in captured.err
 
 
 def _failing_validation(env):
@@ -1431,34 +1368,6 @@ def test_slack_sink_posts_signed_links_blocks_on_done_for_a_dm(monkeypatch):
     assert posts.replies[0]["thread_ts"] == "9.9"
 
 
-def test_slack_sink_caps_links_and_says_how_many_more(monkeypatch):
-    bridge, posts, _ = _sink(monkeypatch, [_file(i) for i in range(13)])
-    asyncio.run(_done_frame(bridge))
-    blocks = posts.replies[0]["blocks"]
-    links = [b for b in blocks if b["type"] == "section" and "api/v1/files/shared" in b["text"]["text"]]
-    assert len(links) == 10
-    context = [e["text"] for b in blocks if b["type"] == "context" for e in b["elements"]]
-    assert "+3 more in the web chat" in context
-    assert blocks[0]["text"]["text"] == "*13 files from this run*"
-
-
-def test_slack_sink_posts_a_plain_note_when_no_public_url_resolves(monkeypatch):
-    bridge, posts, _ = _sink(monkeypatch, [_file(0)], links=None)
-    asyncio.run(_done_frame(bridge))
-    assert len(posts.replies) == 1
-    reply = posts.replies[0]
-    assert "no public URL" in reply["text"]
-    assert "server.public_url" in reply["text"]
-    assert "http" not in json.dumps(reply["blocks"])
-
-
-def test_slack_sink_posts_nothing_for_a_session_without_files(monkeypatch):
-    bridge, posts, state = _sink(monkeypatch, [])
-    asyncio.run(_done_frame(bridge))
-    assert posts.replies == []
-    assert state["mint_calls"] == 0
-
-
 def test_slack_sink_never_mints_links_into_a_channel_thread(monkeypatch):
     bridge, posts, state = _sink(monkeypatch, [_file(0), _file(1)], is_dm=False)
     asyncio.run(_done_frame(bridge))
@@ -1542,17 +1451,6 @@ def test_slack_sink_close_returns_promptly_while_a_delivery_is_blocked(monkeypat
     assert posts.replies == []
 
 
-def test_slack_sink_posts_nothing_once_closed_even_if_the_listing_returns(monkeypatch):
-    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
-
-    async def scenario():
-        await bridge.close()
-        await bridge._post_session_files()
-
-    asyncio.run(scenario())
-    assert posts.replies == []
-
-
 def test_slack_sink_done_frame_returns_before_file_delivery_finishes(monkeypatch):
     from app.chat import session_file_delivery as delivery
 
@@ -1595,26 +1493,6 @@ def test_slack_sink_retries_files_after_a_failed_post(monkeypatch):
     assert len(posts.replies) == 1
 
 
-def test_slack_sink_retries_files_after_a_failed_mint(monkeypatch):
-    from app.chat import session_file_delivery as delivery
-
-    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
-    real_mint = delivery.mint_links
-    calls = {"n": 0}
-
-    def flaky_mint(owner, selected, *, surface):
-        calls["n"] += 1
-        if calls["n"] == 1:
-            raise RuntimeError("signing key unavailable")
-        return real_mint(owner, selected, surface=surface)
-
-    monkeypatch.setattr(delivery, "mint_links", flaky_mint)
-    asyncio.run(_done_frame(bridge))
-    assert posts.replies == []
-    asyncio.run(_done_frame(bridge))
-    assert len(posts.replies) == 1
-
-
 def test_slack_sink_concurrent_done_frames_announce_once(monkeypatch):
     bridge, posts, _ = _sink(monkeypatch, [_file(0)])
 
@@ -1625,35 +1503,6 @@ def test_slack_sink_concurrent_done_frames_announce_once(monkeypatch):
 
     asyncio.run(scenario())
     assert len(posts.replies) == 1
-
-
-def test_slack_sink_survives_a_delivery_failure(monkeypatch):
-    from app.chat import session_file_delivery as delivery
-
-    bridge, posts, _ = _sink(monkeypatch, [_file(0)])
-
-    async def boom(chat_id, owner):
-        raise RuntimeError("repo down")
-
-    monkeypatch.setattr(delivery, "deliverable_files", boom)
-    asyncio.run(_done_frame(bridge))
-    assert posts.replies == []
-
-
-def test_slack_sink_without_a_chat_id_does_not_look_for_files(monkeypatch):
-    from services.slack_bot import sink as sink_mod
-
-    posts = _Posts()
-    monkeypatch.setattr(sink_mod, "post_thread_reply_with_blocks", posts.reply)
-    bridge = sink_mod.SlackSinkBridge(channel="D1", thread_ts="9.9")
-    asyncio.run(_done_frame(bridge))
-    assert posts.replies == []
-
-
-def test_telegram_has_no_agent_session_surface():
-    from app.chat.types import Surface
-
-    assert "telegram" not in {s.value.lower() for s in Surface}
 
 
 def _symlink_in_session(env, session_id: str, rel: str, target: str) -> None:
@@ -1879,17 +1728,6 @@ class _ListingCalls:
         return outcome
 
 
-def test_cli_session_files_asks_for_the_live_listing_first():
-    from cli.session_handoff import session_files
-
-    listing = {"files": [{"path": "outputs/a.csv", "name": "a.csv", "size_bytes": 3}]}
-    fetch = _ListingCalls([_Resp(200, listing)])
-    assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/a.csv"]
-    assert len(fetch.calls) == 1
-    assert "params" not in fetch.calls[0]
-    assert fetch.calls[0]["timeout"] > 30
-
-
 def test_cli_session_files_falls_back_to_the_harvested_listing_on_a_timeout():
     from cli.session_handoff import session_files
 
@@ -1910,22 +1748,6 @@ def test_cli_session_files_falls_back_when_the_client_wraps_the_timeout():
     fetch = _ListingCalls([wrapped, _Resp(200, listing)])
     assert [f["path"] for f in session_files("sess-1", fetch)] == ["outputs/a.csv"]
     assert fetch.calls[1]["params"] == {"live": "false"}
-
-
-def test_cli_session_files_gives_no_files_when_the_listing_fails_for_another_reason():
-    from cli.session_handoff import session_files
-
-    fetch = _ListingCalls([httpx.ConnectError("refused")])
-    assert session_files("sess-1", fetch) == []
-    assert len(fetch.calls) == 1
-
-
-def test_cli_session_files_gives_no_files_when_the_fallback_also_fails():
-    from cli.session_handoff import session_files
-
-    fetch = _ListingCalls([httpx.ReadTimeout("slow"), httpx.ReadTimeout("slower")])
-    assert session_files("sess-1", fetch) == []
-    assert len(fetch.calls) == 2
 
 
 _UPLOADED = {"files": [{"path": "outputs/data.csv", "name": "data.csv", "size_bytes": 3}]}

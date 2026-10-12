@@ -5,7 +5,6 @@ import {
   Modal,
   Select,
   Separator,
-  StatusDot,
   TextInput,
   Toggle,
   Tooltip,
@@ -24,9 +23,9 @@ import {
 } from '@keboola/design/icons'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { plural } from '../artifacts-preview/format'
-import { T } from '../artifacts-preview/styles'
-import type { ArtifactPatch, ArtifactRowData } from '../artifacts-preview/types'
+import { plural } from './format'
+import { T } from './styles'
+import type { ArtifactPatch, ArtifactRowData } from './types'
 import { DialogHost } from '../../patterns/DialogShell'
 import { KEYS, type FiltersApi } from './api'
 import { ArtifactSharing, readerAccessText } from './ArtifactSharing'
@@ -40,6 +39,8 @@ import {
 } from './columns'
 import type { TagCount } from './TagsField'
 import { TagsField } from './TagsField'
+import { StateView } from '../../patterns/StateView'
+import { STATUS_INK } from '../../theme/status-ink'
 
 export interface DrawerVersion {
   number: number
@@ -249,22 +250,22 @@ function StatusValue({
   const trashed = row.status === 'trashed'
   const current = pending ?? (row.status === 'final' ? 'final' : 'draft')
   const label = trashed ? 'In trash' : current === 'final' ? 'Final' : 'Draft'
-  const dot = (
-    <StatusDot status={trashed ? 'warning' : current === 'final' ? 'success' : 'neutral'} />
+  const text = (
+    <span style={STATUS_INK[trashed ? 'warning' : current === 'final' ? 'success' : 'neutral']}>
+      {label}
+    </span>
   )
   if (!canEdit || trashed)
     return (
       <span className="tw:inline-flex tw:items-center tw:gap-1.5" style={VALUE_INSET}>
-        {dot}
-        {label}
+        {text}
       </span>
     )
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
         <Button type="button" variant="invisible" size="small" aria-label={`Status: ${label}`}>
-          {dot}
-          {label}
+          {text}
           <ChevronDown aria-hidden size={14} style={{ color: T.textMuted }} />
         </Button>
       </DropdownMenu.Trigger>
@@ -380,11 +381,7 @@ function CommentsActivity({ api, row }: { api: FiltersApi; row: ArtifactRowData 
         <MessageSquare aria-hidden size={14} style={{ color: T.textMuted }} />
         {plural(count, 'open comment')}
       </span>
-      {comments.isPending && (
-        <span className="tw:text-sm" style={{ color: T.textMuted }}>
-          Loading comments…
-        </span>
-      )}
+      {comments.isPending && <StateView state="loading" message="Loading comments…" />}
       {threads.length > 0 && (
         <ul
           aria-label="Latest open comments"
@@ -612,7 +609,7 @@ export function ArtifactDrawer({
             </Button>
           )}
           {shareable && (
-            <Button type="button" variant="outline" size="small" onClick={openShare}>
+            <Button type="button" variant="secondary" size="small" onClick={openShare}>
               Share
             </Button>
           )}

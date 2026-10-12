@@ -33,6 +33,13 @@ DUCKDB_ONLY_TABLES: set[str] = {
     # machine migrator skips them deliberately.
     "cli_auth_codes",
     "memory_mining_consent",
+    "knowledge_items",
+    "knowledge_contradictions",
+    "knowledge_item_relations",
+    "verification_evidence",
+    "knowledge_votes",
+    "knowledge_item_user_dismissed",
+    "knowledge_item_domains",
 }
 
 

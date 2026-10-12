@@ -556,22 +556,6 @@ def _shared_app_client_cls():
 
 @pytest.fixture
 def seeded_app_both(state_backend, tmp_path, monkeypatch, _shared_seeded_app):
-    """Backend-parametrized TestClient with seeded admin + analyst users.
-
-    Drop-in for tests that want to verify endpoint behaviour identically
-    against DuckDB and Postgres. Returns the same dict shape as the
-    legacy ``seeded_app`` fixture (client + token strings + env), with
-    one extra key ``backend`` for diagnostic assertions.
-
-    - The app is the session-shared one (``_shared_seeded_app``); the backend,
-      DATA_DIR, seed and TestClient are per test.
-    - The client cannot be entered as a context manager (no lifespan), and the
-      ``/uploads`` mount points at the DATA_DIR of whichever test built the app
-      (``tests/test_shared_app_uploads_binding.py``); use ``seeded_app_both_fresh``
-      for either.
-    - Teardown restores ``app.state`` and clears ``dependency_overrides``, as
-      ``seeded_app`` does.
-    """
     result = _seed_both(state_backend, tmp_path, monkeypatch)
     app, pristine_state = _shared_seeded_app
     yield {"client": _client_for(app, _shared_app_client_cls()), **result}
@@ -707,6 +691,9 @@ def cli_client_both(seeded_app_both, monkeypatch):
     # through the patched `get_client` above, so leaving them alone is correct.
     import sys as _sys
 
+    for _fn in (_v2_get, _v2_post, _v2_delete, _v2_put):
+        _fn._cli_client_fixture_replacement = True
+
     _cmd_patches = {
         "api_get_json": _v2_get,
         "api_post_json": _v2_post,
@@ -716,7 +703,8 @@ def cli_client_both(seeded_app_both, monkeypatch):
     for _mod_name, _mod in list(_sys.modules.items()):
         if _mod_name.startswith("cli.commands.") and _mod is not None:
             for _attr, _replacement in _cmd_patches.items():
-                if getattr(_mod, _attr, None) is _v2_originals[_attr]:
+                _bound = getattr(_mod, _attr, None)
+                if _bound is _v2_originals[_attr] or getattr(_bound, "_cli_client_fixture_replacement", False):
                     monkeypatch.setattr(_mod, _attr, _replacement)
 
     runner = CliRunner()

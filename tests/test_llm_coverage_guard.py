@@ -37,7 +37,6 @@ COVERED_MODULES = [
     "app/api/mcp_builder.py",
     "app/api/package_builder.py",
     "app/api/semantic_model_builder.py",
-    "services/corporate_memory/tagger.py",
     "src/knowledge_digests.py",
     "src/table_autodoc.py",
     "app/api/ontology.py",

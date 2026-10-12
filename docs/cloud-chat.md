@@ -270,6 +270,20 @@ session — unpause + reattach under docker, a fresh engine connection by
 chat id under kai-agent — and any in-progress turn output is replayed to
 the new WebSocket so mid-turn reconnects are seamless.
 
+**Silent sockets.** A socket can stay `OPEN` in the browser after the path to
+the server has gone (a half-open TCP connection after a network change or a
+laptop sleep), so no `close` event ever starts that reconnect. The page sends
+`{type: "ping"}` when the socket opens and every 20 s; both conversation
+routes answer that socket with an unsequenced
+`{type: "pong", turn_in_flight}` from `ChatManager.is_turn_in_flight`. A ping
+left unanswered for 45 s (90 s while a turn is in flight and the socket has
+not delivered a frame yet) means the socket is dead. Two pongs in a row saying
+no turn is in flight, while the page still shows one running and has no send
+waiting for its `user_message_ack`, mean the socket is alive but the page
+missed the turn's end. Either way the page drops the socket and runs the
+ordinary reconnect, whose ticket, `ready` frame and history check bring the
+transcript and the working state back in line.
+
 **Active-time cap.** `chat.max_session_seconds` counts only time the
 session is ACTIVE (not the wall-clock including paused intervals), so
 pausing does not burn the session's allotted active time.
@@ -451,11 +465,14 @@ install offline, and therefore possible.
 
 ### Corporate memory in a chat session
 
-A knowledge item that is approved, marked **required** and whose domain is
-granted to one of the caller's groups reaches their session as
-`.claude/rules/km_<id>.md`, with the optional (approved) tier rolled up into
-`km_approved.md` — the directory Claude Code loads at session start. The
-selection is the body of `GET /api/memory/bundle`
+The memory items that reach the caller (an active item whose audience
+includes them and that sits in a memory domain granted to them, see
+[`corporate-memory-v2.md`](corporate-memory-v2.md) → *Delivery (M3)*) reach
+their session as `.claude/rules/km_approved.md`, the core set within the
+bundle's token budget — the directory Claude Code loads at session start.
+There is no Required tier and no per-item `km_<id>.md` any more, and while
+`corporate_memory_v2` is off nothing is written. The selection is the body
+of `GET /api/memory/bundle`
 (`app.api.memory.build_agent_bundle`), so a sandbox never receives an item the
 caller's own `agnes pull` would not, and the rendering is the module
 `agnes pull` renders through (`src/memory_rules.py`), so a note reads
@@ -472,7 +489,7 @@ not write, so a revoked item leaves the sandbox. Co-drive sessions get none
 answer for a session several people drive) and reach the library through the
 intersection-gated `knowledge_search`. Before #2293 neither provider delivered
 these files at all — `agnes pull` was the only writer, and the sandbox is told
-never to run it, so "required" was inert on the surface most users are on.
+never to run it.
 
 ### Data overview
 
@@ -565,7 +582,7 @@ mode `auto` nothing asks; the line reads "Remembered" with a Remove
 (`{"action": "archive"}`). The composer's notebook button sets `memory_off`
 when the first message creates the session.
 
-The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` is reserved for suggesting it to everyone and is refused with `organization_scope_unavailable` until that ships.
+The tool and the REST route also take `scope`: `personal` (the default) saves the note for the user, and `organization` proposes a fact for everyone: with the confirm line the user chooses **Save for me** or **Suggest for everyone**, which queues it for review; through the REST route it is queued for review directly. It is refused with `organization_scope_unavailable` while corporate memory is off or the backend is DuckDB.
 
 Two ways to be without it: the user's default agent in
 `memory_write_mode: off` (nothing proposed, nothing loaded; notes are kept),
@@ -1206,7 +1223,13 @@ Requirements and semantics:
   sandbox infrastructure and credentials, `HOST_BROKER_MCP_URL` for the
   instance's MCP tool surface (paired with `kai.broker_mcp_enabled`, see
   `docs/feature-flags.md`). `ANTHROPIC_API_KEY` on the Agnes server is still
-  required: the engine's LLM traffic rides `/api/broker/anthropic`.
+  required: the engine's LLM traffic rides `/api/broker/anthropic`. The chat
+  model is the engine's `LLM_MODEL_NAME` (Agnes ships `claude-opus-5-5`; the
+  `customer-instance` module writes it from `kai_agent_model`, and an
+  `LLM_MODEL_NAME` entry in `kai_agent_env` overrides it). Unset, the engine's
+  own older default wins; the `/admin/server-config` overview shows the model
+  the last chat turn ran on and warns when it is outside
+  `connectors/llm/factory.py::CURRENT_CLAUDE_MODELS`.
 - **`HOST_BROKER_GIT_URL=<server>/api/broker/git`** is the engine's `git`
   egress upstream (the git broker for agents — see
   [`agent-credentials.md`](agent-credentials.md#git-broker)). The
@@ -2058,9 +2081,42 @@ chat turn a recorded thing instead of an in-memory one. See
   Idle sessions and sessions parked with no unfinished turn keep today's pause.
   If the drain budget runs out first, the quiesce flag and the sandbox
   reference stay and the next owner finishes the recovery.
+- **Stop.** `POST /api/chat/sessions/{chat_id}/turns/cancel` is a thin adapter
+  onto the same verified-stop machinery as the agent-run cancel, not a second
+  lifecycle. It records a stop request on each named turn (and flags the turn's
+  chat `agent_runs` row in the same transaction), then signals the executing
+  turn with its turn id through a signal-only path: one targeted cancel frame to the runner, no `cancelled` broadcast and no transcript row, so retries repeat nothing and the page keeps showing the answer as running until proof. The request is `requested` and stays so until the turn's
+  evidence reaches `verified` after the request: its `done` with executor-end
+  proof, a dispatch refused before the write, or a verified termination of its
+  sandbox. Confirmation is its own write-once timestamp and never rewrites the
+  outcome, so an answer persisted before `done` stays `completed` and the stop is
+  confirmed later. A provider that cannot verify termination (kai-agent) never
+  confirms from a teardown; only an engine-reported executor end does. The
+  scheduled sweep re-signals an unconfirmed request three times with backoff and
+  then escalates, only through the quiesce barrier: in one transaction it checks
+  that the request is unresolved, that the target is the executing turn by
+  execution state, that this gateway owns the chat (or acquires it when the lease
+  lapsed), and that the session's sandbox is the one recorded when the turn was
+  dispatched. A teardown that could not be verified leaves the session dead but protected from cleanup, and the next sweep resumes the same pending quiesce for that sandbox and turn without a browser reconnect; the session is removed under the same lock that ran the teardown. Turn-end harvesting is quiesced and outputs are harvested before the sandbox is destroyed, as for a session delete. The budget is bounded: an in-flight harvest gets the larger share, and if it still has not finished it is cancelled (its gate released) with a warning, so files it had not uploaded yet are lost by design rather than letting a slow harvest delay the teardown. Known limitation: after a stop is exhausted without proof that the sandbox stopped, the reaper does nothing to that session. It stays registered and protected with its sandbox, one warning is logged per session, and the sandbox remains until the user reconnects (the pending quiesce is processed first) or the gateway restarts; reclaiming it from the reaper needs a fenced sandbox-identity design and is tracked as a follow-up. After a verified teardown the handle is released without a second provider call. A request that nothing could act on for an hour reports `unconfirmed` too, and an explicit new Stop on a turn that is still executing starts a fresh bounded cycle. The sweep is bounded (six attempts that actually delivered a signal or escalation: three signals, then escalation attempts; a sweep that could not resolve the owner spends none), after which the request reports `unconfirmed` ("Stop not confirmed"), keeps the outcome and can still be confirmed by later verified evidence; an ended turn is never escalated into a sandbox that may be idle or reused. A pending quiesce for the same sandbox is adopted by whichever owner holds the chat now, after the target and sandbox are re-checked. Late `done` frames that name an already-ended turn upgrade its evidence by turn id; such a frame is always consumed, never counted as the executing turn's completion, and its write is retried a few times in the background. Any check failing leaves the request `requested` and destroys
+  nothing, so a delayed escalation can never reach a later turn or a replacement
+  sandbox. A queued target is never escalated; the runner drops it unstarted.
+  Turns of the destroyed sandbox that were delivered behind the target end as
+  `interrupted` (`stopped_with_previous`), turns never written to the runner as
+  `not_answered`, and the target as `stopped` unless it already has an outcome.
 - **Reading.** `GET /api/chat/sessions/{chat_id}/status?turn_ids=a,b` returns,
   next to the running indicator, every pending turn and the turns asked for,
   so a page can learn how a turn it showed ended.
+- **Stop without durable turns.** A conversation durable turns do not track
+  stops over its socket: `{type: "cancel"}` cancels whatever turn runs, and the
+  server answers that socket with an unsequenced `cancel_result` frame naming
+  `ChatManager.cancel`'s outcome (`delivered`, `published`, `no_runner`, …).
+  Both web Stops pass `running_only`: a session whose runner owes no `done`
+  answers `not_running` and gets no `cancelled` frame or transcript row.
+  When the socket is not open, or neither `cancel_result` nor the turn's end
+  arrives within five seconds, the page posts `turns/cancel` with an empty
+  `turn_ids`, which sends the same untargeted cancel from the server and reports
+  its `signal`. The page always shows the result: "Stop sent", "Nothing is
+  running to stop" or "Stop not confirmed".
 
 ## Known limitations (v1)
 

@@ -62,7 +62,7 @@ function LinkButton({
   children,
 }: {
   href: string
-  variant: 'primary' | 'outline'
+  variant: 'primary' | 'secondary'
   children: ReactNode
 }) {
   return (
@@ -97,7 +97,7 @@ const ACTIONS: Record<GuideKind, ReactNode> = {
   ),
   flea: (
     <>
-      <LinkButton href="/marketplace/guide/curated" variant="outline">
+      <LinkButton href="/marketplace/guide/curated" variant="secondary">
         How curated publishing works →
       </LinkButton>
       <LinkButton href="/store/new" variant="primary">

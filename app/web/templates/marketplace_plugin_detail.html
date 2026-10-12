@@ -329,7 +329,7 @@
     .plugin-detail .use-cases-grid { grid-template-columns: 1fr; }
   }
   .plugin-detail .use-case-card {
-    border: 1px solid var(--border); border-radius: 10px;
+    border: 1px solid var(--border); border-radius: var(--ds-radius-card);
     padding: 14px 16px;
     background: var(--surface-alt);
     display: flex; flex-direction: column; gap: 8px;
@@ -533,7 +533,7 @@
   .plugin-detail .inner-card {
     display: flex; flex-direction: column;
     background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 10px; overflow: hidden; cursor: pointer;
+    border-radius: var(--ds-radius-card); overflow: hidden; cursor: pointer;
     transition: all 0.15s ease; text-decoration: none; color: inherit;
   }
   .plugin-detail .inner-card:hover {
@@ -643,8 +643,7 @@
   .plugin-detail .substruct table { width: 100%; border-collapse: collapse; font-size: 13px; }
   .plugin-detail .substruct th {
     text-align: left;
-    font-size: 11px; font-weight: 600; color: var(--text-secondary);
-    text-transform: uppercase; letter-spacing: 0.5px;
+    font-size: 12px; font-weight: 500; color: var(--ds-text-muted);
     padding: 8px 10px; border-bottom: 1px solid var(--border);
   }
   .plugin-detail .substruct td {

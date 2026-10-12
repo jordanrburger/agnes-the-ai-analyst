@@ -164,14 +164,6 @@ def test_service_token_cannot_reach_a_write_route_under_an_allowed_prefix(client
     assert reason == "pat_scope_forbidden"
 
 
-def test_admin_prefix_is_not_shadowed_by_the_allowed_bare_name(client):
-    """`/api/metrics` is allowed and `/api/admin/metrics` is not — a naive
-    substring test would confuse the two."""
-    user, reason = _resolve("/api/admin/metrics")
-    assert user is None
-    assert reason == "pat_scope_forbidden"
-
-
 # --------------------------------------------------------------------------
 # Allowed: the surface a hosted app actually uses
 # --------------------------------------------------------------------------

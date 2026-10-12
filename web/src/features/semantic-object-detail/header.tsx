@@ -1,0 +1,90 @@
+import { Button } from '@keboola/design'
+import type { DetailHeader, PageHeaderFact } from '../../patterns'
+import { modelHref } from './links'
+import type { SemanticObjectDetail } from './types'
+
+function status(detail: SemanticObjectDetail): DetailHeader['status'] {
+  if (!detail.is_imported) return undefined
+  if (detail.sync_mode === 'detached') {
+    return {
+      label: 'Detached',
+      color: 'amber-inverse',
+      hint: `Imported from ${detail.source_label} and no longer kept in sync with it.`,
+    }
+  }
+  return {
+    label: 'Read-only',
+    hint: `Imported from ${detail.source_label}. Change it in the source, not here.`,
+  }
+}
+
+function count(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
+
+function specificFacts(detail: SemanticObjectDetail): PageHeaderFact[] {
+  if (detail.dataset) {
+    const fields = detail.dataset.fields
+    const keys = fields.filter((f) => f.role === 'Primary key').map((f) => f.name)
+    return [
+      { label: 'Fields', value: String(fields.length) },
+      { label: 'Primary key', value: keys.length > 0 ? keys.join(', ') : 'None' },
+    ]
+  }
+  if (detail.metric) {
+    const dialects = detail.metric.expressions.map((e) => e.dialect)
+    return [{ label: 'Dialects', value: dialects.length > 0 ? dialects.join(', ') : 'None' }]
+  }
+  if (detail.relationship) {
+    return [{ label: 'Join columns', value: String(detail.relationship.from_columns.length) }]
+  }
+  if (detail.constraint) {
+    return [
+      { label: 'Severity', value: detail.constraint.severity || 'warning' },
+      { label: 'Type', value: detail.constraint.constraint_type || '—' },
+      { label: 'Applies to', value: count(detail.constraint.metrics.length, 'metric') },
+    ]
+  }
+  if (detail.glossary) {
+    return [{ label: 'See also', value: String(detail.glossary.see_also.length) }]
+  }
+  return []
+}
+
+function facts(detail: SemanticObjectDetail): PageHeaderFact[] {
+  const list: PageHeaderFact[] = [
+    { label: 'Source', value: detail.is_imported ? detail.source_label : 'Created in Agnes' },
+  ]
+  if (detail.is_imported && detail.sync_mode !== 'detached') {
+    list.push({ label: 'Sync', value: 'Synced' })
+  }
+  list.push(...specificFacts(detail), {
+    label: 'AI context',
+    value: detail.ai ? 'Declared' : 'None',
+  })
+  return list
+}
+
+export function objectHeader(
+  detail: SemanticObjectDetail,
+  isAdmin: boolean,
+  modelId?: string,
+): DetailHeader {
+  return {
+    eyebrow: detail.object_type_label,
+    title: detail.object_name,
+    subtitle: detail.description ?? undefined,
+    back: {
+      href: modelHref(detail.slug, detail.back_tab, modelId),
+      label: detail.model_name,
+    },
+    status: status(detail),
+    facts: facts(detail),
+    secondaryAction: detail.registry_href ? (
+      <Button asChild variant="secondary">
+        <a href={detail.registry_href}>Open in the metric registry</a>
+      </Button>
+    ) : undefined,
+    menu: isAdmin ? [{ label: 'Semantic layer health', href: '/admin/semantic-layer' }] : undefined,
+  }
+}

@@ -39,6 +39,7 @@ CURRENT_CLAUDE_MODELS: tuple[str, ...] = (
     "claude-opus-5-5",
     "claude-fable-5-1",
     "claude-sonnet-5",
+    "claude-haiku-5-5",
     "claude-haiku-4-5-20251001",
 )
 
@@ -59,6 +60,16 @@ def resolve_model_tier(tier: str) -> str:
     if tier.startswith("claude-"):
         return tier
     raise ValueError(f"Unknown model tier {tier!r}. Use one of {sorted(MODEL_TIERS)} or a concrete claude-* model ID.")
+
+
+def page_ai_key() -> str:
+    try:
+        from src.repositories import system_secrets_repo
+
+        return (system_secrets_repo().get("ai/api_key") or "").strip()
+    except Exception:
+        logger.warning("could not read the AI key saved in the vault (ai/api_key)", exc_info=True)
+        return ""
 
 
 def create_extractor(ai_config: dict) -> StructuredExtractor:
@@ -98,11 +109,13 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
             "Example:\n  ai:\n    provider: anthropic\n    api_key: ${ANTHROPIC_API_KEY}"
         )
 
-    provider = ai_config.get("provider")
+    provider = ai_config.get("provider") or (
+        "anthropic" if "anthropic_api_key" not in ai_config and page_ai_key() else None
+    )
 
     # Legacy format detection: anthropic_api_key present, no provider
     if not provider and "anthropic_api_key" in ai_config:
-        api_key = ai_config["anthropic_api_key"]
+        api_key = page_ai_key() or ai_config["anthropic_api_key"]
         _validate_api_key(api_key)
         model = ai_config.get("model", DEFAULT_MODEL)
         logger.info("Creating AnthropicExtractor (legacy config), model=%s", model)
@@ -131,7 +144,7 @@ def create_extractor(ai_config: dict) -> StructuredExtractor:
         logger.info("Creating VertexExtractor, project=%s, region=%s, model=%s", project_id, region, model)
         return VertexExtractor(project_id=project_id, region=region, model=model)
 
-    api_key = ai_config.get("api_key", "")
+    api_key = page_ai_key() or ai_config.get("api_key", "")
     _validate_api_key(api_key)
     model = ai_config.get("model", DEFAULT_MODEL)
 
@@ -235,6 +248,9 @@ def create_extractor_from_env_or_config(
     """
     if ai_config:
         return create_extractor(ai_config)
+
+    if saved_key := page_ai_key():
+        return AnthropicExtractor(api_key=saved_key, model=model or DEFAULT_MODEL)
 
     anthropic_key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
     llm_key = os.environ.get("LLM_API_KEY", "").strip()

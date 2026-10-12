@@ -12,6 +12,9 @@ export type DataAppSecretSetResult = components['schemas']['DataAppSecretSetOut'
 export type DataAppSecretUnsetResult = components['schemas']['DataAppSecretUnsetOut']
 export type DataAppDeployment = components['schemas']['DataAppDeploymentOut']
 export type DataAppDeploymentsList = components['schemas']['DataAppDeploymentsOut']
+export type DataAppFile = components['schemas']['DataAppFileOut']
+export type DataAppFilesList = components['schemas']['DataAppFilesOut']
+export type DataAppFilePutResult = components['schemas']['DataAppFilePutOut']
 
 export interface DataAppReadiness {
   state: string

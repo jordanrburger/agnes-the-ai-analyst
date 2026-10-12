@@ -12,7 +12,7 @@
 {% set page_hero_eyebrow = "Content" %}
 {% set page_hero_title = "Agents" %}
 {% set page_hero_plain = True %}
-{% set page_hero_subtitle = "Every agent people have built on this instance, whoever owns it. An agent runs on its owner's access, never on its own — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves." %}
+{% set page_hero_subtitle = "Every agent people have built on this instance, whoever owns it. An agent works within its owner's access, plus anything an admin granted it directly — so this is where to see what a person's agents reach, who can use them, and what to do when that person leaves." %}
 
 {% block head_extra %}
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
@@ -82,8 +82,9 @@
   <span class="apg-sechead__count" id="adm-ag-summary">{{ inventory.total }} agent{{ '' if inventory.total == 1 else 's' }} · {{ inventory.owners }} owner{{ '' if inventory.owners == 1 else 's' }}</span>
 </div>
 <p class="apg-sec-desc">
-  An agent reaches only what its owner can reach, narrowed to what the owner attached — sharing one with a group
-  lends the owner's access, never the group's. Change who can use an agent on <a href="/admin/access">Access</a>;
+  An agent reaches what its owner can, narrowed to what the owner attached, plus anything an admin granted it
+  directly. Someone it's shared with gets answers with their own access, limited to the agent's. Change who can
+  use an agent on <a href="/admin/access">Access</a>;
   the agent itself is edited by its owner on their own Agents page.
 </p>
 
@@ -102,7 +103,7 @@
     <button type="button" class="fbar-filter__btn" id="adm-ag-filter-btn" aria-haspopup="true" aria-expanded="false">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"/></svg>
       Filter
-      <span class="fbar-filter__n" hidden>0</span>
+      <span class="fbar-filter__n" hidden></span>
     </button>
     <div class="fbar-menu fbar-menu--cats" id="adm-ag-filter-menu" role="menu" aria-label="Filter agents" hidden>
       {% for cat_key, cat_label, options in [
@@ -154,7 +155,7 @@
         <th>Agent</th>
         <th title="The person whose access this agent runs on">Owner</th>
         <th title="How much of the owner's access the agent can reach">Reach</th>
-        <th title="Groups granted this agent — they use it on the owner's access">Who can use it</th>
+        <th title="Groups granted this agent — each member uses it with their own access, limited to the agent's">Who can use it</th>
         <th title="Agent tokens still live for this agent">Tokens</th>
         <th class="adm-ag-cell--act">Actions</th>
       </tr>
@@ -213,7 +214,7 @@
           {% if not r.shares_known %}<span class="adm-ag-muted" title="The grants table could not be read">Unknown</span>
           {% elif r.shares %}
             <a href="/admin/access" title="{{ r.shares | map(attribute='group') | join(', ') }}">{% if r.shares | length == 1 %}{{ r.shares[0].group }}{% else %}{{ r.shares | length }} groups{% endif %}</a>
-            {% if r.owner_state == 'deactivated' %}<small class="adm-ag-muted" title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted"> · paused while the owner is deactivated</small>{% endif %}
+            {% if r.owner_state == 'deactivated' %}<small class="adm-ag-muted" title="A shared agent depends on its owner's account; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted"> · paused while the owner is deactivated</small>{% endif %}
           {% else %}<span class="adm-ag-muted">Owner only</span>{% endif %}
         </td>
         <td class="adm-ag-num" data-live-tokens="{{ r.live_tokens }}" data-owner-email="{{ r.owner_email or '' }}">
