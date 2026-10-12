@@ -187,7 +187,7 @@ def repos(pg_engine, monkeypatch):
 
 
 @pytest.fixture
-def svc(repos, store, limits):
+def svc(repos, store, limits, live):
     from src.artifacts.service import ArtifactsService
     from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
     from src.repositories.design_systems_pg import DesignSystemsPgRepository
@@ -207,6 +207,7 @@ def svc(repos, store, limits):
             "upload_grace_seconds": 900,
         },
         design_systems_repo=DesignSystemsPgRepository(engine),
+        live_data=live,
     )
 
 
@@ -1012,6 +1013,16 @@ def _replace_head_queries(svc, repos, pub, queries) -> dict:
         queries=queries,
     )
     return repos["pub"].get(pub["id"])
+
+
+def test_a_shared_artifact_refuses_a_version_whose_tables_its_account_cannot_read(svc, repos, access):
+    pub = _artifact(svc, repos, mode="shared")
+    access.denied.add(("svc", "orders"))
+    with pytest.raises(ArtifactError) as exc:
+        _replace_head_queries(svc, repos, pub, [QUERIES[1]])
+    assert exc.value.code == "identity_cannot_read" and exc.value.status == 409
+    assert exc.value.extra["tables"] == ["orders"]
+    assert repos["pub"].get(pub["id"])["head_version"] == pub["head_version"]
 
 
 def test_a_query_the_head_no_longer_has_is_not_servable(svc, repos, live):

@@ -491,6 +491,7 @@ class ArtifactsService:
         limits: dict,
         config: dict,
         design_systems_repo: Any = None,
+        live_data: Any = None,
     ) -> None:
         self.repo = repo
         self.comments = comments_repo
@@ -501,6 +502,15 @@ class ArtifactsService:
         # it, and injecting it keeps the service constructible in a test that
         # has no repository factory wired up.
         self._design_systems = design_systems_repo
+        self._live_data = live_data
+
+    @property
+    def live_data(self) -> Any:
+        if self._live_data is None:
+            from src.artifacts.live_data import live_data_service
+
+            self._live_data = live_data_service()
+        return self._live_data
 
     @property
     def design_systems(self) -> Any:
@@ -1208,6 +1218,8 @@ class ArtifactsService:
         manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
+        elif artifact.get("data_mode") == "shared" and artifact.get("data_identity_user_id"):
+            self._require_identity_reads(artifact["data_identity_user_id"], manifest)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -1781,6 +1793,7 @@ class ArtifactsService:
                         hint="pick a service account with an artifact audience, or use the viewer mode",
                     )
                 self._require_audience_covers(artifact_id, identity, actor)
+                self._require_identity_reads(identity, self._head_manifest(artifact))
             self.repo.set_data_settings(artifact_id, **patch)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
@@ -1800,6 +1813,29 @@ class ArtifactsService:
                 hint="a faster cadence would let every open tab re-query on its own schedule",
             )
         return seconds
+
+    def _head_manifest(self, artifact: dict) -> Manifest | None:
+        head = artifact.get("head_version")
+        if head is None:
+            return None
+        version = self.repo.get_version(artifact["id"], int(head))
+        return self._inherited_queries(version) if version else None
+
+    def _require_identity_reads(self, identity_user_id: str, manifest: Manifest | None) -> None:
+        if manifest is None or not manifest.queries:
+            return
+        missing = self.live_data.tables_unreadable_by(identity_user_id, manifest)
+        if missing:
+            identity = self.live_data.users.get_by_id(identity_user_id) or {}
+            name = identity.get("name") or identity.get("email") or identity_user_id
+            raise ArtifactError(
+                "identity_cannot_read",
+                409,
+                f"the backing account {name} cannot read: {', '.join(missing)}",
+                hint="ask an admin to give the account access to these tables (a data package granted to "
+                "one of its groups), or pick another account",
+                extra={"tables": missing},
+            )
 
     def _require_audience_covers(self, artifact_id: str, identity_user_id: str, actor: Any = None) -> None:
         from src.artifacts.audience import audience_covers
@@ -2280,9 +2316,7 @@ class ArtifactsService:
         level = self._level(actor, artifact)
         user_id = self._user_id(actor, required=False)
         own_id = self._comment_author_id(actor)
-        open_for_you = (
-            bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
-        )
+        open_for_you = bool(user_id) and may_comment(level, artifact) and artifact.get("status") != "trashed"
         if may_see_all_comments(level, artifact):
             rows = self.comments.list_threads(
                 artifact_id, version_number=version_number, status=status, kind=kind, origin=origin

@@ -1335,6 +1335,16 @@ data the same way; the `artifacts-refresh` job re-checks the rule too before
 it runs anything. `viewer` mode and `none` have nothing to check — a
 `viewer` refresh runs as the reader themselves, never a service account.
 
+**The account must read the queried tables.** Switching an artifact to
+`shared` (`PUT …/data-settings`), and publishing a version of an artifact
+that is already `shared`, also checks that the backing account can read
+every table the queries use (`can_access_table` as the account, the same
+check the refresh makes). Otherwise the write is refused with `409
+identity_cannot_read` and `tables` naming what the account cannot read,
+instead of being accepted and every refresh then failing on access. The
+fix is an admin's: grant the account a data package carrying those tables
+through one of its groups.
+
 **What an `audience_exceeded` refusal says.** Every refusal a person can act
 on — the sharing PUT, `PUT …/data-settings`, `PATCH` of `instance_audience`,
 `PUT …/visibility`, and an Admin's ownership transfer — carries who is not

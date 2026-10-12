@@ -1103,6 +1103,20 @@ class LiveDataService:
             return certified_entries.resolve_for_run(query)
         return verified_metrics.resolve_for_run(query, clock)
 
+    def tables_unreadable_by(self, identity_user_id: str, manifest: Manifest | None) -> list[str]:
+        identity = self.users.get_by_id(identity_user_id) or {"id": identity_user_id}
+        missing: list[str] = []
+        for query in manifest.queries if manifest is not None else ():
+            try:
+                tables = self._query_table_ids(query)
+            except Exception:  # noqa: BLE001
+                missing.append(f"{query.name} (its tables could not be resolved)")
+                continue
+            for table_id in tables:
+                if table_id not in missing and not self._can_read(identity, table_id):
+                    missing.append(table_id)
+        return missing
+
     def _query_table_ids(self, query: Any) -> list[str]:
         if query.metric is not None or query.certified is not None:
             tables = query.pinned_tables
