@@ -142,7 +142,7 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
         {q.multiSelect && <span className="question-panel__hint">Select all that apply</span>}
         <div className="question-panel__options">
           {q.multiSelect ? (
-            <div role="group" aria-labelledby={questionId} className="question-panel__list">
+            <div key={step} role="group" aria-labelledby={questionId} className="question-panel__list">
               {q.options.map((o, i) => (
                 <div key={i} className="question-panel__row">
                   <Checkbox
@@ -165,6 +165,7 @@ export function QuestionPanel({ title, questions, brand, onSubmit, onSkip }: Pro
             </div>
           ) : (
             <RadioGroup
+              key={step}
               orientation="vertical"
               aria-labelledby={questionId}
               value={picked[0] ?? null}

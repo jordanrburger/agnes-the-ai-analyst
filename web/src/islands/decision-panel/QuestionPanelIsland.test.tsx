@@ -191,4 +191,19 @@ describe('answers and events', () => {
     expect(asOpen({ requestId: 'x', questions: [], recordSlot: slot })).toBeNull()
     expect(asOpen({ requestId: 'x', questions: [DECISION] })).toBeNull()
   })
+
+  it('takes the same option position on two questions in a row', async () => {
+    const user = setup()
+    open('q-same', [
+      { question: 'First?', multiSelect: false, options: [{ label: 'a1' }, { label: 'a2' }] },
+      { question: 'Second?', multiSelect: false, options: [{ label: 'b1' }, { label: 'b2' }] },
+    ])
+    await user.click(screen.getAllByRole('radio')[0]!)
+    await act(async () => {
+      vi.advanceTimersByTime(300)
+    })
+    expect(screen.getByText('Second?')).toBeTruthy()
+    await user.click(screen.getAllByRole('radio')[0]!)
+    expect((screen.getByRole('button', { name: 'Submit' }) as HTMLButtonElement).disabled).toBe(false)
+  })
 })
