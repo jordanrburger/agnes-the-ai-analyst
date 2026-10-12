@@ -8,6 +8,7 @@ from typing import Any
 from scripts.bench_memory import cbb_score
 from scripts.bench_memory.cbb_ask import ARM_NAMES
 from scripts.bench_memory.cbb_corpus import ANNOTATION, IN_AUDIENCE
+from scripts.bench_memory.cbb_run import DEFAULT_JUDGE
 from scripts.bench_memory.report import _interval
 from scripts.bench_memory.run import read_jsonl
 
@@ -146,7 +147,7 @@ def _answers(ctx: Any, funnel: dict, matches: dict, decisions: list[dict]) -> di
     if not answers:
         return None
     judge_model = ctx.settings.judge_model
-    legacy_judge = ctx.state.judge_model or judge_model
+    legacy_judge = ctx.state.judge_model or DEFAULT_JUDGE
     rows_judged = [
         r for r in read_jsonl(run_dir / "judged.jsonl") if (r.get("judge_model") or legacy_judge) == judge_model
     ]
@@ -319,7 +320,12 @@ def _answer_lines(result: dict[str, Any]) -> list[str]:
         ),
         f"- Wrong M3 answers by the first stage that failed: {json.dumps(answers['first_failed'])}",
         *(
-            [f"- Verdicts with no recorded judge, counted as `--judge-model`'s: {answers['verdicts_without_judge']}"]
+            [
+                (
+                    f"- Verdicts with no recorded judge, counted as the default judge's (`{DEFAULT_JUDGE}`): "
+                    f"{answers['verdicts_without_judge']}"
+                )
+            ]
             if answers.get("verdicts_without_judge")
             else []
         ),

@@ -16,6 +16,7 @@ from scripts.bench_memory.run import _reap_until
 
 AUTO_SETTINGS = {"min_distinct_users": 1, "check_runs_per_arm": 1, "check_daily_budget_usd": 20.0}
 IMPROVE_ROUNDS = 6
+DEFAULT_JUDGE = "claude-opus-5-5"
 STATE_FILE = "state.json"
 
 
@@ -89,7 +90,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-dir", type=Path, default=None, help="default: .bench-runs/cbb/<tier>-<policy>")
     parser.add_argument("--instance-dir", type=Path, default=Path(".bench-runs/instance"))
     parser.add_argument("--base-url", default="http://127.0.0.1:8765")
-    parser.add_argument("--judge-model", default="claude-opus-5-5")
+    parser.add_argument("--judge-model", default=DEFAULT_JUDGE)
     parser.add_argument("--max-usd", type=float, default=40.0, help="stop before a step whose estimate passes this")
     parser.add_argument(
         "--check-timeout-s", type=float, default=2700.0, help="auto: the longest an epoch drives the memory checks"
