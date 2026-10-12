@@ -1,0 +1,64 @@
+{
+  "issue": 3993,
+  "title": "Collection page: Search and Save changes buttons do not submit (duplicate type attribute from ds.button attrs)",
+  "body": "## Problem\n\nOn a collection page (`/library/<slug>`), clicking **Search** in the Files section does nothing. Pressing Enter in the search box works.\n\nThe button renders as:\n\n```html\n<button type=\"button\" class=\"btn btn-secondary btn-sm\" type=\"submit\">Search</button>\n```\n\nThe `ds.button` macro (`app/web/templates/_components.html:44`) writes `type=\"button\"` from its own `type` parameter (default `'button'`). The caller then adds `type=\"submit\"` through `attrs`. The browser uses the first `type` attribute, so the button never submits the form.\n\n## Affected calls (on `main`)\n\n- `app/web/templates/library_detail.html:361`: `ds.button(\"Search\", …, attrs='type=\"submit\"')`. This is the Files search. It is broken since d6af0d0af90 (2026-09-02).\n- `app/web/templates/library_detail.html:325`: `ds.button(\"Save changes\", …, attrs='type=\"submit\" id=\"lib-edit-save\"')`. This is the collection edit form. Check whether its JS submit listener still fires; with `type=\"button\"`, it does not get a submit event from a click.\n\nCheck all other templates for the same pattern: `git grep -n \"attrs=.*type=\" app/web/templates`.\n\n## Fix\n\n1. Pass `type='submit'` as the macro parameter, not inside `attrs`.\n2. Make the mistake impossible or make CI fail on it. Options:\n   - the macro refuses `type=` inside `attrs` (raise during render);\n   - or a template test that fails on `attrs` containing `type=`.\n3. Add a test that the rendered Search button has exactly one `type` attribute, equal to `submit`.\n\n## How it was found\n\nFound during E2E testing of Folder Reindex (#3892) on agnes.keboola.dev. The server side works: `GET /library/folder-reindex-e2e?q=<SharePoint folder link>` renders the folder filter and the \"Reindex folder\" button. Only the click on Search fails.\n",
+  "kind": "bug",
+  "inherits": null,
+  "issue_type": null,
+  "labels": [
+    "bug"
+  ],
+  "state": "closed",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [
+    "tomasfejfar"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Cause",
+    "Acceptance criteria",
+    "Out of scope",
+    "Code pointers",
+    "Related"
+  ],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "fail",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "B1-repro": "fail",
+    "B2-cause": "fail",
+    "B3-regression-ac": "pass",
+    "B4-version": "pass"
+  },
+  "reasons": {
+    "C1-title-format": "Title is 110 characters, over 72 (14 words after the colon).",
+    "C2-title-outcome": "Names the symptom (buttons do not submit) and its cause, not the end state.",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "No other open issue on ds.button emitting a duplicate type attribute.",
+    "C11-no-sensitive-data": "Mentions only the internal dev instance; No credentials, client names or personal data.",
+    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (bug) stay in the allowlist.",
+    "B1-repro": "Says clicking Search does nothing, but has no numbered steps and no explicit expected behaviour.",
+    "B2-cause": "No Cause section; the mechanism with `_components.html:44` sits under Problem.",
+    "B3-regression-ac": "Fix asks for a CI guard and a test that the button has one type attribute (not under an Acceptance criteria heading).",
+    "B4-version": "Says it is on main and names the commit that introduced it (d6af0d0af90)."
+  }
+}

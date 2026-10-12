@@ -1,0 +1,62 @@
+{
+  "issue": 4127,
+  "title": "UX principle: `disabled-says-why` — a disabled action explains itself",
+  "body": "## Problem\n\nOn `main` (2026-10-12) 69 files under `web/src/routes` + `web/src/features` set `disabled={…}`; 26 of them have no tooltip, `title` or reason nearby (a coarse heuristic — some may explain it in surrounding copy). A greyed-out button with no reason leaves a person guessing whether they lack permission, something is running, or input is missing.\n\n## Draft rule (`disabled-says-why`)\n\n> A disabled action says why it is disabled (missing permission, an operation in progress, missing input). An action the person can never take is not shown at all.\n\n## Enforcement sketch\n\n- A `disabledReason` prop on the button patterns that renders the tooltip; `disabled` without a reason becomes a type error or a lint failure in `routes/`/`features/`.\n- Exemption: a submit button disabled only while its own request is pending (the spinner is the reason).\n\n## Open questions\n\n- Hide vs disable for permission-gated actions: always hide, or disable with \"Ask an admin\" when the person can request access?\n\n\nContext: candidate UX principle for the registry proposed in #3905 (`docs/ux-principles/`). The Rule wording below is a draft and needs product-owner confirmation before it lands. Enforcement follows the registry ladder: pattern first, then a CI guard with a shrink-only exemption list, `review only` last.\n",
+  "kind": "feature",
+  "inherits": null,
+  "issue_type": null,
+  "labels": [
+    "enhancement"
+  ],
+  "state": "open",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [
+    "Mystypix"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Why",
+    "Acceptance criteria",
+    "Out of scope",
+    "Related"
+  ],
+  "expected": {
+    "C1-title-format": "pass",
+    "C2-title-outcome": "pass",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "F1-why": "fail",
+    "F2-ears": "fail",
+    "F3-no-solution-lockin": "pass",
+    "F4-feature-label": "n/a"
+  },
+  "reasons": {
+    "C2-title-outcome": "Names the end state: a disabled action explains itself.",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "Builds on the registry proposed in #3905; no other issue proposes this rule.",
+    "C11-no-sensitive-data": "No credentials, client names or personal data.",
+    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (enhancement) stay in the allowlist.",
+    "F1-why": "Gives the problem and a measurement (26 of 69 files), but no user role, only 'a person'.",
+    "F2-ears": "No acceptance criteria in EARS form.",
+    "F3-no-solution-lockin": "The disabledReason prop is offered as a sketch; hide vs disable is left as an open question.",
+    "F4-feature-label": "Not part of an active feature in features.yml."
+  }
+}

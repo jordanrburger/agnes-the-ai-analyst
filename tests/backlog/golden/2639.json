@@ -1,0 +1,64 @@
+{
+  "issue": 2639,
+  "title": "Session analysis cadence is minutes-only and capped at a day — accept durations like \"1 day\" / \"1 week\"",
+  "body": "## What we have\n\nThe session-analysis cadence is one integer of minutes: `session_analysis.interval_minutes`, resolved in [`app/instance_config.py:2544`](https://github.com/keboola/agnes-the-ai-analyst/blob/main/app/instance_config.py#L2544) as `(default 60, lo 5, hi 1440)` and turned into a scheduler row by `_session_facets_schedule()` ([`services/scheduler/__main__.py:456`](https://github.com/keboola/agnes-the-ai-analyst/blob/main/services/scheduler/__main__.py#L456)).\n\nTwo consequences an operator hits immediately:\n\n- **Minutes are the only vocabulary.** Daily means typing `1440`; there is no `\"1 day\"`, `\"24h\"`, `\"1w\"`. The server-config field is declared `kind: \"int\"` ([`app/api/admin.py:1556`](https://github.com/keboola/agnes-the-ai-analyst/blob/main/app/api/admin.py#L1556)) and `/admin/session-analysis` renders the status as `N min` ([`app/web/templates/admin_session_analysis.html:840`](https://github.com/keboola/agnes-the-ai-analyst/blob/main/app/web/templates/admin_session_analysis.html#L840)) — so \"runs every 10080 min\" is what a weekly sweep would read as, if it were reachable at all.\n- **Anything slower than a day is unreachable.** The clamp ceiling is `1440`, so \"sweep once a week\" cannot be expressed. For a feature where every tick spends real LLM money, a weekly or twice-weekly cadence is a reasonable thing to want, and it is the one thing the knob cannot say.\n\n## What to change\n\nLet the cadence accept human durations — `1 day`, `12h`, `1 week`, `every 2d` — while an existing integer keeps meaning minutes.\n\nThe scheduler backend is **not** the blocker: `_seconds_to_schedule()` ([`services/scheduler/__main__.py:296`](https://github.com/keboola/agnes-the-ai-analyst/blob/main/services/scheduler/__main__.py#L296)) already emits `every 168h` for a week, and `is_table_due()` evaluates it correctly. The work is the operator-facing surface plus the clamp.\n\n## Open design questions (why this is an issue and not a drive-by fix)\n\n1. **Key name.** Re-typing `interval_minutes` to accept `\"1 week\"` makes the name lie. A new `session_analysis.interval` (string, duration) with `interval_minutes` kept as a deprecated alias is the cleaner shape, but it doubles the resolver's branches and the server-config panel's fields. Decide before writing code.\n2. **Where the parser lives.** `src/scheduler.py` already owns this repo's schedule grammar (`every Nm|Nh`, `daily HH:MM`, `cron …`) and its `INTERVAL_PATTERN` ([`src/scheduler.py:28`](https://github.com/keboola/agnes-the-ai-analyst/blob/main/src/scheduler.py#L28)) has no `d`/`w` unit. Adding `d`/`w` there benefits every schedule-string caller; a duration parser private to `instance_config` serves only this knob and grows a second grammar. Prefer the former unless extending the shared pattern has fallout worth avoiding.\n3. **The new ceiling, and what a long interval does to the backlog.** Raising the clamp past `1440` interacts with `max_conversations_per_run` (500/tick): a weekly sweep on a busy instance may never catch up, and the failure mode is a silently growing backlog, not an error. Whatever ceiling we pick should come with a decision about whether the page surfaces \"you are behind\".\n4. **Rejection vs. clamping.** The block's whole posture is \"a malformed value is clamped or defaulted, never raised\" — a scheduler tick must not die on a typo. `\"1 fortnight\"` therefore falls back to the default *silently* today. If a string knob keeps that posture, a typo'd cadence is invisible; the admin save path can validate loudly while the scheduler read stays forgiving.\n\n## Also in scope\n\n- `docs/session-analysis.md` is stale on this: its config table omits `interval_minutes` entirely, and [line 109](https://github.com/keboola/agnes-the-ai-analyst/blob/main/docs/session-analysis.md#L109) still claims `SCHEDULER_SESSION_FACETS_INTERVAL` is \"the **only** thing that sets the cadence\" — it has been an override, not the source, since the knob landed. Fix it in the same PR.\n- `config/instance.yaml.example` and the server-config hint text carry the bounds in prose; both move with the clamp.\n- Existing integer configs must keep working unchanged — that is the compatibility test to write first.\n",
+  "kind": "feature",
+  "inherits": null,
+  "issue_type": null,
+  "labels": [
+    "enhancement"
+  ],
+  "state": "open",
+  "has_parent": false,
+  "parent": null,
+  "sub_issue_count": 0,
+  "assignees": [
+    "ZdenekSrotyr"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Why",
+    "Acceptance criteria",
+    "Out of scope",
+    "Open questions",
+    "Related"
+  ],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "fail",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "F1-why": "fail",
+    "F2-ears": "fail",
+    "F3-no-solution-lockin": "pass",
+    "F4-feature-label": "n/a"
+  },
+  "reasons": {
+    "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
+    "C2-title-outcome": "Leads with the current limitation; the outcome comes only after the dash.",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "Searched 'interval_minutes'; no other open issue on the cadence.",
+    "C11-no-sensitive-data": "No credentials, client names or personal data.",
+    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (enhancement) stay in the allowlist.",
+    "F1-why": "No Why section; names the operator and the problem, but the only evidence is reasoning about LLM cost, not a report, metric or ask.",
+    "F2-ears": "No acceptance criteria in EARS form.",
+    "F3-no-solution-lockin": "Implementation choices (key name, parser location, ceiling) are posed as open design questions.",
+    "F4-feature-label": "Not part of an active feature in features.yml."
+  }
+}

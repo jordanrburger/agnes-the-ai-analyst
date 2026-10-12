@@ -1,0 +1,68 @@
+{
+  "issue": 3839,
+  "title": "Semantic annotations: route memory findings into source-owned semantic models",
+  "body": "Part of #3258, the corporate memory rebuild. It extends rebuild spec §5.10, where source gaps go to the source. Spec PR: #3821 (`docs/superpowers/specs/2026-10-08-semantic-layer-edits-from-findings-design.md`).\n\n## Why\nMemory clean-up on a pilot instance found data caveats that belong in the semantic model, not in memory items. Examples: placeholder values, a status code that doesn't mean what its name suggests, and planned-time rows inflating a plain sum of hours. Those models are source-owned, so Agnes refuses direct edits (`409 source_owned`), and the caveats had to be parked in a temporary memory item.\n\n## Proposal\n- **Semantic annotations:** an Agnes-owned layer of additions and corrections, merged into every read path and never deleted by a sync. The source wins when its text changes.\n- Each caveat is verified against live data with a fixed, read-only, cost-capped query before review.\n- Hard-coded counts are refused and replaced with a pointer to a metric or a query.\n- Edits can be exported to the source owner, and Agnes detects when upstream adopts them.\n- Writing back through the source comes later.\n\n## Status\n- [ ] Spec #3821 reviewed and merged\n- [ ] Amendments to #3273 §5.10 accepted or refused by the rebuild spec owner\n- [ ] Implementation plan\n",
+  "kind": "sub-issue",
+  "inherits": "feature",
+  "issue_type": null,
+  "labels": [
+    "enhancement"
+  ],
+  "state": "open",
+  "has_parent": true,
+  "parent": 3258,
+  "sub_issue_count": 1,
+  "assignees": [
+    "jordanrburger"
+  ],
+  "priority": null,
+  "effort": null,
+  "missing_sections": [
+    "Acceptance criteria",
+    "Out of scope",
+    "Open questions",
+    "Related"
+  ],
+  "expected": {
+    "C1-title-format": "fail",
+    "C2-title-outcome": "pass",
+    "C3-type": "fail",
+    "C4-area": "fail",
+    "C5-priority": "fail",
+    "C6-effort": "fail",
+    "C7-readiness": "fail",
+    "C8-header-line": "fail",
+    "C9-related": "fail",
+    "C10-no-duplicate": "pass",
+    "C11-no-sensitive-data": "pass",
+    "C12-labels-allowlist": "pass",
+    "C13-agent-footer": "n/a",
+    "S1-parent": "pass",
+    "S2-one-site": "pass",
+    "S3-area-consistent": "fail",
+    "F1-why": "fail",
+    "F2-ears": "fail",
+    "F3-no-solution-lockin": "pass",
+    "F4-feature-label": "fail"
+  },
+  "reasons": {
+    "C1-title-format": "Title is 77 characters, over 72 (7 words after the colon).",
+    "C2-title-outcome": "Names the outcome: findings land in the semantic models.",
+    "C3-type": "No issue type set; kind was inferred from labels and content.",
+    "C4-area": "No area:* label.",
+    "C5-priority": "Priority field is not set.",
+    "C6-effort": "Effort field is not set.",
+    "C7-readiness": "No ready:r0..r3 label.",
+    "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
+    "C9-related": "No '## Related' section.",
+    "C10-no-duplicate": "#4013 is its own sub-issue (slice 1 rulings), not a duplicate.",
+    "C11-no-sensitive-data": "Refers to 'a pilot instance' and generic caveats; No credentials, client names or personal data.",
+    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (enhancement) stay in the allowlist.",
+    "S2-one-site": "One feature: semantic annotations.",
+    "S3-area-consistent": "No area:* label to compare with the code it changes.",
+    "F1-why": "Why names the problem and the pilot evidence, but no user role.",
+    "F2-ears": "No acceptance criteria in EARS form.",
+    "F3-no-solution-lockin": "The design is in the linked spec PR #3821; the Proposal summarises it.",
+    "F4-feature-label": "Belongs to memory-rebuild (child of epic #3258) but has no feature:memory-rebuild label."
+  }
+}
