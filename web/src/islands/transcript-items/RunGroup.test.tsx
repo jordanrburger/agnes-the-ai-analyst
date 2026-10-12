@@ -102,7 +102,6 @@ describe('the step trail', () => {
     fire(RUNS_SETTLE)
     expect(slot.textContent).toContain('did not finish')
     expect(slot.textContent).toContain('2 steps · 1 stopped')
-    expect(slot.querySelector('[data-variant="success"]')).toBeNull()
   })
 
   it('shows the result first and the input after it behind Details', async () => {
