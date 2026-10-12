@@ -488,13 +488,17 @@ and `/api/admin/telemetry/identities`.
   transcripts, with cost and outcome, to review how people actually use
   {{ brand }}.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
-- [Corporate memory](/admin/corporate-memory): create the memory domains
-  that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed on
-  [Improvement](/admin/improvement), which also lists the memory items with
-  the conversations that used them, conflicts between items, gaps in the
-  semantic layer and open knowledge questions you can answer; the same
-  review is in the CLI as `agnes admin memory proposals`. See
+- [Improvement](/admin/improvement): what {{ brand }} learned from
+  conversations and proposes to change. Its Review tab lists each proposal
+  with the proposed statement, where the evidence came from, who the
+  knowledge is shared with, the check result and the next step; its
+  [Corporate memory](/admin/improvement/items) tab is the approved knowledge
+  itself, with the conversations that used each item. The other tabs are
+  conflicts between items, gaps in the semantic layer and open knowledge
+  questions you can answer; the same review is in the CLI as `agnes admin
+  memory proposals`. Memory domains are shared with groups on
+  [Access](/admin/access) and created, renamed, deleted and restored with
+  `agnes admin memory-domain`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

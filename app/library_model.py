@@ -2292,8 +2292,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         # A domain with KNOWN-zero content has nothing to opt
                         # into — same rule as the standalone page
                         # (_has_content): hidden unless the mandate itself is
-                        # required. Admins manage empty placeholders at
-                        # /admin/corporate-memory#domains.
+                        # required.
                         if n_items == 0 and e.requirement != "required":
                             continue
                         row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"

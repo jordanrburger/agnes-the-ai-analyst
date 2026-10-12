@@ -136,9 +136,7 @@
     {% endblock %}
     {# Pages that mount a chip-input opt in via the {% raw %}{{ super() }}{% endraw %} +
        {% raw %}{% block extra_scripts %}<script type="module" src="..."></script>{% endblock %}{% endraw %}
-       pattern. Was previously loaded globally here even though only
-       /admin/corporate-memory actually used it — pure waste on every
-       other admin/user page (#L85). #}
+       pattern. #}
     {% block extra_scripts %}{% endblock %}
     {% include "_app_scripts.html" %}
     {% block scripts %}{% endblock %}

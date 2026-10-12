@@ -542,7 +542,7 @@
     "tests/test_web_semantic_layer_browse.py": 1,
     "tests/test_web_skill_builder_save_path.py": 1,
     "tests/test_web_state_panel_macro.py": 1,
-    "tests/test_web_ui.py": 7,
+    "tests/test_web_ui.py": 6,
     "tests/test_welcome_template_renderer.py": 2,
     "tests/test_where_validator.py": 1
   },

@@ -34550,6 +34550,9 @@
             "title": "Revisions",
             "type": "array"
           },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -34590,6 +34593,7 @@
           "entities",
           "audience",
           "domain_ids",
+          "shared_with",
           "proposal_id",
           "updated_at",
           "revisions",
@@ -34661,6 +34665,9 @@
             "title": "Revision",
             "type": "integer"
           },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
           "statement": {
             "title": "Statement",
             "type": "string"
@@ -34701,6 +34708,7 @@
           "entities",
           "audience",
           "domain_ids",
+          "shared_with",
           "proposal_id",
           "updated_at"
         ],
@@ -35219,6 +35227,11 @@
             "title": "Evidence",
             "type": "array"
           },
+          "evidence_count": {
+            "default": 0,
+            "title": "Evidence Count",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -35254,6 +35267,16 @@
                 "type": "null"
               }
             ]
+          },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
+          "signal_kinds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signal Kinds",
+            "type": "object"
           },
           "statement": {
             "title": "Statement",
@@ -35314,6 +35337,7 @@
           "domain_ids",
           "conflict_item_ids",
           "support_distinct_users",
+          "shared_with",
           "directive_findings",
           "policy_decision",
           "decided_by",
@@ -35422,6 +35446,11 @@
               }
             ]
           },
+          "evidence_count": {
+            "default": 0,
+            "title": "Evidence Count",
+            "type": "integer"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -35457,6 +35486,16 @@
                 "type": "null"
               }
             ]
+          },
+          "shared_with": {
+            "$ref": "#/components/schemas/MemorySharedWithOut"
+          },
+          "signal_kinds": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Signal Kinds",
+            "type": "object"
           },
           "statement": {
             "title": "Statement",
@@ -35507,6 +35546,7 @@
           "domain_ids",
           "conflict_item_ids",
           "support_distinct_users",
+          "shared_with",
           "directive_findings",
           "policy_decision",
           "decided_by",
@@ -35781,6 +35821,48 @@
           "status"
         ],
         "title": "MemoryRow",
+        "type": "object"
+      },
+      "MemorySharedWithOut": {
+        "properties": {
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "everyone",
+              "groups",
+              "admins_only"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "narrowed_by": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Narrowed By",
+            "type": "array"
+          },
+          "unshared_domains": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unshared Domains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "groups",
+          "unshared_domains",
+          "narrowed_by"
+        ],
+        "title": "MemorySharedWithOut",
         "type": "object"
       },
       "MemorySignalOut": {
@@ -61947,46 +62029,15 @@
     },
     "/admin/corporate-memory": {
       "get": {
-        "description": "Memory domains admin \u2014 admin-only: create, edit, share and delete the\ndomains corporate memory items are grouped in.",
         "operationId": "corporate_memory_admin_admin_corporate_memory_get",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
         "responses": {
           "200": {
             "content": {
-              "text/html": {
-                "schema": {
-                  "type": "string"
-                }
+              "application/json": {
+                "schema": {}
               }
             },
             "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
           }
         },
         "summary": "Corporate Memory Admin",
