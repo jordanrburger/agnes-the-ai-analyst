@@ -1403,7 +1403,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/me/phone-pin": "phone.pin.read",
     "GET /api/me/phone-calls": "exempt:self",
     "GET /api/me/preferences/language": "exempt:self",
-    "GET /api/me/memory/notes": "exempt:self",
+    "GET /api/me/memory/notes": "agent.memory.list",
     # -- app.api.admin_source_connections --
     "GET /api/admin/source-connections": "exempt:ui_support",
     "GET /api/admin/source-connections/{connection_id}": "exempt:ui_support",

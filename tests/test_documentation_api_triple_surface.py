@@ -1202,7 +1202,8 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 _EXEMPT: dict[str, str] = {
     "/api/me/memory/notes/{memory_id}": (
         "taking a note out of use is the person's own curation, reached by `agnes memory notes remove`; no MCP "
-        "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory)"
+        "tool lists, edits or removes memory, as the memory rebuild ruled (an agent never curates its own memory), "
+        "which is also why `GET /api/me/memory/notes` has only `agnes memory notes list` while `remember` covers the POST"
     ),
     "/api/certification-requests/{request_id}/vote": (
         "voting is a person's signal of demand, reached by `agnes certification-request vote`; an agent that "

@@ -173,6 +173,8 @@ def _local_caller(authorization: str) -> tuple[dict[str, Any] | None, str | None
         return None, "not_a_chat_session", {}
     if not isinstance(user, dict) or isinstance(user, PRINCIPAL_TYPES) or str(user.get("id")) != str(claims.get("sub")):
         return None, "not_a_chat_session", claims
+    if (user.get("credential_surface") or "all") not in ("all", "stack"):
+        return None, "not_a_chat_session", claims
     user_id = str(user["id"])
     if not _may_chat(user_id):
         return None, "chat_not_granted", claims

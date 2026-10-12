@@ -271,9 +271,7 @@ class AgentMemoriesPgRepository:
     def update_content(self, id: str, content: str) -> bool:
         with self._engine.begin() as conn:
             updated = conn.execute(
-                sa.text(
-                    "UPDATE agent_memories SET content = :content WHERE id = :id AND status = 'active' RETURNING id"
-                ),
+                sa.text("UPDATE agent_memories SET content = :content WHERE id = :id AND status = 'active' RETURNING id"),
                 {"content": content, "id": id},
             ).first()
         return updated is not None

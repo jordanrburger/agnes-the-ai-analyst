@@ -8,22 +8,43 @@
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, field_validator
 
 from app.api.agent_memory import MemoryWriteRefused, current_memory_config, write_memory
 from app.api.agents_admin import MemoryListResponse, MemoryRow, _in_budget_ids, _serialize_memory
-from app.auth.dependencies import require_session_or_user_pat
+from app.auth.dependencies import is_chat_session_credential, require_session_or_user_pat
 from app.chat import user_memory
 from src.audit_helpers import log_safe
 from src.corporate_memory import explicit_capture
-from src.repositories import agent_memories_repo, agents_repo, client_sessions_repo
+from src.repositories import agent_memories_repo, agents_repo, client_sessions_repo, memory_signals_repo
 
 router = APIRouter(prefix="/api/me/memory", tags=["me-memory"])
 
-current_user = require_session_or_user_pat(allow_stack_surface=True)
+_session_or_user_pat = require_session_or_user_pat(allow_stack_surface=True)
+
+
+def current_user(request: Request, user: dict = Depends(_session_or_user_pat)) -> dict:
+    payload = getattr(request.state, "token_payload", None) or {}
+    from_sandbox_or_connector = (
+        getattr(request.state, "chat_session_id", None)
+        or is_chat_session_credential(request)
+        or payload.get("scope") == "mcp-oauth"
+    )
+    if from_sandbox_or_connector:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "sandbox_credential_not_allowed",
+                "message": "Memory Notes are written by the person, with their own token or an interactive "
+                "session, never from a chat sandbox or a connector token.",
+            },
+        )
+    return user
+
 
 CLIENTS = ("claude_code", "codex")
 _CLIENT_SESSION_ID = re.compile(r"[A-Za-z0-9_\-]{1,150}")
@@ -130,9 +151,14 @@ def write_personal_note(
     user_id = str(user["id"])
     client, client_session_id = _client_session(user_id, client, client_session_id)
     organization = scope == "organization"
-    if organization and not explicit_capture.organization_capture_available():
-        raise MemoryWriteRefused(501, "organization_scope_unavailable", _HINTS["organization_scope_unavailable"])
     cfg = current_memory_config()
+    if organization:
+        if not explicit_capture.organization_capture_available():
+            raise MemoryWriteRefused(501, "organization_scope_unavailable", _HINTS["organization_scope_unavailable"])
+        since = datetime.now(UTC) - timedelta(hours=1)
+        recent = memory_signals_repo().count_direct_since(origin="explicit_capture", user_id=user_id, since=since)
+        if recent >= cfg.agent_memory_writes_per_hour:
+            raise MemoryWriteRefused(429, "memory_rate_limited")
     written = write_memory(
         user_id=user_id,
         agent=agent,
@@ -147,6 +173,7 @@ def write_personal_note(
         confirm_line=True,
         client=client,
         client_session_id=client_session_id,
+        surface=surface,
     )
     repo = agent_memories_repo()
     result: dict[str, Any] = {
@@ -160,6 +187,7 @@ def write_personal_note(
         try:
             signal = explicit_capture.suggest_memory_note(note=note, user_id=user_id, content=None, cfg=cfg)
         except explicit_capture.SuggestRefused as exc:
+            repo.delete(written["id"])
             raise MemoryWriteRefused(exc.status_code, exc.code, _HINTS.get(exc.code)) from exc
         _audit_step(user_id, agent["id"], "agent.memory.suggest", written["id"], surface, signal_id=signal["id"])
         return {**result, "status": "suggested", "signal_id": signal["id"]}

@@ -1811,10 +1811,14 @@ async def update_agent_memory(
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
     if target["status"] == "suggested":
-        raise _err(409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook")
+        raise _err(
+            409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook"
+        )
 
     if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action")
+        raise _err(
+            400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action"
+        )
     if payload.action == "edit" and payload.content is None:
         raise _err(400, "content_required", "The edit action needs the new text")
     if payload.action == "approve" and payload.content is not None and target["status"] != "pending":

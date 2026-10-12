@@ -70,7 +70,7 @@ The same notes are used when you work with {{ brand }} from Claude Code or Codex
 agnes memory notes remove <id>
 ```
 
-A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes with the session each one came from. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, the command is refused and the agent stops asking.
+A fact for everyone goes through `agnes memory notes suggest` instead and waits for a reviewer, exactly like **Suggest for everyone** in the chat. `agnes memory notes list` shows what is saved, and the notes page at [/me/memories](/me/memories) shows the same notes. A note saved from your computer applies from your next conversation on every surface, the web chat included. With **Remember things about me** off, the command is refused and the agent stops asking.
 
 ## What it will not remember
 

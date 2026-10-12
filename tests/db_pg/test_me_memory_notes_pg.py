@@ -93,6 +93,16 @@ def test_remember_over_a_personal_token_writes_the_same_notebook_and_an_agent_to
     refused = laptop["client"].post("/api/me/memory/notes", json={"content": "x"}, headers=laptop["headers"])
     assert (refused.status_code, refused.json()["detail"]["code"]) == (403, "memory_writes_disabled")
 
+    from app.auth.jwt import create_access_token
+
+    sandbox = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "chat", "chat_session_id": "s1"})
+    connector = create_access_token("admin1", "admin@test.com", extra_claims={"scope": "mcp-oauth"})
+    for token in (sandbox, connector):
+        headers = {"Authorization": f"Bearer {token}"}
+        blocked = laptop["client"].post("/api/me/memory/notes", json={"content": "x"}, headers=headers)
+        assert (blocked.status_code, blocked.json()["detail"]["code"]) == (403, "sandbox_credential_not_allowed")
+        assert laptop["client"].get("/api/me/memory/notes", headers=headers).status_code == 403
+
 
 def test_suggesting_for_everyone_waits_for_organisation_capture(laptop, monkeypatch):
     import sqlalchemy as sa

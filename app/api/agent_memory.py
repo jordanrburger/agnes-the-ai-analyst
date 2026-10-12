@@ -246,9 +246,12 @@ def write_memory(
     confirm_line: bool = False,
     client: str | None = None,
     client_session_id: str | None = None,
+    surface: str | None = None,
 ) -> dict[str, Any]:
     audit_session_id = session_id or ""
-    provenance = {"client": client, "client_session_id": client_session_id} if client else {}
+    provenance: dict[str, Any] = {"client": client, "client_session_id": client_session_id} if client else {}
+    if surface:
+        provenance["surface"] = surface
 
     def refuse(
         status_code: int, code: str, *, hint: str | None = None, extra: dict[str, Any] | None = None
