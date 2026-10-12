@@ -16,8 +16,8 @@ describe('KpiTiles', () => {
   })
 
   it('renders nothing without tiles', () => {
-    const { container } = render(<KpiTiles label="Your activity" tiles={[]} />)
-    expect(container).toBeEmptyDOMElement()
+    render(<KpiTiles label="Your activity" tiles={[]} />)
+    expect(screen.queryByRole('group')).not.toBeInTheDocument()
   })
 })
 

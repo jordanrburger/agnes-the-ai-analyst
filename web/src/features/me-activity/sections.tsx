@@ -1,4 +1,11 @@
-import { Chart, FactList, KpiTiles, type DetailSection, type KpiTile } from '../../patterns'
+import {
+  Chart,
+  FactList,
+  KpiTiles,
+  StateView,
+  type DetailSection,
+  type KpiTile,
+} from '../../patterns'
 import type { ActivityLeaderboard, ActivityStrip, ActivitySummary } from './api'
 
 const number = new Intl.NumberFormat()
@@ -26,12 +33,23 @@ function stripTiles(strip: ActivityStrip, days: number): KpiTile[] {
   ]
 }
 
+function hasDailyActivity(strip: ActivityStrip): boolean {
+  return strip.daily_available && strip.daily.some((day) => day.sessions > 0 || day.prompts > 0)
+}
+
 function countFacts(rows: ActivityStrip['top_tools']) {
   return rows.map((row) => ({ label: row.name, value: number.format(row.count) }))
 }
 
 function leaderboardSections(board: ActivityLeaderboard): DetailSection[] {
-  if (board.state === 'unavailable') return []
+  if (board.state === 'unavailable')
+    return [
+      {
+        id: 'leaderboard',
+        title: 'Leaderboard',
+        body: <StateView state="failed" message="The leaderboard is unavailable right now." />,
+      },
+    ]
   const people: DetailSection = {
     id: 'leaderboard',
     title: 'Leaderboard',
@@ -83,7 +101,7 @@ export function activitySections(summary: ActivitySummary): DetailSection[] {
       body: (
         <Chart
           kind="bar"
-          data={strip.daily_available ? strip.daily : []}
+          data={hasDailyActivity(strip) ? strip.daily : []}
           xKey="label"
           series={[
             { dataKey: 'sessions', name: 'Sessions', color: 1 },
@@ -104,7 +122,7 @@ export function activitySections(summary: ActivitySummary): DetailSection[] {
     sections.push({
       id: 'resources',
       title: 'Data you read',
-      footer: strip.resources_sampled ? 'Counted from a sample of your sessions.' : undefined,
+      footer: strip.resources_sampled ? 'Counted from your newest queries only.' : undefined,
       body: <FactList facts={countFacts(strip.top_resources)} />,
     })
   return summary.leaderboard ? [...sections, ...leaderboardSections(summary.leaderboard)] : sections

@@ -6,7 +6,8 @@
   "route": {
     "spa": false,
     "title": "Activity center",
-    "chrome": "app"
+    "chrome": "app",
+    "admin": false
   },
   "gate": {
     "maxDiffRatio": 0.001,

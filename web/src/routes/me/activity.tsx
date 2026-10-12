@@ -42,6 +42,7 @@ function MeActivityRoute() {
         })),
       })}
       sections={activitySections}
+      wide
       loading="Loading your activity…"
       failed={<StateView state="failed" message="Failed to load your activity." />}
       notFound={<StateView state="not_found" message="Activity is not available." />}
