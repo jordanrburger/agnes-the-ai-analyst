@@ -476,17 +476,32 @@ def test_conversation_context_takes_the_newest_messages_of_a_long_chat(env, monk
         chat_message_repo().append_message(session_id=session_id, role="user", content=f"turn-{n:02d}")
     real = chat_message_repo()
 
-    class Capped:
+    class Spy:
+        def __init__(self):
+            self.calls = []
+
         def __getattr__(self, name):
-            return getattr(real, name)
+            target = getattr(real, name)
+            if name == "list_messages":
 
-        def list_messages(self, sid, **kwargs):
-            return real.list_messages(sid, **{**kwargs, "limit": 20})
+                def oldest_only(sid, **kwargs):
+                    self.calls.append(name)
+                    return target(sid, **{**kwargs, "limit": 20})
 
-    monkeypatch.setattr("src.repositories.chat_message_repo", lambda: Capped())
+                return oldest_only
+
+            def passthrough(*args, **kwargs):
+                self.calls.append(name)
+                return target(*args, **kwargs)
+
+            return passthrough
+
+    spy = Spy()
+    monkeypatch.setattr("src.repositories.chat_message_repo", lambda: spy)
     env["section"]["context_turns"] = 3
     block = lifecycle.conversation_context_block(session_id)
     assert block is not None and "turn-39" in block and "turn-37" in block and "turn-36" not in block
+    assert "list_recent_messages" in spy.calls and "list_messages" not in spy.calls
 
 
 def test_context_cap_bounds_the_whole_block(env):

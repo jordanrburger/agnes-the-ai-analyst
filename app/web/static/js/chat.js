@@ -35,12 +35,18 @@ import {
   stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
-import { createVoiceRefresh } from "./chat_voice_refresh.js";
+import { createVoiceRefresh, refreshKeepingNotes } from "./chat_voice_refresh.js";
 
 const _voiceRefresh = createVoiceRefresh({
   currentChatId: () => currentChatId,
   turnInFlight: () => _turnInFlight,
-  refresh: (chatId) => reconcileHistory(chatId),
+  refresh: (chatId) =>
+    refreshKeepingNotes({
+      container: document.getElementById("chat-messages"),
+      selector: ".cloud-chat-system-note",
+      reconcile: reconcileHistory,
+      chatId,
+    }),
 });
 import {
   chatErrorCopy,
