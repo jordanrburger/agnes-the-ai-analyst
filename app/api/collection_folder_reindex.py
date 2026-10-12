@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from app.auth.access import PRINCIPAL_TYPES, can_access_collection, can_access_session, require_collection_access
+from app.auth.read_scope import get_read_scope
 from app.auth.session_principal import AgentPrincipal
 from app.resource_types import ResourceType
 from connectors.sharepoint import crawler, graph_client
@@ -30,6 +31,7 @@ from connectors.sharepoint.folder_reindex import (
 from connectors.sharepoint.settings import SharePointSettingsError
 from src.audit_helpers import log_safe
 from src.repositories import RequiresPostgresBackend
+from src.sharepoint_access.scope import ReadScope
 
 logger = logging.getLogger(__name__)
 
@@ -127,13 +129,13 @@ def folder_reindex_available(collection_id: str) -> bool:
     return ready and bool(plain_feeding_scopes(collection_id))
 
 
-def reindexable_folder(collection_id: str, raw_folder: str | None) -> str | None:
+def reindexable_folder(collection_id: str, raw_folder: str | None, scope: ReadScope) -> str | None:
     from src.repositories import corpus_files_repo
 
     folder = normalize_rel_path(raw_folder or "")
     if folder is None or not folder_reindex_available(collection_id):
         return None
-    if corpus_files_repo().count_under_folder(collection_id, folder, cap=1) == 0:
+    if corpus_files_repo().count_under_folder(collection_id, folder, cap=1, scope=scope) == 0:
         return None
     return folder
 
@@ -158,7 +160,7 @@ def folder_link_target(collection_id: str, raw_query: str | None, user: dict) ->
 
 
 def folder_reindex_panel(
-    collection_id: str, raw_folder: str | None, link_target: FolderLinkTarget | None
+    collection_id: str, raw_folder: str | None, link_target: FolderLinkTarget | None, scope: ReadScope
 ) -> FolderReindexPanel | None:
     from src.repositories import corpus_files_repo, jobs_repo
 
@@ -168,10 +170,12 @@ def folder_reindex_panel(
                 return None
             folder = link_target.path
         else:
-            folder = reindexable_folder(collection_id, raw_folder)
+            folder = reindexable_folder(collection_id, raw_folder, scope)
             if folder is None:
                 return None
-        files_in_folder = corpus_files_repo().count_under_folder(collection_id, folder, cap=FOLDER_FILE_COUNT_CAP)
+        files_in_folder = corpus_files_repo().count_under_folder(
+            collection_id, folder, cap=FOLDER_FILE_COUNT_CAP, scope=scope
+        )
         return FolderReindexPanel(
             path=folder,
             up_to_date_as_of=folder_up_to_date_as_of(collection_id, folder),
@@ -250,6 +254,7 @@ async def request_folder_reindex(
     collection_id: str,
     body: FolderReindexRequest,
     user=Depends(require_collection_access("{collection_id}")),
+    scope: ReadScope = Depends(get_read_scope),
 ):
     """Queue a reindex of one SharePoint folder of a collection. It runs apart from the connection's
     background sync: new and changed files are indexed and files deleted from the folder are removed.
@@ -266,7 +271,7 @@ async def request_folder_reindex(
                 return _not_reindexable(collection_id, "unavailable")
             resolved = await resolve_link(collection_id, body.link, can_access=requester.can_access)
         else:
-            folder = reindexable_folder(collection_id, body.path)
+            folder = reindexable_folder(collection_id, body.path, scope)
             if folder is None:
                 return _not_reindexable(collection_id, "not_shown")
             resolved = await resolve_folder(collection_id, folder, can_access=requester.can_access)
@@ -279,7 +284,7 @@ async def request_folder_reindex(
     from app.worker.registry import job_max_attempts
 
     files_in_folder = corpus_files_repo().count_under_folder(
-        collection_id, resolved.rel_path, cap=FOLDER_FILE_COUNT_CAP
+        collection_id, resolved.rel_path, cap=FOLDER_FILE_COUNT_CAP, scope=scope
     )
     size_level = folder_size_level(files_in_folder)
     if size_level is not None and not body.confirm_large:

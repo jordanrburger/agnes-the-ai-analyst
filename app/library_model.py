@@ -309,8 +309,9 @@ def _library_type_map(user: dict) -> list[dict]:
         if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
             return []
         from src.repositories import graph_repo
+        from src.sharepoint_access.scope import read_scope_for_request
 
-        counts = graph_repo().count_visible_nodes_by_type(user)
+        counts = graph_repo().count_visible_nodes_by_type(read_scope_for_request(user))
     except Exception:
         logger.debug("library: type map unavailable", exc_info=True)
         return []
@@ -1549,6 +1550,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # number of collections the caller can see. The batch resolves that set
     # once — visibility still decided inside the repo, never here.
     _node_counts: dict = {}
+    from src.sharepoint_access.scope import read_scope_for_request
+
+    _facts_scope = read_scope_for_request(auth.user)
     if facts_repo_ is not None:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
@@ -1558,21 +1562,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             c["id"] for c in _all_cols if caller_is_admin or c.get("created_by") == uid or c["id"] in granted_to_me
         ]
         try:
-            if caller_is_admin:
-                # `count_visible_nodes_for_collections` is a Python-level batch
-                # over an exact, per-caller visibility CTE — but that CTE is
-                # still ONE STATEMENT PER COLLECTION (its own docstring says
-                # so), and on an admin Library that sees every collection
-                # (390 here) that alone cost minutes (incident, 2026-09-03).
-                # `approximate_counts_for_collections` is a single flat
-                # `GROUP BY corpus_id` and is scoped, by its own contract, to
-                # exactly this caller shape — `_readable_ids(caller) is None`
-                # — which `caller_is_admin` stands in for without importing the
-                # repo's private RBAC resolver here.
+            if _facts_scope.unrestricted:
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
                 _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _node_counts = facts_repo_.count_visible_nodes_for_collections(auth.user, _visible_ids)
+                _node_counts = facts_repo_.count_visible_nodes_for_collections(_facts_scope, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -1584,7 +1578,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     _file_counts: dict = {}
     if cf_repo is not None:
         try:
-            _file_counts = cf_repo.count_by_corpus()
+            _file_counts = cf_repo.count_by_corpus(_facts_scope)
         except Exception as e:
             logger.warning("/library: file counts failed: %s", e)
     # Which connected system each collection MIRRORS (SharePoint …) — one
@@ -1612,13 +1606,16 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     if facts_repo_ is not None and _entity_facets:
         try:
             _entity_top = facts_repo_.facet_top_values_for_collections(
+                _facts_scope,
                 _visible_ids,
                 types=[t for t, _k, _lbl in _entity_facets],
                 limit_per_type=_LIBRARY_ENTITY_FACET_LIMIT,
             )
             _menu_fact_ids = [v["fact_id"] for vals in _entity_top.values() for v in vals]
             if _menu_fact_ids:
-                _entity_values = facts_repo_.facet_membership_for_collections(_visible_ids, _menu_fact_ids)
+                _entity_values = facts_repo_.facet_membership_for_collections(
+                    _facts_scope, _visible_ids, _menu_fact_ids
+                )
         except Exception as e:
             # Fails soft exactly as the type map does: the facets are a
             # refinement on a page whose job is the inventory, so a graph
@@ -1650,7 +1647,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
             first_file = None
             if file_count == 1:
                 try:
-                    files = cf_repo.list_for_corpus(col["id"], limit=1)
+                    files = cf_repo.list_for_corpus(col["id"], limit=1, scope=_facts_scope)
                 except Exception:
                     files = []
                 if files:

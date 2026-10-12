@@ -1781,30 +1781,16 @@ def facts_graph_counts(
     than computed as part of ``/admin/data-sources`` itself (perf
     follow-up, 2026-09-03 live finding).
 
-    Production incident, same day, immediately after the fix above shipped:
     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
-    edges_for_collections`` are correct and deliberately per-collection —
-    each is one query PER corpus_id, because the caller's own readable set
-    is resolved once but the count itself is a genuinely separate,
-    security-scoped read every time (see their own docstrings). Scoping the
-    call to one connection (this endpoint's whole reason to exist) was not
-    enough on an instance with ~390 collections: a `pg_stat_activity`
-    sample during the outage showed ONE of these CTEs running 250-316s —
-    long enough to starve the shared Postgres connection pool for minutes,
-    which is what actually took the whole app down (every other request
-    needing a connection queued behind it), not an event-loop-blocking bug
-    in this handler's own dispatch (proved by
-    `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
-    EventLoop`, which keeps a slow repo call from delaying a concurrent
-    `/healthz` — that dispatch was always correct; the query cost itself
-    was not survivable). Replaced with ``graph_repo().approximate_counts_
-    for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
-    per-caller visibility resolution, capped at a 5s `statement_timeout` so
-    a pathological corpus_id list fails fast instead of repeating the
-    incident (see that method's own docstring for exactly what it does not
-    account for). ``graph_counts_kind: "approximate"`` names the tradeoff
-    in the response rather than silently passing off a cheaper number as
-    the old row-visibility-filtered one.
+    edges_for_collections`` are one query PER corpus_id; on an instance with
+    ~390 collections one of them ran 250-316s and starved the shared
+    Postgres pool (production incident, 2026-09-03). An unrestricted caller
+    therefore reads ``graph_repo().approximate_counts_for_collections`` — one
+    flat, indexed `GROUP BY` over `claims`, capped at a 5s
+    `statement_timeout` (see that method's own docstring for what it does
+    not account for); a caller the read scope restricts (a SharePoint part
+    in ``document`` read mode) gets the exact counts.
+    ``graph_counts_kind: "approximate"`` names the tradeoff in the response.
 
     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
@@ -1818,10 +1804,16 @@ def facts_graph_counts(
         return {"facts": 0, "edges": 0, "graph_counts_kind": "approximate"}
 
     from src.repositories import graph_repo
+    from src.sharepoint_access.scope import read_scope_for_request
 
-    counts = graph_repo().approximate_counts_for_collections(scope_ids)
-    nodes_count = sum(c["facts"] for c in counts.values())
-    edges_count = sum(c["edges"] for c in counts.values())
+    repo, scope = graph_repo(), read_scope_for_request(_user)
+    if scope.unrestricted:
+        counts = repo.approximate_counts_for_collections(scope_ids)
+        nodes_count = sum(c["facts"] for c in counts.values())
+        edges_count = sum(c["edges"] for c in counts.values())
+    else:
+        nodes_count = sum(repo.count_visible_nodes_for_collections(scope, scope_ids).values())
+        edges_count = sum(repo.count_visible_edges_for_collections(scope, scope_ids).values())
     return {"facts": nodes_count, "edges": edges_count, "graph_counts_kind": "approximate"}
 
 
