@@ -5562,7 +5562,6 @@ function _syncComposerForRun(meta) {
 }
 
 function _markConversationStarted() {
-  _claimComposerDraft(currentChatId);
   _settleMemoryChoice();
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
@@ -13761,6 +13760,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // release helper reading the flag later always found it unproven and the
   // abandoned session stayed live against the concurrency cap.
   const releaseLeaving = swapAgent && _sessionEmptyConfirmed;
+  const draftOwner = _composerDraftOwner;
   // The conversation is now under way, so the agent is settled for good: a
   // session's scope/memory/model/budget are fixed at creation and cannot be
   // re-pointed mid-thread. Marking it here rather than at session creation is
@@ -13781,7 +13781,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     autosizeComposer();
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
-    _saveComposerDraft(text);
+    _saveComposerDraft(text, draftOwner);
     // A sent fold request is done with: its note goes with it.
     _syncFoldCommentNote();
   }
@@ -13842,7 +13842,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
     // takes over — unless the reader has typed something new since.
-    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);
+    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText, draftOwner);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -13953,7 +13953,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // has done its job. Only while it is still this message's: anything the
   // reader typed since is theirs.
   const _dropDraft = () => {
-    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
+    if (!keepComposer && _readComposerDraft(draftOwner) === draftText) _saveComposerDraft("", draftOwner);
   };
   if (pendingAttachments.length) {
     const { ready, failed } = await ChatAttachments.settle(pendingAttachments);
@@ -14141,6 +14141,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // `_takeBackRefusedArtifacts`.
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));
     _dropDraft();
+    _claimComposerDraft(submitChatId);
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
     setStatus("WebSocket dropped before the message could be sent.", "error");
