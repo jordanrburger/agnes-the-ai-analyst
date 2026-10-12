@@ -860,7 +860,7 @@ class TestLibraryEntryPoint:
         c = seeded_app["client"]
         r = c.get("/library", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
-        assert "/semantic-layer?tab=all_metrics" in r.text  # the section did render
+        assert "Browse definitions" in r.text
         assert 'href="/semantic-layer/retail"' not in r.text  # but no model row
 
     def test_semantic_layer_linked_from_library_for_admin(self, seeded_app):

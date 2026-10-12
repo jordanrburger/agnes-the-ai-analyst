@@ -9,14 +9,14 @@ Ask three people to calculate "monthly recurring revenue" and you can get three 
 
 ## Where to find definitions
 
-Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, [Metrics](/metric-catalog) is a separate catalog of every metric you can read, whichever model it came from, with owners and approvals; without it, the **All metrics** tab on the Definitions page is the list. The Definitions page has these tabs:
+Open [Definitions](/semantic-layer) for semantic models, the glossary and, by default, the list of every metric you can read (the **All metrics** tab). When an admin has turned on metric governance, the **Metrics** tab opens the [metric catalog](/metric-catalog), a list of every metric you can read, whichever model it came from, with owners and approvals, and a **Certified queries** tab opens the [certified queries](/certified-queries) list. These pages are part of Definitions, not separate entries in the left navigation: open Library and use **Browse definitions**, then move between the tabs from the strip at the top of each page. The Definitions page has these tabs:
 
 | Tab | What it lists |
 |---|---|
 | **Semantic models** | Structured descriptions of your data: which tables exist, how they relate, and which metrics are defined on them. Open a model to browse its contents. |
 | **All glossary** | Business terms and what they mean here, such as "active customer" or "churned account". |
 
-To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). With metric governance on, the **All metrics** address opens the [Metrics](/metric-catalog) catalog instead. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
+To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). With metric governance on, the **All metrics** address opens the [metric catalog](/metric-catalog) instead. When a search on the Definitions page finds nothing on the tab you are on, it tells you which of the other tabs has matches.
 
 ### Reading a metric
 
@@ -43,7 +43,7 @@ An approval also records a maximum age for a number, and whether an admin approv
 
 #### Approving a metric
 
-Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open [Metrics](/metric-catalog) to browse every metric you can read. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner.
+Approvals are available only when an admin has turned on metric governance on this instance; otherwise metrics have no owner or approval state and the **All metrics** tab on the Definitions page is the list. With it on, open the **Metrics** tab of Definitions ([metric catalog](/metric-catalog)) to browse every metric you can read. Admins find the open certification requests under **Requests** on that page. Search by name, synonym or id, and narrow the list by **Domain**, **Source**, **Model**, **Owner** (All, Mine, Unassigned) and **Approval** (All, Needs attention, Approved, Lapsed, Not approved). **Needs attention** lists the metrics you own that are not approved or have lapsed; admins also see metrics with no owner and every lapsed one. The filters are kept in the address, so a shared link opens the same view. An admin assigns the owner.
 
 Click a metric to open it. The **Definition** section shows what the metric is and which model declares it; the **Approval** section shows who approved it and when. Only the owner or an admin can approve it; everyone else sees the saved approval read-only. For the owner or an admin the section shows the contract the approval would certify next to the canonical SQL:
 
@@ -78,7 +78,7 @@ Placeholders are written `$name` and are declared with a type (`string`, `int`, 
 
 #### In the web app
 
-Open [Certified queries](/certified-queries) to see every query you can read with its linked metric, owner, state and certification time. Search by title, slug, question or metric, narrow the list by **Owner** (All, Mine) and **State** (All, Certified, Stale, Not certified), and use **Load more** to see further queries. Click a query to open it: the **Definition** section shows the question, the SQL, the parameters and a link to its metric, and the **Certification** section shows the state and, for the owner or an admin, the saved reference run. A metric's own page lists the certified queries linked to it.
+Open the **Certified queries** tab of Definitions ([certified queries](/certified-queries)) to see every query you can read with its linked metric, owner, state and certification time. Search by title, slug, question or metric, narrow the list by **Owner** (All, Mine) and **State** (All, Certified, Stale, Not certified), and use **Load more** to see further queries. Click a query to open it: the **Definition** section shows the question, the SQL, the parameters and a link to its metric, and the **Certification** section shows the state and, for the owner or an admin, the saved reference run. A metric's own page lists the certified queries linked to it.
 
 The owner or an admin can certify the query from its page: type a reference value for each parameter, paste the expected result as JSON in the form `{"columns": ["revenue"], "rows": [[1250]]}`, optionally set an absolute or relative tolerance, tick **I reviewed the SQL and the parameters of this query** and press **Certify**. If the result does not match, the page shows which cells or rows differ; if the query cannot run as its owner, it says so. If the query changed while you were reviewing it, your draft is kept and you must review and certify again. **Revoke certification** withdraws every active certification and asks for a reason. An admin assigns or removes the owner on the same page; a query without an owner cannot be certified.
 

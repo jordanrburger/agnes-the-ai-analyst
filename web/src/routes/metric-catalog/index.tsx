@@ -7,6 +7,7 @@ import { CatalogFilters } from '../../features/metrics/CatalogFilters'
 import { metricColumns } from '../../features/metrics/columns'
 import type { CatalogSearch, MetricRow } from '../../features/metrics/types'
 import { chatSessionId } from '../../features/semantic-model-overview/links'
+import { DefinitionsTabs } from '../../features/metrics/DefinitionsTabs'
 import { metricPath } from '../../features/metrics/url'
 
 const OWNERS = ['mine', 'unassigned'] as const
@@ -88,8 +89,9 @@ function MetricCatalogRoute() {
 
   return (
     <IndexPage
+      tabs={<DefinitionsTabs active="metrics" />}
       header={{
-        eyebrow: 'Semantic layer',
+        eyebrow: 'Definitions',
         title: 'Metrics',
         subtitle: 'Every metric you can read, who owns it and whether its calculation is approved.',
         ...(search.from_chat && {
