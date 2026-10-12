@@ -526,3 +526,10 @@ def test_the_inspection_page_wears_the_instance_brand_and_offers_certification_o
     assert "&lt;b&gt;Acme&lt;/b&gt;" in page and "<b>Acme</b>" not in page and "Agnes" not in page
     assert page.count("Request certification") == 1
     assert "https://main.example.com/metric-catalog/requests/new?artifact=a1&amp;query=author_sql&amp;version=3" in page
+    lapsed = item("withdrawn", "lapsed", "approval_revoked")
+    lapsed["error"] = "the approval was withdrawn"
+    lapsed["result_id"] = "res9"
+    page = pages.numbers_page(
+        "sharE1", "Report", [lapsed], request={"origin": "https://m.example.com", "artifact_id": "a1"}
+    )
+    assert "Request certification" in page and "result=res9" in page

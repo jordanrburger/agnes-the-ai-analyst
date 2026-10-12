@@ -304,6 +304,11 @@ def test_the_manifest_names_which_restriction_refuses_each_filter(svc, repos, me
     assert reasons["reader_filter_reasons"] == {"country": "entry_not_opted_in"}
     assert reasons["reader_time_range_reason"] == "entry_not_opted_in"
 
+    capability = runs.live._reader_capability(closed)
+    assert capability["reader_filters"] == [] and capability["reader_filter_reasons"] == {
+        "country": "entry_not_opted_in"
+    }
+
     entry = runs.live.manifest_for(pub, viewer=VIEWER)["queries"][0]
     assert entry["reader_filters"] == ["country"] and entry["reader_filter_reasons"] == {}
 
@@ -325,6 +330,13 @@ def test_prefill_keeps_a_result_id_only_for_the_reader_who_owns_it(svc, repos, m
     assert (mine["result_id"], mine["query_name"]) == (result_id, NAME)
     other = resolve({**VIEWER, "id": "u9"}, result=result_id)
     assert (other["result_id"], other["query_name"]) == (None, None)
+    stale = certification_prefill.resolve(pub, VIEWER, version=99, query_name=NAME, result_id=result_id)
+    assert (stale["version_number"], stale["query_name"], stale["result_id"], stale["query"]) == (
+        None,
+        None,
+        None,
+        None,
+    )
     forged = resolve(VIEWER, query=NAME, result="r-not-mine")
     assert (forged["result_id"], forged["query_name"]) == (None, NAME)
 

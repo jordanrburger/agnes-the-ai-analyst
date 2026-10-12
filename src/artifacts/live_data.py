@@ -210,7 +210,7 @@ class LiveDataService:
         if not get_metric_governance_enabled():
             return {}
         capability: dict[str, Any] = {"reader_filters": [], "reader_time_range": False}
-        if query.metric is None or not (query.reader_filters or query.reader_time_range):
+        if query.metric is None:
             return capability
         from src.artifacts.filtered_runs import FilteredRuns
 

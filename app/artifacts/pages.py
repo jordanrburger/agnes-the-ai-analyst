@@ -1235,14 +1235,17 @@ def _numbers_request_href(item: dict, request: dict) -> str:
     params = {"artifact": request["artifact_id"], "query": str(item.get("name") or "")}
     if request.get("version"):
         params["version"] = str(request["version"])
-    if verification.get("result_id"):
-        params["result"] = str(verification["result_id"])
+    result_id = item.get("result_id") or verification.get("result_id")
+    if result_id:
+        params["result"] = str(result_id)
     return f"{request['origin']}/metric-catalog/requests/new?{urlencode(params)}"
 
 
 def _numbers_next_step(item: dict, request: dict | None) -> str:
     verification = item["verification"]
-    if item.get("pending") or item.get("error") or verification["status"] in ("verified", "verified_narrowed"):
+    if item.get("pending") or verification["status"] in ("verified", "verified_narrowed"):
+        return ""
+    if item.get("error") and verification.get("reason") in (None, "provenance_unknown"):
         return ""
     text, can_request = _NUMBERS_CAUSES.get(str(verification.get("reason") or ""), _NUMBERS_CAUSE_DEFAULT)
     link = ""

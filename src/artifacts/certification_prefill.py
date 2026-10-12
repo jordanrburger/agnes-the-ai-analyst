@@ -16,14 +16,18 @@ def resolve(
     from src.repositories import artifacts_repo
 
     version_number = None
-    if version is not None and artifacts_repo().get_version(artifact["id"], version) is not None:
-        version_number = version
+    stale = False
+    if version is not None:
+        if artifacts_repo().get_version(artifact["id"], version) is not None:
+            version_number = version
+        else:
+            stale = True
 
     query = None
     owned_name = None
-    if (artifact.get("data_mode") or "none") != "none":
+    if (artifact.get("data_mode") or "none") != "none" and not stale:
         live = live_data_service()
-        manifest = live.manifest(artifact)
+        manifest = live.manifest({**artifact, "head_version": version_number or artifact.get("head_version")})
         if query_name:
             query = manifest.get(query_name)
         if result_id:

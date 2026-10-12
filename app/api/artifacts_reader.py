@@ -3566,6 +3566,8 @@ def numbers(
         items = _viewer_numbers(live, runs, ctx, request, result)
     for item in items:
         item.setdefault("mode", data_mode)
+        if result:
+            item["result_id"] = result
     response = HTMLResponse(
         pages.numbers_page(
             ctx.share_id,
