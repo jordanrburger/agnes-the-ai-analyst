@@ -12202,13 +12202,17 @@ function _askApprovalViaDecisionIsland(frame, { planText, preview, described, pr
   return true;
 }
 
+function _scrollAfterPaint() {
+  requestAnimationFrame(() => requestAnimationFrame(() => maybeScrollToBottom()));
+}
+
 function _settleApprovalViaDecisionIsland(frame) {
   if (!frame.request_id || !_islandApprovalIds.has(frame.request_id)) return false;
   _islandApprovalIds.delete(frame.request_id);
   document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
     detail: { requestId: frame.request_id, decision: frame.decision },
   }));
-  maybeScrollToBottom();
+  _scrollAfterPaint();
   return true;
 }
 
@@ -12219,7 +12223,7 @@ function _settleViaQuestionIsland(requestId, decision, answers) {
   document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
     detail: { requestId, decision, answers: answers || {} },
   }));
-  maybeScrollToBottom();
+  _scrollAfterPaint();
   return true;
 }
 
