@@ -1,23 +1,16 @@
 {
   "path": "/apps/detail/{slug}",
   "status": {
-    "state": "flipped"
+    "state": "staged"
   },
   "route": {
-    "spa": true,
+    "spa": false,
     "title": "Data app",
     "chrome": "app",
     "admin": false,
     "entity": "data_app"
   },
-  "gate": {
-    "maxDiffRatio": 0.001,
-    "masks": [],
-    "seed": "data-app"
-  },
-  "mirror": {
-    "legacy_route": "/_legacy/apps/detail/{slug}",
-    "flipped": "2026-10-12",
+  "staged": {
     "heads": {
       "jinja": [
         "app/web/templates/data_app_detail.html"

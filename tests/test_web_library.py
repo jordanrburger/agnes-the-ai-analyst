@@ -883,7 +883,7 @@ def test_data_app_detail_renders_the_recorded_failure_reason(seeded_app, monkeyp
     row = repo.get_by_slug(f"errapp{layout}")
     repo.set_state(row["id"], "error", "image_not_found")
 
-    r = seeded_app["client"].get(f"/_legacy/apps/detail/errapp{layout}", headers=_auth(seeded_app["admin_token"]))
+    r = seeded_app["client"].get(f"/apps/detail/errapp{layout}", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "image_not_found" in r.text, (
         f"[{layout}] the recorded failure reason must be on the page — without it a failed "

@@ -1145,11 +1145,28 @@ class TestFlippedAppsIndexOnAFreshApp:
         assert _bootstrap(r) is None
         assert "/apps/detail/flip-app" in r.text
 
+    def test_detail_still_beats_the_proxy_catch_all(self, client) -> None:
+        r = client("/apps/detail/flip-app")
+        assert r.status_code == 200
+        assert _bootstrap(r) is None
+
+
+@pytest.fixture
+def _app_detail_flipped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import app.main
+
+    flipped = [
+        SpaRoute(path=r.path, spa=True, title=r.title, chrome=r.chrome, admin=r.admin, entity=r.entity)
+        if r.path == "/apps/detail/{slug}"
+        else r
+        for r in load_spa_routes()
+    ]
+    monkeypatch.setattr(app.main, "spa_router", build_spa_router(flipped))
 
 
 class TestFlippedAppDetailOnAFreshApp:
     @pytest.fixture
-    def client(self, seeded_app_fresh, monkeypatch: pytest.MonkeyPatch):
+    def client(self, _app_detail_flipped, seeded_app_fresh, monkeypatch: pytest.MonkeyPatch):
         from src.repositories import data_apps_repo
 
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
@@ -1163,6 +1180,11 @@ class TestFlippedAppDetailOnAFreshApp:
             )
 
         return get
+
+    def test_registered_route_stays_unflipped(self) -> None:
+        route = next(r for r in load_spa_routes() if r.path == "/apps/detail/{slug}")
+        assert route.spa is False
+        assert route.entity == "data_app"
 
     def test_known_app_serves_the_shell(self, client) -> None:
         r = client("/apps/detail/flip-app")
