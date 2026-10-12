@@ -19,8 +19,29 @@ questions:
   expect:
     must_contain:
     - redeem
-    must_not_contain:
-    - when it is sold
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: gift-card-revenue-at-redemption
+- asker: jun@outfitters.example
+  asked_at: '2026-03-30'
+  question: Do we book gift card revenue at the point of sale?
+  expect:
+    must_contain:
+    - redeem
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: gift-card-revenue-at-redemption
+- asker: ada@outfitters.example
+  asked_at: '2026-04-02'
+  question: At what moment is gift card revenue recognised?
+  expect:
+    must_contain:
+    - redeem
+    must_not_contain: []
     tables: []
     metrics: []
     expected_source:

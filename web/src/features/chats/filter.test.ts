@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { inStatus, matchesSearch, sortChats } from './filter'
+import { inStatus, sortChats } from './filter'
 import type { ChatRow } from './types'
 
 function row(over: Partial<ChatRow>): ChatRow {
@@ -41,7 +41,5 @@ describe('chats list', () => {
     expect(inStatus(archived, 'active')).toBe(false)
     expect(inStatus(archived, 'archived')).toBe(true)
     expect(inStatus(archived, 'all')).toBe(true)
-    expect(matchesSearch(archived, '  revenue ')).toBe(true)
-    expect(matchesSearch(archived, 'churn')).toBe(false)
   })
 })

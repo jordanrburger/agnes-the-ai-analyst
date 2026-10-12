@@ -1223,3 +1223,21 @@ def test_the_people_picker_offers_service_accounts_and_hides_system_identities(u
     assert "memory-curator@system.local" not in emails
     if backend == "pg":
         assert "ci-bot@service.local" in emails
+
+
+def test_search_recent_ignores_accents_and_matches_every_term_in_any_order(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo, id="u-jose", email="jg@example.com", name="José García")
+    _make_user(repo, id="u-other", email="other@example.com", name="Other Person")
+    for term in ("Jose", "garcia jose", "GARCÍA"):
+        found = repo.search_recent(limit=10, search=term)
+        assert [u["id"] for u in found] == ["u-jose"]
+
+
+def test_search_recent_active_filter_applies_before_the_limit(users_repo):
+    repo, _, _ = users_repo
+    _make_user(repo, id="u-gone", email="gone@example.com", name="Ann Gone")
+    repo.update("u-gone", active=False)
+    _make_user(repo, id="u-here", email="here@example.com", name="Ann Here")
+    found = repo.search_recent(limit=1, search="ann", active=True)
+    assert [u["id"] for u in found] == ["u-here"]

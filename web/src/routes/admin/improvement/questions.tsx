@@ -8,7 +8,7 @@ import { NoteField } from '../../../features/improvement/NoteField'
 import { improvementTabs, QUESTIONS_PATH } from '../../../features/improvement/paths'
 import {
   AnswerDialog,
-  matchesQuestion,
+  questionSearchText,
   QUESTION_COLUMNS,
   QUESTION_VIEWS,
   questionActions,
@@ -121,7 +121,7 @@ function QuestionsRoute() {
         placeholder: 'Search questions',
         value: term,
         onChange: setTerm,
-        matches: matchesQuestion,
+        searchText: questionSearchText,
       }}
       query={{
         data: rows,

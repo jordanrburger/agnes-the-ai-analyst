@@ -2,14 +2,8 @@ import { RowActions, type Column, type RowAction } from '../../patterns'
 import { StatusBadge, runStatusTone } from './StatusBadge'
 import type { ScheduleRow } from './types'
 
-export function matchesFilter(s: ScheduleRow, filter: string): boolean {
-  const q = filter.trim().toLowerCase()
-  if (!q) return true
-  return (
-    (s.name ?? '').toLowerCase().includes(q) ||
-    (s.agent_name ?? '').toLowerCase().includes(q) ||
-    (s.prompt ?? '').toLowerCase().includes(q)
-  )
+export function searchText(s: ScheduleRow): string[] {
+  return [s.name ?? '', s.agent_name ?? '', s.prompt ?? '']
 }
 
 const NO_AGENT_TITLE = 'This agent no longer has a slug — actions are unavailable'

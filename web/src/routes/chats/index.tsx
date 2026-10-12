@@ -6,6 +6,7 @@ import {
   BulkBar,
   ConfirmAction,
   IndexPage,
+  matchesAllTerms,
   OverflowMenu,
   type FacetSelection,
 } from '../../patterns'
@@ -14,7 +15,7 @@ import {
   chatFacets,
   inStatus,
   matchesFacets,
-  matchesSearch,
+  chatSearchText,
   sortChats,
 } from '../../features/chats/filter'
 import { chatColumns, rowMenuItems } from '../../features/chats/parts'
@@ -83,7 +84,7 @@ function ChatsRoute() {
     () => new Date(overview.dataUpdatedAt || Date.now()),
     [overview.dataUpdatedAt],
   )
-  const chosen = rows.filter((r) => selected.has(r.id) && matchesSearch(r, term))
+  const chosen = rows.filter((r) => selected.has(r.id) && matchesAllTerms(chatSearchText(r), term))
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
@@ -175,7 +176,7 @@ function ChatsRoute() {
         placeholder: 'Search chats…',
         value: term,
         onChange: setTerm,
-        matches: matchesSearch,
+        searchText: chatSearchText,
       }}
       filter={
         <ChatsToolbar
@@ -224,10 +225,13 @@ function ChatsRoute() {
             </>
           ) : (
             <>
-              <p>No conversations yet.</p>
+              <p>No conversations yet</p>
               <p>
                 Start one and it lands here — with the agent that ran it, when you last touched it,
                 and everything you said in it, searchable.
+              </p>
+              <p>
+                <a href="/chat">Start a chat</a>
               </p>
             </>
           ),

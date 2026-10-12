@@ -312,7 +312,7 @@ POSTURE: dict[str, str] = {
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
     # middleware emits" posture as the acl-sync trigger right above.
-    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_triggered",
+    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_refused",
     # Standalone fact-graph trigger (build the graph over an already-indexed
     # corpus, no crawl required) — admin "run facts extraction now" trigger.
     # Same "handler writes nothing itself; fallback middleware emits"
@@ -1772,6 +1772,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
+    "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
     # -- app.api.memory --
@@ -2171,6 +2172,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /memory/d/{slug}": "exempt:ui_support",
     "GET /memory/items": "exempt:ui_support",
     "GET /news": "exempt:ui_support",
+    "GET /_legacy/news": "exempt:ui_support",
+    "GET /api/news": "exempt:ui_support",
     "GET /privacy": "exempt:ui_support",
     "GET /_legacy/privacy": "exempt:ui_support",
     "GET /profile/sessions": "exempt:ui_support",
@@ -2415,6 +2418,7 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         # must not claim otherwise. Verified by
         # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
         "GET /me/activity",
+        "GET /api/me/stats/summary",
     }
 )
 

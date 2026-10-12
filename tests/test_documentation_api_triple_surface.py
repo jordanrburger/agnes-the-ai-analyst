@@ -2071,6 +2071,12 @@ _EXEMPT: dict[str, str] = {
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
     ),
+    "/api/me/stats/summary": (
+        "self-scoped header of the /me/activity page (activity strip, leaderboard, "
+        "last session upload) read by the web page only. It aggregates the "
+        "caller's own audit trail for a chart, which a terminal or an agent "
+        "does not render"
+    ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
         "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
@@ -3816,6 +3822,11 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/news": (
+        "web-page-only read backing the /news SPA migration (#3132): the "
+        "admin-authored announcement a person reads, not an agent task, so "
+        "no MCP tool; no CLI analogue, as with the sibling `GET /news` page"
     ),
     "/api/catalog/tables/{table_id}": (
         "web-page-only detail read backing the /catalog/t/{id} SPA migration "

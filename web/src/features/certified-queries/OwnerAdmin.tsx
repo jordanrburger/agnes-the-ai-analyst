@@ -1,18 +1,21 @@
-import { Button, FormGroup, Label, TextInput } from '@keboola/design'
+import { Button, FormGroup, Label } from '@keboola/design'
 import { useState } from 'react'
+import type { ApiClient } from '../../api/client'
 import { Note } from '../../patterns'
+import { OwnerPicker, type OwnerChoice } from '../owner-picker/OwnerPicker'
 import type { CertifiedQueriesClient } from './api'
 import type { CertifiedQueryDetail } from './types'
 
 export interface OwnerAdminProps {
+  api: ApiClient
   client: CertifiedQueriesClient
   row: CertifiedQueryDetail
   onChanged: () => Promise<unknown> | void
   toast: (message: string, kind?: 'success' | 'error') => void
 }
 
-export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
-  const [owner, setOwner] = useState('')
+export function OwnerAdmin({ api, client, row, onChanged, toast }: OwnerAdminProps) {
+  const [owner, setOwner] = useState<OwnerChoice | null>(null)
   const [busy, setBusy] = useState(false)
   const current = row.owner
 
@@ -20,7 +23,7 @@ export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
     setBusy(true)
     try {
       await action()
-      setOwner('')
+      setOwner(null)
       toast(done, 'success')
       await onChanged()
     } catch (error) {
@@ -37,22 +40,15 @@ export function OwnerAdmin({ client, row, onChanged, toast }: OwnerAdminProps) {
         <Label htmlFor="cq-owner">
           {current ? `Owner: ${current.email ?? current.user_id}` : 'Owner (none assigned)'}
         </Label>
-        <TextInput
-          id="cq-owner"
-          type="email"
-          placeholder="owner@example.com"
-          value={owner}
-          disabled={busy}
-          onValueChange={setOwner}
-        />
+        <OwnerPicker api={api} id="cq-owner" value={owner} disabled={busy} onChange={setOwner} />
       </FormGroup>
       <div className="tw:flex tw:gap-2">
         <Button
           type="button"
           size="small"
-          disabled={busy || owner.trim() === ''}
+          disabled={busy || owner === null}
           onClick={() =>
-            void run(() => client.assignOwner(row.id, owner.trim()), 'Owner assigned.')
+            owner && void run(() => client.assignOwner(row.id, owner.id), 'Owner assigned.')
           }
         >
           Assign
