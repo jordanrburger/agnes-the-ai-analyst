@@ -134,9 +134,6 @@
         {% include '_footer.html' %}
     </div>
     {% endblock %}
-    {# Pages that mount a chip-input opt in via the {% raw %}{{ super() }}{% endraw %} +
-       {% raw %}{% block extra_scripts %}<script type="module" src="..."></script>{% endblock %}{% endraw %}
-       pattern. #}
     {% block extra_scripts %}{% endblock %}
     {% include "_app_scripts.html" %}
     {% block scripts %}{% endblock %}

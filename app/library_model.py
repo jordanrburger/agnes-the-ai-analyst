@@ -2289,10 +2289,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         row_meta = e.category or ""
                     else:
                         n_items = dom_counts.get(e.id, 0)
-                        # A domain with KNOWN-zero content has nothing to opt
-                        # into — same rule as the standalone page
-                        # (_has_content): hidden unless the mandate itself is
-                        # required.
                         if n_items == 0 and e.requirement != "required":
                             continue
                         row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"

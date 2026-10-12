@@ -151,6 +151,7 @@ export function itemAside(item: ItemDetail, domains: Domain[]): DetailSection[] 
                   shared={item.shared_with}
                   domainIds={item.domain_ids}
                   domains={domains}
+                  retired={item.status !== 'active'}
                 />
               ),
             },

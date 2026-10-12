@@ -152,15 +152,17 @@ export function SharedWithCell({
   shared,
   domainIds,
   domains,
+  retired = false,
 }: {
   shared: SharedWith
   domainIds: readonly string[]
   domains: readonly Domain[]
+  retired?: boolean
 }) {
-  const hint = sharedWithHint(shared, domains)
+  const hint = retired ? 'A retired item reaches no one' : sharedWithHint(shared, domains)
   return (
     <span className="tw:flex tw:flex-col tw:gap-1" title={hint ?? undefined}>
-      <span>{sharedWithText(shared, domains)}</span>
+      <span>{retired ? 'No one (retired)' : sharedWithText(shared, domains)}</span>
       {domainIds.length > 0 && (
         <span className="tw:flex tw:flex-wrap tw:gap-1">
           {domainIds.map((id) => (

@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo } from 'react'
-import { AppLink, IndexPage, SectionTabs, ViewTabs } from '../../../../patterns'
+import { AppLink, IndexPage, Note, SectionTabs, ViewTabs } from '../../../../patterns'
 import { improvementApi } from '../../../../features/improvement/api'
 import { WAITING_STATUSES } from '../../../../features/improvement/format'
 import {
@@ -25,17 +25,34 @@ import {
 } from '../../../../features/improvement/listState'
 import type { Domain, Item, ProposalSummary } from '../../../../features/improvement/types'
 
+const PROPOSAL_PAGE = 200
+
 const SUBTITLE =
   'The approved statements agents receive in every conversation, with who each one is shared with, its revisions, evidence, checks and use.'
 
-type ItemsSearch = { view?: ItemView; domain?: string } & ListSearch
+type ItemsSearch = {
+  view?: ItemView
+  domain?: string
+  from?: 'simulate'
+  user?: string
+} & ListSearch
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
+}
 
 function validateSearch(raw: Record<string, unknown>): ItemsSearch {
+  const user = text(raw.user)
   return {
     ...listSearch(raw),
     ...(raw.view === 'retired' ? { view: 'retired' as const } : {}),
-    ...(typeof raw.domain === 'string' && raw.domain ? { domain: raw.domain } : {}),
+    ...(text(raw.domain) ? { domain: text(raw.domain) } : {}),
+    ...(raw.from === 'simulate' && user ? { from: 'simulate' as const, user } : {}),
   }
+}
+
+function previewPath(userId: string): string {
+  return `/admin/access?lens=simulate&user=${encodeURIComponent(userId)}`
 }
 
 export const Route = createFileRoute('/admin/improvement/items/')({
@@ -58,15 +75,17 @@ function waitingIn(proposals: ProposalSummary[], domains: Domain[], names: strin
 
 function WaitingNote({
   count,
+  capped,
   names,
   search,
 }: {
   count: number
+  capped: boolean
   names: string[]
   search: ListSearch
 }) {
   const where = names.length ? ` in ${names.join(', ')}` : ''
-  if (count === 0)
+  if (count === 0 && !capped)
     return (
       <>
         No approved item{where} yet, and no proposal{where} is waiting in Review.
@@ -76,8 +95,9 @@ function WaitingNote({
     <>
       No approved item{where} yet.{' '}
       <AppLink href={viewHref(IMPROVEMENT_PATH, { f: search.f }, undefined)}>
+        {capped ? 'At least ' : ''}
         {plural(count, 'proposal')}
-        {where} {count === 1 ? 'is' : 'are'} waiting in Review
+        {where} {count === 1 && !capped ? 'is' : 'are'} waiting in Review
       </AppLink>
       .
     </>
@@ -124,11 +144,23 @@ function ItemsRoute() {
 
   const domainNames = [...(selection.domain ?? [])]
   const waiting = waitingIn(proposals.data ?? [], domains.data ?? [], domainNames)
-  const emptyActive = <WaitingNote count={waiting.length} names={domainNames} search={search} />
+  const capped = (proposals.data?.length ?? 0) >= PROPOSAL_PAGE
+  const emptyActive = (
+    <WaitingNote count={waiting.length} capped={capped} names={domainNames} search={search} />
+  )
+  const preview = search.from === 'simulate' && search.user ? search.user : null
 
   return (
     <IndexPage
       header={{ title: 'Improvement', subtitle: SUBTITLE }}
+      notice={
+        preview ? (
+          <Note tone="neutral">
+            Opened from a person's access preview.{' '}
+            <AppLink href={previewPath(preview)}>Back to the preview</AppLink>
+          </Note>
+        ) : undefined
+      }
       tabs={<SectionTabs items={improvementTabs(bootstrap, ITEMS_PATH)} />}
       views={
         <ViewTabs

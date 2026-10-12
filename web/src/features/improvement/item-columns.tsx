@@ -53,7 +53,12 @@ export function itemColumns(domains: Domain[]): Column<Item>[] {
       id: 'shared',
       header: 'Shared with',
       cell: (row) => (
-        <SharedWithCell shared={row.shared_with} domainIds={row.domain_ids} domains={domains} />
+        <SharedWithCell
+          shared={row.shared_with}
+          domainIds={row.domain_ids}
+          domains={domains}
+          retired={row.status !== 'active'}
+        />
       ),
     },
     {

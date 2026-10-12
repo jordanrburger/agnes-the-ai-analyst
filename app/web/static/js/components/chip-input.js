@@ -1,8 +1,6 @@
 /*
  * chip-input.js — generic multi-select with typeahead + optional "+ Create new" hook.
  *
- * Used by /admin/tables (Data Packages field). Vanilla — no framework deps.
- *
  * Markup (any tag with role="chip-input" or class="chip-input" works):
  *
  *   <div class="chip-input"
@@ -140,11 +138,6 @@
         createRow.dataset.name = filter;
         createRow.addEventListener('mousedown', (e) => {
           e.preventDefault();
-          // bubbles:true is required — the document-level listeners in
-          // admin_tables.html catches this
-          // and open the appropriate Create-X modal. Without bubbles
-          // the event dies on the host and the "+ Create new" affordance
-          // is silently dead. (E2E-caught regression.)
           host.dispatchEvent(new CustomEvent('chip-create', {
             bubbles: true,
             detail: { typed: filter, host: host },
