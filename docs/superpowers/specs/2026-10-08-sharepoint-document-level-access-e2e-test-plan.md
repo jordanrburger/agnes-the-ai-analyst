@@ -2,10 +2,12 @@
 
 Owner: Tomáš Fejfar · Status: Run A done; Run B waits for the build · Version 3 · Updated: 2026-10-11 · Evidence as of: 2026-10-10
 
-Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). The exceptions are the ones tables have today, kept on purpose (N3–N8, decided 2026-10-11): an Agnes admin's browser session reads everything, and schedules, triggers and Slack channels bound to an agent read as the agent owner. Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 28 P1 scenarios pass, at least 10 of 11 P2 pass, and no high-severity defect is open.
+Validate that each Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint, and that a user without access learns nothing, not even that an entity exists (O1(b), decided 2026-10-10). The exceptions are the ones tables have today, kept on purpose (N3–N8, decided 2026-10-11): an Agnes admin's browser session reads everything, and schedules, triggers and Slack channels bound to an agent read as the agent owner. Run A ran on today's `main` on 2026-10-10; Run B runs the new build. Run B passes when all 29 P1 scenarios pass, at least 10 of 11 P2 pass, and no high-severity defect is open.
 
 <!-- cs:changes -->
 ## What changed
+
+Since version 3: O4 decided (b) on 2026-10-12: Folder Reindex may be started only by a caller who can open the folder in SharePoint. New F12 (a reader of one file in a folder, who cannot open the folder, is refused). P1 28 → 29.
 
 Since version 2: N1–N9 decided on 2026-10-11 with one rule, SharePoint behaves as tables do today (design §0.1). S08 now expects an admin's browser session to read everything and a `surface=stack` PAT to be filtered (N5); S20 splits channels bound to an agent (public answer as the owner, N4) from unbound ones (held answer, H2); S24 no longer expects old turns to be dropped (N7); F11 checks that a schedule reads as the agent owner (N3); S27 also expects the redeemed-link count and log line (N1); new S28 (an entry Agnes cannot expand grants nobody, counted and logged, N9) and S29 (memory auto-apply waits for the manifest, N6). Run A's S08 result is now the intended behaviour. P1 27 → 28, P2 10 → 11.
 
@@ -69,7 +71,7 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Revocation misses its bound | P1 | S10–S12, S25 |
 | Move, deletion or inheritance keeps old access | P1 | S13, S14, S22, S23, S26 |
 | Stale data served, or hidden too early | P1 | F02, F03 |
-| Folder Reindex widens access or counts (O4) | P1 | S16, S17, F05 |
+| Folder Reindex widens access or counts (O4) | P1 | S16, S17, F05, F12 |
 | Late grants, people links, re-broken inheritance, redeemed links | P2 | S15, S18, S19, S27 |
 | Channel answer exposes content (H2, N4) | P2 | S20 |
 | Old chat: new tool calls return revoked content (N7) | P2 | S24 |
@@ -81,7 +83,7 @@ Check before S01: `GET /api/health` answers `db_schema: ok`; `GET /api/me` for e
 | Restricted site access and discovery | P3 | gap: no licence on the tenant |
 | Guests, nested groups, private channels | P3 | gap: not in #3776 |
 
-P1 (28): S01–S14, S16, S17, S21–S23, S25, S26, S28, F01–F05, F11. P2 (11): S15, S18–S20, S24, S27, S29, F06–F09. P3 (1): F10.
+P1 (29): S01–S14, S16, S17, S21–S23, S25, S26, S28, F01–F05, F11, F12. P2 (11): S15, S18–S20, S24, S27, S29, F06–F09. P3 (1): F10.
 
 <!-- cs:scenarios -->
 ## Scenarios
@@ -171,6 +173,8 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **F11 Unattended run identity (N3).** Induce: `p-none` and `p-full` each own an agent with a schedule and an inbound trigger that ask S02's question; fire both. Expect: `p-none`'s runs contain nothing from `B/`; `p-full`'s runs answer from `B/`, and only `p-full` sees their output (the trigger's sender gets only a `run_id`).
 
+**F12 Denied: reindex of a folder the caller cannot open (O4).** Trigger: as `p-direct`, who reads `A/unique.xlsx` but cannot open `A/`, start a Folder Reindex of `A/` by path and by pasted link. Expect: the same refusal as a nonexistent folder; no path, name or count; no job queued. As `p-a-only`, the same request is accepted (S16).
+
 <!-- cs:execution -->
 ## Execution and evidence
 
@@ -202,7 +206,7 @@ Defects: GitHub issues in `keboola/agnes-the-ai-analyst`, titled with the scenar
 
 Fixed before the run; not changed after seeing results.
 
-- **Run B passes** when all 28 P1 scenarios pass, at least 10 of the 11 P2 pass, and no high-severity defect is open.
+- **Run B passes** when all 29 P1 scenarios pass, at least 10 of the 11 P2 pass, and no high-severity defect is open.
 - **Blocking:** any high-severity defect.
 - **Untested:** an untested P1 counts as failed; an untested P2 or P3 is listed with its reason.
 - **Medium defects** don't block when each has an issue with an owner and a date.
@@ -246,4 +250,4 @@ All entity and company names are fictional.
 
 **Sources inspected (2026-10-11).** Design v7 and the validation report (this branch); the implementation plan; Linear TEAG-90, TEAG-314, TEAG-6; GitHub #3776, #3633, #3622 and PRs #3626, #3643, #3651, #3653, #3319, #3822, #2702; the content system `agnes/e2e-test-plan@1`.
 
-**Sign-off.** Run · build SHA · tenant · date · P1 passed / 28 · P2 passed / 11 · open defects by severity · approver · decision.
+**Sign-off.** Run · build SHA · tenant · date · P1 passed / 29 · P2 passed / 11 · open defects by severity · approver · decision.

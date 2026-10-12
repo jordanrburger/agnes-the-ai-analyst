@@ -140,15 +140,14 @@ A size check in `scripts/verify_syncmap.py` fails a diff that adds net lines to 
 N1–N9 were decided by the product owner on 2026-10-11 (design §0.1). Their common rule: SharePoint behaves as tables
 do today; where that is wider than the data's own rules, the risk is tracked for both sources in #4063 (Security: data
 access wider than the data's own rules (owner-run triggers and bound Slack channels, admin bypass)), and no slice
-builds a SharePoint-only restriction for it. O2 and O3 were decided on 2026-10-12. O4 is still open; the plan follows the design's recommendation, and a
-different answer changes only the slice named.
+builds a SharePoint-only restriction for it. O2, O3 and O4 were decided on 2026-10-12.
 
 | Decision | Built | Slice |
 |---|---|---|
 | O1 existence | (b), decided 2026-10-10 | 4 |
 | O2 consent | (c), decided 2026-10-12: read-only `Sites.Selected` (site role `read`) on Graph and SharePoint, because the customer will not grant full control; folder, library and web permission changes take the `410` path, and two cursors keep content fresh | 5 |
 | O3 store owner | decided 2026-10-12: this plan ships its own SharePoint tables (slice 2); once the source-native implementation is finished, they move onto it in a later change, not part of this plan | 2 |
-| O4 Folder Reindex | (a) with the three gaps closed as design §0.1 says | 7 |
+| O4 Folder Reindex | (b), decided 2026-10-12: only a caller who can open the folder in SharePoint (the folder's nearest ACL root readable); counts and names per caller | 7 |
 | N1 redeemed organization links | grant nothing; the connection page counts files with redeemed links and their redeemers; one log line per such entry (site id, drive id, item id, permission id, link scope, redeemers' ids) | 2 |
 | N2 site collection admins | readers (the `owner` entry counts as any user grant) | 2 |
 | N3 unattended agent runs | as for tables: schedules, "run now" and inbound triggers act as the owner; artifact watch as the watcher | 1 |
@@ -171,7 +170,7 @@ different answer changes only the slice named.
 | 5 | Freshness | `sp-delta` with two cursors, webhook generation, recovery, reconcile, `410` path, staleness | 2 | S10–S15, S19, S22, F02, F03, F07–F09 with timings | L |
 | 6a | Derived content | digest, memory and agent-memory manifests, manifest before auto-apply, pull | 3 | S05, S29 | M |
 | 6b | Chat runtime | per-turn marks, delegation, H2 hold flow for unbound channels, builder warning | 3 | S02, S09, S20, S24, F04, F11 | M |
-| 7 | Folder Reindex | O4 with its gaps | 3, 5 | S16, S17, F05, F10 | M |
+| 7 | Folder Reindex | O4(b) | 3, 5 | S16, S17, F05, F10, F12 | M |
 | 8 | Retirement | zones, mirrored mode, sweep, old keys, `read_model` | all, plus the customer on `document` for 2 weeks | upgrade test on a clone | M |
 
 Slices 0 and 1 can be built in parallel; 2 follows 1 (it writes `sp_origin`). 4, 6a and 6b follow 3; 5 follows 2 and can run in parallel with 3; 7 follows 3 and 5.
@@ -518,15 +517,17 @@ only readers of every source).
 
 ## Slice 7: Folder Reindex
 
-**Tasks.** O4(a) in `app/api/collection_folder_reindex.py` and `connectors/sharepoint/folder_reindex.py`: start
-allowed when the reader reads ≥1 document under the folder's nearest indexed ancestor; every count, page and
+**Tasks.** O4(b) in `app/api/collection_folder_reindex.py` and `connectors/sharepoint/folder_reindex.py`: start
+allowed only when the caller can open the folder, that is, when the ACL set of the folder's nearest ACL root (by
+item-id ancestry, the same lookup as a file binding) is in `readable_sp_sets(caller)`; the collection gate stays as
+an outer check; the worker re-checks at run time; every count, page and
 notification counts readable documents only, per caller, also when two callers share a job, and no status,
 progress or error answer carries a file path or name; reindexed files are
 written `unverified` with `requested_gen += 1` and reported as "waiting for a permission check"; a pasted link to a
 folder the caller cannot read answers like a missing folder; Graph calls through the limiter. User docs and the MCP
 docstring updated.
 
-**Check.** S16, S17, F05, F10.
+**Check.** S16, S17, F05, F10, F12.
 
 ## Slice 8: retirement
 
