@@ -235,6 +235,18 @@ class TestStrictJsonSchema:
         assert "additionalProperties" not in out
 
 
+    def test_drops_keywords_structured_outputs_rejects_but_keeps_property_names(self):
+        from connectors.llm.anthropic_provider import _strict_json_schema
+        from src.corporate_memory.check_drafting import DRAFT_SCHEMA
+
+        out = _strict_json_schema(DRAFT_SCHEMA)
+        assert "maxItems" not in out["properties"]["checks"]
+        named = _strict_json_schema(
+            {"type": "object", "properties": {"maximum": {"type": "integer", "minimum": 0}}, "minItems": 1}
+        )
+        assert named["properties"] == {"maximum": {"type": "integer"}}
+
+
 class TestAnthropicExtractor:
     """Tests for connectors.llm.anthropic_provider.AnthropicExtractor."""
 

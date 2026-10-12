@@ -61,13 +61,40 @@ def _strict_json_schema(schema):
     recursively and force the field where missing.
     """
     if isinstance(schema, dict):
-        out = {k: _strict_json_schema(v) for k, v in schema.items()}
+        out = {}
+        for key, value in schema.items():
+            if _rejected_keyword(key, value):
+                continue
+            if key in _SCHEMA_MAPS and isinstance(value, dict):
+                out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
+            else:
+                out[key] = _strict_json_schema(value)
         if out.get("type") == "object" and "additionalProperties" not in out:
             out["additionalProperties"] = False
         return out
     if isinstance(schema, list):
         return [_strict_json_schema(item) for item in schema]
     return schema
+
+
+_UNSUPPORTED_KEYWORDS = frozenset(
+    {
+        "maxItems",
+        "uniqueItems",
+        "minLength",
+        "maxLength",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "multipleOf",
+    }
+)
+_SCHEMA_MAPS = frozenset({"properties", "$defs", "definitions"})
+
+
+def _rejected_keyword(key: str, value: Any) -> bool:
+    return key in _UNSUPPORTED_KEYWORDS or (key == "minItems" and value not in (0, 1))
 
 
 #: Phrases Anthropic uses for an exhausted account/workspace budget, matched

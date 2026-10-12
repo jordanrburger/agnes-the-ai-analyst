@@ -625,7 +625,9 @@ the change and the same number with it, then scores the result. It is
 `verified` when the candidate pass rate beats the baseline by at least
 `check_margin` and no proposal check and no regression check does worse with
 the change. Otherwise it is `unverified`, with a reason: `no_checks`,
-`incomplete`, `error`, `regression`, `no_lift`, `budget_exhausted`, `stale`
+`incomplete`, `error` (an attempt kept failing, or the model provider refused
+the drafting request outright; the worker log names the provider's reason),
+`regression`, `no_lift`, `budget_exhausted`, `stale`
 (the evaluation's run stopped making progress: its lease expired and nothing
 renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
 proposal carries directive findings, so its text is not run as an agent turn;
