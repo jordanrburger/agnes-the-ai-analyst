@@ -20,15 +20,22 @@ read `rules.yml` and does not judge the grades.
 
 | Resolved kind | Issues |
 |---|---|
-| none (no issue type, common rules only) | #3993, #1550, #1801, #3222, #1174, #2151, #4127, #3966, #2639, #2810, #3892, #2555 |
-| feature | #2771 |
-| task | #1379 |
+| bug | #1037, #293, #1039 (sub-issue of #1040) |
+| feature | #2771, #3381, #4148 (sub-issue of #4145), #2763, #2765, #2768 (sub-issues of #2762) |
+| task | #1379, #4151 (sub-issue of #4145), #2767, #2770 (sub-issues of #2762) |
 | initiative | #3554, #3258 |
-| sub-issue | #3772 (of #3554), #3839 (of #3258), #1039 (of #1040, also bug), #4151 (of #4145, also task) |
+| sub-issue, no issue type | #3772 (of #3554), #3839 (of #3258) |
+| none (no issue type, common rules only) | #1550, #2151, #3222 |
 
-Most are poor by the new rules, because they were filed before the rules
-existed; #4151 (filed by the agnes-backlog skill) and #3222 are the stronger
-ones. #2151 is the one case that fails the sensitive-data rule.
+Bug, feature and task rules are graded only on issues with an issue type, so
+those rows are typed issues. The repository has only three issues typed Bug,
+so #293 is older than the other cases. The three untyped issues are kept on
+purpose, to cover the "no issue type, common rules only" path. No case covers
+`pattern-parent`: no issue in the repository has a `## Pattern` section yet.
+
+Most cases are poor by the new rules, because they were filed before the rules
+existed; #4148 and #4151 (filed by the agnes-backlog skill) and #3222 are the
+stronger ones. #2151 is the one case that fails the sensitive-data rule.
 
 ## File format
 

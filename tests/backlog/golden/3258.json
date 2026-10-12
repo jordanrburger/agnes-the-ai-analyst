@@ -37,7 +37,7 @@
     "C12-labels-allowlist": "pass",
     "C13-agent-footer": "n/a",
     "I1-registry": "fail",
-    "I2-owner": "pass",
+    "I2-owner": "fail",
     "I3-children": "pass"
   },
   "reasons": {
@@ -51,6 +51,7 @@
     "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
     "C10-no-duplicate": "The Related section explains how #2522, #3113 and #3226 differ.",
     "C11-no-sensitive-data": "No credentials, client names or personal data.",
-    "I1-registry": "Listed as epic of memory-rebuild in the draft features.yml (#4154) with owner and status, but carries no feature:memory-rebuild label."
+    "I1-registry": "Listed as epic of memory-rebuild in features.yml (#4154) with a status, but with no owner (owner: null), and the issue carries no feature:memory-rebuild label.",
+    "I2-owner": "No owner in the registry: features.yml (#4154) has owner: null for memory-rebuild, so the assignee (jordanrburger) cannot be matched to a feature owner."
   }
 }

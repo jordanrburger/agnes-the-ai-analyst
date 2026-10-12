@@ -49,7 +49,7 @@
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "The only index of the 2026-08 review findings; #3555 is the separate attack surface map.",
     "C11-no-sensitive-data": "Names team members as decision makers only; the triage artifact link is [redacted] in this copy; no credentials.",
-    "I1-registry": "Listed as epic of security-review in features.yml (#4154) with owner and status, but carries no feature:security-review label.",
-    "I2-owner": "No assignee; the feature owner in features.yml is padak."
+    "I1-registry": "Listed as epic of security-review in features.yml (#4154) with a status, but with no owner (owner: null), and the issue carries no feature:security-review label.",
+    "I2-owner": "No owner in the registry: features.yml (#4154) has owner: null for security-review, so no assignee can be the feature owner (the issue has none either)."
   }
 }
