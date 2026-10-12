@@ -472,7 +472,7 @@ Dedup: `src/repositories/jobs_pg.py` `enqueue` (docstring :111-112) — `ON CONF
 | `sharepoint-acl-sync` | :2774 (handler :1927) | light, retry 300 s | scheduler row `sharepoint-acl` :1118-1136 (body :871); manual :4789, key :4755 | Split into `sp-acl-refresh`, `sp-membership-refresh` (L) |
 | `sharepoint-subtree-sweep` | :2783 (handler :1939) | light | row `daily 07:00` :1137-1159 (body :876); manual :4842, key :4804 | Remove (S) |
 | `sharepoint-facts-extraction` | :2799 | extraction | `facts_extraction.enqueue_facts_extraction_passes` :6193 (key :6107); manual `admin_sharepoint.py:4992`; streamed from crawler | Own job only (M) |
-| `sp-delta`, `sp-acl-refresh`, `sp-membership-refresh` | — | — | — | New (L) |
+| `sp-delta`, `sp-acl-walk`, `sp-acl-refresh`, `sp-membership-refresh` | — | — | — | New (L) |
 
 Scheduler: `extraction-run-due` row `services/scheduler/__main__.py:1314-1323` → `admin_sharepoint.py:5095`
 `run_due_extraction`, exists only when `_extraction_schedule` (:372, default `""`) is set → becomes 3 h reconcile. Rows
@@ -540,7 +540,7 @@ Server-config wiring is still in `app/api/admin.py` (#3852 added `app/api/server
 |---|---|---|---|
 | `sharepoint.enabled` | switch `app/switches.py:1168` | `admin_sharepoint.py:245`, `kinds.py:1873/1899/1910/2007`, `subscriptions.py:399/822`, `ingest_gate.py:94`, `app/auth/access.py:832`, scheduler :736 (per call) | Keep |
 | `acl_sync.guarantee_mode` | `switches.py:1210-1228` (+ env `AGNES_ACL_GUARANTEE_MODE`) | `acl_sync.py:1208`, `admin_sharepoint.py:1902`, **`graph_pg.py:571` (tier hiding)** | Superseded; graph use needs own decision (M) |
-| `acl_sync.max_stale_hours` (72) | `switches.py:1229-1242` | `acl_sync.py:1211` | → `sharepoint.acl_max_age_hours` (different meaning) |
+| `acl_sync.max_stale_hours` (72) | `switches.py:1229-1242` | `acl_sync.py:1211` | → `sharepoint.access.max_age_hours` (different meaning) |
 | `acl_sync.interval_hours` (4) | `switches.py:1244-1257` | `scheduler/__main__.py:406-425` (env first; re-read every 60 s) | Superseded |
 | `acl_sync.sweep_interval_days` (1; code fallback 7) | `switches.py:1297-1313` | `acl_sync.py:1287` | Superseded + 07:00 row |
 | scope `access_mode` | `source_connections.config.scopes[].access_mode` (not instance.yaml); written `admin_sharepoint.py:289, 413, 434, 1957, 2348, 2374, 2455` | `acl_sync.py` ~620, `admin_sharepoint.py:2854, 3585`, `_scope_out` :1024 | Superseded (M-L: wizard, bulk PATCH, CLI) |
@@ -548,8 +548,8 @@ Server-config wiring is still in `app/api/admin.py` (#3852 added `app/api/server
 | `extraction.crawler.item_timeout_s` | **not in `_KNOWN_FIELDS`** (panel can't edit) | `crawler.py:6873-6884` (per call) | Keep; declare it (S) |
 | `extraction.schedule` | `_KNOWN_FIELDS` :4343 | `scheduler/__main__.py:372-403` (env first), `admin_sharepoint.py:1311`, `web/router.py:8027` | Reconcile driver |
 | `extraction.concurrency` | `_KNOWN_FIELDS` ~4357 | `runtime.py:283-320` (once) | Make runtime (M) |
-| New `sharepoint.acl_max_age_hours`, `refresh_interval_hours`, `reconcile_interval_hours`, `laptop_distribution`, `tenant_rate_limit_rps` | — | — | Add to `_KNOWN_FIELDS` + `FIELDS` (S); `_validate_sharepoint_section` with 1-72 clamp + `prospective` cross-check (M) |
-| `sharepoint.read_gate` | — | — | Not a plain `Switch`: opening needs preconditions (schema head, backfill done, all processes ≥ B) → custom validator/endpoint (~M) |
+| New `sharepoint.access` section (`max_age_hours`, `refresh_interval_hours`, `reconcile_interval_hours`, `rate_limit_ru_per_minute`) | — | — | Add to `_KNOWN_FIELDS` + `FIELDS` (S); `_validate_sharepoint_section` with 1-72 clamp + `prospective` cross-check (M); `laptop_distribution` is not added (design §7) |
+| `sharepoint.read_model` (v7; replaces the v5 `read_gate`) | — | — | A plain `Switch` (`collection`/`document`, no env var); `_validate_sharepoint_section` refuses `document` until the origin classification has finished (plan §2) (S) |
 
 `config/instance.yaml.example`: `sharepoint.enabled` :1535-1536; `extraction` :1586 (concurrency :1606, schedule :1622,
 timeout_s :1632, `crawler.item_timeout_s` :1722); commented `acl_sync` block :2288 (says `interval_hours` "read at startup",
@@ -563,7 +563,7 @@ stale). `connectors/sharepoint/settings.py` holds credentials only.
   Next free: `0265`. Numbers repeat in the folder (0098, 0131, 0165) — re-check head at merge time.
 - New revision ids must be appended to `migrations/shipped_revision_ids.txt` (`tests/test_alembic_revision_ratchet.py`).
 - `src/db_pg.py:518` `assert_pg_at_head` (:565-610): an older image refuses to boot on a schema ahead of it (bypass only
-  `AGNES_SKIP_PG_REVISION_CHECK`). ~ Can serve as §7's "rollback below Release A is refused" marker.
+  `AGNES_SKIP_PG_REVISION_CHECK`). (The v5 "rollback below Release A" marker is no longer needed: design §7 v7.)
 - **No §3.3 table/column exists** (grep of `.py`/`.sql` for `sp_drives`, `sp_acl_sets`, `sp_acl_set_principals`,
   `sp_file_bindings`, `sp_site_polic*`, `sp_origin`, `principal_identities`, `mirrored_acl`: no hits; the last two appear
   only in `docs/superpowers/specs/2026-09-30-source-native-permissions-design.md:80, :121`). `node_alias_sources` has no

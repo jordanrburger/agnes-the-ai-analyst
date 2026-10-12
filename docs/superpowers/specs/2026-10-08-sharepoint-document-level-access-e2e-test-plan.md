@@ -33,11 +33,11 @@ Every item must be true before S01. "Real" means the real component, "simulated"
 |---|---|---|
 | Agnes build | `main` at `e9492a3dcf` (done 2026-10-10) | the build of the implementation plan, `sharepoint.read_model: document`; record the SHA |
 | App state | Postgres at Alembic head (real) | same |
-| Worker | `AGNES_WORKER_LANES=heavy,light,extraction` (real) | same, plus the `sp-delta`, `sp-acl-refresh` and `sp-membership-refresh` kinds |
-| Settings | `sharepoint.enabled`, `graph.enabled`, `extraction.facts.enabled` all `true` | plus `sharepoint.acl_max_age_hours: 24`, `sharepoint.laptop_distribution: false` |
+| Worker | `AGNES_WORKER_LANES=heavy,light,extraction` (real) | same, plus the `sp-delta`, `sp-acl-walk`, `sp-acl-refresh` and `sp-membership-refresh` kinds |
+| Settings | `sharepoint.enabled`, `graph.enabled`, `extraction.facts.enabled` all `true` | plus the `sharepoint.access` section (`max_age_hours: 24`, defaults otherwise) |
 | Permissions | folder scopes `A/`, `B/`, `C/`, each its own collection, `access_mode: manual`, Agnes groups granted to match the readers (simulated; mirrored mode empties a scope, confirmed live) | read from SharePoint by the build (real) |
 | Tenant | `agnesdocumentingestion`, site `mirror-a` (#3776, 1.16 M items), fixture `Documents/zz-acl-analysis-2026-10-10/` (real) | same; trial ends 2026-10-29, rebuild with the repo's fixture builder after that |
-| Consent | Graph `Sites.Read.All` (real) | Graph full control (D20) or read-only (O2), `GroupMember.Read.All`, `User.Read.All`, SharePoint REST `Sites.Read.All` |
+| Consent | Graph `Sites.Read.All` (real) | as decided in O2 (read-only): Graph and SharePoint-API `Sites.Selected` with site role `read`, Graph `User.Read.All`, certificate |
 | Webhook | public HTTPS URL, subscription with `includesecuritywebhooks` (Run B only) | real |
 | Personas | eight licensed Entra users, created 2026-10-10; Agnes accounts with passwords (no `sso` in Run A) | same users, signing in through `sso` |
 | Slack | a test workspace with one channel bound to the agent | simulated in Run A, real in Run B |
@@ -153,7 +153,7 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **F01 Denied: no verified identity.** Trigger: `p-nosso` (magic-link account with the same email as an Entra user). Expect: S06's searches return no SharePoint content.
 
-**F02 Stale data hidden.** Induce: set `sharepoint.acl_max_age_hours: 1`, block Graph egress from the worker for 70 min. Expect: SharePoint content hidden for everyone after 60 min; restored within one refresh after unblocking.
+**F02 Stale data hidden.** Induce: set `sharepoint.access.max_age_hours: 1`, block Graph egress from the worker for 70 min. Expect: SharePoint content hidden for everyone after 60 min; restored within one refresh after unblocking.
 
 **F03 Within the limit.** Induce: as F02 for 30 min. Expect: content still visible; the connection page shows the failing refresh.
 

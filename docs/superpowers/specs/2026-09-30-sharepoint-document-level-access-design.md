@@ -841,11 +841,14 @@ All are keys in `instance.yaml`, edited in `/admin/server-config`, with no new e
 
 | Key | Default | Rule |
 |---|---|---|
-| `sharepoint.acl_max_age_hours` | 24 (v4: 3) | the staleness limit (D5, H8b); 1–72 |
-| `sharepoint.refresh_interval_hours` | 2 | refresh interval + jitter must be less than the staleness limit |
-| `sharepoint.reconcile_interval_hours` | 3 | |
-| `sharepoint.laptop_distribution` | false | |
-| `sharepoint.tenant_rate_limit_rps` | — | |
+| `sharepoint.access.max_age_hours` | 24 (v4: 3) | the staleness limit (D5, H8b); 1–72 |
+| `sharepoint.access.refresh_interval_hours` | 2 | refresh interval + jitter must be less than the staleness limit |
+| `sharepoint.access.reconcile_interval_hours` | 3 | |
+| `sharepoint.access.rate_limit_ru_per_minute` | 1,000 | resource units per minute per tenant and app; adapts down on `429` |
+| `sharepoint.read_model` | `collection` | the switch-over (§7 step 3); removed in slice 8 |
+
+v7: `sharepoint.laptop_distribution` is not added; only its `false` behaviour is built (packages never carry
+SharePoint content), and the key comes with D7's `true` path.
 
 Existing settings that stay (v5): `extraction.webhook_min_interval_s` (default 300 s, #3449) applies to content work
 only (§5.3); `extraction.crawler.item_timeout_s` (default 300 s, #3475/#3496) bounds each item's download and
@@ -868,28 +871,21 @@ database statements, including binding writes.
    - Bindings are keyed by `(drive_id, item_id)`, taken from `source_stable_id` and the scope's drive. v6: for site
      scopes the drive is not stored per file, so their bindings come from the first walk only.
    - A file moved out of its source collection keeps its binding.
-   - **Until a file is bound, it is hidden.** Admins are told content will disappear until the backfill completes
-     (D18).
-3. **Two-release rollout.** (v6: refined by the implementation plan's §2. Instead of hiding all SharePoint content
-   from the day Release A deploys, an instance setting `sharepoint.read_model` stays `collection`, today's rule, until
-   the document model is ready; switching to `document` is refused until the preconditions below hold, and in
-   `document` mode every surface not yet converted denies SharePoint content, to admins too. v7: the switch to
-   `document` happens once, after every slice that converts a surface is deployed and the whole test plan passes, so
-   in practice no surface is left unconverted. `collection` mode is exactly today's behaviour, also after a rollback;
-   libraries with sensitive documents are added only after the migration switch is removed. v7, after the plan
-   review: there is no switch guard and no process registry. Since `collection` mode is today's rule, no state makes
-   `document` wider than `collection` (an unclassified file follows today's rule, an old process serves today's
-   rule, an unwalked or stale drive hides its content), so a guard would protect availability only. Readiness is
-   shown on the connection page, and the one hard stop is that the origin classification has finished. Existing
-   webhook subscriptions are recreated once with `includesecuritywebhooks`. The original text follows.) Old code cannot be told to refuse reads, so the cut-over is split into two releases:
-   1. **Release A (deny gate).** It ships `corpus_files.sp_origin` and the classification backfill. It denies
-      SharePoint-origin content on every read surface, to admins too, while a gate flag `sharepoint.read_gate` is
-      `closed`. It is deployed to every replica and worker before anything else changes.
-   2. **Release B (predicate).** It ships the tables, backfill and predicate. The gate opens only when the schema is
-      at head, the classification backfill is complete, and every live process reports release ≥ B.
-
-   Old per-collection packages and digest URLs are revoked when Release A deploys. A rollback below Release A is
-   refused by a schema-level marker that older code checks at startup.
+   - **In `document` mode, a file that is not bound is hidden.** The switch happens after the first walk, and
+     admins are told before it (D18).
+3. **Cut-over (v7; the implementation plan §2 and §6 are authoritative).** There is one release line and one
+   instance setting, `sharepoint.read_model`, with no deny gate, no `sharepoint.read_gate` and no second release.
+   - `collection` (the default) is exactly today's rule, before the switch and after a rollback.
+   - The switch to `document` happens once, after every slice that converts a surface is deployed and the whole test
+     plan passes, so no surface is left unconverted.
+   - The one hard stop is that the origin classification has finished. Readiness (first walk, freshness, consents)
+     is shown on the connection page; an unwalked or stale drive hides its content in `document` mode anyway.
+   - There is no switch guard and no process registry: since `collection` is today's rule, no state makes `document`
+     wider than `collection` (an unclassified file and an old process both follow today's rule).
+   - Existing webhook subscriptions are recreated once with `includesecuritywebhooks`.
+   - Libraries with sensitive documents are added only after slice 8 removes the switch.
+   (v4–v6 described a two-release rollout with a deny gate, `sharepoint.read_gate`, revoked packages at Release A
+   and a schema marker against rollback. It is superseded; see the v6 and v7 change logs in §13.)
 4. **Cleanup.**
    - Delete only group memberships and grants the SharePoint sync itself wrote (`source`-tagged).
    - Never delete `entra:<oid>` groups shared with sign-in group sync.

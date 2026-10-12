@@ -60,7 +60,7 @@ Not verified, and where the plan checks it:
 
 ## 2. How the switch-over works (refines design §7)
 
-Design §7 hides all SharePoint content from the day Release A deploys. On an instance that uses SharePoint every day,
+Design v5 §7 hid all SharePoint content from the day its Release A deployed (superseded in v7). On an instance that uses SharePoint every day,
 that would hide it for the months the later slices take. This plan keeps today's behaviour until the document model
 is ready, without adding a wider path:
 
@@ -282,15 +282,18 @@ predicate. Nothing changes in `collection` mode.
    PR. Test: one table-driven test over every principal kind, including an `AgentPrincipal` whose caller is `None`
    (security property).
 2. **Origin column and backfill.** Migration `0265`: `corpus_files.sp_origin` (`non_sharepoint`, `sharepoint`),
-   default `non_sharepoint`. It holds only the immutable origin, written once at ingest; whether a file is bound is
+   default `non_sharepoint`. It holds only the origin, never the binding state; whether a file is bound is
    derived from its `sp_file_bindings` row (a `LEFT JOIN` for the connection page counts), so no bind, unbind or
    rebind ever updates two tables. A resumable backfill job classifies: a file whose
    `corpus_file_sources.source_stable_id` starts with `graph:` → `sharepoint` (also when its collection is not a
    SharePoint scope: ambiguous, fail closed); the rest stay. Its completion is the one hard stop for switching to
-   `document` (§2). The crawler (`_Ingestor.ingest`, `crawler.py:3486`) and Folder Reindex set `sharepoint` on every
-   file they write; upload paths never set a SharePoint value,
-   even with caller-supplied `source_stable_ids` (`app/api/collections.py:1714-1733`). The frozen DuckDB twin gets a
-   stub for method parity only. Test (data transform): scope collection, moved out, an upload with a fake `graph:` id.
+   `document` (§2). The value only ever moves from `non_sharepoint` to `sharepoint`, never back: the crawler
+   (`_Ingestor.ingest`, `crawler.py:3486`) and Folder Reindex set `sharepoint` on every write, also when they update
+   a row an upload created (a path match); an upload never sets a SharePoint value, even with caller-supplied
+   `source_stable_ids` (`app/api/collections.py:1714-1733`), and never clears it, so an upload that replaces a
+   SharePoint file keeps the SharePoint gate (fail closed). The frozen DuckDB twin gets a
+   stub for method parity only. Test (data transform, security property): scope collection, moved out, an upload with a fake `graph:` id, a crawl
+   that updates an uploaded row, an upload that replaces a SharePoint file.
 3. **`ReadScope`** (`src/sharepoint_access/scope.py`): built once per request (a FastAPI dependency and an MCP helper)
    from the human caller, the collection grants (today's `accessible_collection_ids`) and `read_model.current()`. It
    replaces `readable` and `is_admin` on every read method listed in the code map (§1, §2.1–§2.4, §2.11, §2.12):
@@ -517,7 +520,7 @@ alias that only one deleted file carried disappears while its entity stays throu
   5-minute read finds the `410`, the refresh runs, `p-none` reads `A/` within 5 min (10 min with the webhook
   subscription deleted); remove → hidden within the same bounds.
 - S11 (Entra group) within 3 h; S13, S14, S15, S19, S22 within 5 min.
-- F02/F03 with `acl_max_age_hours: 1`; F07 lost webhook (applied by the reconcile); F08 worker killed mid-`sp-delta`
+- F02/F03 with `sharepoint.access.max_age_hours: 1`; F07 lost webhook (applied by the reconcile); F08 worker killed mid-`sp-delta`
   (recovered within 5 min, no verified binding with an old version); F09 library-level change (`410`, S06 holds
   afterwards).
 
