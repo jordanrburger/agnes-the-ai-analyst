@@ -11,6 +11,7 @@ from scripts.bench_memory.items import Item
 from scripts.bench_memory.run import (
     ALL_ARMS,
     ARM_NAMES,
+    E2E_ARM,
     NOTEBOOK_ARMS,
     Settings,
     _item_dir,
@@ -103,6 +104,13 @@ def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> d
     return {purpose: dict(row) for purpose, row in totals.items()}
 
 
+def engine_models(settings: Settings) -> dict[str, int]:
+    rows = [r for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl")) for r in read_jsonl(path)]
+    rows += read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl")
+    seen = Counter(model for row in rows for model in row.get("engine_models") or ["unrecorded"])
+    return dict(seen) if rows else {}
+
+
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
     owners = {item.item_id: (item.owner, item.partner) for item in items if item.dataset == "locomo"}
     item_ids = {item.item_id for item in items}
@@ -111,6 +119,7 @@ def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger |
         "tier": settings.tier,
         "answerer_model": settings.answerer_model,
         "judge_model": settings.judge_model,
+        "engine_models": engine_models(settings),
         "judges": {
             "locomo_j": scoring.J_JUDGE_SOURCE,
             "locomo_f1": scoring.F1_SOURCE,
@@ -240,6 +249,10 @@ def markdown(result: dict[str, Any]) -> str:
         f"# Memory benchmark — tier `{result['tier']}`",
         "",
         f"Answerer `{result['answerer_model']}`; judge `{result['judge_model']}`.",
+        (
+            "Engine models in relays and end-to-end answers (the kai engine's `LLM_MODEL_NAME`, read back from each "
+            f"session's `llm_calls` rows): {json.dumps(result.get('engine_models') or {}) or 'none'}."
+        ),
         (
             "LoCoMo headline: categories 1–4, J judge (Mem0-paper prompt) with official token F1; adversarial "
             "(category 5) is scored separately with LongMemEval's abstention prompt. LongMemEval: official per-type "

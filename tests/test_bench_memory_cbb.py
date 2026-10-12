@@ -2,6 +2,7 @@ import json
 
 import pytest
 
+from scripts.bench_memory.agnes import turn_models
 from scripts.bench_memory.cbb_ask import (
     answered,
     knowledge_refs,
@@ -9,7 +10,6 @@ from scripts.bench_memory.cbb_ask import (
     prompt_sha,
     questions_for,
     reusable_baselines,
-    turn_models,
 )
 from scripts.bench_memory.cbb_corpus import (
     CAPTURE,

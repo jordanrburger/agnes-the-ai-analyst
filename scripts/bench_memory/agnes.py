@@ -12,6 +12,8 @@ import httpx
 
 from scripts.eval.arms import ChatSurface
 
+SIDE_WORKLOADS = frozenset({"auto_title"})
+LEDGER_WAITS_S = (2, 5, 10)
 TOKEN_KINDS = ("calls", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_usd")
 
 
@@ -46,6 +48,16 @@ class Admin:
         response.raise_for_status()
         return response
 
+    def session_models(self, session_id: str) -> list[str]:
+        for pause in LEDGER_WAITS_S:
+            params = {"session_id": session_id, "limit": 1000}
+            rows = self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"]
+            models = turn_models(rows)
+            if models:
+                return models
+            time.sleep(pause)
+        return []
+
     def user_costs(self) -> dict[str, dict[str, float]]:
         body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}).json()
         return {str(g.get("key")): {k: float(g.get(k) or 0) for k in TOKEN_KINDS} for g in body.get("groups", [])}
@@ -79,6 +91,16 @@ class Admin:
         agent_id = self.default_agent(pat)
         self.request("PUT", f"/api/v1/agents/{agent_id}", token=pat, json={"memory_write_mode": "auto"})
         return BenchUser(email=email, user_id=user_id, agent_id=agent_id, pat=pat)
+
+
+def turn_models(calls: list[dict]) -> list[str]:
+    return sorted(
+        {
+            str(call.get("model_requested") or call.get("model_response"))
+            for call in calls
+            if call.get("workload") not in SIDE_WORKLOADS
+        }
+    )
 
 
 def load_pool(instance_dir: Path) -> list[BenchUser]:

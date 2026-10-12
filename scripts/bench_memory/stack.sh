@@ -8,6 +8,7 @@ SANDBOX_COMMIT="759ee77"
 AGNES_PORT=8765
 PG_PORT=5435
 NET=agnes-bench-kaisbx
+SIDE_MODEL="claude-haiku-4-5"
 
 usage() {
   echo "usage: $0 up --key-from <file with ANTHROPIC_API_KEY=...> --ui-repo <path to keboola/ui checkout> --engine-model <model id>"
@@ -136,6 +137,8 @@ engine() {
     echo "SANDBOX_KEBOOLA_SANDBOX_URL=http://agnes-bench-gateway:8600/e2b"
     echo "SANDBOX_KEBOOLA_TEMPLATE=kai"
     echo "LLM_MODEL_NAME=$ENGINE_MODEL"
+    echo "TITLE_MODEL_NAME=$SIDE_MODEL"
+    echo "SUGGESTIONS_MODEL_NAME=$SIDE_MODEL"
     echo "SANDBOX_KEBOOLA_API_KEY=$(cat "$STATE/gateway.key")"
     echo "HOST_JWT_SECRET=$(cat "$STATE/kai_host_jwt.secret")"
     sed -n 's/^ANTHROPIC_API_KEY=/ANTHROPIC_UPSTREAM_API_KEY=/p' "$KEY_FROM"

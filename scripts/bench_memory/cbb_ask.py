@@ -27,34 +27,11 @@ ARM_NAMES = {
 }
 RETRY_PAUSES_S = (30, 60, 0)
 RESULT_CHARS = 6000
-SIDE_WORKLOADS = frozenset({"auto_title"})
-LEDGER_WAITS_S = (2, 5, 10)
+KNOWLEDGE_SEARCH = "knowledge_search"
 
 
 class WrongModel(SystemExit):
     pass
-
-
-def turn_models(calls: Sequence[Mapping]) -> list[str]:
-    return sorted(
-        {
-            str(c.get("model_requested") or c.get("model_response"))
-            for c in calls
-            if c.get("workload") not in SIDE_WORKLOADS
-        }
-    )
-
-
-def _session_models(driver: Driver, session_id: str) -> list[str]:
-    for pause in LEDGER_WAITS_S:
-        models = turn_models(driver.llm_calls(session_id))
-        if models:
-            return models
-        time.sleep(pause)
-    return []
-
-
-KNOWLEDGE_SEARCH = "knowledge_search"
 
 
 def prompt(arm: str, tier: Tier, question: Question) -> str:
@@ -212,7 +189,7 @@ def ask_one(
         except Exception as exc:  # noqa: BLE001
             row["transcript_error"] = str(exc)[:300]
     if row["session_id"]:
-        row["models"] = _session_models(driver, row["session_id"])
+        row["models"] = driver.admin.session_models(row["session_id"])
         wrong = [m for m in row["models"] if m != answer_model]
         if wrong:
             raise WrongModel(

@@ -148,9 +148,11 @@ scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --u
 ```
 
 Notes:
-- `--engine-model` is required: it is the kai engine's `LLM_MODEL_NAME`, the model every chat turn (end-to-end
-  answers, CBB answers, memory checks) runs on. `up` records it in `.bench-runs/instance/engine.model`. Left unset,
-  the engine falls back to its own schema default.
+- `--engine-model` is required. It becomes the kai engine's `LLM_MODEL_NAME`, the model of every chat turn: the
+  `b1`/`b1i` relays, the end-to-end answers and the CBB's answers and memory checks. `up` records it in
+  `.bench-runs/instance/engine.model`, and titles and suggestions run on `claude-haiku-4-5`. The report names the
+  models each session actually used, read back from its `llm_calls` rows. Runs before 2026-10-12 left it unset,
+  so the engine used its own default, `claude-opus-4-6`.
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
 - `--tier regression` runs the milestone tier instead; its time and cost are below.

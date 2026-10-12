@@ -253,10 +253,6 @@ class Driver:
     def messages(self, person: Person, session_id: str) -> list[dict]:
         return list(self.admin.request("GET", f"/api/chat/sessions/{session_id}/messages", token=person.pat).json())
 
-    def llm_calls(self, session_id: str) -> list[dict]:
-        params = {"session_id": session_id, "limit": 1000}
-        return list(self.call("GET", "/api/admin/telemetry/llm-calls", params=params)["rows"])
-
     def item(self, item_id: str) -> dict:
         return dict(self.call("GET", f"/api/memory/items/{item_id}"))
 
