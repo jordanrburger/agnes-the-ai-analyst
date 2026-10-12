@@ -18,10 +18,13 @@ from __future__ import annotations
 
 import json
 import secrets
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
+
+if TYPE_CHECKING:
+    from src.sharepoint_access.scope import ReadScope
 
 
 class CorpusFilesPgRepository:
@@ -149,6 +152,13 @@ class CorpusFilesPgRepository:
         literally (see ``users_pg.py::get_by_email_prefix`` for the same idiom)."""
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
+    @staticmethod
+    def _source(scope: ReadScope | None) -> tuple[str, dict[str, Any]]:
+        if scope is None:
+            return "corpus_files", {}
+        readable = scope.readable_files("cf")
+        return readable.text, dict(readable.params)
+
     def _filter_clause(self, corpus_id: str, q: str | None, status: str | None) -> tuple[str, dict[str, Any]]:
         """Shared WHERE-clause builder for ``list_for_corpus``/``count_for_corpus``.
 
@@ -177,16 +187,20 @@ class CorpusFilesPgRepository:
         q: str | None = None,
         status: str | None = None,
         order: str = "oldest",
+        scope: ReadScope | None = None,
     ) -> list[dict[str, Any]]:
         """Files for a given corpus, paginated/filtered/ordered.
 
         Backwards compatible: a bare ``list_for_corpus(corpus_id)`` call
         keeps returning every row ordered by ``created_at`` ascending, as it
-        always has — 14 existing callers depend on this.
+        always has — 14 existing callers depend on this. A caller acting for
+        a reader passes ``scope``; only system jobs omit it.
         """
+        source_sql, source_params = self._source(scope)
         where_sql, params = self._filter_clause(corpus_id, q, status)
+        params.update(source_params)
         order_sql = self._ORDER_SQL.get(order, self._ORDER_SQL["oldest"])
-        sql = f"SELECT * FROM corpus_files WHERE {where_sql} ORDER BY {order_sql}"
+        sql = f"SELECT * FROM {source_sql} WHERE {where_sql} ORDER BY {order_sql}"
         if limit is not None:
             sql += " LIMIT :limit"
             params["limit"] = limit
@@ -203,28 +217,37 @@ class CorpusFilesPgRepository:
         *,
         q: str | None = None,
         status: str | None = None,
+        scope: ReadScope | None = None,
     ) -> int:
         """Row count for ``list_for_corpus`` under the same ``q``/``status``
         filters (and nothing else — no limit/offset applies to a count)."""
+        source_sql, source_params = self._source(scope)
         where_sql, params = self._filter_clause(corpus_id, q, status)
+        params.update(source_params)
         with self._engine.connect() as conn:
             row = (
-                conn.execute(sa.text(f"SELECT COUNT(*) AS n FROM corpus_files WHERE {where_sql}"), params)
+                conn.execute(sa.text(f"SELECT COUNT(*) AS n FROM {source_sql} WHERE {where_sql}"), params)
                 .mappings()
                 .first()
             )
         return int(row["n"]) if row else 0
 
-    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int) -> int:
+    def count_under_folder(self, corpus_id: str, folder: str, *, cap: int, scope: ReadScope) -> int:
+        readable = scope.readable_files("cf")
         with self._engine.connect() as conn:
             return int(
                 conn.execute(
                     sa.text(
-                        "SELECT COUNT(*) FROM (SELECT 1 FROM corpus_files "
+                        f"SELECT COUNT(*) FROM (SELECT 1 FROM {readable.text} "
                         "WHERE corpus_id = :corpus_id AND LOWER(path) LIKE LOWER(:prefix) ESCAPE '\\' "
                         "LIMIT :cap) AS under_folder"
                     ),
-                    {"corpus_id": corpus_id, "prefix": f"{self._escape_like(folder)}/%", "cap": cap},
+                    {
+                        **readable.params,
+                        "corpus_id": corpus_id,
+                        "prefix": f"{self._escape_like(folder)}/%",
+                        "cap": cap,
+                    },
                 ).scalar_one()
             )
 
@@ -250,11 +273,14 @@ class CorpusFilesPgRepository:
             )
         return int(row["n"]) if row else 0
 
-    def count_by_corpus(self) -> dict[str, int]:
-        """``corpus_id -> file count`` for every corpus that has files, in one
-        query. See the DuckDB sibling for why this exists."""
+    def count_by_corpus(self, scope: ReadScope | None = None) -> dict[str, int]:
+        """``corpus_id -> file count`` for every corpus that has readable
+        files, in one query. See the DuckDB sibling for why this exists."""
+        source_sql, params = self._source(scope)
         with self._engine.connect() as conn:
-            rows = conn.execute(sa.text("SELECT corpus_id, COUNT(*) AS n FROM corpus_files GROUP BY corpus_id")).all()
+            rows = conn.execute(
+                sa.text(f"SELECT corpus_id, COUNT(*) AS n FROM {source_sql} GROUP BY corpus_id"), params
+            ).all()
         return {r[0]: int(r[1]) for r in rows}
 
     def search_across_corpora(self, q: str, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -280,30 +306,32 @@ class CorpusFilesPgRepository:
 
     def match_filenames(
         self,
-        corpus_ids: list[str] | None,
+        scope: ReadScope,
         needles: list[str],
         *,
         extra_file_ids: list[str] | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
         """Mirrors the DuckDB sibling — see its docstring for the RBAC
-        rationale, the ``extra_file_ids`` (per-file grant) case, and the
-        ``corpus_ids=None``/``[]`` conventions."""
+        rationale and the ``extra_file_ids`` (per-file grant) case. The
+        scope bounds collections and the SharePoint rule; a per-file grant
+        adds only the files named, still subject to the SharePoint rule."""
         if not needles:
             return []
-        if corpus_ids is not None and not corpus_ids and not extra_file_ids:
-            return []
+        readable = scope.readable_files("cf")
+        params: dict[str, Any] = dict(readable.params)
         where: list[str] = []
-        params: dict[str, Any] = {}
-        if corpus_ids is not None:
-            scope_clauses = []
-            if corpus_ids:
-                scope_clauses.append("corpus_id = ANY(:corpus_ids)")
-                params["corpus_ids"] = list(corpus_ids)
-            if extra_file_ids:
-                scope_clauses.append("id = ANY(:extra_file_ids)")
-                params["extra_file_ids"] = list(extra_file_ids)
-            where.append("(" + " OR ".join(scope_clauses) + ")")
+        source_sql = readable.text
+        if extra_file_ids:
+            inner = scope.readable_files("rf")
+            granted = scope.file_visible("cf")
+            params.update(inner.params)
+            params.update(granted.params)
+            params["extra_file_ids"] = list(extra_file_ids)
+            source_sql = "corpus_files cf"
+            where.append(
+                f"(cf.id IN (SELECT rf.id FROM {inner.text}) OR (cf.id = ANY(:extra_file_ids) AND {granted.text}))"
+            )
         like_clauses = []
         # Ranked so an EXACT name wins the LIMIT window ahead of a mere
         # substring hit — see the DuckDB sibling for the failure this closes
@@ -328,7 +356,7 @@ class CorpusFilesPgRepository:
         params["limit"] = limit
         rank = "CASE WHEN " + " OR ".join(exact_clauses) + " THEN 0 ELSE 1 END"
         sql = (
-            f"SELECT * FROM corpus_files WHERE {' AND '.join(where)} "
+            f"SELECT * FROM {source_sql} WHERE {' AND '.join(where)} "
             f"ORDER BY {rank} ASC, LOWER(filename) ASC, id ASC LIMIT :limit"
         )
         with self._engine.connect() as conn:

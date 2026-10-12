@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -32,6 +33,17 @@ def merge_params(*parts: Sql) -> dict[str, Any]:
     return merged
 
 
+class LazyFlag:
+    def __init__(self, resolve: Callable[[], bool]) -> None:
+        self._resolve = resolve
+        self._value: bool | None = None
+
+    def __bool__(self) -> bool:
+        if self._value is None:
+            self._value = bool(self._resolve())
+        return self._value
+
+
 @dataclass(frozen=True)
 class SharePointReader:
     caller: HumanCaller
@@ -56,7 +68,7 @@ class ReadScope:
     principal: Any
     reader: SharePointReader | None
     sp_enforced: bool
-    bypass: bool
+    bypass: bool | LazyFlag
     conn: Any = None
     narrow_to: frozenset[str] | None = None
     extra_corpora: frozenset[str] = frozenset()
@@ -134,7 +146,7 @@ class ReadScope:
             tuple(sorted(self.audience_pairs)),
             tuple(sorted(self.tiered_hidden)),
             self.sp_enforced,
-            self.bypass,
+            bool(self.bypass),
         )
 
     def narrowed(self, corpus_ids) -> ReadScope:
@@ -268,7 +280,7 @@ class ReadScope:
         return origin is not None and origin != "sharepoint"
 
 
-def _build(principal: Any, conn: Any, bypass: bool) -> ReadScope:
+def _build(principal: Any, conn: Any, bypass: bool | LazyFlag) -> ReadScope:
     caller = resolve_human_caller(principal)
     return ReadScope(
         principal=principal,
@@ -286,4 +298,4 @@ def read_scope_for_user(user: Any, conn: Any = None) -> ReadScope:
 def read_scope_for_request(principal: Any, conn: Any = None) -> ReadScope:
     from src.access_policy import is_admin_bypass
 
-    return _build(principal, conn, bypass=is_admin_bypass(principal))
+    return _build(principal, conn, bypass=LazyFlag(lambda: is_admin_bypass(principal)))

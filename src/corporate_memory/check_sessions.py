@@ -31,7 +31,15 @@ def runner_domain_ids() -> frozenset[str]:
 def check_audience(payload: Mapping, *, domain_ids: frozenset[str]) -> DeliveryAudience | None:
     if str(payload.get("audience") or AUDIENCE_ALL) != AUDIENCE_ALL:
         return None
-    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids))
+    return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(domain_ids), scope=_runner_scope())
+
+
+def _runner_scope():
+    from src.repositories import users_repo
+    from src.sharepoint_access.scope import read_scope_for_user
+
+    runner = users_repo().get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+    return read_scope_for_user(runner or {})
 
 
 def rules_fingerprint(files: Mapping[str, str]) -> str:

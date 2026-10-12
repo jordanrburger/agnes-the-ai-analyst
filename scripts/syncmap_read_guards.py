@@ -40,6 +40,14 @@ _CORPUS_CHUNKS_UNSCOPED = _Methods(
         "list_text_for_file",
         "list_for_corpus",
         "list_for_corpus_batch",
+        "count_for_corpus",
+    )
+)
+_CORPUS_CHUNKS_COLLECTION_ONLY = _Methods(
+    (
+        "count_for_corpora",
+        "list_embeddings_for_ids",
+        "_path_prefix_clause",
     )
 )
 _CORPUS_FILE_SOURCES_UNSCOPED = _Methods(
@@ -93,6 +101,11 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "GraphPgRepository.approximate_counts_for_collections",
                 "GraphPgRepository.natural_keys_for",
                 "GraphPgRepository._subject_label",
+                "GraphPgRepository._subject_status",
+                "GraphPgRepository._subject_statuses",
+                "GraphPgRepository._revealed_with_evidence",
+                "GraphPgRepository._node_visible_sql",
+                "GraphPgRepository.facet_top_values_for_collections",
                 "_latest_date_attribute_conflicts_sql",
             ),
             *_pairs(
@@ -110,6 +123,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
             *_pairs(
                 "src/repositories/corpus_chunks.py",
                 *_CORPUS_CHUNKS_UNSCOPED.format("CorpusChunksRepository"),
+                *_CORPUS_CHUNKS_COLLECTION_ONLY.format("CorpusChunksRepository"),
             ),
             *_pairs(
                 "src/repositories/corpus_file_sources_pg.py",
