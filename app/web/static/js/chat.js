@@ -9233,7 +9233,7 @@ function renderMessage(m) {
           _islandRecordStep(historyRun.id, part);
           const artifact = part.is_error === true ? null : _artifactResultOf(part.tool, part.args, part.result);
           if (artifact) {
-            endHistoryRun(false);
+            endHistoryRun(true);
             nodes.push(_buildArtifactResultCard(artifact));
           }
           continue;
@@ -12359,7 +12359,8 @@ const _TOOL_APPROVAL_LABELS = {
  *  through (issue #2161). */
 function _settleIslandStep(stub, frame) {
   const result = frame.result;
-  const isError = typeof frame.is_error === "boolean" ? frame.is_error : _looksLikeToolError(result);
+  const isError =
+    (typeof frame.is_error === "boolean" ? frame.is_error : _looksLikeToolError(result)) || !!_notConnectedTarget(result);
   const tool = stub.dataset.tool;
   if (_isClaimsTool(tool)) _recordFactClaimsEvidence(_asToolResultObject(result));
   const startedAt = parseFloat(stub.dataset.startedAt || "");
@@ -12370,7 +12371,7 @@ function _settleIslandStep(stub, frame) {
   });
   const artifact = isError ? null : _artifactResultOf(tool, stub._toolArgs, result);
   if (artifact) {
-    _endToolGroup();
+    _endToolGroup("answered");
     $("chat-messages").appendChild(_buildArtifactResultCard(artifact, { undoable: true }));
   }
   maybeScrollToBottom();
@@ -12797,9 +12798,25 @@ const _STEP_LABELS = {
   crm_pipeline: ["Reading the sales pipeline", "Read the sales pipeline"],
 };
 
+function _queriedTable(tool, args) {
+  const bare = _plainToolName(tool);
+  const sql =
+    bare === "query" && args && typeof args.sql === "string"
+      ? args.sql
+      : bare === "Bash" && args && typeof args.command === "string" && /^\s*agnes query\b/.test(args.command)
+        ? args.command
+        : "";
+  const m = /\bfrom\s+([A-Za-z0-9_."]+)/i.exec(sql);
+  if (!m) return "";
+  const name = m[1].replace(/"/g, "").split(".").pop();
+  return name && name.length <= 60 ? name : "";
+}
+
 function _stepLabels(tool, args) {
   const definition = _definitionLookupLabel(tool);
   if (definition) return { present: definition.text, past: definition.text, href: definition.href };
+  const table = _queriedTable(tool, args);
+  if (table) return { present: `Querying ${table}`, past: `Queried ${table}` };
   const bare = _plainToolName(tool);
   if (Object.prototype.hasOwnProperty.call(_STEP_LABELS, bare)) {
     const [present, past] = _STEP_LABELS[bare];
@@ -12894,7 +12911,8 @@ function _plainStepError(line) {
 
 function _islandRecordStep(runId, part) {
   const stub = _islandStepStub(runId, part.tool, part.args || {});
-  const isError = part.is_error === true || part.state === "output-error";
+  const isError =
+    part.is_error === true || part.state === "output-error" || (Object.prototype.hasOwnProperty.call(part, "result") && !!_notConnectedTarget(part.result));
   const state = isError ? "error" : part.state === "output-available" ? "done" : "unknown";
   const hasResult = Object.prototype.hasOwnProperty.call(part, "result");
   _dispatchIslandStep(stub, {

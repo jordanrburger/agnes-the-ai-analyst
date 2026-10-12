@@ -76,7 +76,7 @@ function StepRow({ step, now, quietErrors }: { step: Step; now: number; quietErr
       </InlineStepLabel>
       {step.errorText && (
         <p className={`transcript-step__error${quietErrors ? ' transcript-step__error--recovered' : ''}`}>
-          <strong>Error</strong> {step.errorText}
+          {step.errorText}
         </p>
       )}
       {open && hasDetail && <NodeHost nodes={detailNodes} className="transcript-step__detail" />}
@@ -140,6 +140,13 @@ export function RunGroup({ steps, live, recovered }: Props) {
         <StepRow key={step.stepId} step={step} now={now} quietErrors={recovered} />
       ))}
     </InlineStepGroup>
+    {!live && !active && failed > 0 && !recovered && !needsConnection && (
+      <p className="transcript-run__needs">
+        {failed === n
+          ? "These steps didn't work, so this answer stopped here. Try asking again."
+          : "Some steps didn't work, so this answer stopped here. Try asking again."}
+      </p>
+    )}
     {needsConnection?.connect && !active && (
       <p className="transcript-run__needs">
         {needsConnection.errorText ?? 'A connection is missing.'}{' '}
