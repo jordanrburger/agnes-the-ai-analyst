@@ -73,10 +73,22 @@ def _is_revision_file(path: str) -> bool:
 
 
 def base_revisions(repo: Path, base: str) -> dict[str, Revision]:
+    names = _git(repo, "ls-tree", "--name-only", f"{base}:{VERSIONS_DIR}").split()
+    paths = [f"{VERSIONS_DIR}/{name}" for name in names if _is_revision_file(f"{VERSIONS_DIR}/{name}")]
+    batch = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input="".join(f"{base}:{path}\n" for path in paths).encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
     revisions: dict[str, Revision] = {}
-    for name in _git(repo, "ls-tree", "--name-only", f"{base}:{VERSIONS_DIR}").split():
-        path = f"{VERSIONS_DIR}/{name}"
-        if _is_revision_file(path) and (parsed := parse_revision(_git(repo, "show", f"{base}:{path}"), path)):
+    offset = 0
+    for path in paths:
+        header_end = batch.index(b"\n", offset)
+        size = int(batch[offset:header_end].split()[2])
+        source = batch[header_end + 1 : header_end + 1 + size].decode("utf-8")
+        offset = header_end + 2 + size
+        if parsed := parse_revision(source, path):
             revisions[parsed.revision] = parsed
     return revisions
 
