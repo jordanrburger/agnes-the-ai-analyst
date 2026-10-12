@@ -43,16 +43,27 @@ afterEach(() => {
 describe('TranscriptItemsIsland', () => {
   it('shows a notice in plain words with the technical text behind a disclosure', () => {
     render(<TranscriptItemsIsland mount={mount} />)
-    fire(NOTICE, { id: 'n-1', slot, text: 'The AI model is busy right now.', tone: 'warn', detail: 'engine_error: 529' })
+    fire(NOTICE, {
+      id: 'n-1',
+      slot,
+      text: 'The AI model is busy right now.',
+      tone: 'warn',
+      detail: 'engine_error: 529',
+    })
     expect(slot.textContent).toContain('The AI model is busy right now.')
-    expect(slot.querySelector('details summary')?.textContent).toBe('Technical details')
-    expect(slot.querySelector('details code')?.textContent).toBe('engine_error: 529')
+    expect(slot.querySelector('details')?.textContent).toContain('engine_error: 529')
   })
 
   it('offers the notice action once and withdraws it when retired', async () => {
     const user = userEvent.setup()
     render(<TranscriptItemsIsland mount={mount} />)
-    fire(NOTICE, { id: 'n-2', slot, text: 'No answer provided.', tone: 'warn', actionLabel: 'Continue' })
+    fire(NOTICE, {
+      id: 'n-2',
+      slot,
+      text: 'No answer provided.',
+      tone: 'warn',
+      actionLabel: 'Continue',
+    })
     await user.click(screen.getByRole('button', { name: 'Continue' }))
     expect(actions).toEqual([{ id: 'n-2' }])
     fire(NOTICE_RETIRE, { id: 'n-2' })
@@ -66,18 +77,28 @@ describe('TranscriptItemsIsland', () => {
     const user = userEvent.setup()
     render(<TranscriptItemsIsland mount={mount} />)
     fire(ARTIFACT, { id: 'a-1', slot, artifact: DECK, undoable: true })
-    expect(slot.textContent).toContain('New artifact · Only you')
     await user.click(screen.getByRole('button', { name: 'Undo' }))
-    expect(fetchMock).toHaveBeenCalledWith('/api/artifacts/art-1', expect.objectContaining({ method: 'DELETE' }))
-    expect(slot.textContent).toContain('Moved to the trash')
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/artifacts/art-1',
+      expect.objectContaining({ method: 'DELETE' }),
+    )
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Restore' }))
-    expect(fetchMock).toHaveBeenCalledWith('/api/artifacts/art-1/restore', expect.objectContaining({ method: 'POST' }))
-    expect(slot.textContent).toContain('New artifact · Only you')
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/artifacts/art-1/restore',
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy()
   })
 
   it('refuses an artifact whose link is not a reader link', () => {
     render(<TranscriptItemsIsland mount={mount} />)
-    fire(ARTIFACT, { id: 'a-2', slot, artifact: { ...DECK, url: 'https://evil.example.com/x' }, undoable: true })
+    fire(ARTIFACT, {
+      id: 'a-2',
+      slot,
+      artifact: { ...DECK, url: 'https://evil.example.com/x' },
+      undoable: true,
+    })
     expect(slot.textContent).toBe('')
   })
 

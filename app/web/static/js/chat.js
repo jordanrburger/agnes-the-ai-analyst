@@ -7660,6 +7660,7 @@ function _clearInaccessibleRestore() {
   setTurnInFlight(false);
   const host = $("chat-messages");
   if (host) host.innerHTML = "";
+  _clearTranscriptItems();
   showCapabilities();
 }
 
