@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 import pytest
 import sqlalchemy as sa
 
+from src.repositories.client_sessions_pg import PrivateMark
 from src.session_telemetry import ingest as ingest_module
 from src.session_telemetry.ingest import ingest
 from src.session_telemetry.otlp import UndecodableBatch
@@ -183,3 +184,42 @@ def test_an_identity_assigned_to_a_since_deactivated_account_leaves_new_sessions
         received_at=T0,
     )
     assert _owner(repo, "new-1")[:2] == (None, None)
+
+
+def _raw_batches(engine) -> int:
+    with engine.connect() as conn:
+        return conn.exec_driver_sql("select count(*) from telemetry_batches").scalar()
+
+
+def test_a_session_marked_private_is_deleted_and_never_stored_again(repo, pg_engine_with_schema, sessions_repo_bound):
+    results = _all("claude_rich")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+
+    mark = repo.mark_private(session["client_session_id"], "u-anna")
+
+    assert mark is not None and mark.sessions == 1 and mark.events == session["events"] and mark.batches == 5
+    assert repo.get(session["id"]) is None and _raw_batches(pg_engine_with_schema) == 0
+    again = _all("claude_rich")
+    assert sum(r.stored for r in again) == 0 and sum(r.private for r in again) > 0
+    assert repo.find(session["client"], session["client_session_id"]) is None
+    assert _raw_batches(pg_engine_with_schema) == 0
+
+
+def test_a_session_marked_before_it_arrives_is_never_stored(repo, pg_engine_with_schema, sessions_repo_bound):
+    probe = _all("codex_basic")
+    session = repo.get(next(iter({c for r in probe for c in r.changed_sessions})))
+    with pg_engine_with_schema.begin() as conn:
+        conn.exec_driver_sql("truncate client_sessions, client_session_events, telemetry_batches")
+    assert repo.mark_private(session["client_session_id"], "u-anna") == PrivateMark(0, 0, 0)
+
+    results = _all("codex_basic")
+
+    assert sum(r.stored for r in results) == 0 and repo.find(session["client"], session["client_session_id"]) is None
+
+
+def test_another_account_cannot_mark_a_session_private(repo, sessions_repo_bound):
+    results = _all("codex_multi")
+    session = repo.get(next(iter({c for r in results for c in r.changed_sessions})))
+
+    assert repo.mark_private(session["client_session_id"], "u-jane") is None
+    assert repo.get(session["id"])["events"] == session["events"]

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from src.repositories import client_sessions_repo, users_repo
-from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
+from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict, SessionPrivate
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
 from src.session_telemetry.otlp import decode_logs, decode_traces
@@ -20,6 +20,7 @@ class IngestResult:
     sessions: int
     changed_sessions: tuple[str, ...]
     conflicts: int
+    private: int = 0
 
 
 _EMPTY = IngestResult(0, 0, (), 0)
@@ -62,18 +63,10 @@ def ingest(
     for event in events:
         by_session[(event.client, event.client_session_id)].append(event)
     ordered = sorted(by_session.items())
-    stored = conflicts = 0
+    stored = conflicts = private = 0
     changed: list[str] = []
     with repo.engine.begin() as conn:
         conn.exec_driver_sql("set local synchronous_commit = off")
-        repo.insert_batch_in(
-            conn,
-            received_at=at,
-            signal=signal,
-            token_id=token_id,
-            owner_user_id=None if shared else token_user["id"],
-            body=body,
-        )
         identities: dict = {}
         if shared:
             wanted = {claims[key].identity for key, _ in ordered if key in claims and claims[key].identity}
@@ -97,8 +90,21 @@ def ingest(
                 savepoint.rollback()
                 conflicts += 1
                 continue
+            except SessionPrivate:
+                savepoint.rollback()
+                private += 1
+                continue
             savepoint.commit()
             stored += result.inserted + result.replaced
             if result.changed:
                 changed.append(result.session_id)
-    return IngestResult(stored, len(by_session), tuple(changed), conflicts)
+        if not private:
+            repo.insert_batch_in(
+                conn,
+                received_at=at,
+                signal=signal,
+                token_id=token_id,
+                owner_user_id=None if shared else token_user["id"],
+                body=body,
+            )
+    return IngestResult(stored, len(by_session), tuple(changed), conflicts, private)

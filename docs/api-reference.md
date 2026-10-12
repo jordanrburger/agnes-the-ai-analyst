@@ -8330,6 +8330,7 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/upload/artifacts
 - /api/upload/audit-events
 - /api/upload/local-md
+- /api/upload/private-sessions/{session_id} — `PUT`: marks the caller's own Claude Code or Codex session private. Deletes the live session telemetry already stored for it (its events, the usage derived from them and the raw export batches that carry its id) and makes `/api/otlp/v1` drop every later event of that session. Idempotent; a session id not seen yet is recorded too. `404 session_not_found` when the session belongs to another account. Called by `agnes mark-private` and retried by `agnes push`; servers that support it advertise `session-private` in `X-Agnes-Accepts`. Postgres only (`501` on DuckDB).
 - /api/upload/sessions
 - /api/upload/sessions/{filename}
 

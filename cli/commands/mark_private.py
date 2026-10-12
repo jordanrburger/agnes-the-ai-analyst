@@ -10,7 +10,7 @@ from cli.config import get_workspace_root
 from cli.lib.private_list import add_private
 
 mark_private_app = typer.Typer(
-    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push` and remove any copy already uploaded.",
+    help="Mark the current session (Claude Code or Codex) as private — exclude it from `agnes push` and live session telemetry, and remove any copy already on the server.",
 )
 
 
@@ -57,6 +57,30 @@ def mark_private(
         typer.echo(f"Session {session_id} is already marked as private. No change.")
 
     _retract_uploaded_copies(workspace, session_id)
+    _hide_telemetry(workspace, session_id)
+
+
+def _hide_telemetry(workspace: Path, session_id: str) -> None:
+    from cli.lib.telemetry_private import FAILED, FOREIGN, REMOVED, send_private, server_supports_private
+
+    try:
+        if not server_supports_private():
+            typer.echo(
+                "This server does not drop live session telemetry for private sessions yet; "
+                "`agnes push` tells it once the server is updated."
+            )
+            return
+        outcome = send_private(workspace, session_id)
+    except Exception:  # noqa: BLE001
+        outcome = FAILED
+    if outcome == REMOVED:
+        typer.echo("Removed the live session telemetry the server had stored for it; no more is accepted.")
+    elif outcome == FOREIGN:
+        typer.echo("The server holds this session under another account, so it was not changed.")
+    elif outcome == FAILED:
+        typer.echo("Could not tell the server to drop its live session telemetry; `agnes push` will retry.")
+    else:
+        typer.echo("The server will not accept live session telemetry for it.")
 
 
 def _retract_uploaded_copies(workspace: Path, session_id: str) -> None:

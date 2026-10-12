@@ -78,7 +78,8 @@ that. Never paste passwords or keys into a conversation.
 If you run `agnes telemetry enable`, Claude Code and Codex also send each
 session to the server as it happens: prompts, answers, tool calls with their
 content, and token counts, readable by you and the instance's administrators.
-`agnes telemetry disable` stops it. See
+`agnes telemetry disable` stops it, and a session you mark private (below) is
+deleted from the server and no longer accepted. See
 [Sending your Claude Code and Codex sessions](/documentation/session-telemetry).
 
 ### Going off the record in Claude Code
@@ -91,9 +92,12 @@ To keep a Claude Code session from being uploaded, type this in the session:
 
 That session is then skipped by every later `agnes push`, and the Claude
 Code status bar shows it is private. Marking a session private also removes
-any copy of it that was already uploaded. If the server cannot be reached at
-that moment, the next `agnes push` removes it. Marking it at the start is
-still the safest.
+any copy of it that was already uploaded. With live session telemetry on, the
+server also deletes what it already received from that session and drops
+everything the session sends from then on, even though Claude Code keeps
+sending it. If the server cannot be reached at that moment, the next
+`agnes push` does both. Marking it at the start is still the safest: what was
+sent in the seconds before you marked it stayed on the server until then.
 
 `/agnes-private` only works in Claude Code. Web chat conversations are
 always stored on the server.
@@ -114,7 +118,7 @@ agnes mark-private
 
 From a terminal outside the session, `agnes mark-private --session <id>` does
 the same for the session id you give it. As in Claude Code, a copy that was
-already uploaded is removed.
+already uploaded is removed, and so is the live session telemetry of it.
 
 ## Who can see your conversations
 

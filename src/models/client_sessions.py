@@ -109,3 +109,13 @@ class TelemetryBatch(Base):
     body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
     __table_args__ = ({"postgresql_partition_by": "RANGE (received_on)"},)
+
+
+class PrivateClientSession(Base):
+    __tablename__ = "private_client_sessions"
+
+    client_session_id: Mapped[str] = mapped_column(String, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    marked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    __table_args__ = (Index("ix_private_client_sessions_user", "user_id"),)

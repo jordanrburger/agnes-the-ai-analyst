@@ -34,6 +34,7 @@ _UPLOADED_FILENAME = "agnes-sessions-uploaded.txt"
 _PRIVATE_SKIPPED_FILENAME = "agnes-sessions-private-skipped.txt"
 _FAILED_FILENAME = "agnes-sessions-failed.txt"
 _RETRACTED_FILENAME = "agnes-sessions-retracted.txt"
+_PRIVATE_SENT_FILENAME = "agnes-sessions-private-sent.txt"
 
 
 def _claude_dir(workspace: Path) -> Path:
@@ -62,6 +63,10 @@ def failed_log_path(workspace: Path) -> Path:
 
 def retracted_log_path(workspace: Path) -> Path:
     return _claude_dir(workspace) / _RETRACTED_FILENAME
+
+
+def private_sent_log_path(workspace: Path) -> Path:
+    return _claude_dir(workspace) / _PRIVATE_SENT_FILENAME
 
 
 def _iso(when: datetime | None) -> str:
@@ -218,6 +223,15 @@ def mark_retracted(workspace: Path, session_id: str, uploads_seen: int, when: da
     line = f"{_iso(when)}\t{session_id}\t{int(uploads_seen)}\n"
     with open(retracted_log_path(workspace), "a", encoding="utf-8") as f:
         f.write(line)
+
+
+def mark_private_sent(workspace: Path, session_id: str, when: datetime | None = None) -> None:
+    with open(private_sent_log_path(workspace), "a", encoding="utf-8") as f:
+        f.write(f"{_iso(when)}\t{session_id}\n")
+
+
+def read_private_sent(workspace: Path) -> set[str]:
+    return _read_session_ids(private_sent_log_path(workspace), index=1)
 
 
 def read_retracted(workspace: Path) -> set[str]:

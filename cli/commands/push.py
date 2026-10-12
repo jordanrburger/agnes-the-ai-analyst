@@ -265,6 +265,11 @@ def _partition(
 
 
 def _retract_private_hits(workspace: Path, results: dict) -> None:
+    _retract_uploaded_private(workspace, results)
+    _hide_private_telemetry(workspace, results)
+
+
+def _retract_uploaded_private(workspace: Path, results: dict) -> None:
     pending = [key for sid in sorted(read_all_private(workspace)) for key in pending_keys_for(workspace, sid)]
     if not pending:
         return
@@ -278,6 +283,20 @@ def _retract_private_hits(workspace: Path, results: dict) -> None:
         elif outcome == UNSUPPORTED:
             results["retract_unsupported"] += 1
         elif outcome == FAILED:
+            results["retract_failed"] += 1
+
+
+def _hide_private_telemetry(workspace: Path, results: dict) -> None:
+    from cli.lib import telemetry_private
+
+    pending = telemetry_private.pending_private(workspace)
+    if not pending or not telemetry_private.server_supports_private():
+        return
+    for session_id in pending:
+        outcome = telemetry_private.send_private(workspace, session_id)
+        if outcome == telemetry_private.REMOVED:
+            results["retracted"] += 1
+        elif outcome == telemetry_private.FAILED:
             results["retract_failed"] += 1
 
 
@@ -621,9 +640,11 @@ def push(
             f"Skipped {results['private_skipped']} private session(s) (see .claude/agnes-sessions-private-skipped.txt)"
         )
     if results["retracted"]:
-        typer.echo(f"Removed {results['retracted']} already uploaded copy(ies) of private session(s)")
+        typer.echo(f"Removed {results['retracted']} copy(ies) of private session(s) already on the server")
     if results["retract_failed"]:
-        typer.echo(f"Could not remove {results['retract_failed']} uploaded copy(ies) of private session(s); will retry")
+        typer.echo(
+            f"Could not remove {results['retract_failed']} copy(ies) of private session(s) from the server; will retry"
+        )
     if results["retract_unsupported"]:
         typer.echo(
             f"This server cannot remove {results['retract_unsupported']} already uploaded copy(ies) of private "

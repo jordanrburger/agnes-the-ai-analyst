@@ -24,12 +24,14 @@ from src.audit_helpers import client_kind_from_user, log_safe
 
 from src.repositories import (
     audit_repo,
+    client_sessions_repo,
 )
 from src.session_purge import purge_session_files
 
 logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
+_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_\-]{1,150}$")
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
 
@@ -241,6 +243,45 @@ def retract_session(
         client_kind=client_kind_from_user(user),
     )
     return SessionRetractResponse(status="ok", filename=filename, removed=removed, failed=list(report.failed))
+
+
+class PrivateSessionResponse(BaseModel):
+    status: str
+    session_id: str
+    removed: dict[str, int]
+
+
+@router.put("/private-sessions/{session_id}", response_model=PrivateSessionResponse)
+def mark_session_private(
+    session_id: str,
+    user: dict = Depends(get_current_user),
+) -> PrivateSessionResponse:
+    """Mark one of the caller's own Claude Code or Codex sessions private.
+
+    Deletes whatever live session telemetry already stored for it, including
+    the raw export batches that carry it, and makes telemetry ingest drop every
+    later event of that session. Idempotent. A session id the server has not
+    seen yet is recorded too, so telemetry that arrives later is dropped.
+    Answers 404 when the session belongs to another account.
+    """
+    if not _SESSION_ID_RE.match(session_id):
+        raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
+    user_id = user["id"]
+    mark = client_sessions_repo().mark_private(session_id, user_id)
+    log_safe(
+        user_id=user_id,
+        action="session.private",
+        params={"session_id": session_id, "found": mark is not None},
+        result="success" if mark is not None else "denied",
+        client_kind=client_kind_from_user(user),
+    )
+    if mark is None:
+        raise HTTPException(status_code=404, detail={"error": "session_not_found"})
+    return PrivateSessionResponse(
+        status="ok",
+        session_id=session_id,
+        removed={"sessions": mark.sessions, "events": mark.events, "batches": mark.batches},
+    )
 
 
 @router.post("/artifacts")

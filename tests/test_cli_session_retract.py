@@ -6,7 +6,7 @@ from cli.commands.mark_private import mark_private_app
 from cli.commands.push import push_app
 from cli.lib.content_export import write_policy
 from cli.lib.private_list import add_private
-from cli.lib.upload_log import mark_uploaded, read_retracted
+from cli.lib.upload_log import mark_uploaded, read_private_sent, read_retracted
 from tests._cli import CliRunner
 
 runner = CliRunner()
@@ -42,6 +42,24 @@ def deletes(monkeypatch):
     monkeypatch.setattr("cli.client.api_delete", fake_delete)
     monkeypatch.setattr("cli.lib.session_retract.server_supports_retract", lambda: True)
     monkeypatch.setattr("cli.commands.push.server_supports_retract", lambda: True)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: False)
+    return calls
+
+
+@pytest.fixture
+def puts(monkeypatch):
+    calls = _Calls()
+    calls.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1, "events": 4, "batches": 2}})
+
+    def fake_put(path, **kwargs):
+        calls.append(path)
+        resp = calls.outcome["resp"]
+        if isinstance(resp, Exception):
+            raise resp
+        return resp
+
+    monkeypatch.setattr("cli.client.api_put", fake_put)
+    monkeypatch.setattr("cli.lib.telemetry_private.server_supports_private", lambda: True)
     return calls
 
 
@@ -254,3 +272,28 @@ def test_a_retraction_the_old_server_refused_runs_once_the_server_supports_it(tm
     second = json.loads(runner.invoke(push_app, ["--json"]).output)
     assert second["retracted"] == 1
     assert deletes == ["/api/upload/sessions/sid-7.jsonl"]
+
+
+def test_mark_private_drops_live_telemetry_on_the_server(tmp_path, monkeypatch, deletes, puts):
+    _anchor(monkeypatch, tmp_path)
+    result = runner.invoke(mark_private_app, ["--session", "abc-123"])
+    assert result.exit_code == 0
+    assert puts == ["/api/upload/private-sessions/abc-123"]
+    assert "live session telemetry" in result.output
+    assert read_private_sent(tmp_path) == {"abc-123"}
+
+
+def test_push_retries_a_telemetry_mark_the_server_did_not_receive(tmp_path, monkeypatch, deletes, puts):
+    _anchor(monkeypatch, tmp_path)
+    puts.outcome["resp"] = RuntimeError("offline")
+    runner.invoke(mark_private_app, ["--session", "sid-1"])
+    assert read_private_sent(tmp_path) == set()
+
+    _push_env(monkeypatch, tmp_path)
+    puts.outcome["resp"] = _Resp(200, {"status": "ok", "removed": {"sessions": 1, "events": 4, "batches": 2}})
+    data = json.loads(runner.invoke(push_app, ["--json"]).output)
+    again = json.loads(runner.invoke(push_app, ["--json"]).output)
+
+    assert data["retracted"] == 1 and again["retracted"] == 0
+    assert puts == ["/api/upload/private-sessions/sid-1"] * 2
+    assert read_private_sent(tmp_path) == {"sid-1"}

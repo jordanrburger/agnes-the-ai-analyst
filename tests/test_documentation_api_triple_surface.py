@@ -3694,6 +3694,11 @@ _EXEMPT: dict[str, str] = {
         "/api/upload/sessions and /api/upload/local-md endpoints; no standalone "
         "CLI subcommand or MCP analogue"
     ),
+    "/api/upload/private-sessions/{session_id}": (
+        "marks the caller's own Claude Code or Codex session private and deletes its stored "
+        "telemetry — called by `agnes mark-private` and `agnes push` (client-side delivery "
+        "mechanism, like /api/upload/sessions/{filename}); no standalone CLI subcommand or MCP analogue"
+    ),
     "/api/upload/sessions/{filename}": (
         "removes the caller's own uploaded session transcript — called by "
         "`agnes mark-private` and `agnes push` (client-side delivery mechanism, like "
