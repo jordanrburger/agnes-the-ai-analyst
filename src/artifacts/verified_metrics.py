@@ -16,7 +16,6 @@ DATA_TOO_OLD = "data_too_old"
 
 FEATURE_DISABLED = "feature_disabled"
 SQL_ENTRY = "sql_entry"
-VIEWER_MODE = "viewer_mode"
 TRUNCATED = "truncated"
 
 WITHHOLDING_LAPSES = frozenset({APPROVAL_REVOKED, DEFINITION_CHANGED}) | certified_entries.WITHHOLDING_LAPSES
@@ -209,16 +208,22 @@ def evaluate(
     has_object: bool,
     now: datetime,
     loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
-    identity_user_id: str | None = None,
+) -> dict[str, Any]:
+    verification = _evaluate(query, row=row, has_object=has_object, now=now, loaded=loaded)
+    verification["data_mode"] = mode
+    return verification
+
+
+def _evaluate(
+    query: Query | None,
+    *,
+    row: dict[str, Any] | None,
+    has_object: bool,
+    now: datetime,
+    loaded: tuple[dict[str, Any] | None, dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     if query is not None and query.certified is not None:
-        if mode != "shared":
-            return certified_entries.projection(query, "unverified", VIEWER_MODE, now)
-        return certified_entries.evaluate(
-            query, row=row, has_object=has_object, now=now, identity_user_id=identity_user_id
-        )
-    if mode != "shared":
-        return _projection(query, "unverified", VIEWER_MODE, now)
+        return certified_entries.evaluate(query, row=row, has_object=has_object, now=now)
     if query is None or query.metric is None:
         return _projection(query, "unverified", SQL_ENTRY, now)
     row = row or {}
@@ -247,7 +252,10 @@ def evaluate(
         return _projection(query, "unverified", provenance.PROVENANCE_UNKNOWN, now, evidence, result_id)
     if datetime.fromisoformat(expires) <= now:
         return _projection(query, "lapsed", DATA_TOO_OLD, now, evidence, result_id)
-    return _projection(query, "verified", None, now, evidence, result_id)
+    standing = provenance.scope_status(evidence)
+    if standing is None:
+        return _projection(query, "unverified", provenance.SCOPE_UNKNOWN, now, evidence, result_id)
+    return _projection(query, standing, None, now, evidence, result_id)
 
 
 def unavailable(query: Query | None, now: datetime) -> dict[str, Any]:

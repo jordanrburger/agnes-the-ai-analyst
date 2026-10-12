@@ -8,6 +8,14 @@ from typing import Any
 
 REMOTE_TABLE = "remote_table"
 PROVENANCE_UNKNOWN = "provenance_unknown"
+SCOPE_UNKNOWN = "scope_unknown"
+
+
+def scope_status(evidence: dict[str, Any]) -> str | None:
+    scope = evidence.get("execution_scope")
+    if not isinstance(scope, dict) or "scoped" not in scope:
+        return None
+    return "verified_narrowed" if scope["scoped"] else "verified"
 
 
 def _aware(value: Any) -> datetime | None:

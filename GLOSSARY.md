@@ -278,8 +278,12 @@ Where an instance keeps the files of every Artifact: an S3-compatible bucket, a 
 _Avoid_: Store (the community marketplace), artifact storage, blob store
 
 **Verified number**:
-A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, per-reader data, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
+A live number in an Artifact that comes from an Approved Metric, was computed by Agnes from the contract the approver signed, and read data Agnes can trace and that is still within the approval's maximum age. Anything else is *unverified* (the author's own SQL, a remote table, a truncated result) or *lapsed* (the approval was revoked or the metric changed, or the data is too old). It is judged on every read, and the document's own script cannot vouch for it: the trusted *Check numbers* page does.
 _Avoid_: Certified number, trusted number, validated number
+
+**Verified calculation** (state `verified_narrowed`):
+A Verified number whose run was narrowed by the reader's own access, an access policy or row filter on a table it read. The approved calculation ran correctly, but the value covers only the rows that access permits. Labelled *Verified calculation · your data* when the reader ran it and *Verified calculation · shared data* when the shared account did; a filter the reader chose in the document is shown separately. A result stored before the scope was recorded is unverified until refreshed.
+_Avoid_: Partially verified, restricted number
 
 **Refresh on open**:
 A metric owner's live switch that lets Artifacts refresh that metric's verified numbers when a signed-in reader opens a report, only for numbers that are due. It is outside the approval and never changes it.

@@ -133,10 +133,10 @@ def test_a_healthy_check_under_the_reference_identity_verifies(svc, repos, certi
     assert verification["last_check_at"]
 
 
-def test_a_different_data_identity_is_unverified(svc, repos, certified, live):
+def test_a_different_data_identity_no_longer_fails_verification(svc, repos, certified, live):
     certified["check"](certified["certify"](owner="u2"))
     verification = _verification(svc, repos, live)["verification"]
-    assert (verification["status"], verification["reason"]) == ("unverified", "identity_mismatch")
+    assert (verification["status"], verification["reason"]) == ("verified", None)
 
 
 def test_a_missing_check_is_unverified_and_a_failing_or_overdue_one_lapses(svc, repos, certified, live):

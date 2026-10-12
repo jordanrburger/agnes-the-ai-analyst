@@ -492,7 +492,7 @@ def ai_hint_comment(share_id: str) -> str:
         f"in their Agnes profile, {PAT_PAGE_PATH} on the main Agnes site), or use the "
         "Agnes MCP server (artifact_* tools) or the `agnes artifact` CLI. Rules: read "
         "the metadata, versions and comments before writing; send ONE consolidated "
-        'document comment; stop once the author closes commenting or says the review is over. -->\n'
+        "document comment; stop once the author closes commenting or says the review is over. -->\n"
     )
 
 
@@ -1212,6 +1212,17 @@ def _numbers_item(item: dict) -> str:
     status = str(verification["status"])
     reason = verification.get("reason")
     label = f"{status} \u00b7 {reason}" if reason else status
+    note = ""
+    if item.get("pending"):
+        label = "pending"
+    elif status == "verified_narrowed":
+        viewer = item.get("mode") == "viewer"
+        label = "Verified calculation \u00b7 your data" if viewer else "Verified calculation \u00b7 shared data"
+        note = (
+            "Uses an approved calculation on data your access permits; rows or columns may be restricted."
+            if viewer
+            else "Uses an approved calculation on shared data; rows or columns may be restricted."
+        )
     if verification.get("kind") == "certified_query":
         origin = [
             (
@@ -1257,10 +1268,18 @@ def _numbers_item(item: dict) -> str:
             f"<details><summary>How it was computed</summary><dl><dt>Reads</dt><dd>{tables}</dd></dl>"
             f"<pre>{html.escape(str(detail.get('compiled_sql') or ''))}</pre></details>"
         )
-    kind = "head" if status == "verified" else ""
+    kind = "head" if status in ("verified", "verified_narrowed") else ""
+    origin_note = ""
+    if item.get("pending"):
+        values = '<p class="empty">Not computed yet. Open the document to run its queries, then check again.</p>'
+    elif item.get("mode") == "viewer":
+        stamp = html.escape(str(item.get("refreshed_at") or "unknown"))
+        origin_note = f'<p class="empty">Your latest result, computed {stamp}.</p>'
+    note_html = f'<p class="empty">{html.escape(note)}</p>' if note else ""
     return (
         f'<section class="num"><h2>{html.escape(str(item["name"]))}</h2>'
-        f'<div class="hero-meta">{_badge(label, kind)}</div><dl>{rows}</dl>{values}{sql}</section>'
+        f'<div class="hero-meta">{_badge(label, kind)}</div>{note_html}{origin_note}'
+        f"<dl>{rows}</dl>{values}{sql}</section>"
     )
 
 
@@ -1707,8 +1726,6 @@ def design_system_page(meta: dict, version_numbers: list[int], selected: int, sr
 
 __all__ = [
     "DEFAULT_FAVICON",
-    "favicon_file",
-    "favicon_link",
     "DOCUMENT_HELP",
     "HELP_DOCUMENTS",
     "READER_MENU_LABEL",
@@ -1720,6 +1737,8 @@ __all__ = [
     "design_system_page",
     "design_systems_page",
     "embed_gate_page",
+    "favicon_file",
+    "favicon_link",
     "numbers_page",
     "present_script_tag",
     "read_notice_script_tag",
