@@ -108,6 +108,57 @@ def test_google_excluded_from_providers_is_not_open_sign_in(seeded_app, quiet, m
     assert "signin_open" not in _attention(_overview(seeded_app))
 
 
+def _chat_on(monkeypatch):
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key-value")
+
+
+def _call(model_requested, model_response=None):
+    return {
+        "model_requested": model_requested,
+        "model_response": model_response,
+        "created_at": "2026-10-12T09:00:00+00:00",
+    }
+
+
+def test_chat_model_from_last_turn_warns_when_not_current(seeded_app, quiet, monkeypatch):
+    _chat_on(monkeypatch)
+    monkeypatch.setattr("app.api.server_config_overview._latest_chat_call", lambda: _call("claude-opus-4-6"))
+    body = _overview(seeded_app)
+    item = _attention(body)["chat_model_outdated"]
+    assert item["severity"] == "warn" and item["area"] == "chat" and "claude-opus-4-6" in item["text"]
+    assert body["areas"]["chat"]["status"] == "warn"
+    assert body["chat_model"] == {
+        "model": "claude-opus-4-6",
+        "name": "Claude Opus 4.6",
+        "current": False,
+        "seen_at": "2026-10-12T09:00:00+00:00",
+    }
+
+
+def test_chat_model_current_is_shown_without_warning(seeded_app, quiet, monkeypatch):
+    _chat_on(monkeypatch)
+    monkeypatch.setattr(
+        "app.api.server_config_overview._latest_chat_call",
+        lambda: _call("claude-opus-5-5", "claude-opus-5-5-20260901"),
+    )
+    body = _overview(seeded_app)
+    assert "chat_model_outdated" not in _attention(body)
+    assert body["areas"]["chat"] == {"status": "ok", "summary": "On, Claude Opus 5.5"}
+    assert body["chat_model"]["current"] is True
+
+
+def test_chat_model_absent_without_a_turn_or_when_chat_is_off(seeded_app, quiet, monkeypatch):
+    monkeypatch.setattr("app.api.server_config_overview._latest_chat_call", lambda: None)
+    _chat_on(monkeypatch)
+    body = _overview(seeded_app)
+    assert body["chat_model"] is None and body["areas"]["chat"] == {"status": "ok", "summary": "On"}
+    monkeypatch.setattr("app.api.server_config_overview._latest_chat_call", lambda: _call("claude-opus-4-6"))
+    monkeypatch.setenv("AGNES_CHAT_ENABLED", "0")
+    body = _overview(seeded_app)
+    assert body["chat_model"] is None and "chat_model_outdated" not in _attention(body)
+
+
 def test_chat_without_key_warns_and_chat_off_does_not(seeded_app, quiet, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     assert "chat_no_key" not in _attention(_overview(seeded_app))

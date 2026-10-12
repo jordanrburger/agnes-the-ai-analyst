@@ -14781,6 +14781,34 @@
         "title": "ChatLlmRuntime",
         "type": "object"
       },
+      "ChatModel": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seen_at": {
+            "title": "Seen At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "name",
+          "current",
+          "seen_at"
+        ],
+        "title": "ChatModel",
+        "type": "object"
+      },
       "ChatProbeResult": {
         "properties": {
           "detail": {
@@ -47907,6 +47935,16 @@
             },
             "title": "Attention",
             "type": "array"
+          },
+          "chat_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "restart": {
             "$ref": "#/components/schemas/RestartState"

@@ -1957,6 +1957,9 @@ HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic
 HOST_BROKER_GIT_URL=$SERVER_URL/api/broker/git
 HOST_BROKER_TICKET_URL=http://app:8000/api/kai/tickets
 HOST_WORKSPACE_URL=http://app:8000/api/kai/workspace
+LLM_MODEL_NAME=${kai_agent_model}
+TITLE_MODEL_NAME=${kai_agent_utility_model}
+SUGGESTIONS_MODEL_NAME=${kai_agent_utility_model}
 %{ if kai_agent_broker_mcp_enabled ~}
 HOST_BROKER_MCP_URL=$SERVER_URL/api/kai/mcp
 %{ endif ~}

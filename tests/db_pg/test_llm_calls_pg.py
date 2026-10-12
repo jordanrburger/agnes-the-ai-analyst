@@ -181,3 +181,26 @@ def test_has_error_counts_an_incomplete_stream_not_just_an_error(repo):
     assert out["s_incomplete"]["error_types"] == ["stream_incomplete"]
     assert out["s_clean"]["has_error"] is False
     assert out["s_clean"]["last_run_status"] == "ok"
+
+
+def test_latest_call_picks_the_newest_ok_chat_turn_without_an_agent(repo):
+    base = datetime(2026, 10, 12, 9, 0, tzinfo=UTC)
+    rows = [
+        {**_row(workload="chat", session_id="s1", model="claude-opus-4-6"), "created_at": base},
+        {
+            **_row(workload="chat", session_id="s2", model="claude-opus-5-5", status="error"),
+            "created_at": base + timedelta(minutes=1),
+        },
+        {
+            **_row(workload="chat", session_id="s3", agent_id="a1", model="claude-sonnet-5"),
+            "created_at": base + timedelta(minutes=2),
+        },
+        {
+            **_row(workload="agent_api", session_id="s4", model="claude-haiku-4-5"),
+            "created_at": base + timedelta(minutes=3),
+        },
+    ]
+    repo.insert_batch(rows)
+    assert repo.latest_call(workload="chat", without_agent=True)["model_requested"] == "claude-opus-4-6"
+    assert repo.latest_call(workload="chat")["model_requested"] == "claude-sonnet-5"
+    assert repo.latest_call(workload="extraction") is None
