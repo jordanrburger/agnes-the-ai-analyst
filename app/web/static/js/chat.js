@@ -804,7 +804,7 @@ let _initialSessionId = (document.body.dataset.initialSession || "").trim() || n
 
 const COMPOSER_DRAFT_PREFIX = `agnes-chat-composer:${currentUserEmail}:`;
 let _composerDraftOwner = _initialSessionId;
-let _freshSessionId = null;
+const _unsentChats = new Set();
 
 const _composerDraftKey = (chatId) => COMPOSER_DRAFT_PREFIX + (chatId || "new");
 
@@ -833,25 +833,21 @@ function _moveComposerDraft(fromChatId, toChatId) {
   if (draft) _saveComposerDraft(draft, toChatId);
 }
 
-function _switchComposerDraft(toChatId, { fresh, fromStarted }) {
-  const from = _composerDraftOwner;
-  if (from === toChatId) return;
-  _composerDraftOwner = toChatId;
-  if (fresh && !fromStarted) {
-    _moveComposerDraft(from, toChatId);
-    return;
-  }
+function _switchComposerDraft(toChatId) {
+  const toKey = toChatId && !_unsentChats.has(toChatId) ? toChatId : null;
+  if (toKey === _composerDraftOwner) return;
   const ta = $("chat-input");
-  if (fromStarted) {
-    if (ta) _saveComposerDraft(ta.value, from);
-  } else {
-    _moveComposerDraft(from, null);
-    if (ta) _saveComposerDraft(ta.value, null);
-  }
-  if (fresh) _moveComposerDraft(null, toChatId);
+  if (ta) _saveComposerDraft(ta.value, _composerDraftOwner);
+  _composerDraftOwner = toKey;
   if (!ta) return;
   ta.value = _readComposerDraft();
   autosizeComposer();
+}
+
+function _claimComposerDraft(chatId) {
+  if (!chatId || !_unsentChats.delete(chatId) || _composerDraftOwner !== null) return;
+  _moveComposerDraft(null, chatId);
+  _composerDraftOwner = chatId;
 }
 
 // Gap C (TEAG-126, minimal): the composer refill a 401 mid-submit wrote is
@@ -5261,6 +5257,7 @@ async function archiveSession(chatId) {
   }
   await loadSidebar();
   if (currentChatId === chatId) {
+    _switchComposerDraft(null);
     currentChatId = null;
     _syncSubjectLine(null);
     _syncArtifactsStrip(null);
@@ -5565,6 +5562,7 @@ function _syncComposerForRun(meta) {
 }
 
 function _markConversationStarted() {
+  _claimComposerDraft(currentChatId);
   _settleMemoryChoice();
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
@@ -7121,9 +7119,8 @@ async function newChat(agentSlug, artifactId, { ask = false, dockVersion = null,
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
   if (dockVersion) _pendingDockVersion = { chatId: created.id, version: dockVersion };
-  _freshSessionId = created.id;
+  _unsentChats.add(created.id);
   openSession(created.id, created.ws_url);
-  _freshSessionId = null;
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -7580,6 +7577,7 @@ function scrollToLatestMessage() {
  *  the capability panel still hidden (Devin Review on 9526b6e4). */
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
+  _switchComposerDraft(null);
   currentChatId = null;
   _syncSubjectLine(null);
   _syncArtifactsStrip(null);
@@ -7931,7 +7929,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
-  if (_switchingSession) _switchComposerDraft(chatId, { fresh: chatId === _freshSessionId, fromStarted: _sessionHasTurns });
+  if (_switchingSession) _switchComposerDraft(chatId);
   currentChatId = chatId;
   ChatAttachments.setChatId(currentChatId);
   _setAgentRefusal(false);
@@ -14510,6 +14508,7 @@ async function startNewChatFromGesture() {
     // would silently continue the PREVIOUS conversation over its old WS
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
+    _switchComposerDraft(null);
     currentChatId = null;
     _syncSubjectLine(null);
     _syncArtifactsStrip(null);

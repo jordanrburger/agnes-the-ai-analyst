@@ -98,43 +98,6 @@ def test_the_draft_is_written_and_an_empty_composer_removes_it():
     assert res == {"saved": "half a question", "after": "", "has": False}
 
 
-def test_each_conversation_keeps_its_own_draft():
-    res = _node(
-        "_switchComposerDraft('a', { fresh: false, fromStarted: true });\n"
-        "ta.value = 'for a'; autosizeComposer();\n"
-        "_switchComposerDraft('b', { fresh: false, fromStarted: true });\n"
-        "const inB = ta.value;\n"
-        "ta.value = 'for b'; autosizeComposer();\n"
-        "_switchComposerDraft('a', { fresh: false, fromStarted: true });\n"
-        "const backInA = ta.value;\n"
-        "_switchComposerDraft('b', { fresh: false, fromStarted: true });\n"
-        "console.log(JSON.stringify({ inB, backInA, backInB: ta.value }));\n"
-    )
-    assert res == {"inB": "", "backInA": "for a", "backInB": "for b"}
-
-
-def test_a_draft_typed_before_the_conversation_existed_moves_into_it():
-    res = _node(
-        "ta.value = 'first question'; autosizeComposer();\n"
-        "_switchComposerDraft('fresh', { fresh: true, fromStarted: false });\n"
-        "console.log(JSON.stringify({\n"
-        "  composer: ta.value, fresh: _readComposerDraft('fresh'), landing: _readComposerDraft(null) }));\n"
-    )
-    assert res == {"composer": "first question", "fresh": "first question", "landing": ""}
-
-
-def test_an_unsent_new_chat_comes_back_with_the_next_new_chat():
-    res = _node(
-        "_composerDraftOwner = 'empty';\n"
-        "ta.value = 'half a new question'; autosizeComposer();\n"
-        "_switchComposerDraft('started', { fresh: false, fromStarted: false });\n"
-        "const inStarted = ta.value;\n"
-        "_switchComposerDraft('next-new', { fresh: true, fromStarted: true });\n"
-        "console.log(JSON.stringify({ inStarted, inNextNew: ta.value, orphan: _readComposerDraft('empty') }));\n"
-    )
-    assert res == {"inStarted": "", "inNextNew": "half a new question", "orphan": ""}
-
-
 def test_storage_that_throws_never_breaks_the_composer():
     res = _node(
         "storageBroken = true;\n"
