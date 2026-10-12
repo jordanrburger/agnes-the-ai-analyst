@@ -15,6 +15,10 @@ LOCAL_DEV_MODE=1 TESTING=1 AGNES_CHAT_ENABLED=true .venv/bin/uvicorn app.main:ap
 ```
 
 - `LOCAL_DEV_MODE=1` auto-authenticates every request as `dev@localhost` (admin).
+  The dev user counts as a signed-in person: routes gated by
+  `require_person_credential` (the `/api/memory/*` review API behind
+  `/admin/improvement`, PAT issuance, certification requests) answer as
+  they would for a browser session, with no cookie to mint.
 - `TESTING=1` bypasses the `JWT_SECRET_KEY` and `ANTHROPIC_API_KEY` startup checks (and the chat provider-backing boot gates).
 - `AGNES_CHAT_ENABLED=true` enables chat; without it the rail panel is never rendered.
 - No `instance.yaml` is required; the app falls back to built-in defaults.
