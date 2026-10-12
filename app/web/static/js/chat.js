@@ -768,6 +768,7 @@ const answeredApprovalIds = new Set();
 const pendingQuestionFrames = new Map();
 const DECISION_ISLAND = '[data-agnes-island="decision-panel"][data-ready]';
 const _islandQuestionIds = new Set();
+const _islandApprovalIds = new Set();
 const answeredQuestionIds = new Set();
 
 // §5.3 Co-presence: the current user's email for per-message sender attribution.
@@ -7861,6 +7862,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   pendingQuestionFrames.clear();
   answeredQuestionIds.clear();
   _islandQuestionIds.clear();
+  _islandApprovalIds.clear();
   // Are we ATTACHING to a different conversation, or re-opening this one? Not
   // the same thing: submitUserMessage -> ensureWsReady re-enters openSession
   // for the CURRENT session whenever the socket is closed, so treating every
@@ -10288,7 +10290,7 @@ function _turnShowsItsOwnActivity() {
   // ever resolve, and would suppress the indicator for every later turn in the
   // conversation. The class is on the card actually on screen, so this
   // self-heals where the maps do not.
-  if (_islandQuestionIds.size > 0) return true;
+  if (_islandQuestionIds.size > 0 || _islandApprovalIds.size > 0) return true;
   return !!document.querySelector(".cloud-chat-approval.is-running, .cloud-chat-question.is-running");
 }
 
@@ -11622,6 +11624,7 @@ function renderApprovalRequest(frame) {
           ? `Allow ${_brandName()} to use “${toolLabel}”?`
           : `Allow ${_brandName()} to continue?`;
   const buttons = _approvalButtons(planText ? "plan" : _plainToolName(approvalTool), preview && preview.kind);
+  if (_askApprovalViaDecisionIsland(frame, { planText, preview, described, previewApi, question, buttons })) return;
 
   const wrap = document.createElement("section");
   wrap.className = "cloud-chat-approval is-running";
@@ -11743,6 +11746,7 @@ function resolveApprovalCard(frame) {
     // (and on reload, from the persisted part — same note, same copy).
     if (frame.decision !== "cancelled") _stampToolCardApproval(inflightCard, frame.decision);
   }
+  if (_settleApprovalViaDecisionIsland(frame)) return;
   const el = frame.request_id
     ? document.querySelector(`[data-approval-id="${CSS.escape(frame.request_id)}"]`)
     : null;
@@ -12057,6 +12061,96 @@ function _askViaQuestionIsland(frame, questions) {
   return true;
 }
 
+function _approvalCommandText(frame) {
+  let cmdText = typeof frame.command === "string" ? frame.command.trim() : "";
+  if (cmdText === "{}") return "";
+  if (!cmdText) return "";
+  try {
+    const parsed = JSON.parse(cmdText);
+    if (parsed && typeof parsed === "object") return JSON.stringify(_maskSecretHeaders(parsed), null, 2);
+  } catch {
+    return _maskSecretHeaders(cmdText);
+  }
+  return cmdText;
+}
+
+function _approvalIslandObject({ planText, preview, described, previewApi, cmdText }) {
+  if (planText) return { type: "markup", html: renderMarkdownSafe(planText) };
+  if (!preview || !described) return cmdText ? { type: "code", text: cmdText } : null;
+  if (described.kind === "action") {
+    if (preview.body_format === "html" && typeof preview.body === "string" && preview.body) {
+      return { type: "page", html: preview.body };
+    }
+    if (described.body) {
+      return described.bodyFormat === "markdown"
+        ? { type: "markup", html: renderMarkdownSafe(described.body) }
+        : { type: "code", text: described.body };
+    }
+    return described.facts.length ? { type: "facts", facts: described.facts } : null;
+  }
+  const rendered = previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() });
+  rendered.querySelector(".cloud-chat-approval-preview-lead")?.remove();
+  return { type: "markup", html: rendered.innerHTML };
+}
+
+function _askApprovalViaDecisionIsland(frame, { planText, preview, described, previewApi, question, buttons }) {
+  if (!document.querySelector(DECISION_ISLAND)) return false;
+  pendingApprovalFrames.set(frame.request_id, frame);
+  _islandApprovalIds.add(frame.request_id);
+  clearThinkingPlaceholder();
+  _sealStreamingSegment();
+  const cmdText = _approvalCommandText(frame);
+  const object = _approvalIslandObject({ planText, preview, described, previewApi, cmdText });
+  const factsShown = object && object.type === "facts";
+  const details = _approvalDetails({
+    preview,
+    described: described && factsShown ? Object.assign({}, described, { facts: [] }) : described,
+    previewApi,
+    cmdText: object && object.type === "code" && !preview ? "" : cmdText,
+  });
+  const slot = document.createElement("div");
+  slot.className = "tailwindcss-preflight";
+  slot.dataset.approvalId = frame.request_id;
+  slot.setAttribute("data-agnes-decision-record", "");
+  slot.setAttribute("data-agnes-spa-portal", "");
+  _endToolGroup();
+  $("chat-messages").appendChild(slot);
+  const requestToolKey = frame.tool_use_id || frame.request_id;
+  const inflightCard = requestToolKey ? inFlightToolCalls.get(requestToolKey) : null;
+  if (inflightCard) {
+    const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
+    if (meta) meta.textContent = "waiting for approval";
+  }
+  document.dispatchEvent(new CustomEvent("agnes:decision-open", {
+    detail: {
+      kind: "approval",
+      requestId: frame.request_id,
+      brand: _brandName(),
+      question,
+      consequences: (described && described.warnings) || [],
+      refusal: (described && described.refusal) || undefined,
+      object: object || undefined,
+      detailsHtml: details ? details.querySelector(".cloud-chat-approval-details-panel").innerHTML : undefined,
+      allowLabel: buttons.allow,
+      denyLabel: buttons.deny,
+      danger: buttons.danger,
+      recordSlot: slot,
+    },
+  }));
+  maybeScrollToBottom();
+  return true;
+}
+
+function _settleApprovalViaDecisionIsland(frame) {
+  if (!frame.request_id || !_islandApprovalIds.has(frame.request_id)) return false;
+  _islandApprovalIds.delete(frame.request_id);
+  document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
+    detail: { requestId: frame.request_id, decision: frame.decision },
+  }));
+  maybeScrollToBottom();
+  return true;
+}
+
 function _settleViaQuestionIsland(requestId, decision, answers) {
   if (!requestId || !_islandQuestionIds.has(requestId)) return false;
   _islandQuestionIds.delete(requestId);
@@ -12070,11 +12164,22 @@ function _settleViaQuestionIsland(requestId, decision, answers) {
 
 function _clearQuestionIsland() {
   _islandQuestionIds.clear();
+  _islandApprovalIds.clear();
   document.dispatchEvent(new CustomEvent("agnes:decision-clear"));
 }
 
 document.addEventListener("agnes:decision-answer", (e) => {
   const d = e.detail || {};
+  if (d.kind === "approval") {
+    if (!d.requestId || !_islandApprovalIds.has(d.requestId)) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      setStatus("Not connected — reconnecting. Try the approval again in a moment.", "warn");
+      document.dispatchEvent(new CustomEvent("agnes:decision-reopen", { detail: { requestId: d.requestId } }));
+      return;
+    }
+    ws.send(JSON.stringify({ type: "approval_decision", request_id: d.requestId, decision: d.decision === "allow" ? "allow" : "deny" }));
+    return;
+  }
   if (!d.requestId || !_islandQuestionIds.has(d.requestId)) return;
   const payload = d.dismissed ? { dismissed: true } : { answers: d.answers || {} };
   if (!ws || ws.readyState !== WebSocket.OPEN) {

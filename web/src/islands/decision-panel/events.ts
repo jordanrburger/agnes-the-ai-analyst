@@ -100,3 +100,93 @@ export function requestIdOf(detail: unknown): string | null {
   const d = record(detail)
   return d && typeof d.requestId === 'string' ? d.requestId : null
 }
+
+export type ApprovalFact = { label: string; value: string }
+
+export type ApprovalObject =
+  | { type: 'page'; html: string }
+  | { type: 'markup'; html: string }
+  | { type: 'code'; text: string }
+  | { type: 'facts'; facts: ApprovalFact[] }
+
+export type ApprovalOpenDetail = {
+  kind: 'approval'
+  requestId: string
+  brand: string
+  question: string
+  consequences: string[]
+  refusal?: string
+  object?: ApprovalObject
+  detailsHtml?: string
+  allowLabel: string
+  denyLabel: string
+  danger: boolean
+  recordSlot: HTMLElement
+}
+
+export type ApprovalDecision = 'allow' | 'deny' | 'timeout' | 'cancelled' | 'unattended'
+
+export type ApprovalResolvedDetail = { requestId: string; decision: ApprovalDecision }
+
+export type ApprovalAnswerDetail = { requestId: string; kind: 'approval'; decision: 'allow' | 'deny' }
+
+const APPROVAL_DECISIONS: readonly ApprovalDecision[] = ['allow', 'deny', 'timeout', 'cancelled', 'unattended']
+
+function text(value: unknown): string | undefined {
+  return typeof value === 'string' && value ? value : undefined
+}
+
+function asFacts(value: unknown): ApprovalFact[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .map(record)
+    .filter((f): f is Record<string, unknown> => f !== null)
+    .filter((f) => typeof f.label === 'string' && typeof f.value === 'string')
+    .map((f) => ({ label: f.label as string, value: f.value as string }))
+}
+
+function asObject(value: unknown): ApprovalObject | undefined {
+  const o = record(value)
+  if (!o) return undefined
+  if ((o.type === 'page' || o.type === 'markup') && text(o.html)) return { type: o.type, html: o.html as string }
+  if (o.type === 'code' && text(o.text)) return { type: 'code', text: o.text as string }
+  if (o.type === 'facts') {
+    const facts = asFacts(o.facts)
+    return facts.length ? { type: 'facts', facts } : undefined
+  }
+  return undefined
+}
+
+export function isApprovalDetail(detail: unknown): boolean {
+  return record(detail)?.kind === 'approval'
+}
+
+export function asApprovalOpen(detail: unknown): ApprovalOpenDetail | null {
+  const d = record(detail)
+  if (!d || d.kind !== 'approval' || typeof d.requestId !== 'string' || !(d.recordSlot instanceof HTMLElement)) {
+    return null
+  }
+  const question = text(d.question)
+  if (!question) return null
+  return {
+    kind: 'approval',
+    requestId: d.requestId,
+    brand: text(d.brand) ?? 'Agnes',
+    question,
+    consequences: Array.isArray(d.consequences) ? d.consequences.filter((c): c is string => typeof c === 'string' && c !== '') : [],
+    refusal: text(d.refusal),
+    object: asObject(d.object),
+    detailsHtml: text(d.detailsHtml),
+    allowLabel: text(d.allowLabel) ?? 'Allow',
+    denyLabel: text(d.denyLabel) ?? 'Deny',
+    danger: d.danger === true,
+    recordSlot: d.recordSlot,
+  }
+}
+
+export function asApprovalResolved(detail: unknown): ApprovalResolvedDetail | null {
+  const d = record(detail)
+  if (!d || typeof d.requestId !== 'string') return null
+  const decision = APPROVAL_DECISIONS.find((x) => x === d.decision) ?? (d.decision === 'allow_session' ? 'allow' : 'cancelled')
+  return { requestId: d.requestId, decision }
+}

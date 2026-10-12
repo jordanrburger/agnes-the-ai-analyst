@@ -7,25 +7,36 @@ import {
   REOPEN,
   RESOLVED,
   SESSION_OPEN,
+  asApprovalOpen,
+  asApprovalResolved,
   asOpen,
   asResolved,
+  isApprovalDetail,
   requestIdOf,
   type AnswerDetail,
+  type ApprovalAnswerDetail,
+  type ApprovalDecision,
+  type ApprovalOpenDetail,
   type Decision,
   type OpenDetail,
 } from './events'
+import { ApprovalPanel } from './ApprovalPanel'
+import { ApprovalRecord } from './ApprovalRecord'
 import { QuestionPanel } from './QuestionPanel'
 import { QuestionRecord, type RecordItem } from './QuestionRecord'
 
-type Pending = OpenDetail & { sending: boolean }
+type Pending = ((OpenDetail & { kind?: 'question' }) | ApprovalOpenDetail) & { sending: boolean }
 
-type Settled = {
-  requestId: string
-  recordSlot: HTMLElement
-  title: string
-  items: RecordItem[]
-  status?: string
-}
+type Settled =
+  | {
+      kind?: 'question'
+      requestId: string
+      recordSlot: HTMLElement
+      title: string
+      items: RecordItem[]
+      status?: string
+    }
+  | { kind: 'approval'; requestId: string; recordSlot: HTMLElement; question: string; decision: ApprovalDecision }
 
 const STATUS: Record<Decision, string | undefined> = {
   answered: undefined,
@@ -45,7 +56,7 @@ function recordTitle(p: OpenDetail) {
   return n > 1 ? `${p.brand} asked ${n} questions` : `${p.brand} asked a question`
 }
 
-function send(detail: AnswerDetail) {
+function send(detail: AnswerDetail | ApprovalAnswerDetail) {
   document.dispatchEvent(new CustomEvent(ANSWER, { detail }))
 }
 
@@ -60,7 +71,8 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
 
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const next = asOpen((e as CustomEvent).detail)
+      const detail = (e as CustomEvent).detail
+      const next = isApprovalDetail(detail) ? asApprovalOpen(detail) : asOpen(detail)
       if (!next) return
       update((list) =>
         list.some((p) => p.requestId === next.requestId)
@@ -71,10 +83,28 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
       )
     }
     const onResolved = (e: Event) => {
-      const done = asResolved((e as CustomEvent).detail)
-      if (!done) return
-      const p = pendingRef.current.find((x) => x.requestId === done.requestId)
+      const detail = (e as CustomEvent).detail
+      const id = requestIdOf(detail)
+      const p = pendingRef.current.find((x) => x.requestId === id)
       if (!p) return
+      if (p.kind === 'approval') {
+        const outcome = asApprovalResolved(detail)
+        if (!outcome) return
+        update((list) => list.filter((x) => x.requestId !== p.requestId))
+        setSettled((s) => [
+          ...s.filter((x) => x.requestId !== p.requestId),
+          {
+            kind: 'approval',
+            requestId: p.requestId,
+            recordSlot: p.recordSlot,
+            question: p.question,
+            decision: outcome.decision,
+          },
+        ])
+        return
+      }
+      const done = asResolved(detail)
+      if (!done) return
       update((list) => list.filter((x) => x.requestId !== done.requestId))
       setSettled((s) => [
         ...s.filter((x) => x.requestId !== p.requestId),
@@ -133,6 +163,11 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
     else send({ requestId: p.requestId, dismissed: true })
   }
 
+  const decide = (p: Pending, decision: 'allow' | 'deny') => {
+    markSending(p.requestId)
+    send({ requestId: p.requestId, kind: 'approval', decision })
+  }
+
   const skip = (p: Pending) => {
     markSending(p.requestId)
     send({ requestId: p.requestId, dismissed: true })
@@ -142,19 +177,31 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
     <>
       {current && (
         <div className="question-panel-frame" hidden={current.sending}>
-          <QuestionPanel
-            key={current.requestId}
-            title={askTitle(current)}
-            brand={current.brand}
-            questions={current.questions}
-            onSubmit={(answers) => submit(current, answers)}
-            onSkip={() => skip(current)}
-          />
+          {current.kind === 'approval' ? (
+            <ApprovalPanel
+              key={current.requestId}
+              approval={current}
+              onDecide={(decision) => decide(current, decision)}
+            />
+          ) : (
+            <QuestionPanel
+              key={current.requestId}
+              title={askTitle(current)}
+              brand={current.brand}
+              questions={current.questions}
+              onSubmit={(answers) => submit(current, answers)}
+              onSkip={() => skip(current)}
+            />
+          )}
         </div>
       )}
       {settled.map((s) =>
         createPortal(
-          <QuestionRecord title={s.title} items={s.items} status={s.status} />,
+          s.kind === 'approval' ? (
+            <ApprovalRecord question={s.question} decision={s.decision} />
+          ) : (
+            <QuestionRecord title={s.title} items={s.items} status={s.status} />
+          ),
           s.recordSlot,
           s.requestId,
         ),
