@@ -55,15 +55,8 @@ export function placeCaretAtEnd(box: HTMLElement) {
 }
 
 export function selectAllText(box: HTMLElement) {
-  const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
-  const texts: Text[] = []
-  while (walker.nextNode()) texts.push(walker.currentNode as Text)
-  const first = texts[0]
-  const last = texts.at(-1)
-  if (!first || !last) throw new Error('no text to select')
   const range = document.createRange()
-  range.setStart(first, 0)
-  range.setEnd(last, last.length)
+  range.selectNodeContents(box)
   act(() => {
     const selection = document.getSelection()
     selection?.removeAllRanges()

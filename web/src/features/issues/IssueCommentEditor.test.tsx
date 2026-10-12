@@ -21,44 +21,43 @@ function Harness({
 }) {
   const [value, setValue] = useState(initial)
   return (
-    <SidePanel open onOpenChange={() => {}} title="Report">
-      <TooltipProvider>
-        <IssueCommentEditor
-          id="draft"
-          label="Reply"
-          value={value}
-          onChange={(next) => {
-            spy?.(next)
-            setValue(next)
-          }}
-          onSubmit={onSubmit}
-          placeholder="Write…"
-          maxLength={max}
-        />
-        <button type="button" onClick={() => setValue('')}>
-          reset
-        </button>
-      </TooltipProvider>
-    </SidePanel>
+    <TooltipProvider>
+      <IssueCommentEditor
+        id="draft"
+        label="Reply"
+        value={value}
+        onChange={(next) => {
+          spy?.(next)
+          setValue(next)
+        }}
+        onSubmit={onSubmit}
+        placeholder="Write…"
+        maxLength={max}
+      />
+      <button type="button" onClick={() => setValue('')}>
+        reset
+      </button>
+    </TooltipProvider>
   )
 }
 
 async function mountEditor() {
   const spy = vi.fn()
-  const view = render(<Harness spy={spy} max={8000} />)
+  const view = render(
+    <SidePanel open onOpenChange={() => {}} title="Report">
+      <Harness spy={spy} max={8000} />
+    </SidePanel>,
+  )
   const box = await screen.findByLabelText('Reply')
   return { ...view, box, exported: () => spy.mock.lastCall?.[0] as string | undefined }
 }
 
 function thread(markdown: string): HTMLElement {
-  const { container, unmount } = render(
+  return render(
     <TooltipProvider>
       <IssueMarkdown>{markdown}</IssueMarkdown>
     </TooltipProvider>,
-  )
-  const html = container.cloneNode(true) as HTMLElement
-  unmount()
-  return html
+  ).container
 }
 
 function linkTargets(html: HTMLElement): string[] {
@@ -227,7 +226,7 @@ describe('IssueCommentEditor', () => {
 
   it('applies each toolbar action to the selection inside the panel', async () => {
     for (const [name, apply, expected] of TOOLBAR_ACTIONS) {
-      const user = userEvent.setup()
+      const user = userEvent.setup({ delay: null })
       const { box, exported, unmount } = await mountEditor()
       typeComment(box, 'word')
       selectAllText(box)

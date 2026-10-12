@@ -30,7 +30,6 @@ if (typeof Element !== 'undefined') {
 
 if (typeof Range !== 'undefined') {
   Range.prototype.getBoundingClientRect ??= () => new DOMRect()
-  Range.prototype.getClientRects ??= () => document.createElement('div').getClientRects()
 }
 
 globalThis.ResizeObserver ??= class {
