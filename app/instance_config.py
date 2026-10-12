@@ -561,6 +561,9 @@ MCP_OAUTH_REDIRECT_URI_DEFAULTS = (
     "https://chatgpt.com/connector/oauth/",
     "https://www.cursor.com/agents/mcp/oauth/callback",
     "cursor://anysphere.cursor-mcp/oauth/",
+    "https://antigravity.google/oauth-callback",
+    "https://oauth.cloud.google.com/callback",
+    "https://vertexaisearch.cloud.google.com/oauth-redirect",
 )
 
 

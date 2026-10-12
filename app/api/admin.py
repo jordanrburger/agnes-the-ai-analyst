@@ -5074,7 +5074,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "https://chatgpt.com/connector_platform_oauth_redirect, "
                 "https://chatgpt.com/connector/oauth/, "
                 "https://www.cursor.com/agents/mcp/oauth/callback, "
-                "cursor://anysphere.cursor-mcp/oauth/."
+                "cursor://anysphere.cursor-mcp/oauth/, "
+                "https://antigravity.google/oauth-callback, "
+                "https://oauth.cloud.google.com/callback, "
+                "https://vertexaisearch.cloud.google.com/oauth-redirect."
             ),
         },
         "allow_query_param_token": {

@@ -2307,7 +2307,7 @@ def test_mcp_redirect_allowlist_config_values(seeded_app, value, expected, caplo
     (state / "instance.yaml").write_text(yaml.safe_dump({"mcp": {"oauth_redirect_uri_allowlist": value}}))
     result = get_mcp_oauth_redirect_uri_allowlist()
     if expected is None:
-        assert len(result) == 9
+        assert len(result) == 12
         assert "https://vscode.dev/redirect" in result
     else:
         assert result == expected
