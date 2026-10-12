@@ -22,8 +22,8 @@ https://artifacts.agnes.keboola.systems/p/BbJeUL9mokxhg-kUO3Adld17, source
 `docs/superpowers/specs/2026-10-08-sharepoint-document-level-access-e2e-test-plan.md` (scenario ids S01–S29,
 F01–F11 below come from it).
 
-**Tech.** Python, FastAPI, Postgres-only app state (A3 ratchet: new tables are Alembic revisions only; next free
-revision `0265`), Microsoft Graph and SharePoint REST app-only with a certificate, the job queue in
+**Tech.** Python, FastAPI, Postgres-only app state (A3 ratchet: new tables are Alembic revisions only; each slice takes the
+next free revision at build time; `main` is at `0272` on 2026-10-12), Microsoft Graph and SharePoint REST app-only with a certificate, the job queue in
 `app/worker/kinds.py`.
 
 ## 1. What is verified and what is not
@@ -281,7 +281,7 @@ predicate. Nothing changes in `collection` mode.
    `src/access_policy.py:578-625` and `src/source_access/principal.py:120-141` are rewritten to call it in the same
    PR. Test: one table-driven test over every principal kind, including an `AgentPrincipal` whose caller is `None`
    (security property).
-2. **Origin column and backfill.** Migration `0265`: `corpus_files.sp_origin` (`non_sharepoint`, `sharepoint`),
+2. **Origin column and backfill.** Migration (next free Alembic revision): `corpus_files.sp_origin` (`non_sharepoint`, `sharepoint`),
    default `non_sharepoint`. It holds only the origin, never the binding state; whether a file is bound is
    derived from its `sp_file_bindings` row (a `LEFT JOIN` for the connection page counts), so no bind, unbind or
    rebind ever updates two tables. A resumable backfill job classifies: a file whose
@@ -345,7 +345,7 @@ which principals each signed-in user holds. Reads do not use it yet.
 
 **Tasks.**
 
-1. **Schema** (Alembic `0266`+, PG-only): `sp_drives` (two cursors, `delta_synced_at`, `delta_status`,
+1. **Schema** (Alembic revisions after slice 1's, PG-only): `sp_drives` (two cursors, `delta_synced_at`, `delta_status`,
    `content_synced_at`, `requested_gen`, `completed_gen`, `lease_epoch`, `binding_version`), `sp_acl_sets`,
    `sp_acl_set_principals`, `sp_file_bindings`, `sp_site_policies` and principals, `sp_membership_snapshots`
    (subject, generation, status, completed_at) and members, `sp_site_group_snapshots` and members. Shapes as design

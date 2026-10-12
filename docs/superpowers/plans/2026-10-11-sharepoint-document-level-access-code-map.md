@@ -560,7 +560,7 @@ stale). `connectors/sharepoint/settings.py` holds credentials only.
 ## 7. Alembic and §3.3 tables
 
 - **Single head: `0264_memory_external_signals`** (`down_revision = "0263_drop_knowledge_items"`); no file revises 0264.
-  Next free: `0265`. Numbers repeat in the folder (0098, 0131, 0165) — re-check head at merge time.
+  Head on `main` was `0272` on 2026-10-12 (the code map said `0265` on 2026-10-11). Numbers repeat in the folder (0098, 0131, 0165) — re-check head at merge time.
 - New revision ids must be appended to `migrations/shipped_revision_ids.txt` (`tests/test_alembic_revision_ratchet.py`).
 - `src/db_pg.py:518` `assert_pg_at_head` (:565-610): an older image refuses to boot on a schema ahead of it (bypass only
   `AGNES_SKIP_PG_REVISION_CHECK`). (The v5 "rollback below Release A" marker is no longer needed: design §7 v7.)
