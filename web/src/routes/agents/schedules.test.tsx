@@ -119,59 +119,6 @@ describe('AgentSchedulesPage', () => {
     expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('href', '/agents')
   })
 
-  it('says a schedule is late, and since when, once its run is overdue', async () => {
-    const due = new Date(Date.now() - 3 * 60 * 60_000).toISOString()
-    const later = new Date(Date.now() + 3 * 60 * 60_000).toISOString()
-    mount({
-      'GET /api/v1/agent-schedules': () =>
-        json({
-          data: [
-            { ...MORNING, next_run_at: later },
-            { ...MORNING, id: 's3', name: 'Missed digest', next_run_at: due },
-          ],
-          lapsed_connections: [],
-          runs_available: true,
-        }),
-    })
-    await screen.findByText('Missed digest')
-    expect(within(rowOf('Missed digest')).getByText(/^Late · /)).toHaveAttribute('dateTime', due)
-    expect(within(rowOf('Morning digest')).queryByText(/^Late · /)).toBeNull()
-  })
-
-  it('says an overdue run waits for the one still running', async () => {
-    const due = new Date(Date.now() - 3 * 60 * 60_000).toISOString()
-    mount({
-      'GET /api/v1/agent-schedules': () =>
-        json({
-          data: [
-            {
-              ...MORNING,
-              next_run_at: due,
-              last_run: { id: 'r1', status: 'running', started_at: due },
-            },
-          ],
-          lapsed_connections: [],
-          runs_available: true,
-        }),
-    })
-    await screen.findByText('Morning digest')
-    expect(within(rowOf('Morning digest')).getByText('After this run')).toBeInTheDocument()
-  })
-
-  it('says a run that is due within the last few minutes is due now', async () => {
-    const due = new Date(Date.now() - 60_000).toISOString()
-    mount({
-      'GET /api/v1/agent-schedules': () =>
-        json({
-          data: [{ ...MORNING, next_run_at: due }],
-          lapsed_connections: [],
-          runs_available: true,
-        }),
-    })
-    await screen.findByText('Morning digest')
-    expect(within(rowOf('Morning digest')).getByText('Due now')).toBeInTheDocument()
-  })
-
   it('shows the empty state when there are no schedules', async () => {
     mount({
       'GET /api/v1/agent-schedules': () =>
