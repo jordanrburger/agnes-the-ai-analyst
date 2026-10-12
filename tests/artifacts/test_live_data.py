@@ -1598,6 +1598,42 @@ def test_initial_shared_run_is_enqueued_once_and_only_when_nothing_is_current(sv
     assert len(jobs) == 1
 
 
+@pytest.fixture
+def queued_jobs(live, monkeypatch):
+    jobs: list[dict] = []
+
+    class _Jobs:
+        def enqueue(self, kind, payload, **kw):
+            jobs.append({**payload, "key": kw.get("idempotency_key")})
+            return {"id": f"job{len(jobs)}"}
+
+    live._jobs = _Jobs()
+    monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: live)
+    return jobs
+
+
+def test_pinning_another_version_queues_a_run_when_its_queries_have_no_snapshot(svc, repos, live, queued_jobs):
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    pub = _replace_head_queries(svc, repos, pub, [{"name": "other", "sql": "SELECT 3 AS n FROM orders"}])
+    queued_jobs.clear()
+    svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=1)
+    assert queued_jobs == []
+    svc.set_head(actor={"id": "u1"}, artifact_id=pub["id"], mode="pinned", number=2)
+    assert len(queued_jobs) == 1
+
+
+def test_a_partial_settings_change_that_invalidates_the_snapshot_queues_a_run(
+    svc, repos, live, queued_jobs, monkeypatch
+):
+    monkeypatch.setattr(svc, "_require_audience_covers", lambda *a, **k: None)
+    pub = _artifact(svc, repos, mode="shared")
+    live.refresh_shared(pub, actor_user_id="u1")
+    queued_jobs.clear()
+    svc.set_data_settings(actor={"id": "u1"}, artifact_id=pub["id"], remote_allowed=True)
+    assert len(queued_jobs) == 1
+
+
 def test_a_completed_viewer_refresh_emits_one_event_as_the_viewer(svc, repos, live, emitted):
     pub = _artifact(svc, repos, mode="viewer")
     live.refresh_viewer(pub, viewer=VIEWER)

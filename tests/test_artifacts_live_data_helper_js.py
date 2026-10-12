@@ -301,6 +301,22 @@ Object.assign(scenarios, {
     return {polls_after_second_read: count('GET /') - polls, announced: announced - baseline};
   },
 
+  async hold_polling_survives_a_transient_error() {
+    const held = {state: 'pending', error: 'code_review_pending', message: 'wait'};
+    routes = {'GET /': [[200, {mode: 'viewer', held, queries: [{name: 'a'}]}]],
+              'GET /a': [[409, {error: 'code_review_pending'}]],
+              'POST /token': [[200, {token: 'tok1', expires_in: 900}]]};
+    const Agnes = load();
+    await settle();
+    const seen = [];
+    Agnes.onData(f => seen.push(f.held ? f.held.state : null));
+    try { await Agnes.data('a'); } catch (e) {}
+    routes['GET /'] = [[503, {}], [200, {mode: 'viewer', held: null, queries: [{name: 'a'}]}]];
+    let guard = 0;
+    while (seen[seen.length - 1] !== null && guard++ < 50 && await runNext()) {}
+    return {released: seen[seen.length - 1] === null};
+  },
+
   // A job still pending after the 60 s wait is followed until it lands.
   async pending_job_is_followed() {
     let jobPolls = 0;
@@ -539,3 +555,7 @@ def test_hold_polling_is_bounded_and_does_not_restart_after_the_cap():
     result = _run("hold_polling_stops_at_the_cap")
     assert result["polls_after_second_read"] == 0
     assert result["announced"] == 0
+
+
+def test_hold_polling_retries_after_a_transient_manifest_error():
+    assert _run("hold_polling_survives_a_transient_error")["released"] is True

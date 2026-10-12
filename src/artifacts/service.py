@@ -864,13 +864,13 @@ class ArtifactsService:
             self._request_code_review(artifact_id)
             if queries is not None:
                 self._enqueue_first_certified_checks(queries)
-                self._enqueue_initial_shared_run(artifact_id, number, actor)
+            self._shared_data_became_stale(artifact_id, actor)
         return self.repo.get_version(artifact_id, number)  # type: ignore[return-value]
 
-    def _enqueue_initial_shared_run(self, artifact_id: str, number: int | None, actor: Any) -> None:
+    def _shared_data_became_stale(self, artifact_id: str, actor: Any) -> None:
         try:
             artifact = self.repo.get(artifact_id)
-            if artifact is None or (number is not None and artifact.get("head_version") != number):
+            if artifact is None:
                 return
             from src.artifacts.live_data import live_data_service
 
@@ -1365,6 +1365,7 @@ class ArtifactsService:
         self.notify_changed(artifact_id, "version")
         enqueue_index(artifact_id)
         self._request_code_review(artifact_id)
+        self._shared_data_became_stale(artifact_id, actor)
         headed = self._require(artifact_id)
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
@@ -1796,8 +1797,7 @@ class ArtifactsService:
                     )
                 self._require_audience_covers(artifact_id, identity, actor)
             self.repo.set_data_settings(artifact_id, **patch)
-        if patch.get("data_mode") == "shared":
-            self._enqueue_initial_shared_run(artifact_id, None, actor)
+        self._shared_data_became_stale(artifact_id, actor)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
             # head version's security review (src/artifacts/code_review.py).

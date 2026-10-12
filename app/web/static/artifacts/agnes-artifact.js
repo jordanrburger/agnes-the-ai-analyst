@@ -412,7 +412,15 @@
           return;
         }
         finish();
-      }, function () { holdPolling = false; });
+      }, function () {
+        if (disconnected || Date.now() - started + delay > HOLD_POLL_MAX_MS) {
+          holdExhausted = true;
+          holdPolling = false;
+          return;
+        }
+        window.setTimeout(poll, delay);
+        delay = Math.min(Math.round(delay * 1.5), 15000);
+      });
     }
     window.setTimeout(poll, delay);
   }
