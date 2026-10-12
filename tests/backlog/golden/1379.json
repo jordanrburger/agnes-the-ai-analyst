@@ -1,5 +1,6 @@
 {
   "issue": 1379,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "Semantic layer: finish the parity sequencing (waves 2–4 + phase 2)",
   "body": "Closing — the remaining waves are being implemented directly rather than tracked here. The plan (`docs/superpowers/plans/2026-08-16-semantic-layer-parity-sequencing.md`) on `main` remains the source of truth for the sequencing and done-criteria.",
   "kind": "task",

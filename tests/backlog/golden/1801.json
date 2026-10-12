@@ -1,8 +1,9 @@
 {
   "issue": 1801,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "agnes query --format csv is not RFC 4180: commas, quotes and newlines are emitted unescaped",
   "body": "## Summary\n\n`agnes query --format csv` is not RFC 4180. Values are written raw, so a field containing a comma, a double quote or a newline is emitted unescaped. The output cannot be parsed field-wise, and its rows cannot be counted by line.\n\n`--format json` is correct; only the CSV renderer is affected.\n\n## Repro\n\nOne row, no dataset needed:\n\n```\nagnes query --remote --format csv --stdin\n{\"sql\": \"SELECT 'a,b' AS comma, 'say \\\"hi\\\"' AS quote, 'line1' || chr(10) || 'line2' AS newline, 2 AS n\"}\n```\n\nActual:\n\n```\ncomma,quote,newline,n\na,b,say \"hi\",line1\nline2,2\n```\n\nOne row renders as two physical lines, the first with 4 fields and the second with 2. `csv.reader` reads it as 3 rows.\n\nExpected (RFC 4180): quote any field containing `,`, `\"`, `\\r` or `\\n`, and double an embedded `\"`:\n\n```\ncomma,quote,newline,n\n\"a,b\",\"say \"\"hi\"\"\",\"line1\nline2\",2\n```\n\nThe same query through `--format json` returns the values intact, so the data is fine on the way out of DuckDB; it is lost in the CSV writer.\n\n## Why it matters\n\nReal text columns hit this constantly. Measured against the live server on 2026-08-29, on the Jira dataset:\n\n- `SELECT issue_key, body FROM comments WHERE issue_key LIKE 'SUPPORT-174%' LIMIT 200` returns 200 records spread over 256 physical lines, because comment bodies carry newlines and none are quoted.\n- A 40-row query over `issues` whose text contained a single unbalanced `\"` (a description truncated mid-quote by `substr`) parsed as 5 rows once a strict reader entered a quoted state that never closed.\n- Field alignment is not recoverable either: `csv.reader` over such a result yields rows of 2 to 6 fields, because summaries and descriptions contain commas.\n\nThis is worse than a cosmetic issue because the failure is silent. A caller that counts lines to say \"N rows\" or \"no results\" gets a confident wrong answer. That is what happened to us: our wrapper reported `5 rows` for a 40-row result and `251 rows` for a 200-row result, both without any error.\n\n## Workaround in place\n\n`keboola/l1-support-kit` no longer requests CSV over the wire. It asks for JSON and renders RFC 4180 CSV locally, which also makes the row count exact (the length of the returned array rather than something re-derived from text). No action needed on our side; filing so the next consumer of `--format csv` does not have to discover it the same way.\n\n## Suggested fix\n\nUse the standard-library CSV writer (Python's `csv.writer` quotes correctly by default) instead of joining values with commas.\n",
-  "kind": "bug",
+  "kind": null,
   "inherits": null,
   "issue_type": null,
   "labels": [
@@ -15,14 +16,7 @@
   "assignees": [],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Problem",
-    "Cause",
-    "Acceptance criteria",
-    "Out of scope",
-    "Code pointers",
-    "Related"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "fail",
     "C2-title-outcome": "fail",
@@ -36,11 +30,7 @@
     "C10-no-duplicate": "pass",
     "C11-no-sensitive-data": "pass",
     "C12-labels-allowlist": "pass",
-    "C13-agent-footer": "n/a",
-    "B1-repro": "pass",
-    "B2-cause": "fail",
-    "B3-regression-ac": "fail",
-    "B4-version": "fail"
+    "C13-agent-footer": "n/a"
   },
   "reasons": {
     "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
@@ -53,11 +43,6 @@
     "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "No other issue on the CSV renderer quoting.",
-    "C11-no-sensitive-data": "Measurements come from an internal Jira dataset; no record contents, credentials or client names.",
-    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (bug) stay in the allowlist.",
-    "B1-repro": "One-command repro with the actual and the expected output spelled out.",
-    "B2-cause": "No Cause section; Suggested fix names the mechanism without a path:line.",
-    "B3-regression-ac": "No acceptance criterion; no regression test asked for.",
-    "B4-version": "Says 'the live server on 2026-08-29' without an instance build or main @ sha."
+    "C11-no-sensitive-data": "Measurements come from an internal Jira dataset; no record contents, credentials or client names."
   }
 }

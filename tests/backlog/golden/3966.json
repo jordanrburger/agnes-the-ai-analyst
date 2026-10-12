@@ -1,8 +1,9 @@
 {
   "issue": 3966,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "Instance-wide default: new tables are not distributable by agnes pull",
   "body": "## Problem\n`agnes pull` writes plaintext parquet to analyst laptops. The per-table `server_only` flag (`table_registry.server_only`, enforced server-side by `_assert_distributable` on `/api/data/{id}/download` and `check-access`) already stops distribution of a single table. But it defaults to `false`. On an instance that holds PHI, every newly registered table is distributable until someone remembers to flip it.\n\n## Proposal\nAn instance-level setting (e.g. `distribution.default_server_only: true` in `instance.yaml`) under which:\n- new tables register as `server_only` unless an admin explicitly opts one in;\n- optionally, a hard mode where no table is distributable at all (`agnes pull` returns a clear refusal that names the setting).\n\n## Acceptance\n- With the setting on, a freshly registered table is not in the pull manifest, and a direct download returns the existing \"not distributed\" refusal.\n- The setting is visible in admin config, not only in `instance.yaml` on the VM (see #3952 for the same problem with the egress allowlist).\n- Test: register a table under the setting and assert that it is undistributable.\n\n\n---\nContext: [Agnes and HIPAA: where we stand and what it will take]([redacted]) (internal; §4 flows, §5 gaps, §6 profile). The target is to be able to sign a BAA for a Keboola-run, single-tenant Agnes instance by about 10 November 2026. The bar is what a hospital security review will accept and a BAA will contain, not the HIPAA statutory minimum.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\n",
-  "kind": "feature",
+  "kind": null,
   "inherits": null,
   "issue_type": null,
   "labels": [
@@ -15,13 +16,7 @@
   "assignees": [],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Why",
-    "Acceptance criteria",
-    "Out of scope",
-    "Open questions",
-    "Related"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "fail",
     "C2-title-outcome": "pass",
@@ -35,11 +30,7 @@
     "C10-no-duplicate": "pass",
     "C11-no-sensitive-data": "pass",
     "C12-labels-allowlist": "pass",
-    "C13-agent-footer": "n/a",
-    "F1-why": "fail",
-    "F2-ears": "fail",
-    "F3-no-solution-lockin": "pass",
-    "F4-feature-label": "n/a"
+    "C13-agent-footer": "n/a"
   },
   "reasons": {
     "C1-title-format": "8 words after the colon, outside 2-7.",
@@ -52,11 +43,6 @@
     "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "Searched 'server_only default'; no other open issue on the instance-wide default.",
-    "C11-no-sensitive-data": "Speaks of PHI and hospitals in general; the internal artifact link is [redacted] in this copy; No credentials, client names or personal data.",
-    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (enhancement) stay in the allowlist.",
-    "F1-why": "No Why section; the problem and the HIPAA assessment are given under Problem and the footer, and no user role is named.",
-    "F2-ears": "The Acceptance list is prose, not EARS.",
-    "F3-no-solution-lockin": "The setting name is given as an example ('e.g.'); the hard mode is optional.",
-    "F4-feature-label": "Not part of an active feature in features.yml."
+    "C11-no-sensitive-data": "Speaks of PHI and hospitals in general; the internal artifact link is [redacted] in this copy; No credentials, client names or personal data."
   }
 }

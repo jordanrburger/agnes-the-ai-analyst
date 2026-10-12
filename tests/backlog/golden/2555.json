@@ -1,8 +1,9 @@
 {
   "issue": 2555,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "Document whether an uploaded marketplace plugin can be updated in place",
-  "body": "It's unclear from current docs whether an already-uploaded Claude Code plugin package can be modified/updated, or whether updating requires uploading a new package. Clarify the actual behavior and document the update workflow (in docs/marketplace.md or docs/curated-marketplace-format.md as appropriate) so plugin authors know how to iterate on a published plugin.\n\nLinear: [redacted]-29",
-  "kind": "task",
+  "body": "It's unclear from current docs whether an already-uploaded Claude Code plugin package can be modified/updated, or whether updating requires uploading a new package. Clarify the actual behavior and document the update workflow (in docs/marketplace.md or docs/curated-marketplace-format.md as appropriate) so plugin authors know how to iterate on a published plugin.\n\nLinear: TEAG-29",
+  "kind": null,
   "inherits": null,
   "issue_type": null,
   "labels": [],
@@ -13,11 +14,7 @@
   "assignees": [],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Goal",
-    "Done when",
-    "Related"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "fail",
     "C2-title-outcome": "pass",
@@ -31,8 +28,7 @@
     "C10-no-duplicate": "pass",
     "C11-no-sensitive-data": "pass",
     "C12-labels-allowlist": "pass",
-    "C13-agent-footer": "n/a",
-    "T1-done-when": "fail"
+    "C13-agent-footer": "n/a"
   },
   "reasons": {
     "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
@@ -45,7 +41,6 @@
     "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "No other issue on updating an uploaded plugin.",
-    "C11-no-sensitive-data": "A tracker key that may name a client is [redacted] in this copy; No credentials, client names or personal data.",
-    "T1-done-when": "No Done when checklist; one paragraph of prose."
+    "C11-no-sensitive-data": "No credentials, client names or personal data."
   }
 }

@@ -16,9 +16,10 @@ from pathlib import Path
 GOLDEN_DIR = Path(__file__).resolve().parent / "backlog" / "golden"
 REQUIRED_KEYS = {
     "issue": int,
+    "rules_version": str,
     "title": str,
     "body": str,
-    "kind": str,
+    "kind": (str, type(None)),
     "issue_type": (str, type(None)),
     "labels": list,
     "has_parent": bool,

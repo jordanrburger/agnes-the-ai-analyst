@@ -1,9 +1,10 @@
 {
   "issue": 3772,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "SR-L13: The queue of background agent runs has no cap",
   "body": "Part of #3554 (security review 2026-08). Full finding, bilingual, in the [triage artifact]([redacted]).\n\n**Severity:** low · **Status on main (2026-10-06):** partially fixed · **Location:** `app/api/agent_runtime.py` (Agent API)\n\n**Problem.** Protection against duplicate requests (Idempotency-Key) was added, but the number of in-flight runs per caller is not limited.\n\n**When it happens.** An agent owner (or their integration) sends a large number of background run requests.\n\n**Impact.** The queue grows without limit, workers are busy and other users wait. Each run calls the LLM, so costs grow too until the agent's monthly budget stops them.\n\n**Proposed fix (original review).** A limit on in-flight runs per agent.\n\n## Triage\n\nVote by @ZdenekSrotyr: **document-later**\n\n> Status on main: holds (agent_runtime.py:806 enqueues with no count check; Idempotency-Key only dedups a repeated key), but the effective bounds are stronger than assumed: worker AGENT lane 4 slots per process; per-OWNER executing cap `chat.concurrency_per_user` = 3 enforced in `create_session` inside `run_one_shot` (manager.py:2389-2404), and a capped job finalises straight to `failed` with no retry and no LLM call (worker/kinds.py:1285-1297); since PR #3646 (2026-10-07) `agents.run_start_deadline_seconds` = 900 refuses a queued run older than 15 min with no session (its PR body: \"bounds money spent by stale queued runs only; … does not stop duplicate runs from client retries\"); sender rate/daily caps apply to headless runs too, plus the agent's monthly budget. Residual: unbounded `jobs`/`agent_runs` row growth and worker claim churn (milliseconds each) — a capacity nuisance, not spend. A per-agent/per-owner in-flight cap is M, not S (count query on the frozen DuckDB↔PG jobs pair, CLI copy, api-reference, and schedules/inbound triggers enqueue through the same path and must not be silently dropped), and admission control is already listed for the durable job starter PR C (#3574) — building it separately would build it twice. Revisit as fix-now on the first queue flood in GET /api/admin/jobs.\n\n## How to work this issue\n\nTrack label: `sr:later`. Run the repo skill `security-finding-fix` with `SR-L13` (`.claude/skills/security-finding-fix/SKILL.md`). Assign yourself before starting; an assigned issue belongs to whoever holds it.\n",
   "kind": "sub-issue",
-  "inherits": "bug",
+  "inherits": null,
   "issue_type": null,
   "labels": [
     "security-review",
@@ -16,14 +17,7 @@
   "assignees": [],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Problem",
-    "Cause",
-    "Acceptance criteria",
-    "Out of scope",
-    "Code pointers",
-    "Related"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "fail",
     "C2-title-outcome": "fail",
@@ -40,11 +34,7 @@
     "C13-agent-footer": "n/a",
     "S1-parent": "pass",
     "S2-one-site": "pass",
-    "S3-area-consistent": "fail",
-    "B1-repro": "fail",
-    "B2-cause": "fail",
-    "B3-regression-ac": "fail",
-    "B4-version": "fail"
+    "S3-area-consistent": "fail"
   },
   "reasons": {
     "C1-title-format": "9 words after the colon, outside 2-7.",
@@ -58,12 +48,7 @@
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "Admission control in #3574 is a merged PR, not an open issue; no other open issue on the run queue cap.",
     "C11-no-sensitive-data": "Internal security finding with code locations only; the artifact link is [redacted] in this copy; no credentials.",
-    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (security-review, sr:later) stay in the allowlist.",
     "S2-one-site": "One site: the run enqueue in app/api/agent_runtime.py.",
-    "S3-area-consistent": "No area:* label to compare with the code it changes.",
-    "B1-repro": "'When it happens' names a trigger, but there are no numbered steps and no expected behaviour.",
-    "B2-cause": "No Cause section; the mechanism (agent_runtime.py:806) is only in the triage quote.",
-    "B3-regression-ac": "No acceptance criteria.",
-    "B4-version": "Says 'Status on main (2026-10-06)' with a date, not a sha."
+    "S3-area-consistent": "No area:* label to compare with the code it changes."
   }
 }

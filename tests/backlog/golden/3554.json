@@ -1,8 +1,9 @@
 {
   "issue": 3554,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "Security review 2026-08: 44 open findings (SR-H1 .. SR-L14)",
   "body": "Tracking issue for the findings of the 2026-08-26 security review (PR #1581) that are still open on `main`.\n\n**Triage document (vote per finding: fix now / document for later / accept the risk; each finding has a copyable AI prompt for further exploration):** [redacted]\n\nRe-checked against `main` 9ac6c01 on 2026-10-06 by reading the code (inspection-only): of 63 confirmed findings, 19 are fixed or redesigned, 9 partially fixed, 35 open. The artifact holds the problem, when it happens, the concrete impact, the location and a proposed fix for each ID below; reference the `SR-*` IDs from PRs.\n\n| ID | Severity | Status | Finding |\n|---|---|---|---|\n| SR-H1 | high | fixed (#3777) | The AI agent gets a link with write access to a data app repository in the conversation |\n| SR-M01 | medium | open | Local MCP can upload any file from the analyst's laptop to the Agnes server |\n| SR-M02 | medium | open | The local SQL tool can read any file on the analyst's laptop |\n| SR-M03 | medium | fixed (#4095) | Document text from knowledge reaches the AI without marking it as not instructions |\n| SR-M04 | medium | fixed (#3792) | The chat AI agent can call almost any user API without confirmation |\n| SR-M05 | medium | fixed (#3797) | During a database outage, an external MCP source is called with the shared service account instead of the user's own account |\n| SR-M06 | medium | fixed (#4097) | Every image uploaded to knowledge is sent to the LLM provider, with no off switch and no spend cap |\n| SR-M07 | medium | open | Tools from external MCP sources do not validate their input parameters |\n| SR-M08 | medium | fixed (#4099) | An external MCP source's answer reaches the AI only as a summary, without the structured data |\n| SR-M09 | medium | fixed (#3919) | The one-time password setup link can be used twice when submitted concurrently |\n| SR-M10 | medium | open | Older MCP OAuth client registrations keep their secret unencrypted in the database |\n| SR-M11 | medium | fixed (#4102) | The audit does not record who ran queries on internal tables |\n| SR-M12 | medium | fixed (#3923) | The CI test environment has a hard-coded sign-in signing key |\n| SR-M13 | medium | fixed (#3916) | The Slack bot can answer one message twice |\n| SR-M14 | medium | open | A Slack slash command can run twice |\n| SR-M15 | medium | documented for later | A Slack message can be lost when Agnes restarts |\n| SR-M16 | medium | fixed (#3915) | On a hand-over error between servers, the bot never answers a Slack message |\n| SR-M17 | medium | open | After a restart, the Telegram bot re-runs messages it already handled |\n| SR-M18 | medium | fixed (#3924) | Jira data in Agnes can show an older issue state than Jira has |\n| SR-M19 | medium | fixed (#4096) | One heavy SQL query can slow Agnes down for everyone |\n| SR-M20 | medium | fixed (#4101) | Uploading personal CLAUDE.local.md notes has no size limit |\n| SR-M21 | medium | fixed (#4103) | Web chat messages have no size limit |\n| SR-M22 | medium | documented for later | One request can upload an unlimited number of files to a knowledge collection |\n| SR-M23 | medium | fixed (#4100) | Knowledge search has no per-user limit |\n| SR-M24 | medium | fixed (#3914) | Knowledge digest generation does not honour its configured time limit |\n| SR-M25 | medium | fixed (#3922) | A file marked as rejected still appears in search |\n| SR-M26 | medium | partially fixed | On a single-machine instance, upload processing slows the web UI |\n| SR-M27 | medium | fixed (#3920) | In an Agent API conversation, two replies can overlap |\n| SR-M28 | medium | fixed (#3925) | The Agnes Docker image is built from unpinned base images |\n| SR-M29 | medium | fixed (#3917) | The release workflow runs with write rights for unreviewed branches too |\n| SR-L01 | low | fixed (#3798) | The MCP docs state an outdated tool count |\n| SR-L02 | low | fixed (#3850) | The Snowflake driver installer always takes the latest version |\n| SR-L03 | low | fixed (#4094) | Any file type can be registered as a table from chat |\n| SR-L04 | low | fixed (#3841) | The agent_list MCP tool's description says it does not work over SSE |\n| SR-L05 | low | fixed (#3851) | Collection upload holds the whole file in server memory |\n| SR-L06 | low | fixed (#3921) | An external OAuth server's error response is written to the log |\n| SR-L07 | low | fixed (#4021) | The admin access overview shows only the first 1,000 corporate memory items |\n| SR-L08 | low | open | Rebuilding the analytics database can lose the latest changes |\n| SR-L09 | low | fixed (#3918) | A failed one-shot agent call leaves its environment running |\n| SR-L10 | low | open | Most MCP tools have no response size limit |\n| SR-L11 | low | partially fixed | An edit to a connector's description may not take effect |\n| SR-L12 | low | fixed (#4098) | A failure while syncing remote tables is silently ignored |\n| SR-L13 | low | partially fixed | The queue of background agent runs has no cap |\n| SR-L14 | low | fixed (#3842) | Google sign-in writes the raw error text to the log |\n\n**Progress:** 31 of 37 tracked findings fixed and merged; no open remediation PRs in this batch; 6 documented for later (2026-10-11). Live status: the triage artifact.\n\n## How this is worked (since 2026-10-08)\n\nVotes are in (Zdeněk Šrotýř, 2026-10-07): 26 fix-now, 11 document-later, 7 accept-risk.\n\n- Every finding that needs work or a decision has its own **sub-issue** of this issue, titled `SR-XX: …`, label `security-review`, plus one track label:\n  - `sr:ready` (0 open) — all approved fixes in this batch have merged.\n  - `sr:needs-decision` (0 open) — all 13 answers verified against Petr’s Agnes account and recorded on the findings.\n  - `sr:later` (6 open) — documented for later, including SR-M15 and SR-M22 after Petr’s decisions.\n- **Who works on what = the issue assignee.** Assign yourself before starting; an assigned issue is taken.\n- One finding = one branch = one PR titled `SR-XX: …` with `Fixes #<sub-issue>`. Progress of this issue updates through the sub-issues.\n- The workflow is the repo skill `security-finding-fix` (`.claude/skills/security-finding-fix/SKILL.md`): claim → check it still holds on main → behaviour gate → plan + GPT Astra second opinion → TDD fix → verify + Astra and `/agnes-review` review → ready PR with auto-fix and auto-merge → after merge, comment and refresh the artifact.\n- The triage artifact is now a status dashboard generated from GitHub (filter by person, status, severity).\n\n**Accepted risk, no issue:** SR-M01, SR-M02, SR-M07, SR-M14, SR-M17, SR-L08, SR-L11 — the reasoning is Zdeněk's comment on each finding in the artifact.\n\nCode-level attack surface map from the same review: #3555.\n\n\n\n\n\n",
-  "kind": "pattern-parent",
+  "kind": "initiative",
   "inherits": null,
   "issue_type": null,
   "labels": [],
@@ -14,11 +15,10 @@
   "priority": null,
   "effort": null,
   "missing_sections": [
-    "Pattern",
-    "Reported at",
-    "Sweep result",
-    "Fix strategy",
-    "Acceptance criteria"
+    "Goal",
+    "Success metric",
+    "Scope",
+    "Out of scope"
   ],
   "expected": {
     "C1-title-format": "pass",
@@ -34,10 +34,9 @@
     "C11-no-sensitive-data": "pass",
     "C12-labels-allowlist": "pass",
     "C13-agent-footer": "n/a",
-    "P1-sweep-table": "fail",
-    "P2-children": "fail",
-    "P3-recurrence-guard": "fail",
-    "P4-not-affected-kept": "fail"
+    "I1-registry": "fail",
+    "I2-owner": "fail",
+    "I3-children": "pass"
   },
   "reasons": {
     "C2-title-outcome": "Names a snapshot count (44 open findings, stale since), not the end state.",
@@ -50,9 +49,7 @@
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "The only index of the 2026-08 review findings; #3555 is the separate attack surface map.",
     "C11-no-sensitive-data": "Names team members as decision makers only; the triage artifact link is [redacted] in this copy; no credentials.",
-    "P1-sweep-table": "Table columns are ID, Severity, Status, Finding; no Site, Verdict or Sub-issue column. It does name the commit checked (9ac6c01).",
-    "P2-children": "The table links fix PRs, not sub-issues; open and partially fixed rows have no '#n' or 'covered by #n'.",
-    "P3-recurrence-guard": "No acceptance criteria; nothing prevents the next finding of the same class.",
-    "P4-not-affected-kept": "Fixed rows stay with their PR, but accepted-risk rows still read 'open' and their reasons live only in the external artifact."
+    "I1-registry": "Listed as epic of security-review in features.yml (#4154) with owner and status, but carries no feature:security-review label.",
+    "I2-owner": "No assignee; the feature owner in features.yml is padak."
   }
 }

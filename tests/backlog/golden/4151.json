@@ -1,5 +1,6 @@
 {
   "issue": 4151,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "Backlog: decide on 8 issues older than 60 days",
   "body": "**Where:** open issues older than 60 days  **In short:** Decide for each of the 8 oldest idle issues whether to keep, rewrite or close it.\n\n## Goal\n#193, #221, #361, #686, #758, #945, #1201, #1203 are older than 60 days with no activity in 30 days. Each gets a decision.\n\n## Done when\n- [ ] Each of the 8 issues has a comment with the decision and its reason: keep (still valid, with a next step), rewrite (to the new template), or close (with the reason, as duplicate when it is one).\n\n## Code pointers\n- None; this is a decision task for people.\n\n## Related\n- Part of the cleanup phase; the audit (3.1) covers the remaining open issues.\n\n---\nFiled via agnes-backlog for @jhvlk-keb · Pattern: `backlog-foundation`\n",
   "kind": "sub-issue",

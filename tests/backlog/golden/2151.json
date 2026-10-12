@@ -1,8 +1,9 @@
 {
   "issue": 2151,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "collections_search returns HTTP 500 on the [redacted] instance — corpus retrieval was down for an entire skill run",
   "body": "Observed on [redacted], 2026-09-03 ~13:48–14:01 CEST, during a sales-proposal plugin run in web chat.\n\n`collections_search` returned **HTTP 500 on every attempt — six calls over ~13 minutes** — while other tools on the same session (semantic layer reads, `fact_search`, `collection_get`) worked normally. The skill degraded as designed (graph-only precedents, disclosed as ungrounded), but corpus retrieval being down silently weakens every retrieval-dependent workflow, and TCRD-187's A4 eval arm runs on this instance this week — a 500 streak during a graded run would tank grounding scores for reasons that have nothing to do with the model.\n\nNo request IDs available from chat; server logs for that window should show the traceback. Worth checking whether it correlates with the ongoing corpus re-ingestion (the SharePoint collection sync added ~1,150 files on 2026-09-02).\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)",
-  "kind": "bug",
+  "kind": null,
   "inherits": null,
   "issue_type": null,
   "labels": [],
@@ -15,14 +16,7 @@
   ],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Problem",
-    "Cause",
-    "Acceptance criteria",
-    "Out of scope",
-    "Code pointers",
-    "Related"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "fail",
     "C2-title-outcome": "fail",
@@ -36,11 +30,7 @@
     "C10-no-duplicate": "pass",
     "C11-no-sensitive-data": "fail",
     "C12-labels-allowlist": "pass",
-    "C13-agent-footer": "n/a",
-    "B1-repro": "fail",
-    "B2-cause": "fail",
-    "B3-regression-ac": "fail",
-    "B4-version": "fail"
+    "C13-agent-footer": "n/a"
   },
   "reasons": {
     "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
@@ -53,10 +43,6 @@
     "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "No other issue on collections_search returning 500.",
-    "C11-no-sensitive-data": "Names a client and its instance hostname together with its usage and an outage on its corpus; both are [redacted] in this copy.",
-    "B1-repro": "Only what was observed; no steps and no expected behaviour.",
-    "B2-cause": "No Cause section and no 'Unknown'.",
-    "B3-regression-ac": "No acceptance criteria.",
-    "B4-version": "Names the instance and time but no build or sha."
+    "C11-no-sensitive-data": "Names a client and its instance hostname together with its usage and an outage on its corpus; both are [redacted] in this copy."
   }
 }

@@ -1,27 +1,30 @@
 # Backlog golden set
 
 Twenty real issues from this repository, graded rule by rule against
-`.github/backlog/rules.yml` (version 1) by hand. They are the reference
-answers for two consumers:
+`.github/backlog/rules.yml` by hand. They are the reference answers for two
+consumers:
 
 - the issue lint (`scripts/backlog/lint_issue.py`, #4149), which must
   reproduce every verdict of a `check: lint` rule;
 - the checker's review layer (phase 4), whose `check: review` verdicts are
   compared with the ones here.
 
+Rules version: **v2 (1bc2c6bcf0)**, the rules and labels contract of #4156
+(`.github/backlog/rules.yml` and `labels.yml`), with `features.yml` from
+#4154. Every file records it in `rules_version`.
+
 `tests/test_backlog_golden_set.py` checks the shape of every file. It does not
 read `rules.yml` and does not judge the grades.
 
 ## The cases
 
-| Kind | Issues |
+| Resolved kind | Issues |
 |---|---|
-| bug | #3993, #1550, #1801, #3222, #1174, #2151 |
-| feature | #2771, #4127, #3966, #2639 |
-| task | #1379, #2810, #3892, #2555 |
-| pattern-parent | #3554 |
-| initiative | #3258 |
-| sub-issue | #3772 (of #3554, bug), #3839 (of #3258, feature), #1039 (of #1040, bug), #4151 (of #4145, task) |
+| none (no issue type, common rules only) | #3993, #1550, #1801, #3222, #1174, #2151, #4127, #3966, #2639, #2810, #3892, #2555 |
+| feature | #2771 |
+| task | #1379 |
+| initiative | #3554, #3258 |
+| sub-issue | #3772 (of #3554), #3839 (of #3258), #1039 (of #1040, also bug), #4151 (of #4145, also task) |
 
 Most are poor by the new rules, because they were filed before the rules
 existed; #4151 (filed by the agnes-backlog skill) and #3222 are the stronger
@@ -34,53 +37,50 @@ One file per issue, `<number>.json`:
 | Key | Meaning |
 |---|---|
 | `issue`, `title`, `body` | The issue as filed (redacted, see below). |
-| `kind` | The rules.yml kind the issue was graded as. |
-| `inherits` | For a `sub-issue`: the kind whose rules and sections it also gets (`bug`, `feature` or `task`). |
+| `rules_version` | The rules contract the grades follow. |
+| `kind` | The kind resolved by `kind_resolution`, or `null` when the issue has none. |
+| `inherits` | For a `sub-issue` with an issue type: the kind of that type (`bug`, `feature` or `task`), whose rules and sections it also gets. |
 | `issue_type` | The GitHub issue type, or `null` when none is set. |
 | `labels`, `state`, `assignees` | As on GitHub when the case was taken. |
 | `has_parent`, `parent`, `sub_issue_count` | The sub-issue links. |
 | `priority`, `effort` | The project fields; `null` for every case taken so far. |
-| `missing_sections` | Required sections of the kind (or the inherited kind) that the body lacks. |
+| `missing_sections` | Required sections of the kind (and the inherited kind) that the body lacks. |
 | `expected` | `{rule id: "pass" \| "fail" \| "n/a"}` for every common rule and every rule of the kind. |
 | `reasons` | One line per rule id: required for every `fail` and every `review` verdict. |
 
 ## How it was graded
 
-- **Every common rule and every rule of the kind** has a verdict; a sub-issue
-  also gets the rules of the kind it inherits.
-- **Kind.** From the issue type and links as rules.yml defines it. Most issues
-  have no issue type; then the kind is inferred from the `bug`/`enhancement`
-  label and the content, and `C3-type` fails. #3554 has no `## Pattern`
-  section but is graded as `pattern-parent` (one review, one sub-issue per
-  finding); the draft `features.yml` also lists it as an epic, so its kind is
-  ambiguous under the current definitions. #3258 is graded as `initiative`
-  because the draft `features.yml` (#4154) lists it as the memory-rebuild epic.
-- **Lint rules are graded literally.** A section counts when its heading is the
-  section name, or the name followed by a space or a parenthesis
-  (`Open questions for the design` counts as `Open questions`; `Root cause`
-  does not count as `Cause`, `Acceptance` does not count as
-  `Acceptance criteria`). A pattern rule (`B2-cause`, `T1-done-when`) is
-  checked inside its section, so a missing section fails it.
-  `C1-title-format` needs the pattern, at most 72 characters and 2-7 words
-  after the colon.
+- **Every common rule and every rule of the resolved kind** has a verdict; a
+  sub-issue with an issue type also gets the rules of that type's kind.
+- **Kind** follows `kind_resolution` in order: initiative (an epic in
+  `features.yml`, or sub-issues and no `## Pattern`), pattern-parent,
+  sub-issue, then the issue type. An issue with no issue type has no kind,
+  so only the common rules apply and `C3-type` fails.
+- **Lint rules are graded literally.** A `## ` heading counts as a section
+  when it equals the section name or one of its `section_aliases`,
+  case-insensitively (`Root cause` counts as `Cause`;
+  `Open questions for the design` does not count as `Open questions`).
+  Pattern rules (`B2-cause`, `T1-done-when`) are checked inside their section,
+  so a missing section fails them. `C1-title-format` needs the pattern
+  (one optional `[batch] ` tag), at most 72 characters and 2-7 words after the
+  first `: `. `C9-related` also needs the content the rule names: linked issues
+  with why they differ, or `None found` plus the searches.
 - **Review rules are graded on substance**, not on headings: a regression test
   asked for under `## Fix` passes `B3-regression-ac`.
 - **`n/a`** marks a rule whose condition does not hold: `C13-agent-footer`
   when the body has no `Filed via agnes-backlog`, `F4-feature-label` when the
   work belongs to no active feature.
-- **Assumptions while the contract files are not on main:** `C12-labels-allowlist`
-  assumes the existing labels in use stay in `labels.yml`; `features.yml` is
-  read from its draft in #4154.
 - **The issue is graded as filed**, not as it should have been.
 
 ## Redaction
 
 The repository is private, but these cases must not carry client data or
-credentials. Client names, links that may grant access (artifact share links,
-tracker links whose slug names a client) and tracker keys that may encode a
-client name are replaced with `[redacted]`. A grader treats a `[redacted]`
-client name as present: `C11-no-sensitive-data` is graded on the original
-issue, and the reason says when redaction was involved.
+credentials. Client names, instance hostnames, artifact share links, Slack
+links, email addresses and secrets are replaced with `[redacted]`. Linear keys
+of the `[Team] Agnes` team (`TEAG-<n>`) and their links stay visible so the
+cases link back. A grader treats a `[redacted]` client name as present:
+`C11-no-sensitive-data` is graded on the original issue, and the reason says
+when redaction was involved.
 
 ## Adding a case
 
@@ -88,9 +88,11 @@ issue, and the reason says when redaction was involved.
    ever passes or only ever fails, an ambiguity).
 2. Copy title, body, labels, issue type, links and assignees with read-only
    `gh` calls; redact as above.
-3. Grade every common rule and every rule of the kind; write a reason for
-   every `fail` and every `review` verdict. Fill `missing_sections`.
+3. Resolve the kind, grade every common rule and every rule of the kind, and
+   write a reason for every `fail` and every `review` verdict. Fill
+   `missing_sections` and `rules_version`.
 4. Run `.venv/bin/pytest tests/test_backlog_golden_set.py -q`.
 5. Ask the rules owner to review the grades in the PR.
 
-When `rules.yml` changes a rule, regrade that rule in every case in the same PR.
+When `rules.yml` changes a rule, regrade that rule in every case and update
+`rules_version` in the same PR.

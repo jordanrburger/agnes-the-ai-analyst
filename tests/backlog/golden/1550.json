@@ -1,8 +1,9 @@
 {
   "issue": 1550,
+  "rules_version": "v2 (1bc2c6bcf0)",
   "title": "[e2e-nightly] smoke failure — 2026-08-25",
   "body": "Nightly agent-browser smoke run failed.\n\n**Run:** https://github.com/keboola/agnes-the-ai-analyst/actions/runs/32810009788\n**Commit:** 867c1136325be37241cc7c105858712b18373fc6\n\nCheck the per-script logs + the `e2e-artifacts-*` uploads\n(screenshots from the failing step) on the workflow page.\n\n_Filed automatically by .github/workflows/e2e-nightly.yml._",
-  "kind": "bug",
+  "kind": null,
   "inherits": null,
   "issue_type": null,
   "labels": [
@@ -16,14 +17,7 @@
   "assignees": [],
   "priority": null,
   "effort": null,
-  "missing_sections": [
-    "Problem",
-    "Cause",
-    "Acceptance criteria",
-    "Out of scope",
-    "Code pointers",
-    "Related"
-  ],
+  "missing_sections": [],
   "expected": {
     "C1-title-format": "fail",
     "C2-title-outcome": "fail",
@@ -37,11 +31,7 @@
     "C10-no-duplicate": "fail",
     "C11-no-sensitive-data": "pass",
     "C12-labels-allowlist": "pass",
-    "C13-agent-footer": "n/a",
-    "B1-repro": "fail",
-    "B2-cause": "fail",
-    "B3-regression-ac": "fail",
-    "B4-version": "pass"
+    "C13-agent-footer": "n/a"
   },
   "reasons": {
     "C1-title-format": "Title does not match '<Area>: <outcome>' (no capitalised area prefix before ': ').",
@@ -54,11 +44,6 @@
     "C8-header-line": "Body does not start with '**Where:** ...  **In short:** ...'.",
     "C9-related": "No '## Related' section.",
     "C10-no-duplicate": "#1522, the canonical issue for the same recurring nightly failure, was still open when this was filed.",
-    "C11-no-sensitive-data": "No credentials, client names or personal data.",
-    "C12-labels-allowlist": "labels.yml is not on main yet; graded on the assumption that the existing labels in use (bug, agent-browser-nightly) stay in the allowlist.",
-    "B1-repro": "Only a link to the run; no steps, observed or expected behaviour.",
-    "B2-cause": "No Cause section and no 'Unknown'.",
-    "B3-regression-ac": "No acceptance criteria at all.",
-    "B4-version": "Names the commit the nightly ran on and the run id."
+    "C11-no-sensitive-data": "No credentials, client names or personal data."
   }
 }
