@@ -1314,27 +1314,29 @@ class ArtifactsService:
         self._refuse_if_trashed(artifact)
         if not at_least(self._level(actor, artifact), "manage"):
             raise InsufficientLevel("only an Editor can delete a version")
-        version = self._require_version(artifact_id, number)
-        if version["state"] != "live":
-            raise InvalidState(f"v{number} is {version['state']}, not live")
-        if artifact["head_version"] == number:
-            # This covers the pin too: ``recompute_head`` keeps a live pin
-            # seated as ``head_version``, so a pinned version is never
-            # anything other than the head.
-            hint = (
-                "set the head back to latest first"
-                if artifact["head_mode"] == "pinned"
-                else "pin or publish another version first, then delete this one"
-            )
-            raise InvalidState(f"v{number} is the head", hint=hint)
-        if len(self.repo.list_versions(artifact_id, states=("live",))) <= 1:
-            raise InvalidState("this is the only live version", hint="trash the artifact instead")
-        if self.comments.count_threads_referencing(artifact_id, number, open_only=True):
-            raise InvalidState(
-                f"v{number} has open passage comments",
-                hint="mark the comments on that version addressed or dismissed first",
-            )
-        self._delete_version_rows(artifact_id, number, recompute_head=True)
+        with self.repo.reach_lock(artifact_id):
+            artifact = self._require(artifact_id)
+            version = self._require_version(artifact_id, number)
+            if version["state"] != "live":
+                raise InvalidState(f"v{number} is {version['state']}, not live")
+            if artifact["head_version"] == number:
+                # This covers the pin too: ``recompute_head`` keeps a live pin
+                # seated as ``head_version``, so a pinned version is never
+                # anything other than the head.
+                hint = (
+                    "set the head back to latest first"
+                    if artifact["head_mode"] == "pinned"
+                    else "pin or publish another version first, then delete this one"
+                )
+                raise InvalidState(f"v{number} is the head", hint=hint)
+            if len(self.repo.list_versions(artifact_id, states=("live",))) <= 1:
+                raise InvalidState("this is the only live version", hint="trash the artifact instead")
+            if self.comments.count_threads_referencing(artifact_id, number, open_only=True):
+                raise InvalidState(
+                    f"v{number} has open passage comments",
+                    hint="mark the comments on that version addressed or dismissed first",
+                )
+            self._delete_version_rows(artifact_id, number, recompute_head=True)
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
             usage_telemetry.EVENT_VERSION,
