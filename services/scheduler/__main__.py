@@ -671,6 +671,18 @@ def _sharepoint_origin_classify_schedule() -> "str | None":
     return "every 10m"
 
 
+def _sharepoint_freshness_dispatch_schedule() -> "str | None":
+    try:
+        from src.repositories import sharepoint_drive_sync_repo, use_pg
+
+        if not use_pg() or not sharepoint_drive_sync_repo().any_managed_drive():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell whether a drive is managed; no sp-freshness-dispatch row")
+        return None
+    return "every 5m"
+
+
 def _agent_job_deliveries_schedule() -> "str | None":
     try:
         from src.repositories import use_pg
@@ -991,6 +1003,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "sharepoint-origin-classify": {
         "kind": "sharepoint-origin-classify",
         "idempotency_key": "sharepoint-origin-classify",
+    },
+    "sp-freshness-dispatch": {
+        "kind": "sp-freshness-dispatch",
+        "idempotency_key": "sp-freshness-dispatch",
     },
     "sharepoint-crawl-watch": {
         "kind": "sharepoint-crawl-watch",
@@ -1582,6 +1598,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["sharepoint-origin-classify"],
+            )
+        )
+
+    freshness_sched = _sharepoint_freshness_dispatch_schedule()
+    if freshness_sched is not None:
+        jobs.append(
+            (
+                "sp-freshness-dispatch",
+                freshness_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sp-freshness-dispatch"],
             )
         )
 

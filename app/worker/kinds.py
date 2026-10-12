@@ -2214,6 +2214,36 @@ def _run_sp_membership_refresh(payload: dict) -> dict:
     return run_sp_membership_refresh(payload)
 
 
+def _run_sp_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_delta
+
+    return run_sp_delta(payload)
+
+
+def _run_sp_content_delta(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_content_delta
+
+    return run_sp_content_delta(payload)
+
+
+def _run_sp_acl_refresh(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_acl_refresh
+
+    return run_sp_acl_refresh(payload)
+
+
+def _run_sp_reconcile(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_reconcile
+
+    return run_sp_reconcile(payload)
+
+
+def _run_sp_freshness_dispatch(payload: dict):
+    from app.worker.kinds_sharepoint_access import run_sp_freshness_dispatch
+
+    return run_sp_freshness_dispatch(payload)
+
+
 def _run_certified_queries_check(payload: dict) -> dict:
     from app.worker.kinds_certified_query_checks import run_certified_queries_check
 
@@ -2659,6 +2689,51 @@ def register_all_kinds() -> None:
             handler=_run_sp_membership_refresh,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-delta",
+            handler=_run_sp_delta,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-content-delta",
+            handler=_run_sp_content_delta,
+            lane=EXTRACTION_LANE,
+            lease_seconds=_DEFAULT_EXTRACTION_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-acl-refresh",
+            handler=_run_sp_acl_refresh,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-reconcile",
+            handler=_run_sp_reconcile,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_HEARTBEAT_PROTECTED_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sp-freshness-dispatch",
+            handler=_run_sp_freshness_dispatch,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
         )
     )

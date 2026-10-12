@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+ACL_DELTA_KIND = "sp-delta"
+CONTENT_DELTA_KIND = "sp-content-delta"
+ACL_REFRESH_KIND = "sp-acl-refresh"
+RECONCILE_KIND = "sp-reconcile"
+DISPATCH_KIND = "sp-freshness-dispatch"
+
+
+def drive_key(kind: str, connection_id: str, drive_id: str) -> str:
+    return f"{kind}:{connection_id}:{drive_id}"
+
+
+def _enqueue(kind: str, payload: dict[str, Any], key: str, run_after: datetime | None = None) -> dict[str, Any] | None:
+    from app.worker.registry import job_max_attempts
+    from src.repositories import jobs_repo
+
+    result: dict[str, Any] | None = jobs_repo().enqueue(
+        kind, payload, idempotency_key=key, max_attempts=job_max_attempts(kind), run_after=run_after
+    )
+    return result
+
+
+def _drive_payload(connection_id: str, drive_id: str) -> dict[str, Any]:
+    return {"connection_id": connection_id, "drive_id": drive_id}
+
+
+def enqueue_acl_delta(connection_id: str, drive_id: str) -> dict[str, Any] | None:
+    return _enqueue(
+        ACL_DELTA_KIND, _drive_payload(connection_id, drive_id), drive_key(ACL_DELTA_KIND, connection_id, drive_id)
+    )
+
+
+def enqueue_content_delta(
+    connection_id: str, drive_id: str, *, run_after: datetime | None = None, retry_failed: bool = False
+) -> dict[str, Any] | None:
+    payload = _drive_payload(connection_id, drive_id)
+    if retry_failed:
+        payload["retry_failed"] = True
+    return _enqueue(CONTENT_DELTA_KIND, payload, drive_key(CONTENT_DELTA_KIND, connection_id, drive_id), run_after)
+
+
+def enqueue_acl_refresh(connection_id: str, drive_id: str, *, all_sets: bool = False) -> dict[str, Any] | None:
+    return _enqueue(
+        ACL_REFRESH_KIND,
+        {**_drive_payload(connection_id, drive_id), "all": all_sets},
+        drive_key(ACL_REFRESH_KIND, connection_id, drive_id),
+    )
+
+
+def enqueue_reconcile(connection_id: str, drive_id: str) -> dict[str, Any] | None:
+    return _enqueue(
+        RECONCILE_KIND, _drive_payload(connection_id, drive_id), drive_key(RECONCILE_KIND, connection_id, drive_id)
+    )
+
+
+def enqueue_walk(connection_id: str, drive_id: str) -> dict[str, Any] | None:
+    from app.worker.kinds_sharepoint_access import WALK_KIND, walk_idempotency_key
+
+    return _enqueue(WALK_KIND, _drive_payload(connection_id, drive_id), walk_idempotency_key(connection_id, drive_id))
+
+
+def enqueue_dispatch() -> dict[str, Any] | None:
+    return _enqueue(DISPATCH_KIND, {}, DISPATCH_KIND)

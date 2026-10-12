@@ -316,6 +316,7 @@ POSTURE: dict[str, str] = {
     "POST /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh": (
         "sharepoint.membership_refresh_requested"
     ),
+    "POST /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh": "sharepoint.acl_refresh_requested",
     "POST /api/admin/sharepoint/connections/{connection_id}/access/consent-check": "sharepoint.consent_checked",
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
@@ -2671,6 +2672,11 @@ JOB_POSTURE: dict[str, str] = {
     "sharepoint-origin-classify": "job.run",
     "sp-acl-walk": "job.run",
     "sp-membership-refresh": "job.run",
+    "sp-delta": "job.run",
+    "sp-content-delta": "job.run",
+    "sp-acl-refresh": "job.run",
+    "sp-reconcile": "job.run",
+    "sp-freshness-dispatch": "job.run",
     "wallet-catalog-sync": "job.run",
     "agent-job-deliveries": "job.run",
     "agent-job-sweep": "job.run",

@@ -2032,6 +2032,7 @@ whole map, so mapping a second site group never clobbers the first).
 - /api/admin/sharepoint/connections/{connection_id}/access
 - /api/admin/sharepoint/connections/{connection_id}/access/walk
 - /api/admin/sharepoint/connections/{connection_id}/access/membership-refresh
+- /api/admin/sharepoint/connections/{connection_id}/access/acl-refresh
 - /api/admin/sharepoint/connections/{connection_id}/access/consent-check
 - /api/admin/sharepoint/connections/{connection_id}/subtree-sweep
 - /api/admin/sharepoint/connections/{connection_id}/facts-extract
@@ -2437,10 +2438,12 @@ per-site role-definition flags; membership snapshot counts; and `readiness`
 with no binding). `POST …/access/walk` enqueues one `sp-acl-walk` job per drive
 the scopes cover (walks run one at a time) and names sites whose drives the app
 cannot see. `POST …/access/membership-refresh` runs one refresh of the site-group
-and user membership snapshots now. `POST …/access/consent-check` runs live,
+and user membership snapshots now. `POST …/access/acl-refresh` re-reads the
+permissions of every ACL Set of every managed drive now (one `sp-acl-refresh`
+job per drive). `POST …/access/consent-check` runs live,
 read-only probes (Graph content read, Graph `/permissions`, Graph directory read
 of one linked user, SharePoint REST site groups) and stores nothing. CLI: `agnes
-admin sharepoint access status|walk|membership-refresh|consent-check`. PG-only —
+admin sharepoint access status|walk|membership-refresh|acl-refresh|consent-check`. PG-only —
 `501 requires_postgres_backend` on a DuckDB-backed instance. Reads do not use
 this data yet.
 

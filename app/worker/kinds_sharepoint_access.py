@@ -5,6 +5,7 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from app.worker.registry import Deferred
+from connectors.sharepoint.access import jobs
 from src.sharepoint_access.store_types import LeaseLost
 
 logger = logging.getLogger(__name__)
@@ -42,7 +43,25 @@ def run_sp_acl_walk(payload: dict) -> dict | Deferred:
     finally:
         backend.lease_release(WALK_SLOT, holder)
     enqueue_membership_refresh(connection_id)
+    _after_walk(connection_id)
     return {"status": "ok", **summary}
+
+
+def _after_walk(connection_id: str) -> None:
+    from connectors.sharepoint.subscriptions import ensure_subscriptions
+    from connectors.sharepoint.webhook_secret import move_to_vault
+    from src.repositories import source_connections_repo
+
+    try:
+        move_to_vault(connection_id)
+    except Exception:
+        logger.exception("sharepoint webhook secret move to the vault failed for connection %s", connection_id)
+    try:
+        connection = source_connections_repo().get(connection_id)
+        if connection and (connection.get("config") or {}).get("webhook_subscriptions"):
+            asyncio.run(ensure_subscriptions(connection))
+    except Exception:
+        logger.exception("sharepoint subscription renewal after the walk failed for connection %s", connection_id)
 
 
 def run_sp_membership_refresh(payload: dict) -> dict | Deferred:
@@ -74,3 +93,49 @@ def enqueue_membership_refresh(connection_id: str, *, once: bool = False) -> dic
         idempotency_key=f"{key}:now" if once else key,
     )
     return result
+
+
+def run_sp_delta(payload: dict) -> dict:
+    from connectors.sharepoint.access.delta_job import run_sp_delta as run
+
+    connection_id = str(payload["connection_id"])
+    drive_id = str(payload["drive_id"])
+    summary = asyncio.run(run(connection_id, drive_id))
+    if summary.get("follow_ups"):
+        jobs.enqueue_acl_refresh(connection_id, drive_id, all_sets=True)
+        enqueue_membership_refresh(connection_id, once=True)
+        jobs.enqueue_walk(connection_id, drive_id)
+    return summary
+
+
+def run_sp_content_delta(payload: dict) -> dict | Deferred:
+    from connectors.sharepoint.content_delta import run_content_delta
+
+    connection_id = str(payload["connection_id"])
+    drive_id = str(payload["drive_id"])
+    result = run_content_delta(connection_id, drive_id, retry_failed=bool(payload.get("retry_failed")))
+    if result.get("status") == "deferred":
+        return Deferred(run_after=datetime.now(UTC) + timedelta(seconds=int(result["run_after_s"])))
+    if int(result.get("unverified_bindings") or 0) > 0:
+        jobs.enqueue_acl_delta(connection_id, drive_id)
+    return result
+
+
+def run_sp_acl_refresh(payload: dict) -> dict:
+    from connectors.sharepoint.access.acl_refresh import run_acl_refresh
+
+    return asyncio.run(
+        run_acl_refresh(str(payload["connection_id"]), str(payload["drive_id"]), all_sets=bool(payload.get("all")))
+    )
+
+
+def run_sp_reconcile(payload: dict) -> dict:
+    from connectors.sharepoint.access.reconcile import run_reconcile
+
+    return asyncio.run(run_reconcile(str(payload["connection_id"]), str(payload["drive_id"])))
+
+
+def run_sp_freshness_dispatch(payload: dict) -> dict:
+    from connectors.sharepoint.access.reconcile import run_dispatch
+
+    return run_dispatch()

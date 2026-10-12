@@ -83,6 +83,16 @@ def access_membership_refresh(connection_id: str = typer.Argument(..., help="Sha
     typer.echo(f"job {body.get('job_id')}{' (already queued)' if body.get('deduped') else ''}")
 
 
+@access_app.command("acl-refresh")
+def access_acl_refresh(connection_id: str = typer.Argument(..., help="SharePoint source_connections id")):
+    """Re-read the permissions of every ACL Set of every managed drive now."""
+    body = _body_or_exit(api_post(_path(connection_id, "/acl-refresh")))
+    for job in body.get("jobs") or []:
+        typer.echo(f"drive {job['drive_id']}: job {job['job_id']}{' (already queued)' if job['deduped'] else ''}")
+    if not body.get("jobs"):
+        typer.echo("no managed drive: run `agnes admin sharepoint access walk` first")
+
+
 @access_app.command("consent-check")
 def access_consent_check(
     connection_id: str = typer.Argument(..., help="SharePoint source_connections id"),

@@ -3,10 +3,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from src.repositories import RequiresPostgresBackend, jobs_repo, sharepoint_drive_sync_repo
+from connectors.sharepoint.access.jobs import enqueue_acl_delta, enqueue_content_delta
+from src.repositories import RequiresPostgresBackend, sharepoint_drive_sync_repo
 
-ACL_DELTA_KIND = "sp-delta"
-CONTENT_DELTA_KIND = "sp-content-delta"
 _CONTENT_DEBOUNCE_SECONDS = 60
 
 
@@ -35,8 +34,6 @@ def _content_run_after(now: datetime, content_read_at: datetime | None) -> datet
 
 
 def dispatch_generation(connection_id: str, drive_ids: list[str]) -> dict[str, Any]:
-    from app.worker.registry import job_max_attempts
-
     repo = sharepoint_drive_sync_repo()
     now = datetime.now(UTC)
     drives: list[dict[str, Any]] = []
@@ -45,19 +42,9 @@ def dispatch_generation(connection_id: str, drive_ids: list[str]) -> dict[str, A
         if generation is None:
             continue
         sync = repo.drive_sync(connection_id, drive_id) or {}
-        payload = {"connection_id": connection_id, "drive_id": drive_id}
-        acl_job = jobs_repo().enqueue(
-            ACL_DELTA_KIND,
-            payload,
-            idempotency_key=f"{ACL_DELTA_KIND}:{connection_id}:{drive_id}",
-            max_attempts=job_max_attempts(ACL_DELTA_KIND),
-        )
-        content_job = jobs_repo().enqueue(
-            CONTENT_DELTA_KIND,
-            payload,
-            idempotency_key=f"{CONTENT_DELTA_KIND}:{connection_id}:{drive_id}",
-            run_after=_content_run_after(now, sync.get("content_read_at")),
-            max_attempts=job_max_attempts(CONTENT_DELTA_KIND),
+        acl_job = enqueue_acl_delta(connection_id, drive_id)
+        content_job = enqueue_content_delta(
+            connection_id, drive_id, run_after=_content_run_after(now, sync.get("content_read_at"))
         )
         drives.append(
             {

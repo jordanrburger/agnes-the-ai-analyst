@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+
+import httpx
+import pytest
+import sqlalchemy as sa
+
+from connectors.sharepoint.access import acl_refresh, jobs
+from connectors.sharepoint.access.http import AccessHttp
+from connectors.sharepoint.access.reconcile import plan_dispatch, run_dispatch
+from src.repositories import sharepoint_acl_repo
+from src.sharepoint_access.settings import access_settings
+from src.sharepoint_access.store_types import AclSetRead
+from tests.db_pg.test_graph_audience import pg_env  # noqa: F401
+from tests.db_pg.test_sharepoint_walk_pg import CONFIG, DRIVE, SETTINGS, graph, walk  # noqa: F401
+
+NOW = datetime(2026, 10, 12, 12, 0, tzinfo=UTC)
+
+
+def _row(**over):
+    row = {
+        "connection_id": "c1",
+        "drive_id": "d1",
+        "requested_gen": 3,
+        "completed_gen": 3,
+        "content_completed_gen": 3,
+        "acl_read_at": NOW - timedelta(minutes=1),
+        "acl_gap_since": None,
+        "reconciled_at": NOW - timedelta(hours=1),
+        "walk_running": False,
+    }
+    return {**row, **over}
+
+
+def _kinds(intents):
+    return [(i.kind, i.drive_id) for i in intents]
+
+
+def test_plan_idle_drive_only_keeps_the_membership_chain():
+    assert _kinds(plan_dispatch([_row()], NOW, access_settings())) == [("sp-membership-refresh", None)]
+
+
+def test_plan_drive_behind_and_stale_backstop_and_due_reconcile():
+    behind = _row(requested_gen=4)
+    assert ("sp-delta", "d1") in _kinds(plan_dispatch([behind], NOW, access_settings()))
+    assert ("sp-content-delta", "d1") in _kinds(plan_dispatch([behind], NOW, access_settings()))
+    stale = plan_dispatch([_row(acl_read_at=NOW - timedelta(minutes=6))], NOW, access_settings())
+    assert [(i.kind, i.request_delta) for i in stale if i.kind == "sp-delta"] == [("sp-delta", True)]
+    due = plan_dispatch([_row(reconciled_at=NOW - timedelta(hours=4))], NOW, access_settings())
+    assert ("sp-reconcile", "d1") in _kinds(due)
+
+
+def test_plan_gap_restarts_the_walk_unless_one_is_running():
+    gap = NOW - timedelta(minutes=30)
+    assert ("sp-acl-walk", "d1") in _kinds(plan_dispatch([_row(acl_gap_since=gap)], NOW, access_settings()))
+    running = plan_dispatch([_row(acl_gap_since=gap, walk_running=True)], NOW, access_settings())
+    assert ("sp-acl-walk", "d1") not in _kinds(running)
+
+
+def _make_drive(pg_env, drive_id: str, *, managed: bool = True, **columns) -> None:  # noqa: F811
+    sharepoint_acl_repo().ensure_drive("c1", drive_id, "site", "https://example.test")
+    values = {"delta_synced_at": NOW if managed else None, "acl_read_at": datetime.now(UTC), **columns}
+    sets = ", ".join(f"{name} = :{name}" for name in values)
+    with pg_env.begin() as conn:
+        conn.execute(
+            sa.text(f"UPDATE sp_drives SET {sets} WHERE connection_id = 'c1' AND drive_id = :d"),
+            {**values, "d": drive_id},
+        )
+
+
+def _live(pg_env) -> list[tuple[str, int]]:  # noqa: F811
+    with pg_env.connect() as conn:
+        return [
+            (k, n)
+            for k, n in conn.execute(
+                sa.text(
+                    "SELECT kind, count(*) FROM jobs WHERE status IN ('queued','running') "
+                    "AND kind LIKE 'sp-%' GROUP BY kind ORDER BY kind"
+                )
+            )
+        ]
+
+
+def test_a_drive_behind_gets_a_job_and_a_second_pass_does_not_double_it(pg_env):  # noqa: F811
+    _make_drive(pg_env, "d1", requested_gen=2, completed_gen=1, reconciled_at=datetime.now(UTC))
+    run_dispatch()
+    run_dispatch()
+    live = dict(_live(pg_env))
+    assert live["sp-delta"] == 1 and live["sp-content-delta"] == 1 and live["sp-membership-refresh"] == 1
+
+
+def test_an_unmanaged_drive_gets_nothing(pg_env):  # noqa: F811
+    _make_drive(pg_env, "d1", managed=False, requested_gen=2, completed_gen=1)
+    assert run_dispatch()["intents"] == 0
+    assert _live(pg_env) == []
+
+
+def test_a_gap_with_no_live_walk_restarts_the_walk(pg_env):  # noqa: F811
+    _make_drive(pg_env, "d1", acl_gap_since=datetime.now(UTC), reconciled_at=datetime.now(UTC))
+    run_dispatch()
+    assert dict(_live(pg_env))["sp-acl-walk"] == 1
+    run_dispatch()
+    assert dict(_live(pg_env))["sp-acl-walk"] == 1
+
+
+def test_a_missing_membership_chain_is_restarted_and_a_live_one_is_kept(pg_env):  # noqa: F811
+    _make_drive(pg_env, "d1", reconciled_at=datetime.now(UTC))
+    assert "sp-membership-refresh" not in dict(_live(pg_env))
+    run_dispatch()
+    run_dispatch()
+    assert dict(_live(pg_env))["sp-membership-refresh"] == 1
+
+
+def test_job_keys_are_per_drive(pg_env):  # noqa: F811
+    first = jobs.enqueue_acl_delta("c1", "d1")
+    second = jobs.enqueue_acl_delta("c1", "d2")
+    assert first["id"] != second["id"] and jobs.enqueue_acl_delta("c1", "d1")["deduped"] is True
+
+
+@pytest.fixture
+def refreshed(graph, pg_env, monkeypatch):  # noqa: F811
+    asyncio.run(walk.run_walk("conn1", DRIVE))
+    monkeypatch.setattr(acl_refresh, "load_connection", lambda _cid: {"id": "conn1", "config": CONFIG})
+    monkeypatch.setattr(acl_refresh, "resolve_sharepoint_settings", lambda _c: SETTINGS)
+    monkeypatch.setattr(
+        acl_refresh, "access_http", lambda s: AccessHttp(s, transport=httpx.MockTransport(graph.handler))
+    )
+    return graph
+
+
+def _set_row(pg_env, root: str):  # noqa: F811
+    with pg_env.connect() as conn:
+        return conn.execute(
+            sa.text("SELECT version, last_attempt_status FROM sp_acl_sets WHERE root_item_id = :r"), {"r": root}
+        ).one()
+
+
+def test_refresh_skips_a_set_changed_between_read_and_write(refreshed, pg_env, monkeypatch):  # noqa: F811
+    real = acl_refresh.read_acl_sets
+
+    async def read_then_bump(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        with pg_env.begin() as conn:
+            conn.execute(sa.text("UPDATE sp_acl_sets SET version = version + 1 WHERE root_item_id = 'folder-b'"))
+        return result
+
+    monkeypatch.setattr(acl_refresh, "read_acl_sets", read_then_bump)
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+    assert stats["skipped_changed_meanwhile"] >= 1
+    assert _set_row(pg_env, "folder-b")[0] == 2
+
+
+def test_refresh_failed_read_keeps_the_version_and_records_the_attempt(refreshed, pg_env, monkeypatch):  # noqa: F811
+    async def failing(http, drive_id, candidates, root_id, tenant_id, site_id):
+        return (
+            {c: AclSetRead(c, None, failed=True, error="/permissions answered HTTP 500") for c in candidates},
+            None,
+            [],
+        )
+
+    before = _set_row(pg_env, "folder-b")[0]
+    monkeypatch.setattr(acl_refresh, "read_acl_sets", failing)
+    stats = asyncio.run(acl_refresh.run_acl_refresh("conn1", DRIVE, all_sets=True))
+    assert stats["failed"] >= 1
+    assert _set_row(pg_env, "folder-b") == (before, "failed")

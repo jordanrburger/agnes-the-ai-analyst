@@ -128,6 +128,31 @@ async def refresh_memberships_now(connection_id: str, user: dict = Depends(requi
     return {"job_id": job["id"] if job else None, "deduped": bool(job and job.get("deduped"))}
 
 
+@router.post("/connections/{connection_id}/access/acl-refresh", status_code=202)
+async def refresh_permissions_now(connection_id: str, user: dict = Depends(require_admin)) -> dict[str, Any]:
+    """Re-read the permissions of every ACL Set of every managed drive of the connection now (one
+    `sp-acl-refresh` job per drive, all sets, not only the ones due). A drive already queued is reported
+    as deduped."""
+    from connectors.sharepoint.access.jobs import enqueue_acl_refresh
+    from src.repositories import sharepoint_drive_sync_repo
+
+    _sharepoint_connection_or_404(connection_id)
+    drives = [d["drive_id"] for d in sharepoint_drive_sync_repo().managed_drives(connection_id)]
+    jobs = []
+    for drive_id in drives:
+        job = enqueue_acl_refresh(connection_id, drive_id, all_sets=True)
+        jobs.append(
+            {"drive_id": drive_id, "job_id": job["id"] if job else None, "deduped": bool(job and job.get("deduped"))}
+        )
+    log_safe(
+        user_id=user["id"],
+        action="sharepoint.acl_refresh_requested",
+        resource=f"connection:{connection_id}",
+        params={"drives": drives},
+    )
+    return {"jobs": jobs}
+
+
 @router.get("/connections/{connection_id}/webhook/secret")
 async def webhook_secret_status(connection_id: str, _user: dict = Depends(require_admin)) -> dict[str, Any]:
     """Whether a Graph change-notification secret is set for the connection and whether it lives in the

@@ -1353,6 +1353,11 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin asked for a one-off refresh of a SharePoint connection's membership snapshots.",
     ),
+    "sharepoint.acl_refresh_requested": AuditEvent(
+        "sharepoint.acl_refresh_requested",
+        "mutation",
+        "An admin asked for a re-read of every permission set of a SharePoint connection's managed drives.",
+    ),
     "sharepoint.consent_checked": AuditEvent(
         "sharepoint.consent_checked",
         "read",

@@ -291,13 +291,47 @@ class SharePointAclPgRepository:
 
     def sets_due_refresh(self, connection_id: str, drive_id: str, older_than: datetime | None) -> list[dict[str, Any]]:
         s = self._sets
-        stmt = sa.select(s.c.id, s.c.root_item_id, s.c.version, s.c.fetched_at).where(
+        stmt = sa.select(s.c.id, s.c.root_item_id, s.c.version, s.c.fetched_at, s.c.parent_acl_set_id).where(
             s.c.connection_id == connection_id, s.c.drive_id == drive_id
         )
         if older_than is not None:
             stmt = stmt.where(sa.or_(s.c.fetched_at.is_(None), s.c.fetched_at < older_than))
         with self._engine.connect() as conn:
             return [dict(r) for r in conn.execute(stmt.order_by(s.c.id)).mappings()]
+
+    def refresh_set(self, set_id: int, expected_version: int, read: AclSetRead) -> tuple[bool, ChangedSet | None]:
+        s = self._sets
+        with self._engine.begin() as conn:
+            row = (
+                conn.execute(
+                    sa.select(
+                        s.c.id,
+                        s.c.connection_id,
+                        s.c.drive_id,
+                        s.c.root_item_id,
+                        s.c.version,
+                        s.c.principals_hash,
+                        s.c.status,
+                        s.c.parent_acl_set_id,
+                    )
+                    .where(s.c.id == set_id)
+                    .with_for_update()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None or int(row["version"]) != expected_version:
+                return False, None
+            _, change = self._write_set(
+                conn,
+                row["connection_id"],
+                row["drive_id"],
+                read,
+                row["parent_acl_set_id"],
+                {read.root_item_id: dict(row)},
+                _now(),
+            )
+        return True, change
 
     def orphan_files(self, collection_ids: Iterable[str]) -> list[tuple[str, str]]:
         wanted = sorted(set(collection_ids))
