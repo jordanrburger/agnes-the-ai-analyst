@@ -1545,6 +1545,10 @@ knowledge:
 # here, or via AGNES_SHAREPOINT_ENABLED (see docs/feature-flags.md).
 sharepoint:
   enabled: false
+  # access:
+  #   rate_limit_ru_per_minute: 1000  # Graph resource units per minute per app registration (60-100000)
+  #   refresh_interval_hours: 2       # hours between permission refreshes (1-24), below max_age_hours
+  #   max_age_hours: 24               # hours after which stored permissions count as stale (1-72)
 
 
 # --- Document extraction worker lane (optional, gated by sharepoint.enabled above) ---

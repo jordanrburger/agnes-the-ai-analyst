@@ -1869,9 +1869,26 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
         )
 
 
+def _validate_sharepoint_access(patch: dict[str, Any]) -> None:
+    access_patch = patch.get("access")
+    if not isinstance(access_patch, dict):
+        return
+    from app.instance_config import get_value
+    from src.sharepoint_access.settings import validate_access_patch
+
+    current = get_value("sharepoint", "access", default={})
+    merged = {**(current if isinstance(current, dict) else {}), **access_patch}
+    messages = validate_access_patch({"access": merged})
+    if messages:
+        raise HTTPException(status_code=422, detail={"error": "sharepoint_access_invalid", "messages": messages})
+
+
 def _validate_sharepoint_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("sharepoint")
-    if not isinstance(patch, dict) or patch.get("read_model") != "document":
+    if not isinstance(patch, dict):
+        return
+    _validate_sharepoint_access(patch)
+    if patch.get("read_model") != "document":
         return
     from app.switches import switch_value
     from src.repositories import use_pg
@@ -3510,6 +3527,30 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every ingested SharePoint item has been classified by origin, and "
                 "needs the Postgres app-state backend."
             ),
+        },
+        "access": {
+            "kind": "object",
+            "hint": "Limits for reading SharePoint document permissions. Read on every pass.",
+            "fields": {
+                "rate_limit_ru_per_minute": {
+                    "kind": "int",
+                    "default": 1000,
+                    "hint": (
+                        "Microsoft Graph resource units per minute Agnes may spend per app registration "
+                        "(60 to 100000). Halved for a minute after Microsoft answers 429, then recovers."
+                    ),
+                },
+                "refresh_interval_hours": {
+                    "kind": "int",
+                    "default": 2,
+                    "hint": "Hours between permission refreshes (1 to 24). Must be less than max_age_hours.",
+                },
+                "max_age_hours": {
+                    "kind": "int",
+                    "default": 24,
+                    "hint": "Hours after which stored permissions count as stale (1 to 72).",
+                },
+            },
         },
     },
     "access_policies": {
