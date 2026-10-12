@@ -18,12 +18,9 @@ the 11 pillars and the deep-page template. Research inputs are in `research/`.
 
 ## Output files
 
-For each page write two files in `docs/product/product-pages/pages/`:
-`<slug>.en.md` and `<slug>.cs.md`. Same structure, same section ids. The Czech
-version is written natively (not a word-for-word translation), with full
-diacritics. UI labels and feature names stay as they appear in the product UI
-(English: "Artifacts", "Library", "Definitions"...), explained in Czech on
-first use.
+For each page write one file in `docs/product/product-pages/pages/`:
+`<slug>.en.md`. The pages are English only. UI labels and feature names stay as
+they appear in the product UI ("Artifacts", "Library", "Definitions"...).
 
 ## Deep page template (P1–P11)
 
@@ -35,7 +32,7 @@ first use.
 ## What you can do           (capability cards: **title** — one or two sentences)
 ## How it looks              (screenshot blocks + captions + one short walkthrough)
 ## Who controls it           (roles, permissions, admin switches, limits)
----  (divider: "Below: for builders" / "Níže: pro stavitele")
+---  (divider: "Below: for builders")
 ## How it works              (diagram block + plain explanation of the mechanism)
 ## Build on it               (REST / CLI / MCP — minimal, verified examples)
 ## Extend it                 (extension points)

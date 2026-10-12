@@ -378,6 +378,6 @@ Counts: 139 → 160 entries; major 23 → 24; action needed 24 → 28; 19 entrie
 
 **Provenance.** The five invented fragment paths are restored to their real `teag-…` names. Ticket-prefixed names in `source_refs` are accepted; reader fields stay free of ticket ids (the build rejects them).
 
-**Business wording and Czech.** Rewritten per Astra §4: grant tier, policied pull, validate query, MCP catalog, AI cost, metrics title; Czech for AI cost, metrics, live data, wallet, notifications.
+**Business wording.** Rewritten per Astra §4: grant tier, policied pull, validate query, MCP catalog, AI cost, metrics title.
 
 **Rejected.** Removing the deployment hostname from product links (Astra §5, first bullet): the pages are deliberately published on one instance, so links stay absolute. Astra's "1.0.0 Removed" for builder chips is correct only in part: the removal bullet sits in 1.0.0 Removed and the cross-builder behaviour in 1.0.0 Changed; both are cited.

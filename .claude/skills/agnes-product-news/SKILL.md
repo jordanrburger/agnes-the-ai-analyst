@@ -15,7 +15,7 @@ devel (`agnes` CLI, https://agnes.keboola.dev). Nothing here ships in the image
 
 ```
 docs/product/product-pages/
-├── pages/<slug>.{en,cs}.md     product page sources (EN + CS, same structure)
+├── pages/<slug>.en.md         product page sources (English only)
 ├── REVISION-1.md               binding writing rules for pages (names, badges, permissions, headings)
 ├── site/build.py               pages -> site/out/<slug>.html + .md
 ├── site/pages.json             slug -> [title, summary, keywords] for each artifact (incl. whats-new)
@@ -83,7 +83,7 @@ field. In short:
 - Include new capabilities, material improvements, fixes that restore a core
   workflow or touch correctness/access/money/privacy/lost work, and every
   removal, deprecation, changed default and required user action
-  (`action_required`, `action_en`, `action_cs`). Exclude scaffolding,
+  (`action_required`, `action_en`). Exclude scaffolding,
   migrations, tests, refactors, CI and infra with no user outcome.
 - Before adding, search `news.json` for the same `feature_key`. A later entry
   must be a new delta for the reader; otherwise extend the existing entry's
@@ -95,7 +95,8 @@ field. In short:
   controls, how, build, extend, next, more` — check that the page section
   actually covers the change. If no page covers it, that is a page refresh
   (below), flagged in the PR.
-- Czech written natively with full diacritics, UI labels in English.
+- English only; UI labels as they appear in the product. No other language
+  in any field.
 - Never: customer or deployment names, internal hostnames, person names,
   secrets, ticket IDs (strip `TEAG-…`, `#1234` from quotes and fragment names).
 
@@ -116,8 +117,7 @@ It exits non-zero and lists every problem when an entry breaks the schema
 coverage window, malformed link). Fix and rerun until it prints the entry
 count. Then:
 
-- open `$PP/news/out/whats-new.html` in a browser and read the new entries in
-  both languages;
+- open `$PP/news/out/whats-new.html` in a browser and read the new entries;
 - `$PY $PP/site/publish.py --only whats-new` — a dry run that shows whether the
   page would publish.
 
@@ -135,7 +135,7 @@ written for the editor, who has not read the CHANGELOG:
 - candidates deliberately left out, one line each with the EDITORIAL rule;
 - open questions (unclear status, no page section to link to).
 
-The editor is Petr Šimeček (GitHub `padak`): request his review on the PR.
+The editor is the product owner (GitHub `padak`): request his review on the PR.
 Do not arm auto-merge on an edition PR — a clean Devin verdict approves an
 organization member's PR automatically, and that is not editorial approval.
 The editor approves or asks for changes; the PR is merged only after his
@@ -185,15 +185,15 @@ versions"), so the next person's run knows what is live.
 When a feature changes what a page says (the edition PR flags it, or a news
 entry has no section to link to):
 
-1. Edit **both** `pages/<slug>.en.md` and `pages/<slug>.cs.md`; same
-   sections, same `{#id}` anchors, same number of cards, diagrams and
-   screenshot blocks. `REVISION-1.md` is binding: canonical names and
+1. Edit `pages/<slug>.en.md`; keep the `{#id}` anchors and the order of the
+   screenshot blocks. The pages are English only: no second language file,
+   no language switch. `REVISION-1.md` is binding: canonical names and
    headings, status badges (`Available` / `Admin turns on` / `Experimental`),
    the one permission story, at most 950 words above the builder divider.
 2. Facts only: a capability is backed by a user doc (`app/user_docs/`), code
    or a CHANGELOG entry; every REST path, CLI command and MCP tool in "Build
    on it" is checked against routes, `cli/commands/` and `app/api/mcp/`.
-3. `$PY $PP/site/build.py` — read its warnings (EN/CS count mismatches,
+3. `$PY $PP/site/build.py` — read its warnings (missing `{#id}` anchors,
    unparsable diagrams) and open `site/out/<slug>.html`.
 4. Bump `AS_OF` in `site/build.py` only after a full review of all pages: it
    is in every footer, so changing it republishes all thirteen.

@@ -103,13 +103,6 @@ h1:focus, h2:focus, h3:focus, h4:focus { outline: none; }
 .wordmark .dot, .wordmark-h1 .dot { color: var(--agnes); }
 .crumbs .sep { color: var(--ink-3); }
 .crumb-page { color: var(--ink-2); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lang-switch { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm); flex: none; }
-.lang-switch button {
-  font: 600 12.5px/1 var(--mono); letter-spacing: 0.04em; color: var(--ink-2);
-  background: transparent; border: 0; padding: 7px 12px; border-radius: 999px; cursor: pointer;
-}
-.lang-switch button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
-.lang-switch button:not([aria-pressed="true"]):hover { color: var(--ink); background: var(--sunken); }
 
 .hero { position: relative; border-bottom: 1px solid var(--border); background:
   radial-gradient(900px 300px at 85% -40%, color-mix(in srgb, var(--primary) 12%, transparent), transparent 70%),
@@ -278,7 +271,6 @@ td code { font-size: 0.82em; }
 
 .soon { color: var(--ink-2); border-bottom: 1px dashed var(--ink-3); cursor: help; }
 .soon::after { content: "soon"; font: 600 9.5px/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); background: var(--sunken); border-radius: 4px; padding: 2px 4px; margin-left: 5px; vertical-align: 2px; }
-.pane[lang="cs"] .soon::after { content: "brzy"; }
 .card-title .soon { border-bottom: 0; color: var(--ink); }
 
 .divider-band { position: relative; margin: 36px 0 0; padding: 30px 0; color: var(--code-ink); }

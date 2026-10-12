@@ -46,8 +46,8 @@ Scratch artefacts:
    TCRD ticket) in the artifact review shot (p00, p06), a purchase titled
    "OSINT: Hamrat al-Sheikh ..." under mandate "<sensitive mandate>" (p11), real
    colleague names (Access list p10, allowances p11, Library owners p00/p02/
-   p04/p07, agent owners p05, artifact owner p06), `petr@keboola.com` and
-   `apps.agnes.keboola.dev` URL (p07), "Good afternoon, Petr" (p01, p08), an
+   p04/p07, agent owners p05, artifact owner p06), `<email>` and
+   `apps.agnes.keboola.dev` URL (p07), "Good afternoon, <name>" (p01, p08), an
    A/B-test banner "Try a new Artifacts page" (p06), "Urgent: Agnes has not
    checked the wallet's payments for 9 hours" banners on 3 of 4 wallet shots
    (p11), test agents "Untitled / jsi test", "Wallet tester" (p05).
@@ -78,7 +78,7 @@ Scratch artefacts:
    pushes titles to the bottom, so in a row with one long description the
    others get a large empty gap above the title (front "Ask and find" row).
 9. **Mobile tables** squeeze 4 columns into 358px; snake_case switch names
-   wrap per character (`agent _profi les`), the CZ "Co kdy použít?" table
+   wrap per character (`agent _profi les`), the CZ "Which should I use?" table
    clips its 4th column behind an inner scroll.
 10. **CZ leftovers on the front page**: card titles "Getting started",
     "Documentation", "What's new", "Report a problem" stay English in the CZ
@@ -89,17 +89,17 @@ Scratch artefacts:
 | Page | Verdict | Concrete fixes |
 |---|---|---|
 | p00-front | REVISE | Shorten H1 to ≤10 words, move the rest to the lede (`pages/p00-front.*.md`); drop the "In Agnes / Requires" chips on the front page (`site/build.py` hero for the front page). Pillar cards: two of three link to Governance — point "Your company runs it" to the tech deep dive or on-prem section. Translate Help card titles in `p00-front.cs.md` lines 54–57 (keep UI label in parentheses). "Call an agent" card is the only Experimental item without its own page; fine, but link it to p01 `#voice` not the page top. Shots: replace chat shot (Czech answer, cropped title, Sources none declared — contradicts caption); replace artifact review shot (<customer>/<customer>/agnes-infra-keboola, TCRD, names); Library shot shows colleague names. Diagram "Where Agnes sits" ~10.5px desktop, 3.8px mobile. |
-| p01-ask-agnes | REVISE | Chat answer shot: same as p00 (duplicate, Czech, cropped, no sources). Chats list shot: 13 rows of "Call with CEO · 1 min" + "Untitled chat" — reseed or crop to a varied list. Starter-questions shot: crop "Good afternoon, Petr" and the version/footer line. Sequence diagram "A chat turn" 7.5px desktop — use `wrap`/fewer actors or split. |
+| p01-ask-agnes | REVISE | Chat answer shot: same as p00 (duplicate, Czech, cropped, no sources). Chats list shot: 13 rows of "Call with CEO · 1 min" + "Untitled chat" — reseed or crop to a varied list. Starter-questions shot: crop "Good afternoon, <name>" and the version/footer line. Sequence diagram "A chat turn" 7.5px desktop — use `wrap`/fewer actors or split. |
 | p02-trusted-data | REVISE | Table-page shot (`catalog/t/{id}`): crop the empty lower half and pick a table that shows sample + notes, or fix the caption. Library shot duplicates p00. Diagram "From source to answer" 6.5px: split into two (sources→extract, extract→query path) or switch to `flowchart TB`. |
 | p03-trusted-numbers | REVISE | Chat shot is Czech, says there is no data and "Sources: none declared" — the opposite of the caption; retake in EN with a metric answer that lists definitions. Admin semantic-layer shot is a sea of red "missing" with "SharePoint — test tenant" / "Folder Reindex E2E" rows; reseed or crop to healthy rows. Diagram "From a definition to an answer" 5.3px — worst in the set; redraw TB or split. |
 | p04-company-knowledge | REVISE | First shot is the Library (hash-named PNGs, <colleague>, <colleague>, <colleague>) under a `/memory/d/<domain-slug>` address — replace with a real memory-domain page showing items, votes, dismiss. Memories shot is an empty state ("Nothing remembered yet") — seed two notes. Diagram 6.7px. Only 2 shots. |
 | p05-agents | REVISE | Agents grid shot: remove test agents ("Untitled / jsi test", "Wallet tester", "Halama buyer") and owner names. Builder and Preview shots are cropped through the chat column and nearly identical — keep one, or take Preview with an actual answer. Address bars "(builder open on one agent)" read as fake URLs; use the real path and put the state in the caption. Diagram "Ways an agent run starts" 9.4px desktop / 3.4px mobile. Mobile setup-notes table wraps switch names per character. |
 | p06-artifacts | REVISE | Artifacts list shot shows the A/B banner "Try a new Artifacts page… Design A / Design B / Not now" — dismiss before capture. Detail shot shows owner names. Review shot duplicates p00 and carries <customer>/<customer>/kaide/TCRD content and "Jordan Burger" — reshoot on a neutral demo artifact. Address `your-agnes<reader host>/p/<share_id>/review` is garbled; use `<reader-host>/p/<id>/review`. |
-| p07-data-apps | REVISE | Detail shot shows **"Failed to load logs: HTTP 502"**, `petr@keboola.com` and a real `apps.agnes.keboola.dev` URL — retake on a running app with logs. Library shot duplicates p04. Diagram 8.4px. Only 2 shots, neither shows an app actually running — add one of the app itself. |
-| p08-skills-and-plugins | REVISE (minor) | Library capabilities shot shows "sales-proposal … in <customer>'s letter format" (customer name) — crop or rename. Slash-picker shot shows "Good afternoon, Petr". Diagram 7.0px. |
+| p07-data-apps | REVISE | Detail shot shows **"Failed to load logs: HTTP 502"**, `<email>` and a real `apps.agnes.keboola.dev` URL — retake on a running app with logs. Library shot duplicates p04. Diagram 8.4px. Only 2 shots, neither shows an app actually running — add one of the app itself. |
+| p08-skills-and-plugins | REVISE (minor) | Library capabilities shot shows "sales-proposal … in <customer>'s letter format" (customer name) — crop or rename. Slash-picker shot shows "Good afternoon, <name>". Diagram 7.0px. |
 | p09-your-tools | PASS (minor) | Shots are good and legible. Connector shot shows the real `agnes.keboola.dev` host in the URL field and command — replace with `<your-agnes>` or accept as devel. Diagram 8.3px; nodes "Claude Code"/"Codex" have crossing edges — consider grouping clients in a subgraph. |
 | p10-governance | REVISE | Access "simulate" shot lists ~16 real colleague names (emails blurred, names not) — blur names too or seed demo users. "One request, the same checks everywhere" is a 264px-wide, 955px-tall single column — legible but wastes a screen; use LR with 2 rows or a compact stepped list. "Where Agnes runs" has an orphan "Your network" node (no edges) — make it a subgraph containing Agnes. |
-| p11-agent-wallet | REVISE | Purchase shot: purpose "OSINT: Hamrat al-Sheikh end-of-season vegetation series", mandate "<sensitive mandate>" — political/military, replace. Overview, purchase and allowances shots all show a red "Urgent: … not checked the wallet's payments for 9 hours" banner and "Reconciliation Delayed" — retake when healthy. Allowances shot shows colleague names (Petr Šimeček, <colleague>, Matyáš Jirák, <colleague>, <colleague>). Builder Spending shot is left-cropped. Sequence diagram is legible but labels cross lifelines ("402 + price, payee, network"); enable `wrap` widths or shorten notes. |
+| p11-agent-wallet | REVISE | Purchase shot: purpose "OSINT: Hamrat al-Sheikh end-of-season vegetation series", mandate "<sensitive mandate>" — political/military, replace. Overview, purchase and allowances shots all show a red "Urgent: … not checked the wallet's payments for 9 hours" banner and "Reconciliation Delayed" — retake when healthy. Allowances shot shows colleague names (<colleague>, <colleague>, <colleague>, <colleague>, <colleague>). Builder Spending shot is left-cropped. Sequence diagram is legible but labels cross lifelines ("402 + price, payee, network"); enable `wrap` widths or shorten notes. |
 | t-technical-deep-dive | REVISE | No screenshots (fine for layer 3), so diagrams carry it and they are the weakest: "Data sync flow" 5px (unreadable), "Process roles and topologies" has overlapping edge labels ("claim (SKIP LOCKED), heartbeat" over "notify:{user}", "routing lease chat:{id}, chat-out stream" over arrows), "System context" has two orphan nodes ("Administrator", "kai-agent turn engine") with no edges. Redraw sync flow TB, split topology into single-process vs role-split, connect or remove orphans. Page is 27k px desktop / 46k px mobile; the sticky TOC helps on desktop, on mobile it collapses at the top only — add a "back to top"/TOC button. |
 
 ## Top 10 by impact
@@ -146,7 +146,7 @@ Scratch artefacts:
    p06-artifacts-3 artifact review (<customer>, <customer>, agnes-infra-keboola, kaide,
    TCRD, names); p06-artifacts-1 (A/B banner); p10-governance-1 (colleague
    names); p05-agents-1 (test agents, names); p08 "<customer>" and "Good
-   afternoon, Petr" (p01, p08). One clean demo seed (neutral users, demo
+   afternoon, <name>" (p01, p08). One clean demo seed (neutral users, demo
    artifacts, healthy wallet, running app) fixes most of these at once.
 9. **Retake the chat shots in English with real declared sources**, full
    width (no left crop), at a zoom where body text is ≥10px in the frame:

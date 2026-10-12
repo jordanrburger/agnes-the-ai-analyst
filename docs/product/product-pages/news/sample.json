@@ -15,9 +15,7 @@
       "kind": "new",
       "status": "Available",
       "title_en": "Attach files to a chat question",
-      "title_cs": "Přiložte k otázce v chatu soubor",
       "summary_en": "Drop a spreadsheet or PDF into the chat and ask Agnes about it next to your company data.",
-      "summary_cs": "Přetáhněte do chatu tabulku nebo PDF a ptejte se na ně spolu s firemními daty.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -36,9 +34,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Browse data packages before you subscribe",
-      "title_cs": "Prohlédněte si datové balíčky před přihlášením",
       "summary_en": "The Library now shows each package's tables, owner and freshness, so you can pick the right one first.",
-      "summary_cs": "Library u každého balíčku ukazuje tabulky, vlastníka a čerstvost dat, takže vyberete správný hned napoprvé.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -57,9 +53,7 @@
       "kind": "new",
       "status": "Available",
       "title_en": "See a warning when an answer strays from a definition",
-      "title_cs": "Upozornění, když se odpověď odchýlí od definice",
       "summary_en": "If a query computes a metric differently from its business definition, the answer carries an advisory warning.",
-      "summary_cs": "Když dotaz počítá metriku jinak, než říká její byznysová definice, odpověď nese upozornění.",
       "link": "p03-trusted-numbers#how",
       "source_refs": [
         {
@@ -78,9 +72,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "title_en": "Review what Agnes learned before it is shared",
-      "title_cs": "Zkontrolujte, co se Agnes naučila, než to sdílí",
       "summary_en": "Proposed knowledge items wait in a review queue; an editor approves or rejects each one.",
-      "summary_cs": "Navržené znalosti čekají ve frontě ke kontrole; editor každou schválí, nebo zamítne.",
       "link": "p04-company-knowledge#controls",
       "source_refs": [
         {
@@ -89,7 +81,6 @@
         }
       ],
       "requires_en": "Postgres app-state",
-      "requires_cs": "Postgres jako úložiště stavu aplikace",
       "importance": "major"
     },
     {
@@ -101,9 +92,7 @@
       "kind": "new",
       "status": "Available",
       "title_en": "Run an agent on a schedule",
-      "title_cs": "Spouštějte agenta podle plánu",
       "summary_en": "Set an agent to run every day or on weekdays and receive the result in Slack or by email.",
-      "summary_cs": "Nastavte agenta, aby běžel každý den nebo ve všední dny, a výsledek dostanete do Slacku nebo e-mailem.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -122,9 +111,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "title_en": "Share an artifact with named people",
-      "title_cs": "Sdílejte artefakt s konkrétními lidmi",
       "summary_en": "Besides groups, you can now give a Reader, Commenter or Editor role to individual colleagues.",
-      "summary_cs": "Kromě skupin teď můžete roli Reader, Commenter nebo Editor dát i jednotlivým kolegům.",
       "link": "p06-artifacts#controls",
       "source_refs": [
         {
@@ -133,7 +120,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "major"
     },
     {
@@ -145,9 +131,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Data apps can show each viewer only their own rows",
-      "title_cs": "Datové aplikace mohou každému ukázat jen jeho řádky",
       "summary_en": "In Viewer mode, each person sees at most what both they and the app owner may see.",
-      "summary_cs": "V režimu Viewer vidí každý nejvýš to, co smí vidět on i vlastník aplikace.",
       "link": "p07-data-apps#controls",
       "source_refs": [
         {
@@ -166,9 +150,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Shared skills are reviewed before colleagues can install them",
-      "title_cs": "Sdílené skills projdou kontrolou, než si je kolegové nainstalují",
       "summary_en": "When you publish or share an item in the Store, an automated review runs first and explains any finding.",
-      "summary_cs": "Když položku ve Store zveřejníte nebo nasdílíte, nejdřív proběhne automatická kontrola a vysvětlí případné nálezy.",
       "link": "p08-skills-and-plugins#controls",
       "source_refs": [
         {
@@ -187,9 +169,7 @@
       "kind": "deprecated",
       "status": "Available",
       "title_en": "The old CLI password login is going away",
-      "title_cs": "Staré přihlášení CLI heslem končí",
       "summary_en": "Sign in to the CLI through the browser instead. Password login stops working in a later release.",
-      "summary_cs": "Do CLI se přihlašujte přes prohlížeč. Přihlášení heslem v některé z dalších verzí přestane fungovat.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -199,7 +179,6 @@
       ],
       "action_required": true,
       "action_en": "Run agnes login once to switch to browser sign-in.",
-      "action_cs": "Jednou spusťte agnes login a přejděte na přihlášení přes prohlížeč.",
       "importance": "major"
     },
     {
@@ -211,9 +190,7 @@
       "kind": "new",
       "status": "Available",
       "title_en": "See AI spend per team in the Activity center",
-      "title_cs": "Výdaje za AI po týmech v Activity center",
       "summary_en": "Admins see model spend by team, agent and month, with the top conversations behind each number.",
-      "summary_cs": "Admini vidí výdaje za modely po týmech, agentech a měsících i nejdražší konverzace za každým číslem.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -232,9 +209,7 @@
       "kind": "new",
       "status": "Experimental",
       "title_en": "Give an agent a monthly spending limit",
-      "title_cs": "Nastavte agentovi měsíční limit útraty",
       "summary_en": "An agent that pays for data or services stops at the limit you set and asks before going further.",
-      "summary_cs": "Agent, který platí za data nebo služby, se zastaví na nastaveném limitu a před dalším krokem se zeptá.",
       "link": "p11-agent-wallet#controls",
       "source_refs": [
         {
@@ -243,7 +218,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "major"
     },
     {
@@ -255,9 +229,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Sources under an answer list every declared table again",
-      "title_cs": "Zdroje pod odpovědí opět uvádějí všechny tabulky",
       "summary_en": "Answers that joined several tables sometimes showed only one source. All declared sources are listed again.",
-      "summary_cs": "Odpovědi spojující více tabulek někdy ukazovaly jen jeden zdroj. Teď se opět zobrazí všechny deklarované zdroje.",
       "link": "p01-ask-agnes#looks",
       "source_refs": [
         {
@@ -276,9 +248,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "title_en": "Ask about Databricks tables without copying them",
-      "title_cs": "Ptejte se na tabulky v Databricks bez kopírování",
       "summary_en": "Registered Databricks tables can be queried in place; a size cap stops oversized results.",
-      "summary_cs": "Na registrované tabulky v Databricks se lze ptát přímo u zdroje; limit velikosti zastaví příliš velké výsledky.",
       "link": "p02-trusted-data#how",
       "source_refs": [
         {
@@ -287,7 +257,6 @@
         }
       ],
       "requires_en": "a Databricks connection set up by an admin",
-      "requires_cs": "připojení k Databricks nastavené adminem",
       "importance": "major"
     },
     {
@@ -299,9 +268,7 @@
       "kind": "new",
       "status": "Admin turns on",
       "title_en": "Present an artifact full screen, slide by slide",
-      "title_cs": "Prezentujte artefakt na celou obrazovku po snímcích",
       "summary_en": "Turn any artifact into a presentation: each section becomes a slide you step through with the keyboard.",
-      "summary_cs": "Z libovolného artefaktu udělejte prezentaci: každá sekce je snímek, kterým listujete klávesnicí.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -310,7 +277,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "major"
     },
     {
@@ -322,9 +288,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Approve what an agent remembers",
-      "title_cs": "Schvalujte, co si agent pamatuje",
       "summary_en": "Agents can propose notes for their own memory; you approve, archive or delete them from the agent page.",
-      "summary_cs": "Agenti mohou navrhovat poznámky do vlastní paměti; na stránce agenta je schválíte, archivujete nebo smažete.",
       "link": "p05-agents#controls",
       "source_refs": [
         {
@@ -343,9 +307,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Reindexing a SharePoint folder no longer drops documents",
-      "title_cs": "Přeindexování složky SharePointu už neztrácí dokumenty",
       "summary_en": "Documents moved between folders during a reindex were missing from answers until the next full sync.",
-      "summary_cs": "Dokumenty přesunuté mezi složkami během přeindexování chyběly v odpovědích až do další úplné synchronizace.",
       "link": "p04-company-knowledge#how",
       "source_refs": [
         {
@@ -364,9 +326,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Keep metric definitions in sync with an export",
-      "title_cs": "Udržujte definice metrik v souladu s exportem",
       "summary_en": "An import can now remove definitions that disappeared from the source, leaving hand-written ones untouched.",
-      "summary_cs": "Import teď umí odebrat definice, které ze zdroje zmizely, a ručně psané nechá být.",
       "link": "p03-trusted-numbers#build",
       "source_refs": [
         {
@@ -385,9 +345,7 @@
       "kind": "new",
       "status": "Available",
       "title_en": "Use Agnes from Claude, ChatGPT or Cursor",
-      "title_cs": "Používejte Agnes z Claude, ChatGPT nebo Cursoru",
       "summary_en": "Add the Agnes MCP connector to your assistant and ask about company data with your own access.",
-      "summary_cs": "Přidejte si do asistenta konektor MCP pro Agnes a ptejte se na firemní data s vlastními oprávněními.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -406,9 +364,7 @@
       "kind": "removed",
       "status": "Available",
       "title_en": "Telegram no longer answers questions",
-      "title_cs": "Telegram už neodpovídá na otázky",
       "summary_en": "Telegram now delivers notifications only. Ask Agnes in the web chat or in Slack instead.",
-      "summary_cs": "Telegram teď doručuje jen notifikace. Ptejte se Agnes ve webovém chatu nebo ve Slacku.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -418,7 +374,6 @@
       ],
       "action_required": true,
       "action_en": "Move saved Telegram questions to a scheduled agent.",
-      "action_cs": "Uložené dotazy z Telegramu převeďte na plánovaného agenta.",
       "importance": "major"
     },
     {
@@ -430,9 +385,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Each data app has its own address",
-      "title_cs": "Každá datová aplikace má vlastní adresu",
       "summary_en": "Apps now open on their own isolated address. Old links redirect for now.",
-      "summary_cs": "Aplikace se teď otevírají na vlastní izolované adrese. Staré odkazy zatím přesměrují.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -442,7 +395,6 @@
       ],
       "action_required": true,
       "action_en": "Update bookmarks and links in documents to the new app address.",
-      "action_cs": "Aktualizujte záložky a odkazy v dokumentech na novou adresu aplikace.",
       "importance": "major"
     },
     {
@@ -454,9 +406,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "The Flea Market is now called Store",
-      "title_cs": "Flea Market se teď jmenuje Store",
       "summary_en": "Same items, same access, new name everywhere in the product.",
-      "summary_cs": "Stejné položky, stejný přístup, nový název všude v produktu.",
       "link": "p08-skills-and-plugins#looks",
       "source_refs": [
         {
@@ -475,9 +425,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Mention a colleague in an artifact comment",
-      "title_cs": "Zmiňte kolegu v komentáři k artefaktu",
       "summary_en": "Type @ and a name; the colleague gets a notification with a link to the passage.",
-      "summary_cs": "Napište @ a jméno; kolega dostane notifikaci s odkazem na danou pasáž.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -486,7 +434,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "major"
     },
     {
@@ -498,9 +445,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Share a wallet with your team",
-      "title_cs": "Sdílejte peněženku s týmem",
       "summary_en": "Several people's agents can draw from one wallet, each within its own limit.",
-      "summary_cs": "Agenti několika lidí mohou čerpat z jedné peněženky, každý v rámci svého limitu.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -509,7 +454,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "major"
     },
     {
@@ -521,9 +465,7 @@
       "kind": "new",
       "status": "Available",
       "title_en": "One search box finds tables, metrics, skills and artifacts",
-      "title_cs": "Jedno vyhledávání najde tabulky, metriky, skills i artefakty",
       "summary_en": "Results are labelled by where they come from, and open in the right place.",
-      "summary_cs": "Výsledky jsou označené podle původu a otevřou se na správném místě.",
       "link": "t-technical-deep-dive#how",
       "source_refs": [
         {
@@ -542,9 +484,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Long answers no longer stop halfway",
-      "title_cs": "Dlouhé odpovědi se už nezastaví v půlce",
       "summary_en": "Answers with large tables were sometimes cut off. They now finish and show the whole table.",
-      "summary_cs": "Odpovědi s velkými tabulkami se občas usekly. Teď doběhnou a ukážou celou tabulku.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -563,9 +503,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Plugins installed before September need a reinstall",
-      "title_cs": "Pluginy nainstalované před zářím je třeba přeinstalovat",
       "summary_en": "Older plugin installs miss the new review label and stop updating automatically.",
-      "summary_cs": "Starší instalace pluginů nemají nový štítek kontroly a přestanou se samy aktualizovat.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -575,7 +513,6 @@
       ],
       "action_required": true,
       "action_en": "Run agnes update once, or reinstall the plugin from the Store.",
-      "action_cs": "Jednou spusťte agnes update, nebo plugin přeinstalujte ze Store.",
       "importance": "normal"
     },
     {
@@ -587,9 +524,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in agent settings follow your language",
-      "title_cs": "Formát data v nastavení agenta podle vašeho jazyka",
       "summary_en": "Dates in agent settings now use the format of the language you picked.",
-      "summary_cs": "Datum se v nastavení agenta teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -608,9 +543,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the Store",
-      "title_cs": "Lepší zobrazení na telefonu ve Store",
       "summary_en": "Content in the Store now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah ve Store se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -629,9 +562,7 @@
       "kind": "fixed",
       "status": "Admin turns on",
       "title_en": "Fixed an empty page in sharing settings",
-      "title_cs": "Oprava prázdné stránky v nastavení sdílení",
       "summary_en": "In rare cases the page in sharing settings stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v nastavení sdílení po přihlášení prázdná. Teď se načte normálně.",
       "link": "p06-artifacts#how",
       "source_refs": [
         {
@@ -640,7 +571,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -652,9 +582,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in the metric catalog",
-      "title_cs": "Oprava prázdné stránky v katalogu metrik",
       "summary_en": "In rare cases the page in the metric catalog stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v katalogu metrik po přihlášení prázdná. Teď se načte normálně.",
       "link": "p03-trusted-numbers#how",
       "source_refs": [
         {
@@ -673,9 +601,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Clearer error messages in sharing settings",
-      "title_cs": "Srozumitelnější chybové hlášky v nastavení sdílení",
       "summary_en": "When something fails in sharing settings, the message now says what happened and what to try next.",
-      "summary_cs": "Když v nastavení sdílení něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -684,7 +610,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -696,9 +621,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in document search follow your language",
-      "title_cs": "Formát data ve vyhledávání dokumentů podle vašeho jazyka",
       "summary_en": "Dates in document search now use the format of the language you picked.",
-      "summary_cs": "Datum se ve vyhledávání dokumentů teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -717,9 +640,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in the chat",
-      "title_cs": "Srozumitelnější chybové hlášky v chatu",
       "summary_en": "When something fails in the chat, the message now says what happened and what to try next.",
-      "summary_cs": "Když v chatu něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -738,9 +659,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Faster loading in artifact comments",
-      "title_cs": "Rychlejší načítání v komentářích k artefaktům",
       "summary_en": "Long lists in artifact comments now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v komentářích k artefaktům teď otevírají znatelně rychleji.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -749,7 +668,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -761,9 +679,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page on the home page",
-      "title_cs": "Oprava prázdné stránky na úvodní stránce",
       "summary_en": "In rare cases the page on the home page stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka na úvodní stránce po přihlášení prázdná. Teď se načte normálně.",
       "link": "t-technical-deep-dive#how",
       "source_refs": [
         {
@@ -782,9 +698,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in the app list",
-      "title_cs": "Oprava prázdné stránky v seznamu aplikací",
       "summary_en": "In rare cases the page in the app list stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v seznamu aplikací po přihlášení prázdná. Teď se načte normálně.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -803,9 +717,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in your profile finds partial words",
-      "title_cs": "Hledání ve vašem profilu najde i části slov",
       "summary_en": "Typing part of a word in your profile now finds matching items instead of nothing.",
-      "summary_cs": "Když ve vašem profilu napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "t-technical-deep-dive#how",
       "source_refs": [
         {
@@ -824,9 +736,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Server configuration finds partial words",
-      "title_cs": "Hledání v Server configuration najde i části slov",
       "summary_en": "Typing part of a word in Server configuration now finds matching items instead of nothing.",
-      "summary_cs": "Když v Server configuration napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p10-governance#how",
       "source_refs": [
         {
@@ -845,9 +755,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the MCP connector",
-      "title_cs": "Jména s diakritikou se v konektoru MCP zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the MCP connector; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v konektoru MCP občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -866,9 +774,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the chat",
-      "title_cs": "Jména s diakritikou se v chatu zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the chat; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v chatu občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -887,9 +793,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in data packages",
-      "title_cs": "Jména s diakritikou se v datových balíčcích zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in data packages; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v datových balíčcích občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p02-trusted-data#how",
       "source_refs": [
         {
@@ -908,9 +812,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading on the Agents page",
-      "title_cs": "Rychlejší načítání na stránce Agents",
       "summary_en": "Long lists on the Agents page now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se na stránce Agents teď otevírají znatelně rychleji.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -929,9 +831,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in plugin details",
-      "title_cs": "Oprava prázdné stránky v detailu pluginu",
       "summary_en": "In rare cases the page in plugin details stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v detailu pluginu po přihlášení prázdná. Teď se načte normálně.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -950,9 +850,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the Store",
-      "title_cs": "Rychlejší načítání ve Store",
       "summary_en": "Long lists in the Store now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se ve Store teď otevírají znatelně rychleji.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -971,9 +869,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in chat history",
-      "title_cs": "Ovládání klávesnicí v historii chatu",
       "summary_en": "Every control in chat history can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v historii chatu teď zvládnete jen klávesnicí.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -992,9 +888,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in the Claude Code setup",
-      "title_cs": "Srozumitelnější chybové hlášky v nastavení Claude Code",
       "summary_en": "When something fails in the Claude Code setup, the message now says what happened and what to try next.",
-      "summary_cs": "Když v nastavení Claude Code něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -1013,9 +907,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Clearer error messages in the artifact reader",
-      "title_cs": "Srozumitelnější chybové hlášky ve čtečce artefaktů",
       "summary_en": "When something fails in the artifact reader, the message now says what happened and what to try next.",
-      "summary_cs": "Když ve čtečce artefaktů něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -1024,7 +916,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -1036,9 +927,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the Marketplace",
-      "title_cs": "Rychlejší načítání v Marketplace",
       "summary_en": "Long lists in the Marketplace now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v Marketplace teď otevírají znatelně rychleji.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -1057,9 +946,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the Library",
-      "title_cs": "Ovládání klávesnicí v Library",
       "summary_en": "Every control in the Library can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Library teď zvládnete jen klávesnicí.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -1078,9 +965,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in agent settings",
-      "title_cs": "Ovládání klávesnicí v nastavení agenta",
       "summary_en": "Every control in agent settings can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v nastavení agenta teď zvládnete jen klávesnicí.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -1099,9 +984,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in Server configuration",
-      "title_cs": "Rychlejší načítání v Server configuration",
       "summary_en": "Long lists in Server configuration now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v Server configuration teď otevírají znatelně rychleji.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -1120,9 +1003,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the Library",
-      "title_cs": "Jména s diakritikou se v Library zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the Library; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v Library občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p02-trusted-data#how",
       "source_refs": [
         {
@@ -1141,9 +1022,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the Marketplace",
-      "title_cs": "Lepší zobrazení na telefonu v Marketplace",
       "summary_en": "Content in the Marketplace now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v Marketplace se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -1162,9 +1041,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the CLI",
-      "title_cs": "Jména s diakritikou se v CLI zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the CLI; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v CLI občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -1183,9 +1060,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in app settings",
-      "title_cs": "Jména s diakritikou se v nastavení aplikace zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in app settings; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v nastavení aplikace občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -1204,9 +1079,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Better layout on phones in spending limits",
-      "title_cs": "Lepší zobrazení na telefonu v limitech útraty",
       "summary_en": "Content in spending limits now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v limitech útraty se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -1215,7 +1088,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -1227,9 +1099,7 @@
       "kind": "fixed",
       "status": "Experimental",
       "title_en": "Search in payment history finds partial words",
-      "title_cs": "Hledání v historii plateb najde i části slov",
       "summary_en": "Typing part of a word in payment history now finds matching items instead of nothing.",
-      "summary_cs": "Když v historii plateb napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p11-agent-wallet#how",
       "source_refs": [
         {
@@ -1238,7 +1108,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -1250,9 +1119,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in your profile",
-      "title_cs": "Rychlejší načítání ve vašem profilu",
       "summary_en": "Long lists in your profile now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se ve vašem profilu teď otevírají znatelně rychleji.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -1271,9 +1138,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in plugin details follow your language",
-      "title_cs": "Formát data v detailu pluginu podle vašeho jazyka",
       "summary_en": "Dates in plugin details now use the format of the language you picked.",
-      "summary_cs": "Datum se v detailu pluginu teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -1292,9 +1157,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in Memory",
-      "title_cs": "Ovládání klávesnicí v Memory",
       "summary_en": "Every control in Memory can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Memory teď zvládnete jen klávesnicí.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -1313,9 +1176,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in app settings",
-      "title_cs": "Rychlejší načítání v nastavení aplikace",
       "summary_en": "Long lists in app settings now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v nastavení aplikace teď otevírají znatelně rychleji.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -1334,9 +1195,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in metric details finds partial words",
-      "title_cs": "Hledání v detailu metriky najde i části slov",
       "summary_en": "Typing part of a word in metric details now finds matching items instead of nothing.",
-      "summary_cs": "Když v detailu metriky napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p03-trusted-numbers#how",
       "source_refs": [
         {
@@ -1355,9 +1214,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Slack finds partial words",
-      "title_cs": "Hledání ve Slacku najde i části slov",
       "summary_en": "Typing part of a word in Slack now finds matching items instead of nothing.",
-      "summary_cs": "Když ve Slacku napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -1376,9 +1233,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Definitions finds partial words",
-      "title_cs": "Hledání v Definitions najde i části slov",
       "summary_en": "Typing part of a word in Definitions now finds matching items instead of nothing.",
-      "summary_cs": "Když v Definitions napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p03-trusted-numbers#how",
       "source_refs": [
         {
@@ -1397,9 +1252,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in Definitions",
-      "title_cs": "Oprava prázdné stránky v Definitions",
       "summary_en": "In rare cases the page in Definitions stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v Definitions po přihlášení prázdná. Teď se načte normálně.",
       "link": "p03-trusted-numbers#how",
       "source_refs": [
         {
@@ -1418,9 +1271,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in Collections",
-      "title_cs": "Jména s diakritikou se v Collections zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in Collections; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v Collections občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p04-company-knowledge#how",
       "source_refs": [
         {
@@ -1439,9 +1290,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in agent runs",
-      "title_cs": "Lepší zobrazení na telefonu v bězích agentů",
       "summary_en": "Content in agent runs now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v bězích agentů se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -1460,9 +1309,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in the Store",
-      "title_cs": "Oprava prázdné stránky ve Store",
       "summary_en": "In rare cases the page in the Store stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka ve Store po přihlášení prázdná. Teď se načte normálně.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -1481,9 +1328,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in table details",
-      "title_cs": "Oprava prázdné stránky v detailu tabulky",
       "summary_en": "In rare cases the page in table details stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v detailu tabulky po přihlášení prázdná. Teď se načte normálně.",
       "link": "p02-trusted-data#how",
       "source_refs": [
         {
@@ -1502,9 +1347,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in app settings",
-      "title_cs": "Lepší zobrazení na telefonu v nastavení aplikace",
       "summary_en": "Content in app settings now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v nastavení aplikace se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -1523,9 +1366,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones on the Agents page",
-      "title_cs": "Lepší zobrazení na telefonu na stránce Agents",
       "summary_en": "Content on the Agents page now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah na stránce Agents se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -1544,9 +1385,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in Server configuration follow your language",
-      "title_cs": "Formát data v Server configuration podle vašeho jazyka",
       "summary_en": "Dates in Server configuration now use the format of the language you picked.",
-      "summary_cs": "Datum se v Server configuration teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -1565,9 +1404,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in data packages",
-      "title_cs": "Srozumitelnější chybové hlášky v datových balíčcích",
       "summary_en": "When something fails in data packages, the message now says what happened and what to try next.",
-      "summary_cs": "Když v datových balíčcích něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -1586,9 +1423,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in app settings",
-      "title_cs": "Oprava prázdné stránky v nastavení aplikace",
       "summary_en": "In rare cases the page in app settings stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v nastavení aplikace po přihlášení prázdná. Teď se načte normálně.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -1607,9 +1442,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the Claude Code setup follow your language",
-      "title_cs": "Formát data v nastavení Claude Code podle vašeho jazyka",
       "summary_en": "Dates in the Claude Code setup now use the format of the language you picked.",
-      "summary_cs": "Datum se v nastavení Claude Code teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -1628,9 +1461,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in plugin details",
-      "title_cs": "Rychlejší načítání v detailu pluginu",
       "summary_en": "Long lists in plugin details now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v detailu pluginu teď otevírají znatelně rychleji.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -1649,9 +1480,7 @@
       "kind": "fixed",
       "status": "Experimental",
       "title_en": "Search in spending limits finds partial words",
-      "title_cs": "Hledání v limitech útraty najde i části slov",
       "summary_en": "Typing part of a word in spending limits now finds matching items instead of nothing.",
-      "summary_cs": "Když v limitech útraty napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p11-agent-wallet#how",
       "source_refs": [
         {
@@ -1660,7 +1489,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -1672,9 +1500,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Notifications finds partial words",
-      "title_cs": "Hledání v Notifications najde i části slov",
       "summary_en": "Typing part of a word in Notifications now finds matching items instead of nothing.",
-      "summary_cs": "Když v Notifications napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p10-governance#how",
       "source_refs": [
         {
@@ -1693,9 +1519,7 @@
       "kind": "fixed",
       "status": "Admin turns on",
       "title_en": "Fixed an empty page in artifact comments",
-      "title_cs": "Oprava prázdné stránky v komentářích k artefaktům",
       "summary_en": "In rare cases the page in artifact comments stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v komentářích k artefaktům po přihlášení prázdná. Teď se načte normálně.",
       "link": "p06-artifacts#how",
       "source_refs": [
         {
@@ -1704,7 +1528,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -1716,9 +1539,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the app list",
-      "title_cs": "Lepší zobrazení na telefonu v seznamu aplikací",
       "summary_en": "Content in the app list now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v seznamu aplikací se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -1737,9 +1558,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in metric details",
-      "title_cs": "Rychlejší načítání v detailu metriky",
       "summary_en": "Long lists in metric details now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v detailu metriky teď otevírají znatelně rychleji.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -1758,9 +1577,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in Memory",
-      "title_cs": "Srozumitelnější chybové hlášky v Memory",
       "summary_en": "When something fails in Memory, the message now says what happened and what to try next.",
-      "summary_cs": "Když v Memory něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -1779,9 +1596,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in Definitions follow your language",
-      "title_cs": "Formát data v Definitions podle vašeho jazyka",
       "summary_en": "Dates in Definitions now use the format of the language you picked.",
-      "summary_cs": "Datum se v Definitions teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -1800,9 +1615,7 @@
       "kind": "changed",
       "status": "Experimental",
       "title_en": "Dates in payment history follow your language",
-      "title_cs": "Formát data v historii plateb podle vašeho jazyka",
       "summary_en": "Dates in payment history now use the format of the language you picked.",
-      "summary_cs": "Datum se v historii plateb teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -1811,7 +1624,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -1823,9 +1635,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Faster loading in the artifact reader",
-      "title_cs": "Rychlejší načítání ve čtečce artefaktů",
       "summary_en": "Long lists in the artifact reader now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se ve čtečce artefaktů teď otevírají znatelně rychleji.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -1834,7 +1644,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -1846,9 +1655,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in metric details",
-      "title_cs": "Srozumitelnější chybové hlášky v detailu metriky",
       "summary_en": "When something fails in metric details, the message now says what happened and what to try next.",
-      "summary_cs": "Když v detailu metriky něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -1867,9 +1674,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Full keyboard control in sharing settings",
-      "title_cs": "Ovládání klávesnicí v nastavení sdílení",
       "summary_en": "Every control in sharing settings can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v nastavení sdílení teď zvládnete jen klávesnicí.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -1878,7 +1683,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -1890,9 +1694,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in the MCP connector",
-      "title_cs": "Oprava prázdné stránky v konektoru MCP",
       "summary_en": "In rare cases the page in the MCP connector stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v konektoru MCP po přihlášení prázdná. Teď se načte normálně.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -1911,9 +1713,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in plugin details finds partial words",
-      "title_cs": "Hledání v detailu pluginu najde i části slov",
       "summary_en": "Typing part of a word in plugin details now finds matching items instead of nothing.",
-      "summary_cs": "Když v detailu pluginu napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -1932,9 +1732,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in the Claude Code setup",
-      "title_cs": "Oprava prázdné stránky v nastavení Claude Code",
       "summary_en": "In rare cases the page in the Claude Code setup stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v nastavení Claude Code po přihlášení prázdná. Teď se načte normálně.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -1953,9 +1751,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the Activity center follow your language",
-      "title_cs": "Formát data v Activity center podle vašeho jazyka",
       "summary_en": "Dates in the Activity center now use the format of the language you picked.",
-      "summary_cs": "Datum se v Activity center teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -1974,9 +1770,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in data packages",
-      "title_cs": "Lepší zobrazení na telefonu v datových balíčcích",
       "summary_en": "Content in data packages now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v datových balíčcích se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -1995,9 +1789,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the MCP connector",
-      "title_cs": "Lepší zobrazení na telefonu v konektoru MCP",
       "summary_en": "Content in the MCP connector now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v konektoru MCP se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -2016,9 +1808,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Better layout on phones in payment history",
-      "title_cs": "Lepší zobrazení na telefonu v historii plateb",
       "summary_en": "Content in payment history now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v historii plateb se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -2027,7 +1817,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2039,9 +1828,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Better layout on phones in artifact comments",
-      "title_cs": "Lepší zobrazení na telefonu v komentářích k artefaktům",
       "summary_en": "Content in artifact comments now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v komentářích k artefaktům se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -2050,7 +1837,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -2062,9 +1848,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the Activity center",
-      "title_cs": "Jména s diakritikou se v Activity center zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the Activity center; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v Activity center občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p10-governance#how",
       "source_refs": [
         {
@@ -2083,9 +1867,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in Notifications",
-      "title_cs": "Ovládání klávesnicí v Notifications",
       "summary_en": "Every control in Notifications can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Notifications teď zvládnete jen klávesnicí.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2104,9 +1886,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in app settings",
-      "title_cs": "Srozumitelnější chybové hlášky v nastavení aplikace",
       "summary_en": "When something fails in app settings, the message now says what happened and what to try next.",
-      "summary_cs": "Když v nastavení aplikace něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -2125,9 +1905,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Faster loading in spending limits",
-      "title_cs": "Rychlejší načítání v limitech útraty",
       "summary_en": "Long lists in spending limits now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v limitech útraty teď otevírají znatelně rychleji.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -2136,7 +1914,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2148,9 +1925,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in Collections",
-      "title_cs": "Srozumitelnější chybové hlášky v Collections",
       "summary_en": "When something fails in Collections, the message now says what happened and what to try next.",
-      "summary_cs": "Když v Collections něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -2169,9 +1944,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the navigation",
-      "title_cs": "Ovládání klávesnicí v navigaci",
       "summary_en": "Every control in the navigation can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v navigaci teď zvládnete jen klávesnicí.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -2190,9 +1963,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in data packages",
-      "title_cs": "Rychlejší načítání v datových balíčcích",
       "summary_en": "Long lists in data packages now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v datových balíčcích teď otevírají znatelně rychleji.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -2211,9 +1982,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in Collections follow your language",
-      "title_cs": "Formát data v Collections podle vašeho jazyka",
       "summary_en": "Dates in Collections now use the format of the language you picked.",
-      "summary_cs": "Datum se v Collections teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -2232,9 +2001,7 @@
       "kind": "fixed",
       "status": "Experimental",
       "title_en": "Search in the Wallet finds partial words",
-      "title_cs": "Hledání ve Wallet najde i části slov",
       "summary_en": "Typing part of a word in the Wallet now finds matching items instead of nothing.",
-      "summary_cs": "Když ve Wallet napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p11-agent-wallet#how",
       "source_refs": [
         {
@@ -2243,7 +2010,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2255,9 +2021,7 @@
       "kind": "changed",
       "status": "Experimental",
       "title_en": "Dates in the Wallet follow your language",
-      "title_cs": "Formát data ve Wallet podle vašeho jazyka",
       "summary_en": "Dates in the Wallet now use the format of the language you picked.",
-      "summary_cs": "Datum se ve Wallet teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -2266,7 +2030,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2278,9 +2041,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in chat history",
-      "title_cs": "Oprava prázdné stránky v historii chatu",
       "summary_en": "In rare cases the page in chat history stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v historii chatu po přihlášení prázdná. Teď se načte normálně.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -2299,9 +2060,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the Activity center",
-      "title_cs": "Rychlejší načítání v Activity center",
       "summary_en": "Long lists in the Activity center now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v Activity center teď otevírají znatelně rychleji.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2320,9 +2079,7 @@
       "kind": "changed",
       "status": "Admin turns on",
       "title_en": "Dates in artifact comments follow your language",
-      "title_cs": "Formát data v komentářích k artefaktům podle vašeho jazyka",
       "summary_en": "Dates in artifact comments now use the format of the language you picked.",
-      "summary_cs": "Datum se v komentářích k artefaktům teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -2331,7 +2088,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -2343,9 +2099,7 @@
       "kind": "fixed",
       "status": "Admin turns on",
       "title_en": "Names with diacritics display correctly in artifact comments",
-      "title_cs": "Jména s diakritikou se v komentářích k artefaktům zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in artifact comments; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v komentářích k artefaktům občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p06-artifacts#how",
       "source_refs": [
         {
@@ -2354,7 +2108,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -2366,9 +2119,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in chat history",
-      "title_cs": "Jména s diakritikou se v historii chatu zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in chat history; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v historii chatu občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -2387,9 +2138,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Better layout on phones in the Wallet",
-      "title_cs": "Lepší zobrazení na telefonu ve Wallet",
       "summary_en": "Content in the Wallet now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah ve Wallet se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -2398,7 +2147,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2410,9 +2158,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the CLI follow your language",
-      "title_cs": "Formát data v CLI podle vašeho jazyka",
       "summary_en": "Dates in the CLI now use the format of the language you picked.",
-      "summary_cs": "Datum se v CLI teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -2431,9 +2177,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones on the home page",
-      "title_cs": "Lepší zobrazení na telefonu na úvodní stránce",
       "summary_en": "Content on the home page now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah na úvodní stránce se teď vejde na úzký displej bez posouvání do stran.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -2452,9 +2196,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the chat",
-      "title_cs": "Rychlejší načítání v chatu",
       "summary_en": "Long lists in the chat now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v chatu teď otevírají znatelně rychleji.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -2473,9 +2215,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in agent runs",
-      "title_cs": "Jména s diakritikou se v bězích agentů zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in agent runs; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v bězích agentů občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -2494,9 +2234,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in agent settings",
-      "title_cs": "Rychlejší načítání v nastavení agenta",
       "summary_en": "Long lists in agent settings now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v nastavení agenta teď otevírají znatelně rychleji.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -2515,9 +2253,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates on the home page follow your language",
-      "title_cs": "Formát data na úvodní stránce podle vašeho jazyka",
       "summary_en": "Dates on the home page now use the format of the language you picked.",
-      "summary_cs": "Datum se na úvodní stránce teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -2536,9 +2272,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in app settings finds partial words",
-      "title_cs": "Hledání v nastavení aplikace najde i části slov",
       "summary_en": "Typing part of a word in app settings now finds matching items instead of nothing.",
-      "summary_cs": "Když v nastavení aplikace napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -2557,9 +2291,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in chat history finds partial words",
-      "title_cs": "Hledání v historii chatu najde i části slov",
       "summary_en": "Typing part of a word in chat history now finds matching items instead of nothing.",
-      "summary_cs": "Když v historii chatu napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -2578,9 +2310,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in the app list",
-      "title_cs": "Srozumitelnější chybové hlášky v seznamu aplikací",
       "summary_en": "When something fails in the app list, the message now says what happened and what to try next.",
-      "summary_cs": "Když v seznamu aplikací něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -2599,9 +2329,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the metric catalog",
-      "title_cs": "Rychlejší načítání v katalogu metrik",
       "summary_en": "Long lists in the metric catalog now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v katalogu metrik teď otevírají znatelně rychleji.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -2620,9 +2348,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Clearer error messages in payment history",
-      "title_cs": "Srozumitelnější chybové hlášky v historii plateb",
       "summary_en": "When something fails in payment history, the message now says what happened and what to try next.",
-      "summary_cs": "Když v historii plateb něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -2631,7 +2357,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2643,9 +2368,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in chat history",
-      "title_cs": "Rychlejší načítání v historii chatu",
       "summary_en": "Long lists in chat history now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v historii chatu teď otevírají znatelně rychleji.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -2664,9 +2387,7 @@
       "kind": "fixed",
       "status": "Experimental",
       "title_en": "Names with diacritics display correctly in the Wallet",
-      "title_cs": "Jména s diakritikou se ve Wallet zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the Wallet; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se ve Wallet občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p11-agent-wallet#how",
       "source_refs": [
         {
@@ -2675,7 +2396,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2687,9 +2407,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the chat",
-      "title_cs": "Lepší zobrazení na telefonu v chatu",
       "summary_en": "Content in the chat now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v chatu se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -2708,9 +2426,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in agent runs",
-      "title_cs": "Rychlejší načítání v bězích agentů",
       "summary_en": "Long lists in agent runs now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v bězích agentů teď otevírají znatelně rychleji.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -2729,9 +2445,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in Collections",
-      "title_cs": "Oprava prázdné stránky v Collections",
       "summary_en": "In rare cases the page in Collections stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v Collections po přihlášení prázdná. Teď se načte normálně.",
       "link": "p04-company-knowledge#how",
       "source_refs": [
         {
@@ -2750,9 +2464,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the metric catalog follow your language",
-      "title_cs": "Formát data v katalogu metrik podle vašeho jazyka",
       "summary_en": "Dates in the metric catalog now use the format of the language you picked.",
-      "summary_cs": "Datum se v katalogu metrik teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -2771,9 +2483,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in chat history follow your language",
-      "title_cs": "Formát data v historii chatu podle vašeho jazyka",
       "summary_en": "Dates in chat history now use the format of the language you picked.",
-      "summary_cs": "Datum se v historii chatu teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -2792,9 +2502,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in agent runs",
-      "title_cs": "Oprava prázdné stránky v bězích agentů",
       "summary_en": "In rare cases the page in agent runs stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v bězích agentů po přihlášení prázdná. Teď se načte normálně.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -2813,9 +2521,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in Definitions",
-      "title_cs": "Ovládání klávesnicí v Definitions",
       "summary_en": "Every control in Definitions can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Definitions teď zvládnete jen klávesnicí.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -2834,9 +2540,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Faster loading in the Wallet",
-      "title_cs": "Rychlejší načítání ve Wallet",
       "summary_en": "Long lists in the Wallet now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se ve Wallet teď otevírají znatelně rychleji.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -2845,7 +2549,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -2857,9 +2560,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in Definitions",
-      "title_cs": "Srozumitelnější chybové hlášky v Definitions",
       "summary_en": "When something fails in Definitions, the message now says what happened and what to try next.",
-      "summary_cs": "Když v Definitions něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -2878,9 +2579,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in Apps",
-      "title_cs": "Oprava prázdné stránky v Apps",
       "summary_en": "In rare cases the page in Apps stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v Apps po přihlášení prázdná. Teď se načte normálně.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -2899,9 +2598,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in Apps",
-      "title_cs": "Lepší zobrazení na telefonu v Apps",
       "summary_en": "Content in Apps now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v Apps se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -2920,9 +2617,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the CLI",
-      "title_cs": "Rychlejší načítání v CLI",
       "summary_en": "Long lists in the CLI now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v CLI teď otevírají znatelně rychleji.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -2941,9 +2636,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control on the Agents page",
-      "title_cs": "Ovládání klávesnicí na stránce Agents",
       "summary_en": "Every control on the Agents page can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky na stránce Agents teď zvládnete jen klávesnicí.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -2962,9 +2655,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in the metric catalog",
-      "title_cs": "Srozumitelnější chybové hlášky v katalogu metrik",
       "summary_en": "When something fails in the metric catalog, the message now says what happened and what to try next.",
-      "summary_cs": "Když v katalogu metrik něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -2983,9 +2674,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in the chat finds partial words",
-      "title_cs": "Hledání v chatu najde i části slov",
       "summary_en": "Typing part of a word in the chat now finds matching items instead of nothing.",
-      "summary_cs": "Když v chatu napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -3004,9 +2693,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in document search finds partial words",
-      "title_cs": "Hledání ve vyhledávání dokumentů najde i části slov",
       "summary_en": "Typing part of a word in document search now finds matching items instead of nothing.",
-      "summary_cs": "Když ve vyhledávání dokumentů napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p04-company-knowledge#how",
       "source_refs": [
         {
@@ -3025,9 +2712,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Collections finds partial words",
-      "title_cs": "Hledání v Collections najde i části slov",
       "summary_en": "Typing part of a word in Collections now finds matching items instead of nothing.",
-      "summary_cs": "Když v Collections napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p04-company-knowledge#how",
       "source_refs": [
         {
@@ -3046,9 +2731,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in Collections",
-      "title_cs": "Ovládání klávesnicí v Collections",
       "summary_en": "Every control in Collections can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Collections teď zvládnete jen klávesnicí.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -3067,9 +2750,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in plugin details",
-      "title_cs": "Lepší zobrazení na telefonu v detailu pluginu",
       "summary_en": "Content in plugin details now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v detailu pluginu se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -3088,9 +2769,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in metric details",
-      "title_cs": "Oprava prázdné stránky v detailu metriky",
       "summary_en": "In rare cases the page in metric details stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v detailu metriky po přihlášení prázdná. Teď se načte normálně.",
       "link": "p03-trusted-numbers#how",
       "source_refs": [
         {
@@ -3109,9 +2788,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in Server configuration",
-      "title_cs": "Oprava prázdné stránky v Server configuration",
       "summary_en": "In rare cases the page in Server configuration stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v Server configuration po přihlášení prázdná. Teď se načte normálně.",
       "link": "p10-governance#how",
       "source_refs": [
         {
@@ -3130,9 +2807,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the Marketplace",
-      "title_cs": "Jména s diakritikou se v Marketplace zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the Marketplace; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v Marketplace občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -3151,9 +2826,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the Marketplace",
-      "title_cs": "Ovládání klávesnicí v Marketplace",
       "summary_en": "Every control in the Marketplace can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Marketplace teď zvládnete jen klávesnicí.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -3172,9 +2845,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Clearer error messages in the Wallet",
-      "title_cs": "Srozumitelnější chybové hlášky ve Wallet",
       "summary_en": "When something fails in the Wallet, the message now says what happened and what to try next.",
-      "summary_cs": "Když ve Wallet něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -3183,7 +2854,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -3195,9 +2865,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in table details",
-      "title_cs": "Rychlejší načítání v detailu tabulky",
       "summary_en": "Long lists in table details now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v detailu tabulky teď otevírají znatelně rychleji.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -3216,9 +2884,7 @@
       "kind": "improved",
       "status": "Admin turns on",
       "title_en": "Clearer error messages in artifact comments",
-      "title_cs": "Srozumitelnější chybové hlášky v komentářích k artefaktům",
       "summary_en": "When something fails in artifact comments, the message now says what happened and what to try next.",
-      "summary_cs": "Když v komentářích k artefaktům něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -3227,7 +2893,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -3239,9 +2904,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Memory finds partial words",
-      "title_cs": "Hledání v Memory najde i části slov",
       "summary_en": "Typing part of a word in Memory now finds matching items instead of nothing.",
-      "summary_cs": "Když v Memory napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p04-company-knowledge#how",
       "source_refs": [
         {
@@ -3260,9 +2923,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in table details",
-      "title_cs": "Lepší zobrazení na telefonu v detailu tabulky",
       "summary_en": "Content in table details now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v detailu tabulky se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -3281,9 +2942,7 @@
       "kind": "fixed",
       "status": "Experimental",
       "title_en": "Names with diacritics display correctly in spending limits",
-      "title_cs": "Jména s diakritikou se v limitech útraty zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in spending limits; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v limitech útraty občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p11-agent-wallet#how",
       "source_refs": [
         {
@@ -3292,7 +2951,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -3304,9 +2962,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the MCP connector",
-      "title_cs": "Rychlejší načítání v konektoru MCP",
       "summary_en": "Long lists in the MCP connector now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v konektoru MCP teď otevírají znatelně rychleji.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -3325,9 +2981,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in your profile",
-      "title_cs": "Ovládání klávesnicí ve vašem profilu",
       "summary_en": "Every control in your profile can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky ve vašem profilu teď zvládnete jen klávesnicí.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -3346,9 +3000,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in the chat",
-      "title_cs": "Oprava prázdné stránky v chatu",
       "summary_en": "In rare cases the page in the chat stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v chatu po přihlášení prázdná. Teď se načte normálně.",
       "link": "p01-ask-agnes#how",
       "source_refs": [
         {
@@ -3367,9 +3019,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the Store",
-      "title_cs": "Jména s diakritikou se ve Store zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the Store; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se ve Store občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -3388,9 +3038,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in metric details",
-      "title_cs": "Ovládání klávesnicí v detailu metriky",
       "summary_en": "Every control in metric details can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v detailu metriky teď zvládnete jen klávesnicí.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -3409,9 +3057,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the Activity center",
-      "title_cs": "Lepší zobrazení na telefonu v Activity center",
       "summary_en": "Content in the Activity center now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v Activity center se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3430,9 +3076,7 @@
       "kind": "fixed",
       "status": "Admin turns on",
       "title_en": "Names with diacritics display correctly in the artifact reader",
-      "title_cs": "Jména s diakritikou se ve čtečce artefaktů zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the artifact reader; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se ve čtečce artefaktů občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p06-artifacts#how",
       "source_refs": [
         {
@@ -3441,7 +3085,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -3453,9 +3096,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the chat",
-      "title_cs": "Ovládání klávesnicí v chatu",
       "summary_en": "Every control in the chat can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v chatu teď zvládnete jen klávesnicí.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -3474,9 +3115,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in Server configuration",
-      "title_cs": "Srozumitelnější chybové hlášky v Server configuration",
       "summary_en": "When something fails in Server configuration, the message now says what happened and what to try next.",
-      "summary_cs": "Když v Server configuration něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3495,9 +3134,7 @@
       "kind": "changed",
       "status": "Admin turns on",
       "title_en": "Dates in sharing settings follow your language",
-      "title_cs": "Formát data v nastavení sdílení podle vašeho jazyka",
       "summary_en": "Dates in sharing settings now use the format of the language you picked.",
-      "summary_cs": "Datum se v nastavení sdílení teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -3506,7 +3143,6 @@
         }
       ],
       "requires_en": "Artifacts turned on for your organization",
-      "requires_cs": "Artefakty zapnuté pro vaši organizaci",
       "importance": "normal"
     },
     {
@@ -3518,9 +3154,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in the CLI",
-      "title_cs": "Srozumitelnější chybové hlášky v CLI",
       "summary_en": "When something fails in the CLI, the message now says what happened and what to try next.",
-      "summary_cs": "Když v CLI něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -3539,9 +3173,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in table details follow your language",
-      "title_cs": "Formát data v detailu tabulky podle vašeho jazyka",
       "summary_en": "Dates in table details now use the format of the language you picked.",
-      "summary_cs": "Datum se v detailu tabulky teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -3560,9 +3192,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in Slack follow your language",
-      "title_cs": "Formát data ve Slacku podle vašeho jazyka",
       "summary_en": "Dates in Slack now use the format of the language you picked.",
-      "summary_cs": "Datum se ve Slacku teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -3581,9 +3211,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in your profile follow your language",
-      "title_cs": "Formát data ve vašem profilu podle vašeho jazyka",
       "summary_en": "Dates in your profile now use the format of the language you picked.",
-      "summary_cs": "Datum se ve vašem profilu teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -3602,9 +3230,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the metric catalog",
-      "title_cs": "Ovládání klávesnicí v katalogu metrik",
       "summary_en": "Every control in the metric catalog can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v katalogu metrik teď zvládnete jen klávesnicí.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -3623,9 +3249,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page on the Agents page",
-      "title_cs": "Oprava prázdné stránky na stránce Agents",
       "summary_en": "In rare cases the page on the Agents page stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka na stránce Agents po přihlášení prázdná. Teď se načte normálně.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -3644,9 +3268,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in document search",
-      "title_cs": "Ovládání klávesnicí ve vyhledávání dokumentů",
       "summary_en": "Every control in document search can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky ve vyhledávání dokumentů teď zvládnete jen klávesnicí.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -3665,9 +3287,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in agent runs",
-      "title_cs": "Srozumitelnější chybové hlášky v bězích agentů",
       "summary_en": "When something fails in agent runs, the message now says what happened and what to try next.",
-      "summary_cs": "Když v bězích agentů něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -3686,9 +3306,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in Notifications follow your language",
-      "title_cs": "Formát data v Notifications podle vašeho jazyka",
       "summary_en": "Dates in Notifications now use the format of the language you picked.",
-      "summary_cs": "Datum se v Notifications teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3707,9 +3325,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in Apps finds partial words",
-      "title_cs": "Hledání v Apps najde i části slov",
       "summary_en": "Typing part of a word in Apps now finds matching items instead of nothing.",
-      "summary_cs": "Když v Apps napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -3728,9 +3344,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in agent runs finds partial words",
-      "title_cs": "Hledání v bězích agentů najde i části slov",
       "summary_en": "Typing part of a word in agent runs now finds matching items instead of nothing.",
-      "summary_cs": "Když v bězích agentů napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -3749,9 +3363,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in the navigation",
-      "title_cs": "Rychlejší načítání v navigaci",
       "summary_en": "Long lists in the navigation now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v navigaci teď otevírají znatelně rychleji.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -3770,9 +3382,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in metric details",
-      "title_cs": "Lepší zobrazení na telefonu v detailu metriky",
       "summary_en": "Content in metric details now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v detailu metriky se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -3791,9 +3401,7 @@
       "kind": "improved",
       "status": "Experimental",
       "title_en": "Full keyboard control in the Wallet",
-      "title_cs": "Ovládání klávesnicí ve Wallet",
       "summary_en": "Every control in the Wallet can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky ve Wallet teď zvládnete jen klávesnicí.",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -3802,7 +3410,6 @@
         }
       ],
       "requires_en": "set up by your operator",
-      "requires_cs": "nastaví váš provozovatel",
       "importance": "normal"
     },
     {
@@ -3814,9 +3421,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search on the Agents page finds partial words",
-      "title_cs": "Hledání na stránce Agents najde i části slov",
       "summary_en": "Typing part of a word on the Agents page now finds matching items instead of nothing.",
-      "summary_cs": "Když na stránce Agents napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -3835,9 +3440,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the Store follow your language",
-      "title_cs": "Formát data ve Store podle vašeho jazyka",
       "summary_en": "Dates in the Store now use the format of the language you picked.",
-      "summary_cs": "Datum se ve Store teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -3856,9 +3459,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the MCP connector follow your language",
-      "title_cs": "Formát data v konektoru MCP podle vašeho jazyka",
       "summary_en": "Dates in the MCP connector now use the format of the language you picked.",
-      "summary_cs": "Datum se v konektoru MCP teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -3877,9 +3478,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the Activity center",
-      "title_cs": "Ovládání klávesnicí v Activity center",
       "summary_en": "Every control in the Activity center can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Activity center teď zvládnete jen klávesnicí.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3898,9 +3497,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in plugin details",
-      "title_cs": "Jména s diakritikou se v detailu pluginu zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in plugin details; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v detailu pluginu občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p08-skills-and-plugins#how",
       "source_refs": [
         {
@@ -3919,9 +3516,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly on the Agents page",
-      "title_cs": "Jména s diakritikou se na stránce Agents zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled on the Agents page; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se na stránce Agents občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -3940,9 +3535,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates on the Agents page follow your language",
-      "title_cs": "Formát data na stránce Agents podle vašeho jazyka",
       "summary_en": "Dates on the Agents page now use the format of the language you picked.",
-      "summary_cs": "Datum se na stránce Agents teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -3961,9 +3554,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in Notifications",
-      "title_cs": "Oprava prázdné stránky v Notifications",
       "summary_en": "In rare cases the page in Notifications stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v Notifications po přihlášení prázdná. Teď se načte normálně.",
       "link": "p10-governance#how",
       "source_refs": [
         {
@@ -3982,9 +3573,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Fixed an empty page in data packages",
-      "title_cs": "Oprava prázdné stránky v datových balíčcích",
       "summary_en": "In rare cases the page in data packages stayed empty after sign-in. It now loads normally.",
-      "summary_cs": "Ve vzácných případech zůstala stránka v datových balíčcích po přihlášení prázdná. Teď se načte normálně.",
       "link": "p02-trusted-data#how",
       "source_refs": [
         {
@@ -4003,9 +3592,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in the Claude Code setup",
-      "title_cs": "Ovládání klávesnicí v nastavení Claude Code",
       "summary_en": "Every control in the Claude Code setup can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v nastavení Claude Code teď zvládnete jen klávesnicí.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -4024,9 +3611,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in Definitions",
-      "title_cs": "Lepší zobrazení na telefonu v Definitions",
       "summary_en": "Content in Definitions now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v Definitions se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -4045,9 +3630,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the Marketplace follow your language",
-      "title_cs": "Formát data v Marketplace podle vašeho jazyka",
       "summary_en": "Dates in the Marketplace now use the format of the language you picked.",
-      "summary_cs": "Datum se v Marketplace teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -4066,9 +3649,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the Claude Code setup",
-      "title_cs": "Lepší zobrazení na telefonu v nastavení Claude Code",
       "summary_en": "Content in the Claude Code setup now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v nastavení Claude Code se teď vejde na úzký displej bez posouvání do stran.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -4087,9 +3668,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Better layout on phones in the navigation",
-      "title_cs": "Lepší zobrazení na telefonu v navigaci",
       "summary_en": "Content in the navigation now fits narrow screens without sideways scrolling.",
-      "summary_cs": "Obsah v navigaci se teď vejde na úzký displej bez posouvání do stran.",
       "link": "t-technical-deep-dive#can-do",
       "source_refs": [
         {
@@ -4108,9 +3687,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the app list",
-      "title_cs": "Jména s diakritikou se v seznamu aplikací zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the app list; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v seznamu aplikací občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -4129,9 +3706,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in table details",
-      "title_cs": "Ovládání klávesnicí v detailu tabulky",
       "summary_en": "Every control in table details can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v detailu tabulky teď zvládnete jen klávesnicí.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -4150,9 +3725,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages in document search",
-      "title_cs": "Srozumitelnější chybové hlášky ve vyhledávání dokumentů",
       "summary_en": "When something fails in document search, the message now says what happened and what to try next.",
-      "summary_cs": "Když ve vyhledávání dokumentů něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -4171,9 +3744,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Search in agent settings finds partial words",
-      "title_cs": "Hledání v nastavení agenta najde i části slov",
       "summary_en": "Typing part of a word in agent settings now finds matching items instead of nothing.",
-      "summary_cs": "Když v nastavení agenta napíšete jen část slova, teď se najdou odpovídající položky.",
       "link": "p05-agents#how",
       "source_refs": [
         {
@@ -4192,9 +3763,7 @@
       "kind": "changed",
       "status": "Available",
       "title_en": "Dates in the chat follow your language",
-      "title_cs": "Formát data v chatu podle vašeho jazyka",
       "summary_en": "Dates in the chat now use the format of the language you picked.",
-      "summary_cs": "Datum se v chatu teď zobrazuje ve formátu zvoleného jazyka.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -4213,9 +3782,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in document search",
-      "title_cs": "Rychlejší načítání ve vyhledávání dokumentů",
       "summary_en": "Long lists in document search now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se ve vyhledávání dokumentů teď otevírají znatelně rychleji.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -4234,9 +3801,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Clearer error messages on the Agents page",
-      "title_cs": "Srozumitelnější chybové hlášky na stránce Agents",
       "summary_en": "When something fails on the Agents page, the message now says what happened and what to try next.",
-      "summary_cs": "Když na stránce Agents něco selže, hláška teď řekne, co se stalo a co zkusit dál.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -4255,9 +3820,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Faster loading in Memory",
-      "title_cs": "Rychlejší načítání v Memory",
       "summary_en": "Long lists in Memory now open noticeably faster.",
-      "summary_cs": "Dlouhé seznamy se v Memory teď otevírají znatelně rychleji.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -4276,9 +3839,7 @@
       "kind": "fixed",
       "status": "Available",
       "title_en": "Names with diacritics display correctly in the Claude Code setup",
-      "title_cs": "Jména s diakritikou se v nastavení Claude Code zobrazují správně",
       "summary_en": "Names with accents were sometimes garbled in the Claude Code setup; they now display as typed.",
-      "summary_cs": "Jména s diakritikou se v nastavení Claude Code občas zkomolila; teď se zobrazí tak, jak byla zadána.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -4297,9 +3858,7 @@
       "kind": "improved",
       "status": "Available",
       "title_en": "Full keyboard control in Server configuration",
-      "title_cs": "Ovládání klávesnicí v Server configuration",
       "summary_en": "Every control in Server configuration can now be reached and used with the keyboard alone.",
-      "summary_cs": "Všechny ovládací prvky v Server configuration teď zvládnete jen klávesnicí.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {

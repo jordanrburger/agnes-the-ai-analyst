@@ -55,8 +55,8 @@ Entries follow `news.schema.json`. Reader: a business user back from holiday.
   t-technical-deep-dive; anchors why, can-do, looks, controls, how, build,
   extend, next, more.
 - Titles: outcome, not mechanism ("Share an artifact with named people", not
-  "artifact_user_grants table"). Summaries: 1–2 sentences, plain language.
-  Czech written natively with full diacritics, UI labels in English.
+  "artifact_user_grants table"). Summaries: 1–2 sentences, plain language,
+  in English, UI labels as they appear in the product.
 - `source_refs`: `{file: "CHANGELOG.md", ref: "## [1.5.0] - 2026-10-06 / Added", quote: "<first 120 chars of the bullet>"}` or `{file: "changelog.d/<name>.md", ref: "<commit sha>"}`.
 
 ## Never

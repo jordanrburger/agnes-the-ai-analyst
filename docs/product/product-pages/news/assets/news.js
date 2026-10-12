@@ -7,121 +7,59 @@
   var PRESETS = ["7d", "14d", "30d", "month", "prev-month", "quarter", "prev-quarter", "all"];
   var STATUS_CLS = { "Available": "avail", "Admin turns on": "admin", "Experimental": "exp" };
   var MON_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-  var MON_CS = ["ledna", "února", "března", "dubna", "května", "června", "července", "srpna", "září", "října", "listopadu", "prosince"];
   var COLLAPSED_CHIPS = 4;
 
   var L = {
-    en: {
-      title: "What's new in Agnes",
-      period: "Period",
-      presets: { "7d": "Last 7 days", "14d": "Last 14 days", "30d": "Last 30 days", "month": "This month", "prev-month": "Last month", "quarter": "This quarter", "prev-quarter": "Last quarter", "all": "All" },
-      custom: "Custom period",
-      from: "From",
-      to: "To",
-      copy: "Copy link to this view",
-      copied: "Link copied",
-      copyFallback: "Copy this link:",
-      chart: "Product updates per week",
-      showChart: "Show weekly chart",
-      hideChart: "Hide weekly chart",
-      hint: "Drag the handles or use the arrow keys to pick days. Page Up and Page Down move by a week.",
-      fromHandle: "Start date",
-      toHandle: "End date",
-      themes: "Themes",
-      allThemes: "All themes",
-      moreThemes: function (n) { return "Show " + n + " more themes"; },
-      fewerThemes: "Show fewer themes",
-      kinds: { "new": "New", "improved": "Improved", "fixed": "Fixed", "changed": "Changed", "deprecated": "Deprecated", "removed": "Removed" },
-      status: { "Available": "Available", "Admin turns on": "Admin turns on", "Experimental": "Experimental" },
-      days: function (n) { return n === 1 ? "1 day" : n + " days"; },
-      count: function (u, m, t) { return (u === 1 ? "1 update" : u + " updates") + ", " + (m === 1 ? "1 highlight" : m + " highlights") + ", in " + (t === 1 ? "1 theme" : t + " themes"); },
-      countHl: function (m, t) { return (m === 1 ? "1 highlight" : m + " highlights") + " in " + (t === 1 ? "1 theme" : t + " themes"); },
-      hlOnly: "Highlights only",
-      admOn: "Include admin and technical changes",
-      admTag: "For admins",
-      admHidden: function (n) { return n === 1 ? "1 admin action hidden" : n + " admin actions hidden"; },
-      admShow: "Include admin changes",
-      hlCount: function (n) { return n === 1 ? "1 highlight" : n + " highlights"; },
-      allUpdates: "Show all updates",
-      highlight: "Highlight",
-      more: function (n) { return n === 1 ? "1 more update" : n + " more updates"; },
-      less: function (n) { return n === 1 ? "Hide 1 update" : "Hide " + n + " updates"; },
-      themeCount: function (n) { return n === 1 ? "1 update" : n + " updates"; },
-      inAgnes: "In Agnes:",
-      requires: "Requires",
-      action: "Action needed",
-      readMore: function (p) { return "Read more in " + p; },
-      noPage: function (p) { return "More in " + p + " (page coming soon)"; },
-      emptyH: "No updates match these filters",
-      emptyT: "Try a longer period or another theme.",
-      outsideH: "This period is outside this edition's coverage",
-      outsideT: function (r) { return "This edition covers " + r + "."; },
-      clearThemes: "Show all themes",
-      showAll: "Show the whole edition",
-      before: function (d) { return "This edition starts on " + d + "; earlier changes are not listed."; },
-      after: function (d) { return "Changes after " + d + " are not reviewed yet and are not listed."; },
-      weekOf: function (a, b, n) { return a + " – " + b + ": " + n; },
-      chartLabel: "Product updates per week. "
-    },
-    cs: {
-      title: "Co je nového v Agnes",
-      period: "Období",
-      presets: { "7d": "Posledních 7 dní", "14d": "Posledních 14 dní", "30d": "Posledních 30 dní", "month": "Tento měsíc", "prev-month": "Minulý měsíc", "quarter": "Toto čtvrtletí", "prev-quarter": "Minulé čtvrtletí", "all": "Vše" },
-      custom: "Vlastní období",
-      from: "Od",
-      to: "Do",
-      copy: "Zkopírovat odkaz na tento pohled",
-      copied: "Odkaz zkopírován",
-      copyFallback: "Zkopírujte si tento odkaz:",
-      chart: "Novinky v produktu po týdnech",
-      showChart: "Zobrazit graf po týdnech",
-      hideChart: "Skrýt graf po týdnech",
-      hint: "Táhněte úchyty nebo použijte šipky pro výběr dnů. Page Up a Page Down posouvají o týden.",
-      fromHandle: "Datum od",
-      toHandle: "Datum do",
-      themes: "Témata",
-      allThemes: "Všechna témata",
-      moreThemes: function (n) { return "Zobrazit dalších " + n + " témat"; },
-      fewerThemes: "Zobrazit méně témat",
-      kinds: { "new": "Nové", "improved": "Vylepšeno", "fixed": "Opraveno", "changed": "Změněno", "deprecated": "Ukončuje se", "removed": "Odstraněno" },
-      status: { "Available": "Dostupné", "Admin turns on": "Zapíná admin", "Experimental": "Experimentální" },
-      days: function (n) { return n + " " + csPlural(n, "den", "dny", "dní"); },
-      count: function (u, m, t) { return u + " " + csPlural(u, "novinka", "novinky", "novinek") + ", z toho " + m + " " + csPlural(m, "hlavní", "hlavní", "hlavních") + " · " + t + " " + csPlural(t, "téma", "témata", "témat"); },
-      countHl: function (m, t) { return m + " " + csPlural(m, "hlavní novinka", "hlavní novinky", "hlavních novinek") + " · " + t + " " + csPlural(t, "téma", "témata", "témat"); },
-      hlOnly: "Jen to hlavní",
-      admOn: "Zahrnout změny pro administrátory",
-      admTag: "Pro administrátory",
-      admHidden: function (n) { return n + " " + csPlural(n, "skrytý úkol", "skryté úkoly", "skrytých úkolů") + " pro administrátory"; },
-      admShow: "Zahrnout změny pro administrátory",
-      hlCount: function (n) { return n + " " + csPlural(n, "hlavní", "hlavní", "hlavních"); },
-      allUpdates: "Zobrazit všechny novinky",
-      highlight: "Hlavní novinka",
-      more: function (n) { return "Další změny (" + n + ")"; },
-      less: function (n) { return "Skrýt další změny (" + n + ")"; },
-      themeCount: function (n) { return n + " " + csPlural(n, "novinka", "novinky", "novinek"); },
-      inAgnes: "V Agnes:",
-      requires: "Předpoklady",
-      action: "Je potřeba udělat",
-      readMore: function (p) { return "Více na stránce " + p; },
-      noPage: function (p) { return "Více na stránce " + p + " (připravuje se)"; },
-      emptyH: "Těmto filtrům neodpovídá žádná novinka",
-      emptyT: "Zkuste delší období nebo jiné téma.",
-      outsideH: "Toto období je mimo rozsah tohoto vydání",
-      outsideT: function (r) { return "Toto vydání pokrývá " + r + "."; },
-      clearThemes: "Zobrazit všechna témata",
-      showAll: "Zobrazit celé vydání",
-      before: function (d) { return "Toto vydání začíná " + d + "; starší změny v něm nejsou."; },
-      after: function (d) { return "Změny po " + d + " ještě nejsou zkontrolované a nejsou tu uvedené."; },
-      weekOf: function (a, b, n) { return a + " – " + b + ": " + n; },
-      chartLabel: "Novinky v produktu po týdnech. "
-    }
+    period: "Period",
+    presets: { "7d": "Last 7 days", "14d": "Last 14 days", "30d": "Last 30 days", "month": "This month", "prev-month": "Last month", "quarter": "This quarter", "prev-quarter": "Last quarter", "all": "All" },
+    custom: "Custom period",
+    from: "From",
+    to: "To",
+    copy: "Copy link to this view",
+    copied: "Link copied",
+    copyFallback: "Copy this link:",
+    chart: "Product updates per week",
+    showChart: "Show weekly chart",
+    hideChart: "Hide weekly chart",
+    hint: "Drag the handles or use the arrow keys to pick days. Page Up and Page Down move by a week.",
+    fromHandle: "Start date",
+    toHandle: "End date",
+    themes: "Themes",
+    allThemes: "All themes",
+    moreThemes: function (n) { return "Show " + n + " more themes"; },
+    fewerThemes: "Show fewer themes",
+    kinds: { "new": "New", "improved": "Improved", "fixed": "Fixed", "changed": "Changed", "deprecated": "Deprecated", "removed": "Removed" },
+    status: { "Available": "Available", "Admin turns on": "Admin turns on", "Experimental": "Experimental" },
+    days: function (n) { return n === 1 ? "1 day" : n + " days"; },
+    count: function (u, m, t) { return (u === 1 ? "1 update" : u + " updates") + ", " + (m === 1 ? "1 highlight" : m + " highlights") + ", in " + (t === 1 ? "1 theme" : t + " themes"); },
+    countHl: function (m, t) { return (m === 1 ? "1 highlight" : m + " highlights") + " in " + (t === 1 ? "1 theme" : t + " themes"); },
+    hlOnly: "Highlights only",
+    admOn: "Include admin and technical changes",
+    admTag: "For admins",
+    admHidden: function (n) { return n === 1 ? "1 admin action hidden" : n + " admin actions hidden"; },
+    admShow: "Include admin changes",
+    hlCount: function (n) { return n === 1 ? "1 highlight" : n + " highlights"; },
+    allUpdates: "Show all updates",
+    highlight: "Highlight",
+    more: function (n) { return n === 1 ? "1 more update" : n + " more updates"; },
+    less: function (n) { return n === 1 ? "Hide 1 update" : "Hide " + n + " updates"; },
+    themeCount: function (n) { return n === 1 ? "1 update" : n + " updates"; },
+    inAgnes: "In Agnes:",
+    requires: "Requires",
+    action: "Action needed",
+    readMore: function (p) { return "Read more in " + p; },
+    noPage: function (p) { return "More in " + p + " (page coming soon)"; },
+    emptyH: "No updates match these filters",
+    emptyT: "Try a longer period or another theme.",
+    outsideH: "This period is outside this edition's coverage",
+    outsideT: function (r) { return "This edition covers " + r + "."; },
+    clearThemes: "Show all themes",
+    showAll: "Show the whole edition",
+    before: function (d) { return "This edition starts on " + d + "; earlier changes are not listed."; },
+    after: function (d) { return "Changes after " + d + " are not reviewed yet and are not listed."; },
+    weekOf: function (a, b, n) { return a + " – " + b + ": " + n; },
+    chartLabel: "Product updates per week. "
   };
-
-  function csPlural(n, one, few, many) {
-    if (n === 1) return one;
-    if (n >= 2 && n <= 4) return few;
-    return many;
-  }
 
   function pad(n) { return (n < 10 ? "0" : "") + n; }
   function dn(s) {
@@ -138,18 +76,17 @@
   function firstOf(y, m) { return Date.UTC(y, m, 1) / 864e5; }
   function todayN() { var t = new Date(); return Date.UTC(t.getFullYear(), t.getMonth(), t.getDate()) / 864e5; }
 
-  function fmtDate(n, lang, withYear) {
+  function fmtDate(n, withYear) {
     var p = parts(n);
-    if (lang === "cs") return p.d + ". " + MON_CS[p.m] + (withYear === false ? "" : " " + p.y);
     return p.d + " " + MON_EN[p.m] + (withYear === false ? "" : " " + p.y);
   }
-  function fmtRange(a, b, lang) {
-    if (a === b) return fmtDate(a, lang);
-    return fmtDate(a, lang, parts(a).y !== parts(b).y) + " – " + fmtDate(b, lang);
+  function fmtRange(a, b) {
+    if (a === b) return fmtDate(a);
+    return fmtDate(a, parts(a).y !== parts(b).y) + " – " + fmtDate(b);
   }
-  function fmtAxis(n, lang) {
+  function fmtAxis(n) {
     var p = parts(n);
-    return lang === "cs" ? p.d + ". " + (p.m + 1) + "." : p.d + " " + MON_EN[p.m];
+    return p.d + " " + MON_EN[p.m];
   }
 
   function h(s) {
@@ -168,17 +105,12 @@
   D.entries.forEach(function (e) { e.n = dn(e.date); });
   var usedPillars = D.pillars.filter(function (p) { return D.entries.some(function (e) { return e.pillar === p.id; }); });
 
-  var state = { lang: "en", preset: "14d", from: null, to: null, themes: [], hl: false, adm: false };
+  var state = { preset: "14d", from: null, to: null, themes: [], hl: false, adm: false };
   var expanded = {};
   var dragging = false;
   var chartOpen = false;
   var chipsOpen = false;
   var els = {};
-
-  function defaultLang() {
-    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
-    return /^cs\b|^cs-|^cz/i.test(nav) ? "cs" : "en";
-  }
 
   function readHash() {
     var raw = (location.hash || "").replace(/^#/, "");
@@ -190,9 +122,6 @@
       try { v = decodeURIComponent(v); } catch (e) {}
       q[k] = v;
     });
-    var lang = (q.lang || "").toLowerCase();
-    if (lang === "cz") lang = "cs";
-    state.lang = lang === "en" || lang === "cs" ? lang : defaultLang();
     var f = dn(q.from), t = dn(q.to);
     if (f !== null && t !== null) {
       state.preset = null;
@@ -211,7 +140,6 @@
     var p = [];
     if (state.preset) p.push("range=" + state.preset);
     else p.push("from=" + ds(state.from), "to=" + ds(state.to));
-    p.push("lang=" + state.lang);
     if (state.themes.length) p.push("theme=" + state.themes.join(","));
     if (state.hl) p.push("hl=1");
     if (state.adm) p.push("adm=1");
@@ -239,13 +167,13 @@
     }
   }
 
-  function isTop(e) { return e.major || !!e.action_en; }
+  function isTop(e) { return e.major || !!e.action; }
   function themeOk(e) { return !state.themes.length || state.themes.indexOf(e.pillar) >= 0; }
   function hlOk(e) { return !state.hl || isTop(e); }
   function admOk(e) { return state.adm || !e.admin; }
   function shown(e) { return admOk(e) && hlOk(e); }
 
-  function t() { return L[state.lang]; }
+  function t() { return L; }
 
   function buildPanel() {
     var tx = t();
@@ -258,7 +186,7 @@
     var chips = '<button type="button" class="chip" data-theme="" aria-pressed="false">' + h(tx.allThemes) + "</button>" +
       usedPillars.map(function (p, i) {
         return '<button type="button" class="chip' + (i >= COLLAPSED_CHIPS ? " is-extra" : "") + '" data-theme="' + p.id + '" aria-pressed="false">' +
-          h(p[state.lang]) + '<span class="chip-n"></span></button>';
+          h(p.name) + '<span class="chip-n"></span></button>';
       }).join("");
     var extra = Math.max(0, usedPillars.length - COLLAPSED_CHIPS);
     app.innerHTML =
@@ -322,7 +250,7 @@
       results: document.getElementById("results")
     };
     var axis = "";
-    for (var w = 0; w < weeksN; w++) axis += "<span>" + h(fmtAxis(domStart + w * 7, state.lang)) + "</span>";
+    for (var w = 0; w < weeksN; w++) axis += "<span>" + h(fmtAxis(domStart + w * 7)) + "</span>";
     els.axis.innerHTML = axis;
     wirePanel();
     setChartOpen(chartOpen);
@@ -504,7 +432,7 @@
     els.plot.innerHTML = '<div class="sel-band" id="nw-band"></div>' + weeks.map(function (w, i) {
       var s = domStart + i * 7, e = s + 6;
       var out = e < from || s > to;
-      label.push(tx.weekOf(fmtAxis(s, state.lang), fmtAxis(e, state.lang), w.total));
+      label.push(tx.weekOf(fmtAxis(s), fmtAxis(e), w.total));
       var segs = KINDS.filter(function (k) { return w.k[k]; }).map(function (k) {
         return '<i class="sw--' + k + '" style="flex:' + w.k[k] + ' 0 0"></i>';
       }).join("");
@@ -524,10 +452,10 @@
     els.hTo.style.left = pct(ct + 1) + "%";
     els.hFrom.setAttribute("aria-valuenow", String(cf - domStart));
     els.hTo.setAttribute("aria-valuenow", String(ct - domStart));
-    els.hFrom.setAttribute("aria-valuetext", fmtDate(cf, state.lang));
-    els.hTo.setAttribute("aria-valuetext", fmtDate(ct, state.lang));
-    els.hFrom.querySelector(".handle-tip").textContent = fmtAxis(cf, state.lang);
-    els.hTo.querySelector(".handle-tip").textContent = fmtAxis(ct, state.lang);
+    els.hFrom.setAttribute("aria-valuetext", fmtDate(cf));
+    els.hTo.setAttribute("aria-valuetext", fmtDate(ct));
+    els.hFrom.querySelector(".handle-tip").textContent = fmtAxis(cf);
+    els.hTo.querySelector(".handle-tip").textContent = fmtAxis(ct);
   }
 
   function renderChips(from, to) {
@@ -551,11 +479,10 @@
 
   function moreLink(e) {
     var tx = t();
-    var lang = state.lang;
-    var page = e.link["name_" + lang];
+    var page = e.link.name;
     if (!e.link.url) return '<span class="plain">' + h(tx.noPage(page)) + "</span>";
-    var frag = (e.link.anchor ? e.link.anchor + "&" : "") + "lang=" + lang;
-    return '<a href="' + h(e.link.url + "#" + frag) + '">' + h(tx.readMore(page)) + "</a>";
+    var href = e.link.url + (e.link.anchor ? "#" + e.link.anchor : "");
+    return '<a href="' + h(href) + '">' + h(tx.readMore(page)) + "</a>";
   }
 
   function badge(e) {
@@ -566,10 +493,10 @@
     return '<span class="kind"><span class="sw sw--' + e.kind + '" aria-hidden="true"></span>' + h(t().kinds[e.kind]) + "</span>";
   }
 
-  function extras(e, lang) {
+  function extras(e) {
     var tx = t();
-    var req = e["requires_" + lang] ? '<p class="upd-req"><span>' + h(tx.requires) + "</span>" + h(e["requires_" + lang]) + "</p>" : "";
-    var act = e["action_" + lang] ? '<p class="action" role="note"><strong>' + h(tx.action) + "</strong>" + h(e["action_" + lang]) + "</p>" : "";
+    var req = e.requires ? '<p class="upd-req"><span>' + h(tx.requires) + "</span>" + h(e.requires) + "</p>" : "";
+    var act = e.action ? '<p class="action" role="note"><strong>' + h(tx.action) + "</strong>" + h(e.action) + "</p>" : "";
     return req + act;
   }
 
@@ -579,24 +506,21 @@
 
   function entryCard(e) {
     var tx = t();
-    var lang = state.lang;
     var star = e.major ? '<span class="hl-mark">' + h(tx.highlight) + "</span>" : "";
-    return '<li class="upd' + (e.major ? " upd--major" : "") + '" style="--k:var(--k-' + e.kind + ')"><div class="upd-meta"><time datetime="' + e.date + '">' + h(fmtDate(e.n, lang)) + "</time>" +
+    return '<li class="upd' + (e.major ? " upd--major" : "") + '" style="--k:var(--k-' + e.kind + ')"><div class="upd-meta"><time datetime="' + e.date + '">' + h(fmtDate(e.n)) + "</time>" +
       kindLabel(e) + star + admTag(e) + badge(e) + "</div>" +
-      '<h3 class="upd-title">' + h(e["title_" + lang]) + '</h3><p class="upd-text">' + h(e["summary_" + lang]) + "</p>" + extras(e, lang) +
+      '<h3 class="upd-title">' + h(e.title) + '</h3><p class="upd-text">' + h(e.summary) + "</p>" + extras(e) +
       '<p class="upd-more">' + moreLink(e) + "</p></li>";
   }
 
   function entryRow(e) {
-    var lang = state.lang;
-    return '<li class="row" style="--k:var(--k-' + e.kind + ')"><div class="row-meta"><time datetime="' + e.date + '">' + h(fmtDate(e.n, lang, false)) + "</time>" + kindLabel(e) + admTag(e) + "</div>" +
-      '<div class="row-main"><h3 class="row-title">' + h(e["title_" + lang]) + '</h3><p class="row-text">' + h(e["summary_" + lang]) + " " + moreLink(e) + "</p>" + extras(e, lang) + "</div>" +
+    return '<li class="row" style="--k:var(--k-' + e.kind + ')"><div class="row-meta"><time datetime="' + e.date + '">' + h(fmtDate(e.n, false)) + "</time>" + kindLabel(e) + admTag(e) + "</div>" +
+      '<div class="row-main"><h3 class="row-title">' + h(e.title) + '</h3><p class="row-text">' + h(e.summary) + " " + moreLink(e) + "</p>" + extras(e) + "</div>" +
       '<div class="row-badge">' + badge(e) + "</div></li>";
   }
 
   function themeSection(id, items) {
     var tx = t();
-    var lang = state.lang;
     var p = PILLAR[id];
     var top = items.filter(isTop);
     var rest = items.filter(function (e) { return !isTop(e); });
@@ -611,17 +535,16 @@
         '<ul class="rows" id="rest-' + id + '"' + (open ? "" : " hidden") + ">" + rest.map(entryRow).join("") + "</ul></div>";
     }
     var hl = top.length;
-    return '<section class="theme-sec" aria-labelledby="th-' + id + '"><div class="theme-head"><h2 id="th-' + id + '">' + h(p[lang]) + "</h2>" + ui +
+    return '<section class="theme-sec" aria-labelledby="th-' + id + '"><div class="theme-head"><h2 id="th-' + id + '">' + h(p.name) + "</h2>" + ui +
       '<span class="theme-n">' + h(tx.themeCount(items.length)) + (hl && !state.hl ? " · " + h(tx.hlCount(hl)) : "") + '</span></div><div class="theme-body">' + body + "</div></section>";
   }
 
   function renderResults(from, to) {
     var tx = t();
-    var lang = state.lang;
     var inScope = D.entries.filter(function (e) { return e.n >= from && e.n <= to && themeOk(e); });
     var visible = inScope.filter(admOk);
     var matches = visible.filter(hlOk);
-    var hiddenAdm = state.adm ? 0 : inScope.filter(function (e) { return e.admin && !!e.action_en; }).length;
+    var hiddenAdm = state.adm ? 0 : inScope.filter(function (e) { return e.admin && !!e.action; }).length;
     var groups = {};
     var order = [];
     matches.forEach(function (e) {
@@ -638,8 +561,8 @@
     var notices = [];
     var outside = to < covStart || from > covEnd;
     if (!outside) {
-      if (from < covStart) notices.push(tx.before(fmtDate(covStart, lang)));
-      if (to > covEnd) notices.push(tx.after(fmtDate(covEnd, lang)));
+      if (from < covStart) notices.push(tx.before(fmtDate(covStart)));
+      if (to > covEnd) notices.push(tx.after(fmtDate(covEnd)));
     }
     els.notices.innerHTML = notices.map(function (n) { return '<p class="notice">' + h(n) + "</p>"; }).join("");
 
@@ -649,7 +572,7 @@
       if (!outside && !state.adm && inScope.length > visible.length) actions = '<button type="button" class="btn" data-act="adm">' + h(tx.admShow) + "</button>" + actions;
       if (!outside && state.hl && visible.length) actions = '<button type="button" class="btn" data-act="hl">' + h(tx.allUpdates) + "</button>" + actions;
       els.results.innerHTML = '<div class="empty"><p class="empty-h">' + h(outside ? tx.outsideH : tx.emptyH) + '</p><p class="empty-t">' +
-        h(outside ? tx.outsideT(fmtRange(covStart, covEnd, lang)) : tx.emptyT) + '</p><div class="empty-actions">' + actions + "</div></div>";
+        h(outside ? tx.outsideT(fmtRange(covStart, covEnd)) : tx.emptyT) + '</p><div class="empty-actions">' + actions + "</div></div>";
       els.results.querySelectorAll("[data-act]").forEach(function (b) {
         b.addEventListener("click", function () {
           var act = b.getAttribute("data-act");
@@ -668,7 +591,7 @@
     var tx = t();
     var r = resolve();
     var from = r[0], to = r[1];
-    els.interval.textContent = fmtRange(from, to, state.lang);
+    els.interval.textContent = fmtRange(from, to);
     els.days.textContent = tx.days(to - from + 1);
     if (document.activeElement !== els.from) els.from.value = ds(from);
     if (document.activeElement !== els.to) els.to.value = ds(to);
@@ -683,30 +606,6 @@
     renderResults(from, to);
     if (commit) writeHash();
   }
-
-  function applyLang() {
-    var lang = state.lang;
-    document.documentElement.lang = lang;
-    document.title = L[lang].title + " · Agnes";
-    document.querySelectorAll("[data-l]").forEach(function (el) { el.hidden = el.getAttribute("data-l") !== lang; });
-    document.querySelectorAll("[data-set-lang]").forEach(function (b) {
-      b.setAttribute("aria-pressed", String(b.getAttribute("data-set-lang") === lang));
-    });
-    document.querySelectorAll("a[data-xbase]").forEach(function (a) {
-      a.setAttribute("href", a.getAttribute("data-xbase") + "#lang=" + lang);
-    });
-    buildPanel();
-  }
-
-  document.querySelectorAll("[data-set-lang]").forEach(function (b) {
-    b.addEventListener("click", function () {
-      var lang = b.getAttribute("data-set-lang");
-      if (lang === state.lang) return;
-      state.lang = lang;
-      applyLang();
-      update(true);
-    });
-  });
 
   app.addEventListener("click", function (ev) {
     var b = ev.target.closest(".rest-toggle");
@@ -728,14 +627,12 @@
   });
 
   window.addEventListener("hashchange", function () {
-    var prevLang = state.lang;
     readHash();
-    if (state.lang !== prevLang) applyLang();
     update(false);
   });
 
   readHash();
-  applyLang();
+  buildPanel();
   update(true);
   app.setAttribute("aria-busy", "false");
 })();

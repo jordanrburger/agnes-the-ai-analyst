@@ -63,7 +63,7 @@ coding agent. `–` = not applicable.
 
 1. Header differs from the set: `> **In Agnes:** Memory, Collections` sits
    above the tagline. Use the p01 form (tagline, then `**In the product:**`,
-   then `**Status:**`), in both languages (`V produktu`).
+   then `**Status:**`), in both languages.
 2. Status line "Available; document facts, SharePoint and personal memory:
    Admin turns on" is a third phrasing of a mixed page. Use the p05 form:
    "Available · each capability below carries its own badge".
@@ -177,8 +177,7 @@ cleanup. Gaps are the t fixes above (feature map, run lifecycle, unattended
 approvals).
 
 **Consistency across languages.** Canonical CS headings, ids `{#why}` …
-`{#more}`, CS badges (`Dostupné`, `Zapíná admin`, `Experimentální`) and the
-divider "Níže: pro vývojáře" are present on all feature pages. Czech prose in
-p05 and p11 is natural and uses vykání consistently. The CS header label
-mirrors the EN inconsistency (`V Agnes` on p04, p06, p07, p08; `V produktu`
-elsewhere); fix both together.
+`{#more}`, the Czech badge labels and the Czech builder divider are present on
+all feature pages. Czech prose in p05 and p11 is natural and uses the formal
+"you" consistently. The CS header label mirrors the EN inconsistency ("In
+Agnes" on p04, p06, p07, p08; "In the product" elsewhere); fix both together.

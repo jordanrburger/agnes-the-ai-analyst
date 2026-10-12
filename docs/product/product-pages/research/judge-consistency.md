@@ -6,12 +6,12 @@ Mechanical checks over all 26 files in pages/. Passed with zero findings: H1 per
 
 | file | line | rule | problem | fix |
 |---|---|---|---|---|
-| p01-ask-agnes.cs.md | 35,39,44,49,54,58,65,69,73,77,81 | 2 badge format | All 11 cards use an en dash: `· Zapíná admin – text`; spec is `· Badge — text` (em dash) | Replace ` – ` after badge with ` — ` |
+| p01-ask-agnes.cs.md | 35,39,44,49,54,58,65,69,73,77,81 | 2 badge format | All 11 cards use an en dash: `· <Admin turns on, Czech label> – text`; spec is `· Badge — text` (em dash) | Replace ` – ` after badge with ` — ` |
 | p09-your-tools.cs.md | 33,38,44,48,55,59 | 2 badge format | Same en dash on all 6 cards | Replace with em dash |
 | p04-company-knowledge.en/cs.md | 7 | 2 status | Status line is `Available; document facts, SharePoint and personal memory: Admin turns on` (CS likewise) - not one allowed badge | Use `> **Status:** Available` (cards carry their own badges) or put the mixed note in a `Requires:` line |
 | p05-agents.en/cs.md | 6 | 2 status | `Available · each capability below carries its own badge` - extra wording | `> **Status:** Available`; drop the remark |
 | p10-governance.en/cs.md | 5 | 2 status | `Available · some controls Admin turns on (marked on each card)` | `> **Status:** Available` |
-| p11-agent-wallet.en/cs.md | 6 | 2 status | `Experimental — off by default and still changing` (CS: `Experimentální — ve výchozím...`) | `> **Status:** Experimental`; move the explanation into a `Requires:` line |
+| p11-agent-wallet.en/cs.md | 6 | 2 status | `Experimental — off by default and still changing` (CS likewise, in Czech: `Experimental — off by default...`) | `> **Status:** Experimental`; move the explanation into a `Requires:` line |
 | p01-ask-agnes.en.md | 42 (cs 44) | 6 badge consistency | "Use the official definitions" is `Admin turns on`; the same capability on p03 (lines 34, 46) and p09 (37) is `Available`. Body text on p01 even says definitions exist on every instance | Make it `Available` and keep "needs web chat on" as a Requires note |
 | p00-front.en.md / p04 | 23 vs p04 status | 6 badge consistency | p00 card for p04 says `Available`, p04 Status line is a mixed string (see above) | Resolved when p04 status becomes plain `Available` |
 | p05-agents.en.md | 75 | 6 / REVISION §2 | "Start from another system" badge `Admin turns on` but body says "Set up by your operator" and T table says `editable=False` (operator only) | Add `**Requires:** set up by your operator`; check badge wording stays `Admin turns on` as on p10 Telegram |
@@ -20,7 +20,7 @@ Mechanical checks over all 26 files in pages/. Passed with zero findings: H1 per
 | p02 en/cs (2 vs 3 Requires), p03 (3 vs 4), p04 (1 vs 2), p08 (1 vs 2) | - | 8 parity | EN has one fewer `Requires:` line than CS (difference 1, below threshold) | Check whether CS added a line the EN lacks |
 | p03 en/cs | 146 | 9 hostnames | `ossie.apache.org` external link | acceptable (public standard); no change |
 | p06, p07, p02, p03 en/cs | various | 5 links | `/documentation/...` links (finding-data, connect-bigquery-account, cli-and-claude-code, metrics-and-definitions, artifacts, notifications, chats, data-apps) are instance paths, not page slugs | Intentional; confirm the pages exist in app/user_docs |
-| perm scan (rule 7) | - | 7 | 32 hits for "directly"/"přímo"/"same access"/"never exceed". All reviewed: agent "granted directly by an admin" matches §3 exception (p01 151, p02 122, p05 129/170, p10 34, T 358); the rest are non-permission uses (call validator directly, Anthropic directly, p11 185 "spend never exceeds a limit" = wallet limit). p09 en 134 caption "same access check" is a gate, not an access claim | No contradiction found |
+| perm scan (rule 7) | - | 7 | 32 hits for "directly" (and its Czech equivalent)/"same access"/"never exceed". All reviewed: agent "granted directly by an admin" matches §3 exception (p01 151, p02 122, p05 129/170, p10 34, T 358); the rest are non-permission uses (call validator directly, Anthropic directly, p11 185 "spend never exceeds a limit" = wallet limit). p09 en 134 caption "same access check" is a gate, not an access claim | No contradiction found |
 
 ## Feature -> badge table (EN)
 

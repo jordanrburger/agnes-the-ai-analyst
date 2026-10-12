@@ -15,11 +15,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Chat asks before running risky commands",
-      "title_cs": "Chat se zeptá, než spustí rizikový příkaz",
       "summary_en": "Before the agent runs a risky command, the chat shows Allow once, Allow for session or Deny. Silence or Stop counts as Deny, and every decision is audited. Since 1 Sep connected tools that change data ask too, unless an admin pre-approved them.",
-      "summary_cs": "Než agent spustí rizikový příkaz, chat nabídne Allow once, Allow for session nebo Deny. Ticho nebo Stop znamená zamítnutí a každé rozhodnutí se zapíše do auditu. Od 1. září se ptají i připojené nástroje, které mění data, pokud je administrátor předem neschválil.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -64,11 +61,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Connect your own account to a company tool with one button",
-      "title_cs": "Připojte svůj účet k firemnímu nástroji jedním tlačítkem",
       "summary_en": "For tool servers an admin set up with sign-in, My connections now shows Connect and Disconnect instead of asking you to paste a token. Agnes then uses your own account, so you see only what you may see there.",
-      "summary_cs": "U nástrojových serverů, které administrátor nastavil s přihlášením, teď My connections nabízí Connect a Disconnect místo vkládání tokenu. Agnes pak používá váš vlastní účet, takže uvidíte jen to, co tam smíte vidět.",
       "requires_en": "An admin registers the tool server with sign-in.",
-      "requires_cs": "Administrátor zaregistruje nástrojový server s přihlášením.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -93,9 +87,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Build a skill, plugin or shareable agent in one builder and keep it private",
-      "title_cs": "Skill, plugin nebo sdílitelného agenta vytvoříte v jednom editoru a můžete ho nechat soukromý",
       "summary_en": "The builder starts by asking what you are making, lets you write the text or upload a Markdown file, and saves straight to your Library as Private or for everyone. A private item can still go into your own stack, and unfinished drafts show up in the Library.",
-      "summary_cs": "Editor se nejdřív zeptá, co vytváříte, dovolí text napsat nebo nahrát soubor Markdown a uloží výsledek rovnou do knihovny jako soukromý nebo pro všechny. Soukromou položku si i tak můžete přidat do svého stacku a rozpracované koncepty najdete v knihovně.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -140,9 +132,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "See who stands behind every skill, plugin and agent",
-      "title_cs": "U každého skillu, pluginu a agenta vidíte, kdo za ním stojí",
       "summary_en": "Cards and detail pages name who published each skill, plugin or agent: a colleague, or your organization with an Organization mark. Unchecked contributions carry a Community mark, and an admin can turn on verification that adds a Verified check.",
-      "summary_cs": "Karty a detaily uvádějí, kdo skill, plugin nebo agenta publikoval: kolega, nebo organizace se značkou Organization. Neověřené příspěvky nesou značku Community a administrátor může zapnout ověřování, které přidá značku Verified.",
       "link": "p08-skills-and-plugins#controls",
       "source_refs": [
         {
@@ -182,9 +172,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Share files and collections you uploaded with your groups",
-      "title_cs": "Nahrané soubory a kolekce můžete sdílet se svými skupinami",
       "summary_en": "Owners can now share what they uploaded with groups they belong to or with everyone, and make it private again, without asking an admin. The sharing badge in the Library is the control.",
-      "summary_cs": "Vlastník teď může nahraný obsah sdílet se skupinami, jejichž je členem, nebo se všemi a zase ho vrátit do soukromí, aniž by žádal administrátora. Ovládá se to přímo štítkem sdílení v knihovně.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -209,9 +197,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Files you upload are kept, previewable and, for spreadsheets, queryable",
-      "title_cs": "Nahrané soubory zůstanou uložené, jdou zobrazit a tabulky se dají dotazovat",
       "summary_en": "Documents and images you drop into chat are saved to your Library and searchable. Common formats open in a preview, dropping one file onto another makes a new collection, and an uploaded spreadsheet becomes a table you and the people you share it with can query.",
-      "summary_cs": "Dokumenty a obrázky vložené do chatu se uloží do Library a dají se vyhledat. Běžné formáty se otevřou v náhledu, přetažením jednoho souboru na druhý vznikne nová kolekce a nahraná tabulka se stane datovou tabulkou, na kterou se můžete dotazovat vy i ti, s nimiž ji sdílíte.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -240,8 +226,7 @@
           "quote": "**A table created from an uploaded file could not be reached through the Data Package that contained it.** `can_access_t"
         }
       ],
-      "requires_en": "Uploading through chat needs web chat, which an admin turns on.",
-      "requires_cs": "Nahrávání přes chat vyžaduje webový chat, který zapíná administrátor."
+      "requires_en": "Uploading through chat needs web chat, which an admin turns on."
     },
     {
       "id": "2026-08-08-agnes-global",
@@ -253,9 +238,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Use Agnes skills and data in every repository, not just one workspace",
-      "title_cs": "Skilly a data z Agnes v každém repozitáři, ne jen v jednom pracovním prostoru",
       "summary_en": "agnes global enable installs your stack's plugins, the Agnes tool server and its data rules for Claude Code at user level, so they work in any repository, and keeps them up to date. agnes global disable removes them.",
-      "summary_cs": "Příkaz agnes global enable nainstaluje pluginy z vašeho stacku, nástrojový server Agnes a pravidla pro práci s daty do Claude Code na úrovni uživatele, takže fungují v každém repozitáři, a udržuje je aktuální. Příkaz agnes global disable je odebere.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -276,12 +259,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "agnes pull outside a workspace stops instead of creating folders",
-      "title_cs": "agnes pull mimo pracovní prostor skončí místo zakládání složek",
       "summary_en": "Run outside a workspace, agnes pull no longer creates a data tree in whatever folder you are in; it stops with a hint. Data commands run elsewhere use the workspace set up by agnes init.",
-      "summary_cs": "Spuštěný mimo pracovní prostor už agnes pull nezakládá datovou strukturu v aktuální složce, ale skončí s nápovědou. Datové příkazy spuštěné jinde použijí pracovní prostor nastavený příkazem agnes init.",
       "action_required": true,
       "action_en": "Scripts and CI jobs that run a bare agnes pull must set AGNES_LOCAL_DIR or pass --workspace.",
-      "action_cs": "Skripty a CI úlohy, které spouštějí samotné agnes pull, musí nastavit AGNES_LOCAL_DIR nebo předat --workspace.",
       "link": "p09-your-tools#how",
       "source_refs": [
         {
@@ -306,11 +286,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Get charts and diagrams back in chat",
-      "title_cs": "Grafy a diagramy přímo v chatu",
       "summary_en": "Ask for a metric over time and the answer shows a chart. Since 12 Aug, questions about structure, such as how tables relate, get a diagram, and since 4 Sep a diagram can be enlarged, copied or saved.",
-      "summary_cs": "Zeptejte se na metriku v čase a odpověď ukáže graf. Od 12. srpna chat na otázky o struktuře, třeba jak spolu souvisejí tabulky, kreslí diagram a od 4. září jde diagram zvětšit, zkopírovat nebo uložit.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -350,11 +327,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Every chat answer lists its sources, checked against what it ran",
-      "title_cs": "Každá odpověď v chatu uvádí zdroje ověřené proti tomu, co skutečně spustila",
       "summary_en": "Answers end with the tables, metrics, documents and terms they relied on, and Agnes marks any it never actually queried as unverified. Since September each source is a link that opens beside the chat.",
-      "summary_cs": "Odpověď končí seznamem tabulek, metrik, dokumentů a pojmů, ze kterých vychází, a Agnes označí jako neověřené ty, na které se ve skutečnosti nedotázala. Od září je každý zdroj odkaz, který se otevře vedle chatu.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -424,11 +398,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Build and deploy a data app from a chat conversation",
-      "title_cs": "Datovou aplikaci vytvoříte a nasadíte přímo z konverzace v chatu",
       "summary_en": "The chat agent can now create a hosted app, write its code and deploy it from a conversation, and the app reads company data as intended. Since 14 Aug the app also appears in your Library.",
-      "summary_cs": "Agent v chatu teď umí vytvořit hostovanou aplikaci, napsat její kód a nasadit ji přímo z konverzace; aplikace čte firemní data tak, jak má. Od 14. srpna se aplikace objeví i ve vaší Library.",
       "requires_en": "Hosted data apps and web chat, which an admin turns on.",
-      "requires_cs": "Hostované datové aplikace a webový chat, které zapíná administrátor.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -478,11 +449,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Let the chat agent use a connected Keboola project's own tools",
-      "title_cs": "Chatovací agent může používat nástroje připojeného projektu Keboola",
       "summary_en": "With one switch on a connected Keboola project, the chat agent gets that project's native tools, such as SQL and table search, and an admin can grant or revoke the whole tool set for a group in one step. Tool calls also respond much faster.",
-      "summary_cs": "Jedním přepínačem u připojeného projektu Keboola dostane chatovací agent nativní nástroje projektu, například SQL a vyhledávání tabulek, a administrátor může celou sadu nástrojů skupině přidělit nebo odebrat najednou. Volání nástrojů jsou navíc výrazně rychlejší.",
       "requires_en": "Web chat and a connected Keboola project, both turned on by an admin.",
-      "requires_cs": "Webový chat a připojený projekt Keboola; obojí zapíná administrátor.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -522,9 +490,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Closed two ways around table access rules",
-      "title_cs": "Uzavřeny dvě cesty, jak obejít pravidla přístupu k tabulkám",
       "summary_en": "Tables marked to stay on the server could still be downloaded whole by anyone allowed to query them, and a query written as a computed string could read tables the caller was never granted. Both are now refused on the server.",
-      "summary_cs": "Tabulky označené, že mají zůstat na serveru, šlo přesto celé stáhnout každému, kdo se na ně smí dotazovat, a dotaz zapsaný jako skládaný řetězec mohl číst tabulky, ke kterým volající nemá oprávnění. Obojí server teď odmítne.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -554,9 +520,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Admins add and share data in one guided flow, and see who actually has it",
-      "title_cs": "Administrátor přidá a nasdílí data v jednom průvodci a vidí, kdo je skutečně má",
       "summary_en": "Add data walks through connect, choose tables, bundle into a package and share. Each data package has its own page with tables and sharing, plus how many people have the data on their machine, and the admin overview flags tables in no package and packages shared with nobody.",
-      "summary_cs": "Průvodce Add data vede krokem připojení, výběru tabulek, sestavení balíčku a sdílení. Každý datový balíček má vlastní stránku s tabulkami a sdílením i s počtem lidí, kteří data skutečně mají v počítači, a přehled pro administrátory upozorní na tabulky mimo balíčky a balíčky nesdílené s nikým.",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -606,11 +570,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Jira data keeps long comment threads and no longer drops a month",
-      "title_cs": "Data z Jiry udrží dlouhá vlákna komentářů a už neztratí celý měsíc",
       "summary_en": "Tickets with more than 100 comments keep all of them, and tickets join organizations by id. Since 17 Aug a month that fails to load no longer deletes its stored history; since 18 Aug comments show whether they were public or internal, and since 19 Aug the oldest comments are fetched correctly.",
-      "summary_cs": "Tikety s více než 100 komentáři si je ponechají všechny a k organizacím se připojují podle id. Od 17. srpna měsíc, který se nenačte, už nesmaže uloženou historii; od 18. srpna komentáře ukazují, zda byly veřejné či interní, a od 19. srpna se správně stahují i nejstarší komentáře.",
       "requires_en": "An admin connects Jira.",
-      "requires_cs": "Administrátor připojí Jiru.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -665,9 +626,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Admins can see exactly what one person can reach, and why",
-      "title_cs": "Administrátor vidí, k čemu přesně se konkrétní člověk dostane a proč",
       "summary_en": "Simulate a person on the Access page walks from a person's groups to each grant and names the data packages they cannot use, with a link to share a missing one. Since 20 Aug it also shows what their Library contains.",
-      "summary_cs": "Simulate a person na stránce Access projde od skupin člověka ke každému oprávnění a vyjmenuje datové balíčky, které použít nemůže, s odkazem, jak chybějící nasdílet. Od 20. srpna ukáže i to, co obsahuje jeho Library.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -702,11 +661,8 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Bring Databricks data into Agnes, copied or queried live",
-      "title_cs": "Data z Databricks v Agnes, jako kopie nebo dotazovaná živě",
       "summary_en": "An admin connects a Databricks SQL warehouse and registers tables or SQL, refreshed on a schedule or, since 17 August, queried live in the warehouse. Unity Catalog metric views arrive as business metrics.",
-      "summary_cs": "Administrátor připojí Databricks SQL warehouse a zaregistruje tabulky nebo SQL dotazy, které se obnovují podle plánu, nebo se od 17. srpna dotazují živě přímo ve warehouse. Metric views z Unity Catalogu se objeví jako byznysové metriky.",
       "requires_en": "An admin connects a Databricks SQL warehouse.",
-      "requires_cs": "Administrátor připojí Databricks SQL warehouse.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -751,9 +707,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Bring business definitions from git or an upload, later also Snowflake and Databricks",
-      "title_cs": "Byznysové definice z gitu nebo souboru, později i ze Snowflaku a Databricks",
       "summary_en": "Metrics, glossary and dataset descriptions are kept in an open format that admins load from a git repository or an upload and can export again. Snowflake semantic views followed on 19 Aug, Databricks metric views on 28 Aug, and a 6-hourly refresh of every source on 1 Sep.",
-      "summary_cs": "Metriky, glosář a popisy datasetů se ukládají v otevřeném formátu; administrátor je načte z git repozitáře nebo souboru a může je zase exportovat. Sémantické pohledy Snowflaku přibyly 19. srpna, metric views Databricks 28. srpna a obnova všech zdrojů každých 6 hodin 1. září.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -813,9 +767,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Agnes has one new layout: a left rail with Chat, Library and Agents",
-      "title_cs": "Agnes má jedno nové rozvržení: levý panel s chatem, knihovnou a agenty",
       "summary_en": "Every instance now uses the redesigned look. The left rail leads to New chat, Library and Agents; Chats lists, searches, pins and renames your conversations; the Library holds everything you can use. Old pages such as the dashboard and My Stack redirect, so bookmarks keep working.",
-      "summary_cs": "Všechny instance teď používají nový vzhled. Levý panel vede na New chat, Library a Agents; stránka Chats umí konverzace vyhledat, připnout a přejmenovat; v knihovně najdete vše, co smíte používat. Staré stránky jako dashboard nebo My Stack přesměrují jinam, takže záložky dál fungují.",
       "link": "p01-ask-agnes#looks",
       "source_refs": [
         {
@@ -875,9 +827,7 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Sign in with Keboola, and choose which sign-in methods an instance offers",
-      "title_cs": "Přihlášení přes Keboola a volba nabízených způsobů přihlášení",
       "summary_en": "People can sign in with their Keboola account and are set up on first login. Optionally, every Keboola project they can reach is connected automatically with matching groups. Admins can also limit which sign-in methods the login page offers.",
-      "summary_cs": "Lidé se mohou přihlásit účtem Keboola a při prvním přihlášení se jim účet sám založí. Volitelně se automaticky připojí všechny projekty Keboola, ke kterým mají přístup, i s odpovídajícími skupinami. Administrátor také může omezit, jaké způsoby přihlášení přihlašovací stránka nabízí.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -912,12 +862,9 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Data shared with your groups is ready to use without subscribing",
-      "title_cs": "Data sdílená s vašimi skupinami můžete používat bez přihlašování k odběru",
       "summary_en": "A data package or memory domain granted to one of your groups is now part of your stack immediately. Subscribing only decides whether the command line keeps a local copy. Admins can keep the old subscribe model with one setting.",
-      "summary_cs": "Datový balíček nebo paměťová doména sdílená s některou z vašich skupin je teď ve vašem stacku hned. Přihlášení k odběru už rozhoduje jen o tom, jestli si příkazová řádka drží lokální kopii. Administrátor může jedním nastavením ponechat původní model s odběrem.",
       "action_required": true,
       "action_en": "Admins: analysts' next pull may download packages nobody subscribed to, so plan for disk space, or set features.stack_auto_membership to false before upgrading.",
-      "action_cs": "Administrátoři: další stažení dat u analytiků může stáhnout i balíčky, k jejichž odběru se nikdo nepřihlásil. Počítejte s místem na disku, nebo před aktualizací nastavte features.stack_auto_membership na false.",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -947,11 +894,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Show each person only their rows and columns of a table",
-      "title_cs": "Každý uvidí v tabulce jen své řádky a sloupce",
       "summary_en": "An admin can attach one SQL rule to a table kept on the server, filtering rows and masking columns by who is asking. It applies to queries, previews, snapshots, schema and connected AI tools, and every filtered answer says it was filtered.",
-      "summary_cs": "Administrátor může k tabulce, která zůstává na serveru, připojit jedno pravidlo v SQL, které podle tazatele filtruje řádky a maskuje sloupce. Platí pro dotazy, náhledy, snapshoty, schéma i připojené AI nástroje a každá filtrovaná odpověď to přizná.",
       "requires_en": "Row and column policies, which an admin turns on.",
-      "requires_cs": "Pravidla pro řádky a sloupce, která zapíná administrátor.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -991,11 +935,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Sign in with a Microsoft work account, with Entra groups",
-      "title_cs": "Přihlášení pracovním účtem Microsoft, včetně skupin z Entra",
       "summary_en": "People can sign in with a Microsoft Entra ID work account of one organization; personal Microsoft accounts are refused. Since 30 August their Entra groups can also become Agnes groups at each sign-in.",
-      "summary_cs": "Lidé se mohou přihlásit pracovním účtem Microsoft Entra ID jedné organizace; osobní účty Microsoft jsou odmítnuty. Od 30. srpna se jejich skupiny z Entra mohou při každém přihlášení promítnout do skupin v Agnes.",
       "requires_en": "Your operator registers Agnes in your Microsoft tenant; group sync is turned on separately.",
-      "requires_cs": "Provozovatel zaregistruje Agnes ve vašem tenantu Microsoft; synchronizace skupin se zapíná zvlášť.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -1025,11 +966,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Chat with an agent you built",
-      "title_cs": "Chatujte s agentem, kterého jste si vytvořili",
       "summary_en": "A Chat button on each agent card opens a conversation that runs as that agent, with its role, instructions and data limits. From 20 August a picker under the chat box lets you choose the agent before you start, and the agent introduces itself.",
-      "summary_cs": "Tlačítko Chat na kartě agenta otevře konverzaci, ve které odpovídá právě tento agent, s jeho rolí, pokyny a omezením přístupu k datům. Od 20. srpna můžete agenta vybrat i v nabídce pod polem pro zprávu ještě před začátkem a agent se vám představí.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -1099,9 +1037,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Browse your business definitions, on one Definitions page since 3 Sep",
-      "title_cs": "Procházejte byznysové definice, od 3. září na jedné stránce Definitions",
       "summary_en": "You can browse every semantic model you may read. Since 3 Sep this is the Definitions page, with tabs for models, metrics and glossary, one search across them and a shareable link for every view; a metric names the model that defines it.",
-      "summary_cs": "Můžete procházet každý sémantický model, který smíte číst. Od 3. září je to stránka Definitions se záložkami pro modely, metriky a glosář, jedním vyhledáváním napříč nimi a odkazem ke sdílení pro každý pohled; u metriky je vidět model, který ji definuje.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -1146,9 +1082,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Run an agent on a schedule",
-      "title_cs": "Spouštějte agenta podle plánu",
       "summary_en": "An agent can hold up to 20 schedules: every few minutes or hours, daily at set times, or a cron expression. From 19 August the agent builder has a Schedules section with on/off switches, last run and an option to start from a skill.",
-      "summary_cs": "Agent může mít až 20 plánů: každých pár minut či hodin, denně v daný čas nebo podle výrazu cron. Od 19. srpna má editor agenta sekci Schedules s vypínačem, posledním spuštěním a možností začít ze skillu.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -1173,11 +1107,8 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Connect Snowflake as a data source",
-      "title_cs": "Připojte Snowflake jako zdroj dat",
       "summary_en": "An admin can connect a Snowflake account in Add data source and register its tables as live tables (queried in Snowflake) or as scheduled copies. Since 20 Aug the wizard also lets the admin browse the account's schemas and tables.",
-      "summary_cs": "Administrátor může v Add data source připojit účet Snowflake a zaregistrovat jeho tabulky jako živé (dotazy běží ve Snowflake) nebo jako pravidelně obnovované kopie. Od 20. srpna lze v průvodci procházet i schémata a tabulky účtu.",
       "requires_en": "An admin connects the Snowflake account and grants the tables through data packages.",
-      "requires_cs": "Administrátor připojí účet Snowflake a zpřístupní tabulky přes datové balíčky.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -1212,11 +1143,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Protect rows and columns without writing SQL",
-      "title_cs": "Chraňte řádky a sloupce bez psaní SQL",
       "summary_en": "The table access policy editor has a Builder: choose per column to show, hide, blank, pseudonymize or reveal it to a group, add rules for who sees which rows, and compare before and after. From 20 August a policy also covers every other registration of the same source.",
-      "summary_cs": "Editor pravidel přístupu k tabulce má Builder: u každého sloupce zvolíte, zda ho zobrazit, skrýt, vyprázdnit, pseudonymizovat nebo odhalit jen skupině, přidáte pravidla, kdo vidí které řádky, a porovnáte stav před a po. Od 20. srpna pravidlo chrání i každou další registraci stejného zdroje.",
       "requires_en": "Row and column policies, which an admin turns on.",
-      "requires_cs": "Pravidla pro řádky a sloupce, která zapíná administrátor.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -1251,11 +1179,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Check a data query against your agreed business definitions",
-      "title_cs": "Ověřte datový dotaz proti dohodnutým byznysovým definicím",
       "summary_en": "You or your agent can check a query against the business definitions from the command line, the API or the AI connector. A warning means the query breaks an agreed rule, for example joins tables the wrong way, or uses a metric that cannot run where you plan to run it.",
-      "summary_cs": "Vy nebo váš agent můžete ověřit dotaz proti byznysovým definicím z příkazové řádky, přes API nebo AI konektor. Varování znamená, že dotaz porušuje dohodnuté pravidlo, například spojuje tabulky nesprávně, nebo používá metriku, která tam, kde ji chcete spustit, nepoběží.",
       "requires_en": "A semantic model that records such rules.",
-      "requires_cs": "Sémantický model, který taková pravidla obsahuje.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -1280,9 +1205,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Set up your Claude Code workspace with one command",
-      "title_cs": "Nastavte pracovní prostor pro Claude Code jedním příkazem",
       "summary_en": "agnes onboard installs and checks an analyst workspace end to end: it refuses unsafe folders, pulls data, adds your plugins, runs diagnostics and lists the tool connections on offer. The setup prompt you paste into Claude Code shrank about six times.",
-      "summary_cs": "Příkaz agnes onboard nainstaluje a ověří analytický pracovní prostor od začátku do konce: odmítne nevhodné složky, stáhne data, přidá vaše pluginy, spustí diagnostiku a vypíše nabízená připojení nástrojů. Instalační prompt, který vkládáte do Claude Code, se zmenšil zhruba šestkrát.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -1317,9 +1240,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Connect outside tools per group, including tools that change data",
-      "title_cs": "Externí nástroje pro jednotlivé skupiny, včetně těch, které mění data",
       "summary_en": "Admins can allow a connected tool that changes data for a specific group. Since 30 Aug they register a tool server in a guided builder that checks the connection first and show or hide it per group; since 31 Aug tools that change data arrive switched off.",
-      "summary_cs": "Administrátor může konkrétní skupině povolit připojený nástroj, který mění data. Od 30. srpna registruje nástrojový server v průvodci, který nejdřív ověří spojení, a zobrazí nebo skryje ho jednotlivým skupinám; od 31. srpna přicházejí nástroje měnící data vypnuté.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -1364,11 +1285,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Let an agent answer in a Slack channel",
-      "title_cs": "Nechte agenta odpovídat ve slackovém kanálu",
       "summary_en": "A Slack channel can be bound to an agent; mentions of the Agnes bot there are answered by that agent, running under its owner's identity, instructions, access and budget. Channel members authorized to use Agnes can continue the thread.",
-      "summary_cs": "Slackový kanál lze svázat s agentem; zmínky bota Agnes v něm pak vyřizuje tento agent pod identitou svého vlastníka, s jeho pokyny, přístupem a rozpočtem. Ve vlákně mohou pokračovat členové kanálu, kteří smějí Agnes používat.",
       "requires_en": "The Agnes Slack app installed by an admin.",
-      "requires_cs": "Aplikace Agnes ve Slacku, kterou nainstaluje administrátor.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -1388,9 +1306,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "See why you have data, and ask for what you lack",
-      "title_cs": "Zjistěte, proč data máte, a požádejte o ta, která chybí",
       "summary_en": "Opening data that exists but is not shared with you now says so and offers Copy request for your admin. From 31 August, items in your Library also show which of your groups gave you access.",
-      "summary_cs": "Když otevřete data, která existují, ale nejsou s vámi sdílená, Agnes to řekne a nabídne Copy request for your admin. Od 31. srpna položky v Library ukazují i to, která z vašich skupin vám přístup dala.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -1420,9 +1336,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Catalog and Marketplace move into one Library",
-      "title_cs": "Katalog a Marketplace se spojily do jedné Library",
       "summary_en": "The separate Catalog and Marketplace pages were folded into the Library, one place for data, documents, skills and plugins; old links redirect. Since 30 August it has two tabs, Knowledge and Capabilities.",
-      "summary_cs": "Samostatné stránky Catalog a Marketplace se spojily do Library, jednoho místa pro data, dokumenty, skills a pluginy; staré odkazy přesměrují. Od 30. srpna má dvě záložky, Knowledge a Capabilities.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -1462,9 +1376,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "An agent now stays within the data you attach to it",
-      "title_cs": "Agent teď zůstane jen u dat, která mu přidělíte",
       "summary_en": "An agent built on the Agents page could read everything its owner could, regardless of the data packages picked for it. It is now limited to what the page shows. Existing agents were converted automatically, which may narrow what some of them can reach.",
-      "summary_cs": "Agent vytvořený na stránce Agents mohl číst vše, co jeho vlastník, bez ohledu na vybrané datové balíčky. Teď je omezený na to, co stránka ukazuje. Stávající agenti se převedli automaticky, takže některým se může dosah zúžit.",
       "link": "p05-agents#controls",
       "source_refs": [
         {
@@ -1495,12 +1407,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Audit records are kept for one year by default",
-      "title_cs": "Auditní záznamy se standardně uchovávají jeden rok",
       "summary_en": "The audit log now has a retention period: records older than 365 days are deleted daily. Admins can change the period or keep records forever. Since 28 Aug other history, such as sync and model usage, can optionally be pruned too.",
-      "summary_cs": "Auditní log má nově dobu uchování: záznamy starší než 365 dní se denně mažou. Administrátoři mohou dobu změnit, nebo záznamy uchovávat navždy. Od 28. srpna lze volitelně promazávat i další historii, třeba synchronizací a využití modelů.",
       "action_required": true,
       "action_en": "If you must keep audit records longer than a year, set audit.retention_days (0 keeps them forever).",
-      "action_cs": "Pokud musíte auditní záznamy uchovávat déle než rok, nastavte audit.retention_days (0 je uchová navždy).",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -1525,11 +1434,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Skills from your plugins work in the web chat",
-      "title_cs": "Skills z vašich pluginů fungují ve webovém chatu",
       "summary_en": "Picking a skill with / in the web chat used to answer \"Unknown command\" because plugins in your stack never reached the chat. They now arrive whole, including plugins kept at the root of a repository and helper programs that must stay executable.",
-      "summary_cs": "Výběr skillu přes / ve webovém chatu dřív končil hláškou „Unknown command“, protože pluginy z vašeho stacku se do chatu nedostaly. Teď dorazí celé, včetně pluginů uložených v kořeni repozitáře a pomocných programů, které musí zůstat spustitelné.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -1560,12 +1466,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Email sign-in links are off unless an admin lists them",
-      "title_cs": "Přihlašovací odkazy e-mailem jsou vypnuté, pokud je administrátor nezapne",
       "summary_en": "The login page no longer offers sign-in links by email by default, because mail scanners could use up a link before the person clicked it. From 29 August, a first link requested from an allowed domain creates the account instead of silently sending nothing.",
-      "summary_cs": "Přihlašovací stránka už standardně nenabízí přihlášení odkazem z e-mailu, protože poštovní skenery mohly odkaz spotřebovat dřív, než na něj člověk klikl. Od 29. srpna první žádost o odkaz z povolené domény vytvoří účet, místo aby se potichu nic neodeslalo.",
       "action_required": true,
       "action_en": "Admins whose users sign in by emailed link must add email to auth.providers to keep offering it.",
-      "action_cs": "Administrátoři, jejichž uživatelé se přihlašují odkazem z e-mailu, musí přidat email do auth.providers, aby tato možnost zůstala.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -1590,9 +1493,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Propose a definition from a conversation",
-      "title_cs": "Navrhněte definici přímo z konverzace",
       "summary_en": "A definition agreed in conversation can be submitted to the semantic layer. An admin's submission is stored right away; anyone else's waits for an admin to approve it.",
-      "summary_cs": "Definici dohodnutou v konverzaci lze odeslat do sémantické vrstvy. Návrh administrátora se uloží hned, návrh kohokoli jiného čeká na schválení administrátorem.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -1613,14 +1514,10 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Data apps run on their own web address by default",
-      "title_cs": "Datové aplikace standardně běží na vlastní webové adrese",
       "summary_en": "For safety, hosted data apps are no longer served on the main Agnes address unless an operator allows it; each app gets its own address, with automatic certificates and sign-in that returns to the app. From 30 August an app's own credential reaches only the data and catalog functions apps need.",
-      "summary_cs": "Kvůli bezpečnosti se hostované datové aplikace už neservírují na hlavní adrese Agnes, pokud to provozovatel výslovně nepovolí; každá aplikace má vlastní adresu s automatickými certifikáty a přihlášení vrátí uživatele zpět do aplikace. Od 30. srpna dosáhne vlastní přihlašovací údaj aplikace jen na data a katalog, které aplikace potřebují.",
       "requires_en": "Hosted data apps, which an admin turns on.",
-      "requires_cs": "Hostované datové aplikace, které zapíná administrátor.",
       "action_required": true,
       "action_en": "Operators serving apps on the main address must set an app domain (data_apps.subdomain_base) or explicitly allow same-origin serving for trusted authors. App code that called admin or other APIs with its own token must be changed.",
-      "action_cs": "Provozovatelé, kteří aplikace servírují na hlavní adrese, musí nastavit doménu pro aplikace (data_apps.subdomain_base), nebo výslovně povolit servírování na stejné adrese pro důvěryhodné autory. Kód aplikace, který svým tokenem volal administrativní nebo jiná API, je nutné upravit.",
       "link": "p07-data-apps#how",
       "source_refs": [
         {
@@ -1656,14 +1553,10 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Web chat runs on the built-in engine; the e2b option is gone",
-      "title_cs": "Webový chat běží na vestavěném enginu, možnost e2b skončila",
       "summary_en": "The built-in engine is now the default for web chat and the e2b option was removed. Instances still set to e2b start with chat turned off until an operator switches the provider. The Docker option now gives the chat agent no internet access unless allowed.",
-      "summary_cs": "Výchozím enginem webového chatu je teď vestavěný engine a možnost e2b byla odstraněna. Instance, které mají e2b stále nastavené, se spustí s vypnutým chatem, dokud provozovatel poskytovatele nezmění. Možnost Docker teď agentovi v chatu nedává přístup na internet, pokud ho výslovně nepovolíte.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "action_required": true,
       "action_en": "Operators: if chat.provider is e2b, switch to kai-agent or docker. If the chat agent on the Docker option needs the internet (for example to install packages), set chat.docker_egress_mode to open or allowlist.",
-      "action_cs": "Provozovatelé: pokud je chat.provider nastavený na e2b, přepněte ho na kai-agent nebo docker. Pokud agent na možnosti Docker potřebuje internet (třeba k instalaci balíčků), nastavte chat.docker_egress_mode na open nebo allowlist.",
       "link": "p01-ask-agnes#controls",
       "source_refs": [
         {
@@ -1693,9 +1586,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Damaged data files no longer reach your laptop",
-      "title_cs": "Poškozené datové soubory se už nedostanou do vašeho počítače",
       "summary_en": "A truncated data file on the server used to be sent out and could overwrite your good local copy on the next pull. Agnes now refuses such a file, keeps your copy and shows the table as failing to admins.",
-      "summary_cs": "Useknutý datový soubor na serveru se dřív rozeslal dál a při dalším stažení mohl přepsat vaši dobrou lokální kopii. Agnes teď takový soubor odmítne, vaši kopii ponechá a administrátorům ukáže tabulku jako chybnou.",
       "link": "p02-trusted-data#how",
       "source_refs": [
         {
@@ -1721,12 +1612,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "The old agent builder API is removed",
-      "title_cs": "Staré API editoru agentů je odstraněné",
       "summary_en": "The /api/agents builder endpoints are gone; /api/v1/agents is the only agent API and covers the same operations. The Agents page works as before.",
-      "summary_cs": "Endpointy editoru /api/agents jsou pryč; jediným API pro agenty je /api/v1/agents, které pokrývá stejné operace. Stránka Agents funguje jako dřív.",
       "action_required": true,
       "action_en": "Scripts calling /api/agents must move to /api/v1/agents.",
-      "action_cs": "Skripty, které volají /api/agents, je třeba převést na /api/v1/agents.",
       "link": "p05-agents#build",
       "source_refs": [
         {
@@ -1751,9 +1639,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Run an agent someone shared with you",
-      "title_cs": "Spouštějte agenta, kterého s vámi někdo sdílel",
       "summary_en": "People an agent is shared with can now chat with it and call it, not only view it. The agent works with its owner's access, limited to what the owner attached, while row-level table policies filter rows for the person calling. Only the owner can change it.",
-      "summary_cs": "Lidé, se kterými je agent sdílený, s ním teď mohou chatovat a volat ho, nejen si ho prohlížet. Agent pracuje s přístupem svého vlastníka, omezeným na to, co mu vlastník přidělil, a pravidla pro řádky tabulek filtrují data podle toho, kdo ho volá. Měnit ho smí jen vlastník.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -1772,8 +1658,7 @@
           "quote": "**Agent sharing now needs admin approval, on a Postgres app-state backend.** Building an agent stays open to any authent"
         }
       ],
-      "requires_en": "The owner's per-caller usage breakdown needs Postgres app-state.",
-      "requires_cs": "Rozpis spotřeby podle volajících pro vlastníka vyžaduje stav aplikace v Postgresu."
+      "requires_en": "The owner's per-caller usage breakdown needs Postgres app-state."
     },
     {
       "id": "2026-08-27-chat-files",
@@ -1785,11 +1670,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Download the files the chat makes for you",
-      "title_cs": "Stáhněte si soubory, které pro vás chat vytvoří",
       "summary_en": "A Files button in the conversation header lists the Word documents, decks and spreadsheets the chat produced, with Download and Save to Library. Since 28 Aug each new file also appears as a chip under the answer that made it.",
-      "summary_cs": "Tlačítko Files v hlavičce konverzace vypíše dokumenty Word, prezentace a tabulky, které chat vytvořil, s volbami Download a Save to Library. Od 28. srpna se každý nový soubor objeví i jako štítek pod odpovědí, která ho vytvořila.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -1819,11 +1701,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Search document facts, each with the sentence it came from",
-      "title_cs": "Hledejte fakta z dokumentů, každé s větou, ze které pochází",
       "summary_en": "Facts about clients, people and engagements that a document-processing job delivers are stored with their source, a verbatim quote and a date. Search them on the collection page, from the command line or through agents; conflicting values appear side by side.",
-      "summary_cs": "Fakta o klientech, lidech a zakázkách, která dodá úloha zpracovávající dokumenty, se ukládají se zdrojem, doslovnou citací a datem. Hledáte v nich na stránce kolekce, z příkazové řádky nebo přes agenty; protichůdné hodnoty uvidíte vedle sebe.",
       "requires_en": "The document graph, which an admin turns on; Postgres app-state. Until 2 Sep facts came only from an external producer.",
-      "requires_cs": "Graf dokumentů, který zapíná administrátor; stav aplikace v Postgresu. Do 2. září fakta dodával jen externí nástroj.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -1863,11 +1742,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Run Claude through your own Google Cloud",
-      "title_cs": "Provozujte Claude přes vlastní Google Cloud",
       "summary_en": "Chat and all server-side AI features can call Claude through Google Vertex AI with the server's Google credentials, so no Anthropic key is needed. Model limits, budgets and usage records keep working.",
-      "summary_cs": "Chat i všechny serverové AI funkce mohou volat Claude přes Google Vertex AI s přihlašovacími údaji serveru ke Google, takže není potřeba klíč od Anthropicu. Omezení modelů, rozpočty i záznamy o využití fungují dál.",
       "requires_en": "A Google Cloud project with Claude enabled in Vertex AI.",
-      "requires_cs": "Projekt v Google Cloud se zapnutým Claude ve Vertex AI.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -1887,11 +1763,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Bring SharePoint folders in as collections",
-      "title_cs": "Převezměte složky ze SharePointu jako kolekce",
       "summary_en": "An admin connects SharePoint in Add data source, browses sites and folders and picks them; they become collections. Since 30 Aug the admin can also search folders and browse deeper, and mark a folder for anonymization: Agnes records the processing job's declaration but cannot verify it.",
-      "summary_cs": "Administrátor připojí SharePoint v Add data source, prochází weby a složky a vybere je; z nich se stanou kolekce. Od 30. srpna může složky i vyhledávat, procházet hlouběji a označit k anonymizaci: Agnes zaznamená prohlášení zpracovatelské úlohy, ale ověřit ho nedokáže.",
       "requires_en": "An admin turns SharePoint on and registers an app in your Microsoft tenant. Until 2 Sep, documents were brought in by an external processing job.",
-      "requires_cs": "Administrátor zapne SharePoint a zaregistruje aplikaci ve vašem tenantu Microsoft. Do 2. září dokumenty přinášela externí zpracovatelská úloha.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -1926,9 +1799,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "The Access page answers who gets what in one list",
-      "title_cs": "Stránka Access odpoví, kdo co dostane, v jednom seznamu",
       "summary_en": "Access is now one list you can read by group, by item or by person, with search that also finds people, links that keep the view, and Revoke on every grant. Admins can add people while creating a group.",
-      "summary_cs": "Stránka Access je teď jeden seznam, který čtete podle skupiny, podle položky nebo podle člověka, s vyhledáváním, které najde i lidi, s odkazy, které zachovají zobrazení, a s Revoke u každého přidělení. Lidi lze přidat už při zakládání skupiny.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -1998,9 +1869,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "One activity timeline, with offline queries and chats included",
-      "title_cs": "Jedna časová osa aktivity včetně offline dotazů a chatů",
       "summary_en": "The Activity center now shows audit events, data syncs, model usage and agent changes in one timeline. Nearly every action is recorded, including queries run offline in the command line (table names and counts, never the query text). Admins also see web chat conversations and their token use in session review.",
-      "summary_cs": "Activity center teď ukazuje auditní události, synchronizace dat, využití modelů a změny agentů na jedné časové ose. Zaznamenává se téměř každá akce, včetně dotazů spuštěných offline v příkazové řádce (názvy tabulek a počty, nikdy text dotazu). Administrátoři v přehledu relací vidí i konverzace z webového chatu a jejich spotřebu tokenů.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2040,9 +1909,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Build an agent by describing it",
-      "title_cs": "Vytvořte agenta tak, že ho popíšete",
       "summary_en": "The agent builder is a conversation: describe the job and it fills in role, instructions and data, and nothing is saved until you press Save. Since 23 Sep the builder first looks through your catalog and company knowledge before it proposes a setup.",
-      "summary_cs": "Tvorba agenta je konverzace: popíšete úkol a builder doplní roli, instrukce a data, přičemž se nic neuloží, dokud nestisknete Save. Od 23. září si builder před návrhem nastavení nejdřív projde váš katalog a firemní znalosti.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -2082,11 +1949,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Try a draft agent in a live Preview chat",
-      "title_cs": "Vyzkoušejte rozpracovaného agenta v živém náhledu",
       "summary_en": "Preview in the agent builder is a real chat with the draft agent, so you can test it before saving or sharing it.",
-      "summary_cs": "Náhled v builderu agentů je skutečný chat s rozpracovaným agentem, takže ho vyzkoušíte dřív, než ho uložíte nebo nasdílíte.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -2106,9 +1970,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "An agent can hand one sub-task to another agent",
-      "title_cs": "Agent může předat jeden dílčí úkol jinému agentovi",
       "summary_en": "During a conversation an agent can pass one request to another agent you are allowed to run, get the answer back and continue. The second agent works with your access, never its owner's.",
-      "summary_cs": "Během konverzace může agent předat jeden požadavek jinému agentovi, kterého smíte spustit, dostat zpět odpověď a pokračovat. Druhý agent pracuje s vaším přístupem, nikdy s přístupem svého vlastníka.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -2128,11 +1990,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Filter the Library by what documents are about",
-      "title_cs": "Filtrujte Library podle toho, o čem dokumenty jsou",
       "summary_en": "The Knowledge tab opens on the kinds of things the facts describe, with counts of what you can see, and lets you narrow documents by client, industry, service or document type. Fact search also accepts a name.",
-      "summary_cs": "Záložka Knowledge začíná přehledem druhů věcí, které fakta popisují, s počty toho, co smíte vidět, a dovolí zúžit dokumenty podle klienta, odvětví, služby nebo typu dokumentu. Hledání faktů nově přijme i jméno.",
       "requires_en": "Document facts, which an admin turns on.",
-      "requires_cs": "Fakta z dokumentů, která zapíná administrátor.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -2173,12 +2032,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Studio, News, Knowledge digests and Contribute a skill are hidden by default",
-      "title_cs": "Studio, News, Knowledge digests a Contribute a skill jsou standardně skryté",
       "summary_en": "These four admin areas, and the store moderation hub, are now hidden unless an admin turns each on; nothing was deleted. Studio's authoring jobs are covered by the Library builders, and existing digests keep being delivered.",
-      "summary_cs": "Tyto čtyři části administrace a také centrum moderace obchodu jsou teď skryté, dokud je administrátor jednotlivě nezapne; nic se nesmazalo. Tvorbu ze Studia pokrývají editory v Library a stávající přehledy znalostí se dál doručují.",
       "action_required": true,
       "action_en": "Instances that used Studio or News must turn them back on (studio.enabled, features.news_enabled), or they disappear after upgrade.",
-      "action_cs": "Instance, které používaly Studio nebo News, je musí znovu zapnout (studio.enabled, features.news_enabled), jinak po aktualizaci zmizí.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -2203,9 +2059,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Logout really signs you out",
-      "title_cs": "Odhlášení vás opravdu odhlásí",
       "summary_en": "The Logout item used to only open the login page, so the next visit reopened Agnes signed in for up to 30 days. It now ends the session.",
-      "summary_cs": "Položka Logout dřív jen otevřela přihlašovací stránku, takže při další návštěvě se Agnes otevřela přihlášená, a to až 30 dní. Teď relaci skutečně ukončí.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -2225,9 +2079,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Edit a skill or agent template where you wrote it",
-      "title_cs": "Upravte skill nebo šablonu agenta tam, kde jste je napsali",
       "summary_en": "A skill or agent template written in the builder can be reopened in the builder and changed, from the web, the command line or an agent. Before, fixing one sentence meant rebuilding and re-uploading a package.",
-      "summary_cs": "Skill nebo šablonu agenta napsanou v editoru lze v editoru znovu otevřít a upravit, z webu, z příkazové řádky i přes agenta. Dřív oprava jediné věty znamenala znovu sestavit a nahrát celý balíček.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -2247,9 +2099,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Share a Library item with one team",
-      "title_cs": "Sdílejte položku z Library s jedním týmem",
       "summary_en": "Granting a skill, plugin or agent template to a single group used to look successful while members still could not see or install it. That grant now works everywhere: in the listing, on the item page and at install.",
-      "summary_cs": "Přidělení skillu, pluginu nebo šablony agenta jedné skupině dřív vypadalo úspěšně, ale členové je stejně neviděli ani nemohli nainstalovat. Teď přidělení funguje všude: v seznamu, na stránce položky i při instalaci.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -2269,11 +2119,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "SharePoint permissions can carry over into Agnes",
-      "title_cs": "Oprávnění ze SharePointu se mohou přenést do Agnes",
       "summary_en": "Agnes mirrors who may read each SharePoint folder, so people find documents according to the synchronized permissions and the group mappings admins maintain. Since 1 Sep permission changes sync every 4 hours, and since 4 Sep site groups can be mapped to Agnes groups.",
-      "summary_cs": "Agnes přebírá, kdo smí číst kterou složku SharePointu, takže lidé najdou dokumenty podle synchronizovaných oprávnění a mapování skupin, které spravuje administrátor. Od 1. září se změny oprávnění synchronizují každé 4 hodiny a od 4. září lze skupiny webu mapovat na skupiny v Agnes.",
       "requires_en": "SharePoint connected; an admin turns permission mirroring on.",
-      "requires_cs": "Připojený SharePoint; zrcadlení oprávnění zapíná administrátor.",
       "link": "p04-company-knowledge#controls",
       "source_refs": [
         {
@@ -2318,9 +2165,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "See what your AI use costs",
-      "title_cs": "Uvidíte, kolik stojí vaše používání AI",
       "summary_en": "My activity shows the cost of your AI use per model and per session, next to the token counts. Admin usage dashboards show cost too, and you can measure what one chat conversation cost.",
-      "summary_cs": "My activity u počtu tokenů ukazuje i cenu vašeho používání AI podle modelu a relace. Cenu zobrazují i přehledy využití pro administrátory a změřit lze i cenu jedné konverzace v chatu.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2360,11 +2205,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Paste screenshots and files straight into chat",
-      "title_cs": "Snímky obrazovky a soubory vložíte rovnou do chatu",
       "summary_en": "Paste a screenshot or file with Cmd-V or Ctrl-V and it is attached, and files added mid-conversation reach the agent straight away. Since 16 Sep you can also drag a file onto the conversation, and PowerPoint decks and RTF documents are accepted.",
-      "summary_cs": "Snímek obrazovky nebo soubor vložíte přes Cmd-V či Ctrl-V a je přiložený; soubory přidané uprostřed konverzace má agent hned k dispozici. Od 16. září soubor můžete i přetáhnout do konverzace a přijímají se i prezentace PowerPoint a dokumenty RTF.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -2399,11 +2241,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Preview chat files without downloading them",
-      "title_cs": "Soubory z chatu si prohlédnete bez stahování",
       "summary_en": "Files the chat produced open in a preview: decks as slides, Word documents as text, images and PDFs in the browser, and the start of text files. Spreadsheets preview since 2 Sep. Other formats still need a download.",
-      "summary_cs": "Soubory, které chat vytvořil, se otevřou v náhledu: prezentace jako snímky, dokumenty Word jako text, obrázky a PDF přímo v prohlížeči a u textových souborů jejich začátek. Tabulky mají náhled od 2. září. Ostatní formáty je potřeba stáhnout.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -2428,11 +2267,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Chat spending limits now apply to every chat",
-      "title_cs": "Limity útraty za chat platí pro každý chat",
       "summary_en": "The daily spend and per-conversation limits never triggered on the default chat engine; they now do, and costs include cached context. Admins can raise the limits in server settings again.",
-      "summary_cs": "Denní limit útraty a limit na konverzaci se na výchozím chatovacím enginu nikdy nespustily; teď ano a náklady zahrnují i kešovaný kontext. Administrátoři mohou limity opět zvýšit v nastavení serveru.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2462,15 +2298,13 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Definitions travel with your data, and queries are checked against them",
-      "title_cs": "Definice putují s vašimi daty a dotazy se podle nich kontrolují",
       "summary_en": "agnes pull copies every definition model you can read into your workspace, so your own AI tools follow them, and a query that breaks a recorded rule comes back with a warning. Linking a model to a data package makes it readable to everyone with that package.",
-      "summary_cs": "agnes pull zkopíruje do vašeho pracovního prostoru každý model definic, který smíte číst, takže se jím řídí i vaše AI nástroje, a dotaz porušující zapsané pravidlo se vrátí s varováním. Propojením modelu s datovým balíčkem ho zpřístupníte všem, kdo balíček mají.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
           "file": "CHANGELOG.md",
           "ref": "## [0.95.0] - 2026-09-01 / Added",
-          "quote": "**Semantic layer physically distributed to the workspace, with a TTL (semantic-layer Phase 2, \"fyzická cache s TTL\").**"
+          "quote": "**Semantic layer physically distributed to the workspace, with a TTL"
         },
         {
           "file": "CHANGELOG.md",
@@ -2499,11 +2333,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Flag an answer that looks wrong",
-      "title_cs": "Nahlaste odpověď, která vypadá špatně",
       "summary_en": "Anyone can report that an answer looked wrong; the chat agent offers to do it when it cannot back up an answer. Admins work through the reports and record how each was resolved.",
-      "summary_cs": "Kdokoli může nahlásit, že odpověď vypadala špatně; agent v chatu to sám nabídne, když odpověď nedokáže podložit. Administrátoři hlášení vyřizují a u každého zaznamenají, jak bylo vyřešeno.",
       "requires_en": "Postgres app-state.",
-      "requires_cs": "Stav aplikace v Postgresu.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -2524,12 +2355,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Access to usage tables is now granted, not automatic",
-      "title_cs": "Přístup k tabulkám využití se nově uděluje, není automatický",
       "summary_en": "The internal tables about sessions, telemetry and audit now sit in an agnes-usage data package that an admin grants. People still see only their own rows.",
-      "summary_cs": "Interní tabulky o relacích, telemetrii a auditu jsou nově v datovém balíčku agnes-usage, který uděluje administrátor. Každý dál vidí jen své vlastní řádky.",
       "action_required": true,
       "action_en": "Grant agnes-usage on the Access page to the groups that should keep querying usage data; granting it to Everyone keeps the old behaviour.",
-      "action_cs": "Na stránce Access udělte agnes-usage skupinám, které mají dál dotazovat data o využití; udělení publiku Everyone zachová dřívější chování.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2554,11 +2382,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Anonymization catches more and can be previewed",
-      "title_cs": "Anonymizace zachytí víc a dá se vyzkoušet předem",
       "summary_en": "Phone numbers, IBANs, Czech birth numbers and your own terms are now redacted, and an admin can paste a sample to see the result. An optional AI reader, also self-hosted, finds names; file names and folder paths are redacted too.",
-      "summary_cs": "Nově se skrývají telefonní čísla, IBANy, česká rodná čísla i vlastní pojmy a administrátor si může vložit ukázku a výsledek vidět. Volitelná AI čtečka, i na vlastním hostingu, najde jména; skrývají se i názvy souborů a cesty ke složkám.",
       "requires_en": "SharePoint with anonymization, which an admin turns on.",
-      "requires_cs": "SharePoint s anonymizací, kterou zapíná administrátor.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2593,11 +2418,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Agnes extracts facts from your documents automatically",
-      "title_cs": "Agnes sama vytěží fakta z vašich dokumentů",
       "summary_en": "Each newly added document is read once by an AI model and turned into facts with verbatim, checked quotes. Since 4 Sep extraction can also run while a SharePoint crawl is still going, on Google Vertex AI or as a cheaper batch.",
-      "summary_cs": "Každý nově přidaný dokument jednou přečte model AI a převede ho na fakta s doslovnými, ověřenými citacemi. Od 4. září může vytěžování běžet i během procházení SharePointu, přes Google Vertex AI nebo levněji v dávkách.",
       "requires_en": "Both the document graph and automatic fact extraction, which an admin turns on separately; an AI provider key; Postgres app-state. It costs about one cent per typical document.",
-      "requires_cs": "Graf dokumentů i automatické vytěžování faktů, které administrátor zapíná zvlášť; klíč k poskytovateli AI; stav aplikace v Postgresu. Typický dokument stojí zhruba jeden cent.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -2632,12 +2454,9 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "AI tools must send their Agnes token in a header",
-      "title_cs": "AI nástroje musí posílat token Agnes v hlavičce",
       "summary_en": "A token in the web address of the MCP connection is refused by default, because addresses end up in logs and history. Personal tokens now work on both MCP connection types, and every snippet Agnes gives you already uses the header.",
-      "summary_cs": "Token v adrese MCP připojení se ve výchozím stavu odmítne, protože adresy končí v logech a historii. Osobní tokeny nově fungují pro oba typy MCP připojení a všechny ukázky, které Agnes nabízí, už hlavičku používají.",
       "action_required": true,
       "action_en": "If a tool connects with ?token= in the address, switch it to an Authorization header, or ask an admin to re-enable the old way.",
-      "action_cs": "Pokud se nástroj připojuje s ?token= v adrese, přepněte ho na hlavičku Authorization, nebo požádejte administrátora o opětovné povolení.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -2662,11 +2481,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Scanned PDFs become searchable",
-      "title_cs": "Naskenovaná PDF lze prohledávat",
       "summary_en": "PDFs without a text layer can be transcribed by the AI model, page by page and capped per document. Since 4 September it first triages a scan to avoid paying for documents nobody needs read in full.",
-      "summary_cs": "PDF bez textové vrstvy může přepsat AI model, stránku po stránce a s limitem na dokument. Od 4. září sken nejdřív roztřídí, aby se neplatilo za dokumenty, které nikdo nepotřebuje číst celé.",
       "requires_en": "SharePoint and scan OCR, which an admin turns on; about $0.006 per page.",
-      "requires_cs": "SharePoint a OCR skenů, které zapíná administrátor; zhruba 0,006 USD za stránku.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -2696,14 +2512,10 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Agnes reads SharePoint documents itself",
-      "title_cs": "Agnes čte dokumenty ze SharePointu sama",
       "summary_en": "Crawling, converting, anonymizing and indexing SharePoint documents now run inside Agnes with no external job, and the standard image can do it. Changes arrive through SharePoint notifications, and an admin can watch or stop a run.",
-      "summary_cs": "Procházení, převod, anonymizace a indexace dokumentů ze SharePointu teď běží přímo v Agnes bez externí úlohy a zvládne to standardní image. Změny přicházejí přes notifikace SharePointu a administrátor může běh sledovat nebo zastavit.",
       "requires_en": "SharePoint, which an admin turns on.",
-      "requires_cs": "SharePoint, který zapíná administrátor.",
       "action_required": true,
       "action_en": "Instances that used an external extraction job must remove its settings; they are no longer read.",
-      "action_cs": "Instance, které používaly externí extrakční úlohu, musí její nastavení odstranit; už se nečte.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -2748,9 +2560,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "See Agnes the way one of your people sees it",
-      "title_cs": "Uvidíte Agnes tak, jak ji vidí konkrétní člověk",
       "summary_en": "From the Access page an admin opens View a page as them: the person's Library, catalog and empty states, read-only, with a banner and one-click exit. Nothing can be changed in this mode.",
-      "summary_cs": "Ze stránky Access administrátor otevře View a page as them: knihovnu, katalog i prázdné stavy daného člověka, jen pro čtení, s lištou a odchodem jedním kliknutím. V tomto režimu nelze nic měnit.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2770,11 +2580,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Service accounts for automations",
-      "title_cs": "Servisní účty pro automatizace",
       "summary_en": "Admins create service accounts on the Users page: identities for scripts and integrations with their own groups and revocable tokens. They can never sign in interactively or become admins.",
-      "summary_cs": "Administrátoři zakládají servisní účty na stránce Users: identity pro skripty a integrace s vlastními skupinami a odvolatelnými tokeny. Nikdy se nepřihlásí interaktivně ani se nestanou administrátory.",
       "requires_en": "Postgres app-state.",
-      "requires_cs": "Stav aplikace v Postgresu.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2794,9 +2601,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Share with Everyone as a deliberate choice that means every account",
-      "title_cs": "Sdílení s Everyone je vědomá volba a znamená všechny účty",
       "summary_en": "Admins and owners can give something to Everyone: every account, including people in no group and anyone who joins later. Where Everyone used to mirror a directory group, that group keeps its members and access under its own name.",
-      "summary_cs": "Administrátoři a vlastníci mohou něco dát publiku Everyone: všem účtům včetně lidí bez skupiny a všech, kdo přibudou. Kde Everyone dřív zrcadlilo skupinu z adresáře, zůstává tato skupina se stejnými členy a přístupy pod vlastním názvem.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -2826,9 +2631,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Keboola tables sync completely and correctly again",
-      "title_cs": "Tabulky z Keboola se znovu synchronizují úplně a správně",
       "summary_en": "Large tables exported in slices from projects on AWS or Azure download again, syncing one table no longer removes others, large exports keep their first row, and a mistyped filter no longer exports the whole table.",
-      "summary_cs": "Velké tabulky exportované po částech z projektů na AWS či Azure se znovu stahují, synchronizace jedné tabulky už neodstraní ostatní, velké exporty nepřijdou o první řádek a překlep ve filtru už nevyexportuje celou tabulku.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -2889,12 +2692,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Plugin for everyone is now a normal Everyone grant",
-      "title_cs": "Plugin pro všechny je nově běžné udělení publiku Everyone",
       "summary_en": "The Marketplaces page only turns a plugin Off or Available. Who receives it, including everyone automatically, is set on the Access page like any other grant. Existing system plugins were converted without changing who gets them.",
-      "summary_cs": "Stránka Marketplaces plugin jen vypíná nebo zpřístupňuje (Off / Available). Kdo ho dostane, včetně všech automaticky, se nastavuje na stránce Access jako každé jiné udělení. Dosavadní systémové pluginy se převedly beze změny dosahu.",
       "action_required": true,
       "action_en": "Scripts that call the plugin system endpoints must create an Everyone grant instead; those endpoints are removed.",
-      "action_cs": "Skripty, které volají endpointy pro systémové pluginy, musí místo nich vytvořit udělení publiku Everyone; tyto endpointy jsou odstraněny.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -2914,11 +2714,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Row and column policies gain partial masks, group views, history and Snowflake",
-      "title_cs": "Pravidla pro řádky a sloupce: částečné maskování, pohledy skupin, historie a Snowflake",
       "summary_en": "Policies can show only part of a value or a keyed pseudonym and give each group its own view of a column. Admins preview rows per group and restore earlier versions, policies now run inside Snowflake too, and filtered results say so.",
-      "summary_cs": "Pravidla umí ukázat jen část hodnoty nebo pseudonym a každé skupině dát vlastní pohled na sloupec. Administrátor předem vidí počty řádků pro jednotlivé skupiny a obnoví starší verzi, pravidla se nově vynucují i ve Snowflaku a odfiltrované výsledky to uvádějí.",
       "requires_en": "Row and column policies, which an admin turns on.",
-      "requires_cs": "Pravidla pro řádky a sloupce, která zapíná administrátor.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3008,14 +2805,10 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Row and column policies can no longer be sidestepped",
-      "title_cs": "Pravidla pro řádky a sloupce už nejde obejít",
       "summary_en": "Closed several ways around a table policy: changing the case of a table name, downloading row attachments, registering a second name for the same table, and data apps owned by an admin, which now see their owner's filtered view.",
-      "summary_cs": "Uzavřeli jsme několik cest, jak pravidlo tabulky obejít: změnu velikosti písmen v názvu tabulky, stahování příloh řádků, registraci druhého názvu téže tabulky a datové aplikace vlastněné administrátorem, které nově vidí filtrovaný pohled vlastníka.",
       "requires_en": "Row and column policies, which an admin turns on.",
-      "requires_cs": "Pravidla pro řádky a sloupce, která zapíná administrátor.",
       "action_required": true,
       "action_en": "Check data apps owned by an admin: they may now show fewer rows than before.",
-      "action_cs": "Zkontrolujte datové aplikace vlastněné administrátorem: mohou teď ukazovat méně řádků než dřív.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3055,9 +2848,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Admins can see and act on every agent on the instance",
-      "title_cs": "Administrátoři vidí všechny agenty na instanci a mohou s nimi zasáhnout",
       "summary_en": "A new Agents page for admins lists every agent with its owner, reach, groups and live tokens, and flags agents whose owner has left. Admins can revoke an agent's tokens or delete it; an agent whose owner was deactivated stops answering.",
-      "summary_cs": "Nová stránka Agents pro administrátory ukazuje všechny agenty s vlastníkem, dosahem, skupinami a platnými tokeny a označí agenty, jejichž vlastník odešel. Administrátor může agentovi odebrat tokeny nebo ho smazat; agent deaktivovaného vlastníka přestane odpovídat.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3082,11 +2873,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Every agent run is recorded, and you see which ones need you",
-      "title_cs": "Každý běh agenta se zaznamená a uvidíte, které vás potřebují",
       "summary_en": "Each run, whether scheduled, called by a program or started by you, is kept with its outcome, tokens and cost. One list shows runs across your agents that failed or asked you something, and chat turns appear in the history too.",
-      "summary_cs": "Každý běh, ať naplánovaný, spuštěný programem nebo vámi, se uloží s výsledkem, tokeny a cenou. Jeden seznam ukáže běhy všech vašich agentů, které selhaly nebo se vás na něco ptaly, a v historii jsou i kroky z chatu.",
       "requires_en": "Postgres app-state.",
-      "requires_cs": "Stav aplikace v Postgresu.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -3126,11 +2914,8 @@
       "status": "Available",
       "importance": "major",
       "title_en": "See AI spending by person, agent and task",
-      "title_cs": "Výdaje za AI podle lidí, agentů a úloh",
       "summary_en": "Agnes records each AI call it makes, from chat to document processing, with its price where one is known. Admin dashboards show cost by task, agent, person and model. Since 18 Sep the owner of a conversation can see roughly what it cost.",
-      "summary_cs": "Agnes zaznamená každé volání AI, které provede, od chatu po zpracování dokumentů, a u něj cenu, pokud ji zná. Přehledy pro administrátory ukazují náklady podle úloh, agentů, lidí a modelů. Od 18. září vidí i vlastník konverzace, kolik zhruba stála.",
       "requires_en": "Postgres app-state. Calls without a known price are not included in the totals.",
-      "requires_cs": "Stav aplikace v Postgresu. Volání bez známé ceny se do součtů nezapočítávají.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3170,11 +2955,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Rate a chat answer with thumbs up or down",
-      "title_cs": "Ohodnoťte odpověď v chatu palcem nahoru nebo dolů",
       "summary_en": "Every finished answer has thumbs up and down with an optional comment. Admins read the feedback in one queue, and a rating feeds session analysis as the strongest signal of success.",
-      "summary_cs": "Každá hotová odpověď má palec nahoru a dolů s volitelným komentářem. Administrátoři čtou hodnocení v jedné frontě a hodnocení vstupuje do analýzy konverzací jako nejsilnější signál úspěchu.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -3199,11 +2981,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Data apps can collect submissions into their own tables",
-      "title_cs": "Datové aplikace mohou ukládat odeslané údaje do vlastních tabulek",
       "summary_en": "A form or survey app saves rows to its own tables, each stamped with who sent it. The owner and admins query them like any other table; wider sharing goes through data packages.",
-      "summary_cs": "Aplikace s formulářem nebo dotazníkem ukládá řádky do vlastních tabulek, každý s údajem, kdo ho odeslal. Vlastník a administrátoři se na ně dotazují jako na jakoukoli jinou tabulku; širší sdílení jde přes datové balíčky.",
       "requires_en": "Hosted data apps, which an admin turns on; Postgres app-state.",
-      "requires_cs": "Hostované datové aplikace, které zapíná administrátor; stav aplikace v Postgresu.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -3223,9 +3002,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Builders no longer suggest follow-up commands",
-      "title_cs": "Buildery už nenabízejí navazující příkazy",
       "summary_en": "The builder assistants for skills, plugins, agents, definitions, tool servers and data packages no longer offer one-click follow-ups such as 'Make it stricter about numbers', because their effect was unclear before the click. Starter examples on an empty builder stay and fill the message box instead of sending.",
-      "summary_cs": "Asistenti v builderech skillů, pluginů, agentů, definic, nástrojových serverů a datových balíčků už nenabízejí navazující tlačítka jako „Make it stricter about numbers“, protože před kliknutím nebylo jasné, co udělají. Úvodní příklady v prázdném builderu zůstávají a místo odeslání vyplní pole zprávy.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -3250,11 +3027,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Conversations no longer vanish, and shared links open",
-      "title_cs": "Konverzace už nemizí a sdílené odkazy se otevřou",
       "summary_en": "A conversation open in a second tab could disappear from your history for good; it no longer does. Invited colleagues can open shared conversations, messages are not shown twice, and a server restart no longer cuts off a running answer silently.",
-      "summary_cs": "Konverzace otevřená ve druhé záložce mohla natrvalo zmizet z historie; to už se neděje. Pozvaní kolegové sdílené konverzace otevřou, zprávy se nezobrazují dvakrát a restart serveru už běžící odpověď potichu neutne.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -3304,9 +3078,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "New workspaces no longer let every shell command run unasked",
-      "title_cs": "Nové pracovní prostory už nepouštějí každý příkaz shellu bez dotazu",
       "summary_en": "agnes init now allows only agnes commands and read-only tools without asking; other shell commands follow your own Claude Code permission mode. Existing workspaces are unchanged.",
-      "summary_cs": "agnes init nově povolí bez dotazu jen příkazy agnes a nástroje pro čtení; ostatní příkazy shellu se řídí vaším režimem oprávnění v Claude Code. Stávající pracovní prostory se nemění.",
       "link": "p09-your-tools#controls",
       "source_refs": [
         {
@@ -3327,12 +3099,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Add any data source from the command line, without secrets on screen",
-      "title_cs": "Přidejte libovolný zdroj dat z příkazové řádky, bez tajemství na obrazovce",
       "summary_en": "agnes admin connection add now creates connections of every source type and lists what each type needs. The --token option is removed because a secret on the command line is visible to other processes.",
-      "summary_cs": "agnes admin connection add nově vytvoří připojení libovolného typu zdroje a vypíše, co který typ potřebuje. Volba --token je odstraněna, protože tajemství na příkazové řádce vidí i jiné procesy.",
       "action_required": true,
       "action_en": "Replace --token in admin scripts with --token-env, --token-file, or agnes admin connection secret.",
-      "action_cs": "Ve skriptech pro administraci nahraďte --token volbou --token-env, --token-file nebo příkazem agnes admin connection secret.",
       "link": "p02-trusted-data#build",
       "source_refs": [
         {
@@ -3362,11 +3131,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Export conversations for quality review, only under a recorded policy",
-      "title_cs": "Export konverzací pro kontrolu kvality, jen podle zaznamenané politiky",
       "summary_en": "Admins can pull complete conversations, with tool calls and feedback, or push them on a schedule to an evaluation system. Prompts and answers leave the instance only under a recorded content-export policy naming the legal basis and approver.",
-      "summary_cs": "Administrátoři mohou stáhnout celé konverzace i s voláním nástrojů a hodnocením, nebo je podle plánu posílat do hodnoticího systému. Dotazy a odpovědi opustí instanci jen podle zaznamenané politiky exportu obsahu, která uvádí právní důvod a schvalovatele.",
       "requires_en": "Postgres app-state and a recorded content-export policy.",
-      "requires_cs": "Stav aplikace v Postgresu a zaznamenaná politika exportu obsahu.",
       "action_required": false,
       "link": "p10-governance#can-do",
       "source_refs": [
@@ -3402,9 +3168,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Document search finds answers to real questions, also within one folder",
-      "title_cs": "Vyhledávání v dokumentech najde odpovědi na skutečné otázky, i v jedné složce",
       "summary_en": "Natural-language document search used to need every word in one passage and often returned nothing. It now ranks partial matches, is much faster, and can be narrowed to one folder.",
-      "summary_cs": "Vyhledávání v dokumentech přirozeným jazykem dřív vyžadovalo všechna slova v jedné pasáži a často nevrátilo nic. Teď řadí i částečné shody, je mnohem rychlejší a dá se omezit na jednu složku.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -3449,11 +3213,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "List apps that run elsewhere in the Library",
-      "title_cs": "Zařaďte do Library aplikace, které běží jinde",
       "summary_en": "A BI report, dashboard or existing internal tool can be added as a linked app with a description, a link and the usual sharing. Agnes hosts nothing for it.",
-      "summary_cs": "BI report, dashboard nebo existující interní nástroj přidáte jako propojenou aplikaci s popisem, odkazem a obvyklým sdílením. Agnes pro ni nic nehostuje.",
       "requires_en": "Hosted data apps, which an admin turns on.",
-      "requires_cs": "Hostované datové aplikace, které zapíná administrátor.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -3474,12 +3235,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Two agent tools now return long documents in pages",
-      "title_cs": "Dva nástroje pro agenty nově vracejí dlouhé dokumenty po stránkách",
       "summary_en": "The documentation tool and the semantic model tool return one page at a time with a pointer to the next, so long documents no longer overflow. Custom integrations that expected the whole text at once must follow the pages.",
-      "summary_cs": "Nástroj dokumentace a nástroj sémantického modelu vracejí jednu stránku s odkazem na další, takže dlouhé dokumenty už nepřetečou. Vlastní integrace, které čekaly celý text najednou, musí stránky procházet.",
       "action_required": true,
       "action_en": "Integrations calling documentation_api or semantic_model_get must read content and follow next_offset.",
-      "action_cs": "Integrace volající documentation_api nebo semantic_model_get musí číst content a pokračovat podle next_offset.",
       "link": "p09-your-tools#build",
       "source_refs": [
         {
@@ -3504,11 +3262,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Required company knowledge now applies in the web chat",
-      "title_cs": "Povinné firemní znalosti nově platí i ve webovém chatu",
       "summary_en": "Knowledge items marked required reached only laptop sessions, never the web chat. Both chat engines now load them, and a revoked item stops being delivered.",
-      "summary_cs": "Znalosti označené jako povinné se dostaly jen do relací na notebooku, nikdy do webového chatu. Oba chatovací enginy je teď načtou a odvolaná položka se přestane doručovat.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {
@@ -3538,11 +3293,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Report a problem from any page and follow what happens to it",
-      "title_cs": "Nahlaste problém z kterékoli stránky a sledujte, co se s ním děje",
       "summary_en": "Report a problem from the menu: Agnes attaches the page, version, browser and recent errors, plus an optional screenshot. Follow replies and send files in My reports; reports can also flow to your own support desk and back.",
-      "summary_cs": "Problém nahlásíte z menu: Agnes přiloží stránku, verzi, prohlížeč a poslední chyby, volitelně i snímek obrazovky. Odpovědi sledujete a soubory posíláte v My reports; hlášení mohou putovat i do vašeho helpdesku a zpět.",
       "requires_en": "Issue reports, which an admin turns on (off by default since 1 October); Postgres app-state.",
-      "requires_cs": "Hlášení problémů, která zapíná administrátor (od 1. října ve výchozím stavu vypnutá); stav aplikace v Postgresu.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3622,9 +3374,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Rejecting an update no longer deletes a skill people use",
-      "title_cs": "Zamítnutí aktualizace už nesmaže skill, který lidé používají",
       "summary_en": "A rejected version, the review queue's Delete button or the nightly cleanup could remove a published skill with all its installs. Now only the rejected version is removed.",
-      "summary_cs": "Zamítnutá verze, tlačítko Delete ve frontě kontroly nebo noční úklid mohly odstranit zveřejněný skill i se všemi instalacemi. Teď se odstraní jen zamítnutá verze.",
       "link": "p08-skills-and-plugins#controls",
       "source_refs": [
         {
@@ -3654,11 +3404,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "See what people ask Agnes for, and where it fails",
-      "title_cs": "Zjistěte, s čím lidé za Agnes chodí a kde selhává",
       "summary_en": "Session analysis sorts conversations from web chat, Slack, Telegram, agents and analyst sessions by task, outcome and failure. The extracted summaries leave out personal data; the conversations behind them do not, and admins can open them. Since 23 Sep an option groups conversations into topics.",
-      "summary_cs": "Analýza konverzací třídí konverzace z webového chatu, Slacku, Telegramu, agentů i analytických relací podle úkolu, výsledku a selhání. Vytěžená shrnutí osobní údaje vynechávají, samotné konverzace je ale obsahují a administrátoři je mohou otevřít. Od 23. září je umí seskupit do témat.",
       "requires_en": "Session analysis, which an admin turns on; one AI call per conversation; Postgres app-state. Topic grouping is a separate switch and needs the image with embedding models.",
-      "requires_cs": "Analýza konverzací, kterou zapíná administrátor; jedno volání AI na konverzaci; stav aplikace v Postgresu. Seskupování do témat má vlastní přepínač a potřebuje image s modely pro embeddingy.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -3723,9 +3470,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Set up Agnes in any coding agent with one short prompt",
-      "title_cs": "Nastavte Agnes v jakémkoli kódovacím agentovi jedním krátkým promptem",
       "summary_en": "New users pick their agent (Claude Code, Codex, Cursor, Gemini CLI and others) and a folder, then paste a two-line prompt with a one-time setup code. The page notices when setup finishes. Chat-only apps get the connector instead.",
-      "summary_cs": "Noví uživatelé si vyberou svého agenta (Claude Code, Codex, Cursor, Gemini CLI a další) a složku a vloží dvouřádkový prompt s jednorázovým kódem. Stránka pozná, že nastavení skončilo. Aplikace jen pro chat dostanou místo toho konektor.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -3766,9 +3511,7 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "New Snowflake connections use key-pair sign-in by default",
-      "title_cs": "Nová připojení Snowflake používají ve výchozím stavu přihlášení párem klíčů",
       "summary_en": "Snowflake is phasing out password-only sign-in for service users, so a new connection now defaults to a key pair. Existing password connections keep working unchanged, and each connection keeps its own key and passphrase.",
-      "summary_cs": "Snowflake ruší přihlašování servisních uživatelů jen heslem, proto nové připojení ve výchozím stavu používá pár klíčů. Stávající připojení s heslem fungují beze změny a každé připojení má vlastní klíč a heslo ke klíči.",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -3793,11 +3536,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "See which conversations are running, waiting on you or finished",
-      "title_cs": "Uvidíte, které konverzace běží, čekají na vás nebo jsou hotové",
       "summary_en": "Each conversation in the list shows whether it is answering, waiting for your approval or answer, finished while you were away, or failed. Opt in to browser notifications to be told when one needs you or finishes.",
-      "summary_cs": "Každá konverzace v seznamu ukazuje, zda právě odpovídá, čeká na vaše schválení či odpověď, doběhla, když jste byli pryč, nebo selhala. Po zapnutí notifikací v prohlížeči vám dá vědět, když vás potřebuje nebo skončí.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -3827,11 +3567,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Data apps know who is looking and can show each viewer their own data",
-      "title_cs": "Datové aplikace vědí, kdo se dívá, a mohou každému ukázat jeho data",
       "summary_en": "Apps receive the viewer's identity to personalize pages. An owner can switch an app to viewer mode, where each person sees at most what both they and the owner may see.",
-      "summary_cs": "Aplikace dostávají identitu diváka, aby mohly stránky přizpůsobit. Vlastník může aplikaci přepnout do režimu diváka, kde každý vidí nejvýš to, co smí vidět on i vlastník.",
       "requires_en": "Hosted data apps, which an admin turns on; viewer mode needs Postgres app-state.",
-      "requires_cs": "Hostované datové aplikace, které zapíná administrátor; režim diváka potřebuje stav aplikace v Postgresu.",
       "link": "p07-data-apps#can-do",
       "source_refs": [
         {
@@ -3856,9 +3593,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Snapshots work on Windows",
-      "title_cs": "Snímky dat fungují i ve Windows",
       "summary_en": "agnes snapshot and the automatic snapshot fallback of agnes query failed on every Windows machine. They now run there too.",
-      "summary_cs": "agnes snapshot a automatický záložní snímek v agnes query na každém počítači s Windows selhávaly. Teď fungují i tam.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -3878,9 +3613,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Browse and change your Library from the terminal and agents",
-      "title_cs": "Procházejte a měňte svou Library z terminálu i přes agenty",
       "summary_en": "agnes library lists, shows, adds, removes and uploads the same items the web Library shows, with the same access explanations. Agents get matching tools.",
-      "summary_cs": "agnes library vypíše, zobrazí, přidá, odebere a nahraje stejné položky jako webová Library, se stejným vysvětlením přístupu. Agenti mají odpovídající nástroje.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -3905,11 +3638,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Download the rows you are allowed to see",
-      "title_cs": "Stáhněte si řádky, které smíte vidět",
       "summary_en": "A table protected by a row or column policy is no longer silently skipped by agnes pull: it downloads the part you may see, within a size cap, and names the table when the cap is hit. Since 23 Sep snapshots of such tables expire after 4 hours by default.",
-      "summary_cs": "Tabulku chráněnou pravidlem pro řádky nebo sloupce agnes pull už potichu nepřeskakuje: stáhne část, kterou smíte vidět, v rámci limitu velikosti, a při překročení limitu tabulku jmenuje. Od 23. září snímky takových tabulek ve výchozím stavu vyprší po 4 hodinách.",
       "requires_en": "Row and column policies, which an admin turns on.",
-      "requires_cs": "Pravidla pro řádky a sloupce, která zapíná administrátor.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -3944,11 +3674,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Continue and manage your conversations from the terminal",
-      "title_cs": "Pokračujte v konverzacích a spravujte je z terminálu",
       "summary_en": "agnes chat can list your conversations, resume one with its recent messages, pin, rename, archive or delete it, download its files and print the full transcript. Approvals and questions are answered inline.",
-      "summary_cs": "agnes chat vypíše vaše konverzace, otevře kteroukoli i s posledními zprávami, umí je připnout, přejmenovat, archivovat či smazat, stáhnout jejich soubory a vypsat celý přepis. Schválení a otázky zodpovíte přímo v terminálu.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -3988,9 +3715,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Keboola tables sync only when they changed, so data is fresher",
-      "title_cs": "Tabulky z Keboola se synchronizují jen při změně, data jsou čerstvější",
       "summary_en": "Scheduled syncs skip tables that did not change upstream, so a short schedule costs a quick check instead of a download and tables are fresh soon after they load. The sync page shows refreshed, unchanged and failed counts. Live Keboola tables on named connections now work.",
-      "summary_cs": "Plánovaná synchronizace přeskočí tabulky, které se ve zdroji nezměnily, takže krátký interval stojí jen rychlou kontrolu místo stahování a tabulky jsou čerstvé brzy po nahrání. Stránka synchronizace ukáže počty obnovených, nezměněných a chybných. Živé tabulky z Keboola na pojmenovaných připojeních nově fungují.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -4015,9 +3740,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Agents can read your official metric definitions",
-      "title_cs": "Agenti mají přístup k vašim oficiálním definicím metrik",
       "summary_en": "Agents get tools to list and open registered metrics, including their SQL, so they can look up the agreed calculation, even where no command line is available.",
-      "summary_cs": "Agenti dostali nástroje k výpisu a otevření registrovaných metrik včetně jejich SQL, takže si dohodnutý výpočet mohou vyhledat, i tam, kde není k dispozici příkazová řádka.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -4037,9 +3760,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Read the agent's plan before you approve it",
-      "title_cs": "Přečtěte si plán agenta, než ho schválíte",
       "summary_en": "When an agent proposes a plan, the approval card shows the full plan with Approve plan and Deny, in web chat, Slack, the terminal and the agent API. A plan is never approved on its own.",
-      "summary_cs": "Když agent navrhne plán, karta ke schválení ukáže celý plán s tlačítky Approve plan a Deny, ve webovém chatu, Slacku, terminálu i v API agentů. Plán se nikdy neschválí sám.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -4064,9 +3785,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Agents can hold their own credentials and work in GitHub repositories",
-      "title_cs": "Agenti mohou mít vlastní přístupové údaje a pracovat v repozitářích GitHub",
       "summary_en": "An agent's owner can store a credential for a connected system or GitHub, so the agent calls it under its own account, not yours. Agents can clone and push allowed repositories; the token never enters the sandbox.",
-      "summary_cs": "Vlastník může agentovi uložit přístup k připojenému systému nebo GitHubu, takže agent volá pod vlastním účtem, ne vaším. Agent může klonovat a pushovat povolené repozitáře; token se do sandboxu nikdy nedostane.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -4091,11 +3810,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Publish documents as Artifacts with a stable link",
-      "title_cs": "Publikujte dokumenty jako Artifacts se stálým odkazem",
       "summary_en": "Turn a report or dashboard from chat, the Library, the CLI or an agent into a page at a stable link, with versions, comments, Reader, Commenter and Editor roles for groups or named people, watches and optional password-protected public links.",
-      "summary_cs": "Report nebo dashboard z chatu, Library, CLI či od agenta proměníte ve stránku se stálým odkazem, s verzemi, komentáři, rolemi Reader, Commenter a Editor pro skupiny i jednotlivce, sledováním změn a volitelnými veřejnými odkazy s heslem.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -4165,11 +3881,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Ask Agnes about an artifact you are reading",
-      "title_cs": "Zeptejte se Agnes na artifact, který právě čtete",
       "summary_en": "Ask Agnes opens the chat with the document docked beside it; you can point at a passage or a chart and ask about it. Any chat can also attach an artifact you can read, and every write asks for approval.",
-      "summary_cs": "Ask Agnes otevře chat s dokumentem vedle konverzace; můžete označit pasáž nebo graf a zeptat se na ně. Do libovolného chatu lze také přiložit artifact, který smíte číst, a každý zápis vyžaduje schválení.",
       "requires_en": "Artifacts and web chat, which an admin turns on; the Editor allows it per artifact.",
-      "requires_cs": "Artifacts a webový chat, které zapíná administrátor; editor to povolí u konkrétního artifactu.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -4205,12 +3918,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Old CLI command names and 'agnes server' are gone",
-      "title_cs": "Staré názvy příkazů CLI a „agnes server“ skončily",
       "summary_en": "Deprecated command spellings such as 'agnes connectors' or 'agnes admin usage' now fail with 'No such command'; use the current names. The host-only 'agnes server' command was removed.",
-      "summary_cs": "Zastaralé názvy příkazů jako „agnes connectors“ nebo „agnes admin usage“ teď končí chybou „No such command“; používejte aktuální názvy. Příkaz „agnes server“ určený jen pro server byl odstraněn.",
       "action_required": true,
       "action_en": "Update scripts that call old command names (for example agnes tools instead of agnes connectors).",
-      "action_cs": "Upravte skripty se starými názvy příkazů (např. agnes tools místo agnes connectors).",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -4235,9 +3945,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "'This year' answers no longer count future dates; metric SQL runs",
-      "title_cs": "Odpovědi za „letošní rok“ už nepočítají budoucí data; SQL metrik funguje",
       "summary_en": "Questions about 'this year' or 'YTD' are bounded to today unless a metric or the question says otherwise, and the assumption is stated. Some imported Keboola metrics returned SQL that failed; it now runs.",
-      "summary_cs": "Otázky na „letošek“ nebo „YTD“ se omezí k dnešnímu dni, pokud metrika nebo otázka neříká jinak, a předpoklad je uveden. Některé importované metriky z Keboola vracely nefunkční SQL; teď funguje.",
       "link": "p03-trusted-numbers#can-do",
       "source_refs": [
         {
@@ -4263,14 +3971,10 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Building data apps now needs an authoring permission",
-      "title_cs": "Tvorba datových aplikací teď vyžaduje oprávnění autora",
       "summary_en": "Creating, pushing, deploying a hosted data app or changing its data identity now needs the data app authoring capability an admin grants. Hosted apps reach the outside world only over HTTP and HTTPS.",
-      "summary_cs": "Vytvoření, nahrání kódu, nasazení hostované datové aplikace nebo změna její datové identity teď vyžaduje oprávnění data app authoring, které uděluje administrátor. Hostované aplikace komunikují ven jen přes HTTP a HTTPS.",
       "requires_en": "Hosted data apps, which an admin turns on.",
-      "requires_cs": "Hostované datové aplikace, které zapíná administrátor.",
       "action_required": true,
       "action_en": "Admins grant the authoring capability on the Access page to people who build apps; apps using raw database or SMTP connections must switch to HTTP APIs.",
-      "action_cs": "Administrátoři udělí na stránce Access oprávnění autorům aplikací; aplikace s přímým připojením k databázi nebo SMTP musí přejít na HTTP API.",
       "link": "p07-data-apps#controls",
       "source_refs": [
         {
@@ -4296,14 +4000,10 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Document facts are now called the graph, in settings and commands",
-      "title_cs": "Fakta z dokumentů se v nastavení a příkazech nově jmenují graf",
       "summary_en": "Entities in the document graph are now called nodes. Settings, commands, agent tools and API paths moved from facts to graph names; the old names keep working for one release, with a startup warning naming each setting to rename.",
-      "summary_cs": "Entity v grafu dokumentů se nově jmenují uzly. Nastavení, příkazy, nástroje agentů i cesty API přešly z názvů facts na graph; staré názvy fungují ještě jedno vydání a při startu varování jmenuje každé nastavení, které je potřeba přejmenovat.",
       "requires_en": "The document graph, which an admin turns on.",
-      "requires_cs": "Graf dokumentů, který zapíná administrátor.",
       "action_required": true,
       "action_en": "Rename facts.enabled and facts.visibility_mode to graph.enabled and graph.visibility_mode, and update scripts that call agnes facts, before the next release removes the old names.",
-      "action_cs": "Přejmenujte facts.enabled a facts.visibility_mode na graph.enabled a graph.visibility_mode a upravte skripty, které volají agnes facts, dřív než další vydání staré názvy odstraní.",
       "link": "p04-company-knowledge#controls",
       "source_refs": [
         {
@@ -4323,9 +4023,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Google group changes reach Agnes without signing in again",
-      "title_cs": "Změny ve skupinách Google se do Agnes dostanou bez nového přihlášení",
       "summary_en": "Group membership used to refresh only at Google sign-in, so removed people could keep access for up to 30 days. Now a person's activity triggers a background refresh once their groups are older than 15 minutes; the next request uses it, and a failed refresh keeps the old groups.",
-      "summary_cs": "Členství ve skupinách se dříve obnovovalo jen při přihlášení přes Google, takže odebraní lidé si mohli přístup držet až 30 dní. Teď aktivita člověka spustí obnovu na pozadí, jakmile jsou jeho skupiny starší než 15 minut; projeví se v dalším požadavku a při chybě zůstanou původní skupiny.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -4334,8 +4032,7 @@
           "quote": "**Google Workspace group changes now reach Agnes within 15 minutes, in both directions.** Before, a user's synced groups"
         }
       ],
-      "requires_en": "Google sign-in and Postgres app-state.",
-      "requires_cs": "Přihlášení přes Google a stav aplikace v Postgresu."
+      "requires_en": "Google sign-in and Postgres app-state."
     },
     {
       "id": "2026-10-01-keboola-refresh",
@@ -4347,12 +4044,9 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Keboola tables refresh when the data changes, chosen per table",
-      "title_cs": "Tabulky z Keboola se obnoví, když se data změní – nastavuje se u každé tabulky",
       "summary_en": "Each Keboola table now has a Refresh choice: when the data changes, on a schedule, or manually. New tables default to refreshing only on change. The instance-wide skip-unchanged setting from 1.3 is gone.",
-      "summary_cs": "Každá tabulka z Keboola má volbu Refresh: při změně dat, podle plánu, nebo ručně. Nové tabulky se ve výchozím stavu obnovují jen při změně. Celoinstanční nastavení přeskakování nezměněných tabulek z verze 1.3 skončilo.",
       "action_required": true,
       "action_en": "Admins who used the instance-wide skip-unchanged setting switch those tables to 'When the data changes'.",
-      "action_cs": "Administrátoři, kteří používali celoinstanční přeskakování, přepnou dotčené tabulky na „When the data changes“.",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -4377,11 +4071,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Artifacts that show live numbers from your data",
-      "title_cs": "Artifacts, které ukazují živá čísla z vašich dat",
       "summary_en": "A published page can run read-only queries against the catalog and refresh its charts. Choose the same data for everyone, or let each reader see only their own rows; the per-reader mode needs an approved author and passes a security check.",
-      "summary_cs": "Zveřejněná stránka může spouštět dotazy jen pro čtení nad katalogem a obnovovat grafy. Můžete zobrazit stejná data všem, nebo každému čtenáři jen data, ke kterým má přístup; druhý režim vyžaduje schváleného autora a projde bezpečnostní kontrolou.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -4406,11 +4097,8 @@
       "status": "Experimental",
       "importance": "normal",
       "title_en": "Chat with Agnes in a native Mac app",
-      "title_cs": "Chatujte s Agnes v nativní aplikaci pro Mac",
       "summary_en": "Agnes for macOS gains a real chat screen: your conversation list, an agent picker, streamed answers with tool activity, file upload, Stop and resuming a conversation. Its Library, Agents and Chats screens follow the web app and stay in sync with it.",
-      "summary_cs": "Agnes pro macOS má skutečnou obrazovku chatu: seznam konverzací, výběr agenta, průběžně psané odpovědi s činností nástrojů, nahrávání souborů, Stop a pokračování v konverzaci. Obrazovky Library, Agents a Chats odpovídají webové aplikaci a zůstávají s ní v souladu.",
       "requires_en": "Built from source on a Mac with Xcode; no signed download yet. Uses an Agnes CLI already signed in on that Mac, and chat needs web chat, which an admin turns on.",
-      "requires_cs": "Sestavuje se ze zdrojového kódu na Macu s Xcode; podepsaná instalace zatím není. Používá Agnes CLI přihlášené na daném Macu a chat vyžaduje webový chat, který zapíná administrátor.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -4440,11 +4128,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Present any artifact as slides",
-      "title_cs": "Prezentujte libovolný artifact jako slidy",
       "summary_en": "Readers can present an artifact full screen from the reader menu or a #present link; slides come from the author's slide marks, rules or headings. Authors can hide the option or open the link straight into the presentation.",
-      "summary_cs": "Čtenář může artifact promítat na celou obrazovku z menu nebo přes odkaz #present; slidy vzniknou z autorových značek, oddělovačů nebo nadpisů. Autor může volbu skrýt, nebo nechat odkaz rovnou otevírat prezentaci.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -4470,12 +4155,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "'Report a problem' is off by default",
-      "title_cs": "„Report a problem“ je ve výchozím stavu vypnuté",
       "summary_en": "The Report a problem entry and its issue pages are now hidden until an admin turns on issue reporting for the instance. Reports already filed are unaffected.",
-      "summary_cs": "Položka Report a problem a stránky hlášení jsou skryté, dokud administrátor hlášení na instanci nezapne. Již podaná hlášení zůstávají beze změny.",
       "action_required": true,
       "action_en": "Admins who want people to report problems turn on issue reports in the server configuration.",
-      "action_cs": "Administrátoři, kteří chtějí hlášení umožnit, zapnou issue reports v konfiguraci serveru.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -4495,9 +4177,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "See, edit and test all your agent schedules in one place",
-      "title_cs": "Všechny plány svých agentů na jednom místě: přehled, úpravy, test",
       "summary_en": "A Schedules tab on Agents lists every schedule you own with its next run and last result. Edit a schedule, use Run now to test it, and get a badge and a notification when a run fails or needs you.",
-      "summary_cs": "Záložka Schedules na stránce Agents ukazuje všechny vaše plány s dalším spuštěním a posledním výsledkem. Plán můžete upravit, otestovat přes Run now a při selhání nebo dotazu dostanete odznak a upozornění.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -4532,12 +4212,9 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Personal access tokens now expire within a year",
-      "title_cs": "Osobní přístupové tokeny teď vyprší nejpozději do roka",
       "summary_en": "New personal and service-account tokens can no longer be created without an expiry or for longer than 365 days. Tokens already issued without an expiry keep working until revoked.",
-      "summary_cs": "Nové osobní tokeny ani tokeny servisních účtů už nelze vytvořit bez expirace nebo na déle než 365 dní. Dříve vydané tokeny bez expirace fungují, dokud je nezrušíte.",
       "action_required": true,
       "action_en": "Owners of never-expiring tokens should rotate them.",
-      "action_cs": "Vlastníci tokenů bez expirace by je měli vyměnit.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -4557,9 +4234,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Set limits and pre-approved tools for an agent's unattended runs",
-      "title_cs": "Nastavte agentovi limity a předem schválené nástroje pro běhy bez dozoru",
       "summary_en": "An agent's owner can cap turns, tool time and spend per run, which Agnes enforces before the next model call, and pre-approve specific tools for runs nobody watches. Admins set the ceilings, and every use is audited.",
-      "summary_cs": "Vlastník agenta omezí počet kroků, čas nástrojů a útratu na jeden běh, což Agnes hlídá před dalším voláním modelu, a předem schválí konkrétní nástroje pro běhy bez dozoru. Stropy nastavuje administrátor a každé použití se audituje.",
       "link": "p05-agents#controls",
       "source_refs": [
         {
@@ -4594,9 +4269,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "A built-in user guide and What's new page, and Agnes answers 'how do I…?'",
-      "title_cs": "Vestavěná uživatelská příručka a stránka What's new; Agnes odpoví na „jak udělám…?“",
       "summary_en": "Every instance ships a searchable user guide at Documentation that matches its version, and a What's new page listing the changes in the build you run. The chat agent answers how-to questions from the guide.",
-      "summary_cs": "Každá instance má prohledávatelnou uživatelskou příručku v sekci Documentation, která odpovídá její verzi, a stránku What's new se změnami ve verzi, kterou používáte. Agent v chatu z příručky odpovídá na otázky, jak co udělat.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -4631,11 +4304,8 @@
       "status": "Admin turns on",
       "importance": "major",
       "title_en": "Start an agent from another system with a signed webhook",
-      "title_cs": "Spusťte agenta z jiného systému podepsaným webhookem",
       "summary_en": "An agent's owner creates a trigger and points a system such as GitHub or Linear at it. A signed delivery that matches the event filter starts one unattended run; duplicates and deliveries over the hourly limit do not. Since 8 Oct a trigger can also require conditions on the delivery's content.",
-      "summary_cs": "Vlastník agenta vytvoří spouštěč a nasměruje na něj systém jako GitHub nebo Linear. Podepsané doručení, které projde filtrem událostí, spustí jeden běh bez dozoru; duplicity a doručení nad hodinový limit ne. Od 8. října může spouštěč vyžadovat i podmínky na obsah zprávy.",
       "requires_en": "Inbound agent triggers, which an admin turns on; Postgres app-state and the instance's secrets vault.",
-      "requires_cs": "Příchozí spouštěče agentů, které zapíná administrátor; stav aplikace v Postgresu a trezor tajných údajů instance.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -4660,11 +4330,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Ask the owner for access to an artifact you cannot open",
-      "title_cs": "Požádejte vlastníka o přístup k artifactu, který nemůžete otevřít",
       "summary_en": "Someone who follows an artifact link without access can send the owner a short request. The owner is notified and approves or declines it from the artifact page, the CLI or an agent.",
-      "summary_cs": "Kdo otevře odkaz na artifact bez přístupu, může vlastníkovi poslat krátkou žádost. Vlastník dostane upozornění a schválí ji nebo odmítne na stránce artifactu, v CLI nebo přes agenta.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -4684,11 +4351,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Get the files an agent run produced, also as a link",
-      "title_cs": "Soubory, které agent při běhu vytvořil, dostanete i jako odkaz",
       "summary_en": "Files an agent run produced can be listed and downloaded through the API and desktop tools. Since 7 Oct this also works for quick answers, a large file comes as a signed, expiring link, and an answer or Slack reply lists only deliverables; the full file list stays available on request.",
-      "summary_cs": "Soubory, které agent při běhu vytvořil, si vypíšete a stáhnete přes API a desktopové nástroje. Od 7. října to platí i pro rychlé odpovědi, velký soubor přijde jako podepsaný odkaz s omezenou platností a odpověď či zpráva ve Slacku uvádí jen výstupy; úplný seznam souborů je k dispozici na vyžádání.",
       "requires_en": "Signed links need the instance's public URL to be set.",
-      "requires_cs": "Podepsané odkazy vyžadují nastavenou veřejnou adresu instance.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -4716,11 +4380,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Share your own agent with your groups, with admin approval",
-      "title_cs": "Nasdílejte vlastního agenta svým skupinám, se schválením administrátora",
       "summary_en": "Owners share an agent with their groups from the Agents page, and an admin approves each new group after seeing what it would get. The agent answers with the owner's access, limited to what they attached. Since 8 Oct recipients find it under Shared with you, and the owner picks whose sign-in each connection uses.",
-      "summary_cs": "Vlastník nasdílí agenta svým skupinám ze stránky Agents a administrátor každou novou skupinu schválí, až uvidí, co by dostala. Agent odpovídá s přístupem vlastníka, omezeným na to, co mu přidělil. Od 8. října ho příjemci najdou v sekci Shared with you a vlastník volí, čí přihlášení které připojení použije.",
       "requires_en": "Postgres app-state. For a connection where each person signs in, the default is the person's own sign-in; the owner can choose My account or Nobody else instead.",
-      "requires_cs": "Stav aplikace v Postgresu. U připojení, kam se každý přihlašuje sám, se ve výchozím stavu použije přihlášení daného člověka; vlastník může místo toho zvolit My account nebo Nobody else.",
       "link": "p05-agents#controls",
       "source_refs": [
         {
@@ -4771,11 +4432,8 @@
       "status": "Experimental",
       "importance": "major",
       "title_en": "Agents can pay for online services within a budget you set",
-      "title_cs": "Agenti mohou platit za online služby do vámi stanoveného limitu",
       "summary_en": "Give an agent a Spending Mandate, a task and a dollar budget, and it finds pay-per-call services in a catalog and pays from one company wallet in USDC, on a test network or with real money. Finance sets each person's allowance.",
-      "summary_cs": "Dejte agentovi Spending Mandate, tedy úkol a rozpočet v dolarech, a on v katalogu najde placené služby a zaplatí z jedné firemní peněženky v USDC, na testovací síti nebo skutečnými penězi. Finance nastaví každému jeho limit.",
       "requires_en": "Agent Wallet, which an admin turns on and funds (Postgres app-state).",
-      "requires_cs": "Agent Wallet: administrátor funkci zapne a doplní prostředky do peněženky (stav aplikace v Postgresu).",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -4820,9 +4478,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Token and cost figures for Claude Code sessions are correct",
-      "title_cs": "Počty tokenů a náklady relací Claude Code jsou správně",
       "summary_en": "Uploaded Claude Code sessions were counted up to about 1.8 times too high, inflating token and cost figures. Usage is now counted once per message.",
-      "summary_cs": "Nahrané relace Claude Code se počítaly až zhruba 1,8× výš, což nadsazovalo tokeny i náklady. Využití se teď počítá jednou za zprávu.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -4842,11 +4498,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Collect answers from readers through a form in an artifact",
-      "title_cs": "Sbírejte odpovědi čtenářů přes formulář v artifactu",
       "summary_en": "An Editor can let a document's own form send answers, turning a published page into a survey or feedback form. The reader confirms the exact text before it is sent, and each answer is saved as a comment the author can list and read.",
-      "summary_cs": "Editor může povolit, aby formulář v dokumentu odesílal odpovědi, a ze zveřejněné stránky se tak stane dotazník nebo formulář pro zpětnou vazbu. Čtenář před odesláním potvrdí přesný text a každá odpověď se uloží jako komentář, který si autor může vypsat.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -4866,11 +4519,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Chat can remember things about you, with your approval",
-      "title_cs": "Chat si může pamatovat věci o vás – s vaším souhlasem",
       "summary_en": "The chat can propose a note to remember. By default proposed notes wait for your approval: you save, edit or dismiss them, and saved notes carry into later conversations. An admin can let notes save automatically instead. Since 8 Oct a page lists everything Agnes remembers about you.",
-      "summary_cs": "Chat může navrhnout poznámku k zapamatování. Ve výchozím nastavení návrhy čekají na vaše schválení: uložíte je, upravíte nebo zahodíte a uložené poznámky se přenesou do dalších konverzací. Administrátor může nastavit i automatické ukládání. Od 8. října jedna stránka ukazuje vše, co si o vás Agnes pamatuje.",
       "requires_en": "Web chat on the built-in engine and chat memory, both of which an admin turns on; Postgres app-state.",
-      "requires_cs": "Webový chat na vestavěném enginu a paměť chatu, obojí zapíná administrátor; stav aplikace v Postgresu.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -4905,12 +4555,9 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "CLIs older than 1.0 must be reinstalled once",
-      "title_cs": "CLI starší než 1.0 je potřeba jednou přeinstalovat",
       "summary_en": "A CLI older than 1.0 could not upgrade itself. The server now refuses it with a message naming the one-line reinstall, after which upgrades are automatic again.",
-      "summary_cs": "CLI starší než 1.0 se nedokázalo samo aktualizovat. Server ho teď odmítne se zprávou, která uvádí jednořádkovou reinstalaci; potom už aktualizace probíhají opět samy.",
       "action_required": true,
       "action_en": "If agnes commands answer 'Upgrade Required', reinstall the CLI with the command in the message.",
-      "action_cs": "Pokud příkazy agnes hlásí „Upgrade Required“, přeinstalujte CLI příkazem uvedeným ve zprávě.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -4930,9 +4577,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Use Agnes from Codex, alongside Claude Code",
-      "title_cs": "Používejte Agnes z Codexu, vedle Claude Code",
       "summary_en": "agnes onboard --client codex sets Codex up with your skills, Agnes data tools and workspace instructions, and agnes push uploads Codex sessions next to Claude Code's.",
-      "summary_cs": "Příkaz agnes onboard --client codex nastaví Codex s vašimi skilly, datovými nástroji Agnes a instrukcemi workspace a agnes push nahrává relace z Codexu vedle relací z Claude Code.",
       "link": "p09-your-tools#can-do",
       "source_refs": [
         {
@@ -4956,8 +4601,7 @@
           "quote": "**`agnes push` uploads Codex sessions.** In a workspace set up for Codex it uploads the Codex sessions that ran in that"
         }
       ],
-      "requires_en": "After setup, restart Codex and review the Agnes hooks once with /hooks.",
-      "requires_cs": "Po nastavení restartujte Codex a jednou zkontrolujte háčky Agnes příkazem /hooks."
+      "requires_en": "After setup, restart Codex and review the Agnes hooks once with /hooks."
     },
     {
       "id": "2026-10-06-deletion",
@@ -4969,9 +4613,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Deleting a chat or an account now removes its transcripts",
-      "title_cs": "Smazání chatu nebo účtu teď odstraní i jeho přepisy",
       "summary_en": "Permanently deleting a chat used to leave a full copy readable by admins, and purging an account left uploaded transcripts. Both are now deleted; cost totals stay without the person.",
-      "summary_cs": "Trvalé smazání chatu dříve nechalo úplnou kopii čitelnou pro administrátory a odstranění účtu ponechalo nahrané přepisy. Teď se smažou obojí; souhrny nákladů zůstanou bez vazby na osobu.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -4996,14 +4638,10 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "New artifact versions keep their design system",
-      "title_cs": "Nové verze artifactu si ponechají svůj design systém",
       "summary_en": "Publishing a new version without naming a design system used to remove the artifact's styling. A new version now inherits the design system of the version it was based on.",
-      "summary_cs": "Zveřejnění nové verze bez uvedení design systému dřív odstranilo vzhled artifactu. Nová verze teď převezme design systém verze, ze které vychází.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "action_required": true,
       "action_en": "To remove a design system, say so explicitly: --no-design-system in the CLI, or clear it in the API or tool call. Leaving it out no longer removes it.",
-      "action_cs": "Chcete-li design systém odebrat, musíte to výslovně uvést: --no-design-system v příkazové řádce, nebo ho vymazat ve volání API či nástroje. Pouhé vynechání ho už neodstraní.",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -5023,11 +4661,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Keep reports consistent with document types and writing styles",
-      "title_cs": "Jednotné reporty díky typům dokumentů a stylům psaní",
       "summary_en": "A gallery of document types, such as data reports, strategy briefs and runbooks, tells the assistant how a document is structured, with examples. Writing styles set the voice, a check flags long sentences and words to avoid, and teams can publish their own types and styles.",
-      "summary_cs": "Galerie typů dokumentů, třeba datový report, strategický brief nebo runbook, říká asistentovi, jak má být dokument složený, i s ukázkami. Styly psaní určují tón, kontrola upozorní na dlouhé věty a slova k vyhnutí a týmy mohou zveřejnit vlastní typy a styly.",
       "requires_en": "Artifacts, which an admin turns on (Postgres app-state).",
-      "requires_cs": "Artifacts, které zapíná administrátor (stav aplikace v Postgresu).",
       "link": "p06-artifacts#can-do",
       "source_refs": [
         {
@@ -5067,11 +4702,8 @@
       "status": "Experimental",
       "importance": "normal",
       "title_en": "A finance workspace to oversee agent spending",
-      "title_cs": "Finanční pracoviště pro dohled nad útratou agentů",
       "summary_en": "The Wallet page gives finance an overview, purchases, reconciliation with the blockchain, allowances, mandates, merchants and notices, with CSV export and a freeze switch. A Finance Reader role can read and export without controls.",
-      "summary_cs": "Stránka Wallet dává financím přehled, nákupy, odsouhlasení s blockchainem, limity, mandáty, obchodníky a upozornění, s exportem do CSV a možností peněženku zmrazit. Role Finance Reader smí číst a exportovat bez ovládání.",
       "requires_en": "Agent Wallet, which an admin turns on and funds (Postgres app-state).",
-      "requires_cs": "Agent Wallet, kterou zapíná a plní administrátor (stav aplikace v Postgresu).",
       "link": "p11-agent-wallet#controls",
       "source_refs": [
         {
@@ -5112,12 +4744,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Connected systems at unsafe addresses are refused",
-      "title_cs": "Připojené systémy na nebezpečných adresách se odmítají",
       "summary_en": "A connected MCP system whose address points at a cloud metadata address, a private literal IP over plain HTTP or another unsafe target is now refused at every call, by default.",
-      "summary_cs": "Připojený systém MCP, jehož adresa míří na cloudová metadata, na neveřejnou IP adresu přes nešifrované HTTP nebo na jiný nebezpečný cíl, se teď ve výchozím stavu odmítne při každém volání.",
       "action_required": true,
       "action_en": "Admins check that registered MCP sources use an allowed https address.",
-      "action_cs": "Administrátoři ověří, že registrované zdroje MCP používají povolenou adresu https.",
       "link": "p08-skills-and-plugins#controls",
       "source_refs": [
         {
@@ -5137,11 +4766,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Sign in with Okta and bring Okta groups into Agnes",
-      "title_cs": "Přihlášení přes Oktu a skupiny z Okty v Agnes",
       "summary_en": "An admin can connect Okta as a group source: each person's Okta groups are mirrored every 15 minutes as groups that can receive grants. Since 8 October Okta is also a ready-made sign-in option in Server configuration.",
-      "summary_cs": "Administrátor připojí Oktu jako zdroj skupin: skupiny každého člověka se zrcadlí každých 15 minut jako skupiny, kterým lze udělit oprávnění. Od 8. října je Okta také hotovou volbou přihlášení v Server configuration.",
       "requires_en": "An admin connects Okta.",
-      "requires_cs": "Administrátor připojí Oktu.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -5171,9 +4797,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Decide whether session transcripts are uploaded and how long they are kept",
-      "title_cs": "Rozhodněte, zda se přepisy relací nahrávají a jak dlouho se uchovávají",
       "summary_en": "Every workspace has an explicit setting, shared by Claude Code and Codex, for whether session content is uploaded. Upload is on by default, also for older workspaces when they update. Automatic uploads now run at session end, and an admin can make transcripts expire.",
-      "summary_cs": "Každý pracovní prostor má výslovné nastavení, sdílené Claude Code i Codexem, zda se obsah relací nahrává. Nahrávání je ve výchozím stavu zapnuté, i u starších prostorů po aktualizaci. Automatické nahrávání teď probíhá na konci relace a administrátor může nastavit, aby přepisy zanikaly.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -5192,8 +4816,7 @@
           "quote": "Every workspace now has an explicit content-export policy, `.claude/agnes/content-export.json`, shared by Claude Code an"
         }
       ],
-      "requires_en": "Transcripts are kept forever unless an admin sets a retention period. A manual agnes push still uploads at any time.",
-      "requires_cs": "Přepisy se uchovávají navždy, dokud administrátor nenastaví dobu uchování. Ruční agnes push nahrává kdykoli."
+      "requires_en": "Transcripts are kept forever unless an admin sets a retention period. A manual agnes push still uploads at any time."
     },
     {
       "id": "2026-10-06-system-theme",
@@ -5205,11 +4828,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Agnes follows your computer's light or dark setting",
-      "title_cs": "Agnes se řídí světlým nebo tmavým režimem vašeho počítače",
       "summary_en": "The web app now uses your operating system's light or dark appearance until you pick a theme in the account menu. Before, it stayed light on a dark-mode computer unless you chose System yourself.",
-      "summary_cs": "Webová aplikace teď používá světlý nebo tmavý vzhled vašeho operačního systému, dokud si v nabídce účtu nevyberete motiv. Dřív zůstávala světlá i na počítači v tmavém režimu, pokud jste sami nezvolili System.",
       "requires_en": "An instance whose admin set a dark theme stays dark.",
-      "requires_cs": "Instance, které administrátor nastavil tmavý motiv, zůstává tmavá.",
       "link": "p01-ask-agnes#looks",
       "source_refs": [
         {
@@ -5230,12 +4850,9 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Queries are checked against your access before they run; some SQL is now refused",
-      "title_cs": "Dotazy se před spuštěním ověří proti vašemu přístupu; část SQL se nově odmítá",
       "summary_en": "Server-side queries and artifact live data now decide access from a full parse of the statement before anything runs. PIVOT/UNPIVOT, file paths, functions off an allowlist and very long statements are refused, and a missing table looks the same as one outside your stack.",
-      "summary_cs": "Dotazy na serveru a živá data v artifactech nyní rozhodují o přístupu podle úplného rozboru příkazu ještě před spuštěním. Odmítnuty jsou PIVOT/UNPIVOT, cesty k souborům, funkce mimo povolený seznam a velmi dlouhé příkazy a neexistující tabulka vypadá stejně jako tabulka mimo váš stack.",
       "action_required": true,
       "action_en": "Rewrite saved queries or artifact live-data queries that use PIVOT/UNPIVOT (use CASE WHEN with GROUP BY) or DuckDB functions such as version().",
-      "action_cs": "Přepište uložené dotazy a dotazy živých dat v artifactech, které používají PIVOT/UNPIVOT (nahraďte CASE WHEN s GROUP BY) nebo funkce DuckDB jako version().",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -5259,11 +4876,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "An admin's chat agent no longer acts with admin rights",
-      "title_cs": "Agent v chatu administrátora už nejedná s administrátorskými právy",
       "summary_en": "Commands and tools an agent runs in an admin's chat now carry no admin authority, so it cannot act on other people's data apps or reports on the admin's behalf. Admin lists stay readable from chat; administrative work belongs in the web admin pages or a terminal outside the chat.",
-      "summary_cs": "Příkazy a nástroje, které agent spouští v chatu administrátora, už nemají administrátorská práva, takže za něj nemůže zasahovat do cizích datových aplikací ani hlášení. Administrátorské přehledy jdou z chatu dál číst; správu dělejte na administrátorských stránkách nebo v terminálu mimo chat.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -5288,11 +4902,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Cancel an agent run from its page",
-      "title_cs": "Zrušte běh agenta přímo z jeho stránky",
       "summary_en": "A queued or running agent run has Cancel run on the Agents page, and can also be stopped from the command line. It reports whether the run stopped or a stop was only requested and is still being confirmed. Purchases are refused from the moment of the request, and it lists what the run already bought.",
-      "summary_cs": "Běh agenta ve frontě nebo v průběhu má na stránce Agents tlačítko Cancel run a zastavit ho lze i z příkazové řádky. Ukáže, zda se běh zastavil, nebo zda bylo zastavení jen vyžádáno a ještě se potvrzuje. Od okamžiku žádosti jsou nákupy odmítány a vypíše se, co už běh nakoupil.",
       "requires_en": "Run cancellation, which an admin turns on; Postgres app-state. Only the person who started the run, the owner for runs under their own permissions, or an admin can stop it.",
-      "requires_cs": "Rušení běhů, které zapíná administrátor; stav aplikace v Postgresu. Zastavit může jen ten, kdo běh spustil, vlastník u běhů s jeho oprávněními, nebo administrátor.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -5315,11 +4926,8 @@
       "status": "Experimental",
       "importance": "major",
       "title_en": "Call an agent by voice, in the browser or by phone",
-      "title_cs": "Zavolejte agentovi hlasem, v prohlížeči nebo po telefonu",
       "summary_en": "Talk to an agent out loud with Call on its card or by dialling a number. It answers in Czech or English, says it is an AI, and the transcript lands privately in your chat list. One switchboard number reaches every agent by extension, and an owner can require a personal phone PIN.",
-      "summary_cs": "S agentem můžete mluvit nahlas přes Call na jeho kartě nebo vytočením čísla. Odpovídá česky či anglicky, přizná, že je AI, a přepis hovoru se soukromě uloží do vašeho seznamu chatů. Jedno ústřední číslo spojí s každým agentem přes klapku a vlastník může vyžadovat osobní telefonní PIN.",
       "requires_en": "Agent calls, which an admin turns on, plus a voice provider key; Postgres app-state. The owner turns calls on for each agent. Phone calls also need telephony credentials and are accepted only from a number the caller verified in their profile. No data tools during a call yet.",
-      "requires_cs": "Hovory s agenty, které zapíná administrátor, a klíč k hlasové službě; stav aplikace v Postgresu. Vlastník hovory zapíná pro každého agenta zvlášť. Telefonní hovory navíc potřebují přístup k telefonní službě a přijímají se jen z čísla, které si volající ověřil v profilu. Během hovoru agent zatím nemá datové nástroje.",
       "link": "p01-ask-agnes#can-do",
       "source_refs": [
         {
@@ -5358,11 +4966,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Read BigQuery data under each person's own Google account",
-      "title_cs": "Čtěte data z BigQuery pod vlastním účtem Google každého člověka",
       "summary_en": "An admin can set a BigQuery connection or table to passthrough, so reads run as the asking person and BigQuery's own permissions and masking apply. Chats that read such data become private; reads in shared conversations, someone else's shared agent or Slack channel threads are refused.",
-      "summary_cs": "Administrátor může nastavit připojení nebo tabulku BigQuery na passthrough, takže čtení běží pod dotazujícím se člověkem a platí oprávnění a maskování v BigQuery. Chaty, které taková data čtou, se stanou soukromými; ve sdílených konverzacích, cizím sdíleném agentovi a vláknech ve Slacku se čtení odmítne.",
       "requires_en": "Postgres app-state. People connect their Google account on My connections; operators register the sign-in callback and grant each person BigQuery job access on the billing project.",
-      "requires_cs": "Stav aplikace v Postgresu. Lidé připojí účet Google v My connections; provozovatel zaregistruje návratovou adresu přihlášení a každému udělí oprávnění spouštět úlohy BigQuery v projektu pro fakturaci.",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -5397,8 +5002,7 @@
         }
       ],
       "action_required": true,
-      "action_en": "Analysts: agnes pull deletes local copies and snapshots of passthrough tables, and moves snapshots it cannot attribute to a quarantine folder. Move one back to keep it.",
-      "action_cs": "Analytici: agnes pull smaže lokální kopie a snímky passthrough tabulek a snímky, které nedokáže přiřadit, přesune do karanténní složky. Pokud nějaký chcete zachovat, přesuňte ho zpět."
+      "action_en": "Analysts: agnes pull deletes local copies and snapshots of passthrough tables, and moves snapshots it cannot attribute to a quarantine folder. Move one back to keep it."
     },
     {
       "id": "2026-10-08-chat-sandbox-key",
@@ -5411,14 +5015,10 @@
       "importance": "normal",
       "audience": "admin",
       "title_en": "Operators enter the chat sandbox key in Server configuration",
-      "title_cs": "Klíč k sandboxu chatu se zadává v Server configuration",
       "summary_en": "On instances whose chat runs on the built-in engine with cloud sandboxes, the sandbox provider key now lives in Agnes's secrets vault and is set in Server configuration instead of the cloud provider's secret store.",
-      "summary_cs": "Na instancích, kde chat běží na vestavěném enginu s cloudovými sandboxy, je klíč poskytovatele sandboxu nově v trezoru tajných údajů Agnes a zadává se v Server configuration místo v úložišti tajemství cloudového poskytovatele.",
       "requires_en": "Web chat on the built-in engine with cloud sandboxes; Postgres app-state.",
-      "requires_cs": "Webový chat na vestavěném enginu s cloudovými sandboxy; stav aplikace v Postgresu.",
       "action_required": true,
       "action_en": "Before an affected instance's next boot on this deployment version, enter the key in Server configuration, then apply it with the provided sync script, which restarts only the chat engine. Otherwise sandbox turns fail.",
-      "action_cs": "Před dalším startem dotčené instance na této verzi nasazení zadejte klíč v Server configuration a použijte ho přiloženým synchronizačním skriptem, který restartuje jen engine chatu. Jinak odpovědi v sandboxu selžou.",
       "link": "p01-ask-agnes#controls",
       "source_refs": [
         {
@@ -5437,14 +5037,10 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Rebuilt company memory replaces the old one, but does not feed agents yet",
-      "title_cs": "Přestavěná firemní paměť nahradí původní, agentům ale zatím nic nedodává",
       "summary_en": "Turning on the rebuilt company memory stops the old memory's collection and mining. The new store fills only through reviewed proposals: the automatic import from the old memory is gone, and imported items nobody revised were deleted. Nothing is delivered to agents from the new store yet.",
-      "summary_cs": "Zapnutí přestavěné firemní paměti zastaví sběr a vytěžování v původní paměti. Nové úložiště se plní jen schválenými návrhy: automatický import z původní paměti skončil a importované položky, které nikdo neupravil, byly smazány. Agentům se z nového úložiště zatím nic nedoručuje.",
       "requires_en": "The rebuilt company memory, which an admin turns on; session analysis on; Postgres app-state.",
-      "requires_cs": "Přestavěná firemní paměť, kterou zapíná administrátor; zapnutá analýza konverzací; stav aplikace v Postgresu.",
       "action_required": true,
       "action_en": "Admins: before turning it on, plan for agents losing the old memory pipeline's new knowledge until the rebuilt store starts delivering. Turning it off resumes the old pipeline.",
-      "action_cs": "Administrátoři: před zapnutím počítejte s tím, že agenti přijdou o nové znalosti z původní paměti, dokud nové úložiště nezačne dodávat. Vypnutím se původní zpracování obnoví.",
       "link": "p04-company-knowledge#controls",
       "source_refs": [
         {
@@ -5471,9 +5067,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Data shared with your group now opens correctly",
-      "title_cs": "Data nasdílená vaší skupině se teď správně otevřou",
       "summary_en": "Some data packages shared with a group looked available but never reached its members, whose queries failed with 'not in your stack'. Those shares now work, and new shares are available to members by default.",
-      "summary_cs": "Některé datové balíčky nasdílené skupině vypadaly jako dostupné, ale k jejím členům se nedostaly a jejich dotazy končily chybou „not in your stack“. Taková sdílení teď fungují a nová jsou pro členy ve výchozím stavu dostupná.",
       "link": "p02-trusted-data#controls",
       "source_refs": [
         {
@@ -5482,8 +5076,7 @@
           "quote": "On Postgres, a group grant added from the Access page without picking a tier was stored with no tier. The admin pages sh"
         }
       ],
-      "requires_en": "Instances on Postgres app-state were affected.",
-      "requires_cs": "Týkalo se instancí se stavem aplikace v Postgresu."
+      "requires_en": "Instances on Postgres app-state were affected."
     },
     {
       "id": "2026-10-08-instruction-artifact",
@@ -5495,11 +5088,8 @@
       "status": "Experimental",
       "importance": "normal",
       "title_en": "Use an artifact as an agent's instructions",
-      "title_cs": "Pokyny agenta může tvořit artifact",
       "summary_en": "An agent's owner can have the agent follow the latest version of an artifact instead of typed instructions, in chat and in calls. The artifact's Editors are listed as the people who can change the agent's behaviour, and an artifact that becomes unreadable stops the agent instead of falling back.",
-      "summary_cs": "Vlastník agenta může nastavit, aby se agent v chatu i při hovorech řídil nejnovější verzí artifactu místo ručně psaných pokynů. Editoři artifactu jsou uvedeni jako ti, kdo mohou chování agenta měnit, a když artifact přestane být čitelný, agent se zastaví místo návratu ke starým pokynům.",
       "requires_en": "Agent calls and Artifacts, which an admin turns on; Postgres app-state. The owner and each caller must be able to read the artifact. Set up through the API or command line.",
-      "requires_cs": "Hovory s agenty a Artifacts, které zapíná administrátor; stav aplikace v Postgresu. Artifact musí umět číst vlastník i každý volající. Nastavuje se přes API nebo příkazovou řádku.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -5522,11 +5112,8 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Closed Jira tickets get their correct SLA result",
-      "title_cs": "Uzavřené tikety z Jiry mají správný výsledek SLA",
       "summary_en": "Tickets closed shortly before Agnes fetched them kept a running resolution SLA forever. Agnes now revisits recently closed tickets until the completed SLA is stored, so SLA reports count them correctly.",
-      "summary_cs": "Tikety uzavřené krátce předtím, než je Agnes stáhla, si navždy ponechaly běžící SLA na vyřešení. Agnes teď nedávno uzavřené tikety znovu kontroluje, dokud neuloží dokončené SLA, takže je přehledy SLA počítají správně.",
       "requires_en": "An admin connects Jira.",
-      "requires_cs": "Administrátor připojí Jiru.",
       "link": "p02-trusted-data#can-do",
       "source_refs": [
         {
@@ -5545,9 +5132,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "Connect business tools from a searchable catalog",
-      "title_cs": "Připojte firemní nástroje z prohledávatelného katalogu",
       "summary_en": "Admins pick a tool server such as GitHub, Slack, Linear or HubSpot from a catalog of about 75 (MCP servers), choose its tools and the groups that may use it. Once enabled for groups, people see it in My connections and its tools appear when they connect.",
-      "summary_cs": "Administrátor vybere nástrojový server jako GitHub, Slack, Linear nebo HubSpot z katalogu zhruba 75 serverů MCP, zvolí nástroje a skupiny, které ho smějí používat. Po povolení ho lidé uvidí v My connections a nástroje se objeví po připojení.",
       "link": "p08-skills-and-plugins#can-do",
       "source_refs": [
         {
@@ -5566,8 +5151,7 @@
           "quote": "**Enable an MCP server for groups once; their tools appear when people connect.** An admin sets Member Access on an MCP"
         }
       ],
-      "requires_en": "Enabling a server for groups needs Postgres app-state.",
-      "requires_cs": "Povolení serveru pro skupiny vyžaduje stav aplikace v Postgresu."
+      "requires_en": "Enabling a server for groups needs Postgres app-state."
     },
     {
       "id": "2026-10-08-mobile",
@@ -5579,9 +5163,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Agnes works properly on a phone",
-      "title_cs": "Agnes funguje správně na telefonu",
       "summary_en": "On phones the chat no longer hides the answer behind the header or keyboard, wide tables scroll, tapping a field no longer zooms the page, and data package tables show as cards.",
-      "summary_cs": "Na telefonu chat už neschovává odpověď pod hlavičku ani klávesnici, široké tabulky jdou posouvat, klepnutí do pole nezvětší stránku a tabulky datových balíčků se zobrazí jako karty.",
       "link": "p01-ask-agnes#looks",
       "source_refs": [
         {
@@ -5633,9 +5215,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "A reorganized sidebar with one search across everything",
-      "title_cs": "Přeuspořádaný postranní panel a jedno vyhledávání napříč vším",
       "summary_en": "New chat, Search, Artifacts, Agents and Library sit at the top, followed by one Chats list, and Admin is a mode with its own sections. Search, or Ctrl+K, finds pages, conversations, artifacts, agents, tables, metrics and documents.",
-      "summary_cs": "Nahoře je New chat, Search, Artifacts, Agents a Library, pod nimi jeden seznam Chats a Admin je samostatný režim s vlastními sekcemi. Search, nebo Ctrl+K, najde stránky, konverzace, artifacty, agenty, tabulky, metriky i dokumenty.",
       "link": "p01-ask-agnes#looks",
       "source_refs": [
         {
@@ -5670,9 +5250,7 @@
       "status": "Available",
       "importance": "major",
       "title_en": "A notification inbox that separates what needs you",
-      "title_cs": "Schránka upozornění, která odděluje, co čeká na vás",
       "summary_en": "Access requests, mentions, shares, answers to your watches, schedule failures, support replies and more now land in Notifications. Needs you lists what waits for your reaction, and the bell counts only that; admins also see waiting work there.",
-      "summary_cs": "V Notifications najdete žádosti, zmínky, sdílení, odpovědi ke sledovaným dokumentům, selhání plánů, odpovědi podpory a další upozornění. Sekce Needs you ukazuje, co vyžaduje vaši reakci; její počet zobrazuje i zvonek. Administrátoři tam vidí i čekající práci.",
       "link": "p10-governance#can-do",
       "source_refs": [
         {
@@ -5696,8 +5274,7 @@
           "quote": "**Admins hear about waiting work in Notifications.** Every admin keeps one notification per admin queue with work waitin"
         }
       ],
-      "requires_en": "Postgres app-state; on other instances Notifications is hidden.",
-      "requires_cs": "Stav aplikace v Postgresu; jinde je Notifications skryté."
+      "requires_en": "Postgres app-state; on other instances Notifications is hidden."
     },
     {
       "id": "2026-10-08-per-user-credential-fail-closed",
@@ -5709,9 +5286,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Personal connections never fall back to a shared account",
-      "title_cs": "Osobní připojení se nikdy nepřepnou na sdílený účet",
       "summary_en": "When a person's own credential for a per-user connection could not be read, the call used to go out under the shared service account. It now fails instead, so nobody acts with rights or an audit trail that are not their own.",
-      "summary_cs": "Když nešlo přečíst vlastní přihlašovací údaje člověka pro osobní připojení, volání dřív proběhlo pod sdíleným servisním účtem. Nyní místo toho selže, takže nikdo nejedná s oprávněními ani auditní stopou, které nejsou jeho.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -5730,11 +5305,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Chat tool cards mask sensitive header values; copied transcripts include tool results",
-      "title_cs": "Karty nástrojů skrývají citlivé hodnoty hlaviček, kopírovaný přepis obsahuje výsledky",
       "summary_en": "Token, cookie, API key and signature header values no longer show in clear text in chat tool cards, approval cards or copied transcripts. This changes only what is displayed: stored content and what the agent sees are unchanged. Copy transcript now includes each tool step's result.",
-      "summary_cs": "Hodnoty hlaviček s tokeny, cookies, API klíči a podpisy se v kartách nástrojů, kartách ke schválení ani v kopírovaném přepisu už nezobrazují čitelně. Mění se jen zobrazení: uložený obsah a to, co vidí agent, zůstávají stejné. Copy transcript nově obsahuje výsledek každého kroku nástroje.",
       "requires_en": "Web chat, which an admin turns on.",
-      "requires_cs": "Webový chat, který zapíná administrátor.",
       "link": "p10-governance#controls",
       "source_refs": [
         {
@@ -5757,11 +5329,8 @@
       "status": "Experimental",
       "importance": "normal",
       "title_en": "Share an agent's spending budget with people and groups",
-      "title_cs": "Sdílejte rozpočet agenta na nákupy s lidmi a skupinami",
       "summary_en": "An agent's owner can let named people and groups spend from the owner's budget for that agent. The owner's allowance pays and counts everyone's purchases; spenders see a Paid from line and only their own purchases, never the balance. A person's own budget is always used first.",
-      "summary_cs": "Vlastník agenta může konkrétním lidem a skupinám povolit utrácet z jeho rozpočtu pro daného agenta. Platí se z limitu vlastníka, do kterého se počítají nákupy všech; utrácející vidí řádek Paid from a jen své nákupy, nikdy zůstatek. Vlastní rozpočet člověka se vždy použije přednostně.",
       "requires_en": "Agent Wallet, which an admin turns on and funds (Postgres app-state).",
-      "requires_cs": "Agent Wallet: administrátor funkci zapne a doplní prostředky do peněženky (stav aplikace v Postgresu).",
       "link": "p11-agent-wallet#can-do",
       "source_refs": [
         {
@@ -5792,11 +5361,8 @@
       "status": "Admin turns on",
       "importance": "normal",
       "title_en": "Slack messages sent right after a restart are answered",
-      "title_cs": "Zprávy ze Slacku poslané hned po restartu dostanou odpověď",
       "summary_en": "A Slack message that arrived just after Agnes restarted could be routed to a conversation nobody was reading and stay unanswered without any notice. Agnes now releases those conversations when it shuts down, so the next message is answered.",
-      "summary_cs": "Zpráva ze Slacku, která dorazila těsně po restartu Agnes, se mohla dostat do konverzace, kterou nikdo nečetl, a zůstat bez odpovědi i bez upozornění. Agnes teď tyto konverzace při vypnutí uvolní, takže další zpráva odpověď dostane.",
       "requires_en": "The Agnes Slack app installed by an admin.",
-      "requires_cs": "Aplikace Agnes ve Slacku, kterou nainstaluje administrátor.",
       "link": "p05-agents#can-do",
       "source_refs": [
         {
@@ -5815,9 +5381,7 @@
       "status": "Available",
       "importance": "normal",
       "title_en": "Rejected or held documents stop answering searches",
-      "title_cs": "Zamítnuté nebo pozdržené dokumenty už neodpovídají ve vyhledávání",
       "summary_en": "A collection file that was later rejected, sent for review or left waiting for image transcription kept answering searches and agents from its earlier text. That text is now removed from search as soon as the file's status changes.",
-      "summary_cs": "Soubor v kolekci, který byl později zamítnut, poslán ke kontrole nebo čeká na přepis obrázků, dál odpovídal ve vyhledávání i agentům svým dřívějším textem. Ten se teď z vyhledávání odstraní, jakmile se stav souboru změní.",
       "link": "p04-company-knowledge#can-do",
       "source_refs": [
         {

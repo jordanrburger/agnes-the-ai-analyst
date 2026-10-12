@@ -322,10 +322,10 @@ But P6 itself offers forms, interactive charts and live queries. Explain the run
 
 **Czech spot-check: P5 and P10 need a shared editorial pass.**
 
-- P5 uses `[Stav: Available … Admin turns on … Experimental]`.
-- P10 uses `[Stav: Dostupné … zapíná admin]`.
-- P5’s **“Spouštěče jsou podepsané, oplocené a omezené”** translates technical “fencing” literally.
-- P10’s **“Agenti jsou omezení ‚činitelé‘”** is not useful Czech for restricted principals.
+- P5 uses `[Status (Czech label): Available … Admin turns on … Experimental]`, English badge words inside Czech copy.
+- P10 uses the Czech badge words, with inconsistent capitalisation of "Admin turns on".
+- P5’s Czech for **“Triggers are signed, fenced and limited”** translates technical “fencing” literally.
+- P10’s Czech for **“Agents are restricted ‘principals’”** is not useful Czech for restricted principals.
 
 See [p05-agents.cs.md:215](/Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/artifact-sharing-presentation-mode-17b519/docs/product/product-pages/pages/p05-agents.cs.md:215) and [p10-governance.cs.md:232](/Users/padak/github/agnes-the-ai-analyst/.claude/worktrees/artifact-sharing-presentation-mode-17b519/docs/product/product-pages/pages/p10-governance.cs.md:232).
 

@@ -170,7 +170,7 @@ select:focus-visible, input[type="date"]:focus-visible { outline: 2px solid var(
   .week-bar { transition: none; }
 }
 @media print {
-  .panel, .lang-switch, .sample-band { display: none !important; }
+  .panel, .sample-band { display: none !important; }
   .upd { break-inside: avoid; box-shadow: none; }
 }
 

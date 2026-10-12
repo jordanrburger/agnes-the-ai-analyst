@@ -130,11 +130,11 @@ Five Czech spot-checks:
 
 | ID | Finding and suggested correction |
 |---|---|
-| `2026-09-01-ai-cost` | “Přehledy … je **rozpadnou**” is awkward business jargon. Use “Přehledy pro administrátory ukazují náklady podle úloh, agentů, lidí a modelů.” |
-| `2026-09-23-metrics-for-chat-agent` | “Agenti počítají…” / “chat použije…” promises correctness the source does not establish. Use **“Agenti mají přístup k vašim oficiálním definicím metrik.”** |
-| `2026-10-01-live-data` | “Zvolíte … nebo ať…” mixes grammatical constructions. Use “Můžete zobrazit stejná data všem, nebo každému čtenáři jen data, ke kterým má přístup.” |
-| `2026-10-06-agent-wallet` | “V rozpočtu, který nastavíte” and “zapíná a plní” sound translated. Use “Agenti mohou platit za online služby do vámi stanoveného limitu.” Then “Administrátor funkci zapne a doplní prostředky do peněženky.” |
-| `2026-10-08-notifications` | “Odpovědi ze sledování,” “zvonek počítá jen to,” and “čekající fronty” are opaque. Use “V Notifications najdete žádosti, odpovědi a upozornění. Sekce Needs you ukazuje, co vyžaduje vaši reakci; její počet zobrazuje i zvonek.” |
+| `2026-09-01-ai-cost` | The Czech for “the overviews **break it down**” is awkward business jargon. Suggested meaning: “Admin overviews show costs by task, agent, person and model.” |
+| `2026-09-23-metrics-for-chat-agent` | The Czech for “agents calculate…” / “the chat will use…” promises correctness the source does not establish. Suggested meaning: **“Agents can read your official metric definitions.”** |
+| `2026-10-01-live-data` | The Czech for “you choose … or let…” mixes grammatical constructions. Suggested meaning: “You can show the same data to everyone, or show each reader only the data they can access.” |
+| `2026-10-06-agent-wallet` | The Czech for “within a budget you set” and “turns on and tops up” sounds translated. Suggested meaning: “Agents can pay for online services up to a limit you set.” Then “An admin turns the feature on and adds funds to the wallet.” |
+| `2026-10-08-notifications` | The Czech for “replies from watches,” “the bell counts only,” and “waiting queues” is opaque. Suggested meaning: “Notifications holds requests, replies and alerts. The Needs you section shows what needs your response; the bell shows its count too.” |
 
 Diacritics are generally good. Naturalness, unexplained English terms and overconfident translation are the weaknesses.
 

@@ -43,92 +43,52 @@ BADGES = {
     "Available": "avail",
     "Admin turns on": "admin",
     "Experimental": "exp",
-    "Dostupné": "avail",
-    "Zapíná admin": "admin",
-    "Experimentální": "exp",
 }
 BADGE_RE = "|".join(re.escape(b) for b in sorted(BADGES, key=len, reverse=True))
 CARD_RE = re.compile(r"^\*\*(.+?)\*\*\s+·\s+(" + BADGE_RE + r")\s+—\s+(.*)$", re.DOTALL)
 NEAR_CARD_RE = re.compile(r"^\*\*.+?\*\*\s*·\s*(" + BADGE_RE + r")")
-REQ_LABEL_RE = re.compile(r"\*\*(Requires|Předpoklady):\*\*\s*")
-REQ_PARA_RE = re.compile(r"^\*\*(Requires|Předpoklady):\*\*")
-IN_AGNES_RE = re.compile(r"^\*\*(In Agnes|V Agnes):\*\*\s*(.*)$", re.DOTALL)
-STATUS_RE = re.compile(r"^>\s*\*\*(Status|Stav):\*\*\s*(.*)$", re.DOTALL)
+REQ_LABEL_RE = re.compile(r"\*\*Requires:\*\*\s*")
+REQ_PARA_RE = re.compile(r"^\*\*Requires:\*\*")
+IN_AGNES_RE = re.compile(r"^\*\*In Agnes:\*\*\s*(.*)$", re.DOTALL)
+STATUS_RE = re.compile(r"^>\s*\*\*Status:\*\*\s*(.*)$", re.DOTALL)
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 ID_SUFFIX_RE = re.compile(r"\s*\{#([\w-]+)\}\s*$")
 LIST_RE = re.compile(r"^\s{0,3}[-*+]\s+|^\s{0,3}\d+[.)]\s+")
-DIVIDER_RE = re.compile(r"^\*?\s*(Below: for builders|Níže: pro vývojáře)\s*\*?$")
+DIVIDER_RE = re.compile(r"^\*?\s*Below: for builders\s*\*?$")
 SLUG_LINK_RE = re.compile(r"^((?:p\d\d-[\w-]+)|(?:t-[\w-]+)|whats-new)(?:#([\w-]+))?$")
 SOURCES_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 SPECIAL_FENCES = ("diagram", "screenshot", "chart")
 
 T = {
-    "en": {
-        "lang_name": "English",
-        "toc": "On this page",
-        "builders_toc": "For builders",
-        "divider_title": "Below: for builders",
-        "divider_sub": "How it works, how to build on it and how to extend it, for developers and hackathon teams.",
-        "copy": "Copy",
-        "copied": "Copied",
-        "coming": "Page coming soon",
-        "shot_coming": "Screenshot coming",
-        "state": "State",
-        "crop": "Crop",
-        "diagram": "Diagram",
-        "chart": "Chart",
-        "requires": "Requires",
-        "in_agnes": "In Agnes",
-        "overview": "Overview",
-        "footer": f"Agnes product pages · as of {AS_OF}",
-        "front": "Overview",
-        "tech": "Technical deep dive",
-        "nodes": "Parts",
-        "edges": "Connections",
-        "cta_eyebrow": "For builders",
-        "cta_title": "Build on Agnes, or extend it",
-        "cta_text": "Architecture, integration surfaces and a starter project, checked against the code.",
-        "cta_button": "Technical deep dive",
-        "load_title": "Load this page into your coding agent",
-        "load_text": "In the reader menu, choose <strong>Download Markdown</strong> to save the source of this page, or <strong>Copy for an AI assistant</strong> to paste it into Claude Code, Codex or Cursor. Your agent then has the routes, commands and file paths below as context, and can check them against the code.",
-        "lang_label": "Language",
-        "skip": "Skip to content",
-        "open_full": "Open full size",
-        "close": "Close",
-    },
-    "cs": {
-        "lang_name": "Čeština",
-        "toc": "Na této stránce",
-        "builders_toc": "Pro vývojáře",
-        "divider_title": "Níže: pro vývojáře",
-        "divider_sub": "Jak to funguje, jak na tom stavět a jak to rozšířit, pro vývojáře a hackathonové týmy.",
-        "copy": "Kopírovat",
-        "copied": "Zkopírováno",
-        "coming": "Stránka se připravuje",
-        "shot_coming": "Snímek obrazovky se připravuje",
-        "state": "Stav",
-        "crop": "Výřez",
-        "diagram": "Diagram",
-        "chart": "Graf",
-        "requires": "Předpoklady",
-        "in_agnes": "V Agnes",
-        "overview": "Přehled",
-        "footer": f"Produktové stránky Agnes · stav k {AS_OF}",
-        "front": "Přehled",
-        "tech": "Technický průvodce",
-        "nodes": "Části",
-        "edges": "Propojení",
-        "cta_eyebrow": "Pro vývojáře",
-        "cta_title": "Stavějte na Agnes, nebo ji rozšiřte",
-        "cta_text": "Architektura, integrační rozhraní a startovací projekt, ověřené proti kódu.",
-        "cta_button": "Technický průvodce",
-        "load_title": "Načtěte tuto stránku do svého kódovacího agenta",
-        "load_text": "V nabídce čtečky zvolte <strong>Download Markdown</strong> a uložte si zdroj této stránky, nebo <strong>Copy for an AI assistant</strong> a vložte ho do Claude Code, Codexu či Cursoru. Váš agent pak má trasy, příkazy a cesty k souborům níže jako kontext a může si je ověřit proti kódu.",
-        "lang_label": "Jazyk",
-        "skip": "Přeskočit na obsah",
-        "open_full": "Zobrazit v plné velikosti",
-        "close": "Zavřít",
-    },
+    "toc": "On this page",
+    "builders_toc": "For builders",
+    "divider_title": "Below: for builders",
+    "divider_sub": "How it works, how to build on it and how to extend it, for developers and hackathon teams.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "coming": "Page coming soon",
+    "shot_coming": "Screenshot coming",
+    "state": "State",
+    "crop": "Crop",
+    "diagram": "Diagram",
+    "chart": "Chart",
+    "requires": "Requires",
+    "in_agnes": "In Agnes",
+    "overview": "Overview",
+    "footer": f"Agnes product pages · as of {AS_OF}",
+    "front": "Overview",
+    "tech": "Technical deep dive",
+    "nodes": "Parts",
+    "edges": "Connections",
+    "cta_eyebrow": "For builders",
+    "cta_title": "Build on Agnes, or extend it",
+    "cta_text": "Architecture, integration surfaces and a starter project, checked against the code.",
+    "cta_button": "Technical deep dive",
+    "load_title": "Load this page into your coding agent",
+    "load_text": "In the reader menu, choose <strong>Download Markdown</strong> to save the source of this page, or <strong>Copy for an AI assistant</strong> to paste it into Claude Code, Codex or Cursor. Your agent then has the routes, commands and file paths below as context, and can check them against the code.",
+    "skip": "Skip to content",
+    "open_full": "Open full size",
+    "close": "Close",
 }
 
 WARNINGS: list[str] = []
@@ -223,13 +183,12 @@ def joined(lines: list[str], a: int, b: int, strip_list: bool = False) -> str:
     return text
 
 
-def parse_page(path: Path, slug: str, lang: str) -> dict:
+def parse_page(path: Path, slug: str) -> dict:
     raw = path.read_text(encoding="utf-8")
     raw = SOURCES_RE.sub("", raw).rstrip() + "\n"
     lines = raw.split("\n")
     page: dict = {
         "slug": slug,
-        "lang": lang,
         "file": path.name,
         "raw": raw,
         "h1": "",
@@ -260,9 +219,9 @@ def parse_page(path: Path, slug: str, lang: str) -> dict:
         m_in = IN_AGNES_RE.match(text)
         m_st = STATUS_RE.match(text)
         if kind == "para" and m_in:
-            page["in_agnes"] = m_in.group(2).strip()
+            page["in_agnes"] = m_in.group(1).strip()
         elif kind == "para" and m_st:
-            page["status"] = m_st.group(2).strip()
+            page["status"] = m_st.group(1).strip()
         elif kind == "para" and REQ_PARA_RE.match(text):
             page["requires"] = REQ_LABEL_RE.sub("", text, count=1).strip()
         elif kind == "para" and text.startswith(">") and page["outcome"] is None:
@@ -313,45 +272,18 @@ def heading_list(body: list[str]) -> list[tuple[int, int, str, str | None]]:
     return out
 
 
-def assign_ids(en: dict, cs: dict) -> None:
-    hen, hcs = heading_list(en["body"]), heading_list(cs["body"])
+def assign_ids(page: dict) -> None:
     used: set[str] = set()
-    en_ids = []
-    for _, level, text, explicit in hen:
+    for i, level, text, explicit in heading_list(page["body"]):
         hid = explicit or slugify(text)
         base, k = hid, 2
         while hid in used:
             hid = f"{base}-{k}"
             k += 1
         used.add(hid)
-        en_ids.append(hid)
-        if explicit is None and level == 2 and en["slug"] != TECH:
-            warn(f"{en['file']}: heading '{text}' has no {{#id}}; generated '{hid}'")
-    same_shape = len(hen) == len(hcs) and all(a[1] == b[1] for a, b in zip(hen, hcs))
-    if not same_shape:
-        warn(
-            f"{cs['file']}: heading structure differs from EN ({len(hcs)} vs {len(hen)}); CS ids derived independently"
-        )
-    cs_ids = []
-    used_cs: set[str] = set()
-    for idx, (_, level, text, explicit) in enumerate(hcs):
-        if explicit:
-            hid = explicit
-            if same_shape and en_ids[idx] != explicit:
-                warn(f"{cs['file']}: heading '{text}' id '{explicit}' differs from EN '{en_ids[idx]}'")
-        elif same_shape:
-            hid = en_ids[idx]
-        else:
-            hid = slugify(text)
-        base, k = hid, 2
-        while hid in used_cs:
-            hid = f"{base}-{k}"
-            k += 1
-        used_cs.add(hid)
-        cs_ids.append(hid)
-    for page, hl, ids in ((en, hen, en_ids), (cs, hcs, cs_ids)):
-        for (i, level, text, _), hid in zip(hl, ids):
-            page["body"][i] = f"{'#' * level} {text} {{#{hid}}}"
+        if explicit is None and level == 2 and page["slug"] != TECH:
+            warn(f"{page['file']}: heading '{text}' has no {{#id}}; generated '{hid}'")
+        page["body"][i] = f"{'#' * level} {text} {{#{hid}}}"
 
 
 STR_RE = re.compile(r"(\"(?:[^\"\\\n]|\\.)*\"|'[^'\n]*')")
@@ -377,9 +309,8 @@ def highlight(code: str, lang: str) -> str:
 
 
 class Renderer:
-    def __init__(self, slug: str, lang: str, links: dict[str, str]):
+    def __init__(self, slug: str, links: dict[str, str]):
         self.slug = slug
-        self.lang = lang
         self.links = links
         self.md = MarkdownIt("commonmark", {"html": False, "typographer": False}).enable(["table", "strikethrough"])
         fence = self._fence
@@ -394,7 +325,7 @@ class Renderer:
         tok = tokens[idx]
         lang = (tok.info or "").strip().split(" ")[0] if tok.type == "fence" else ""
         code = tok.content.rstrip("\n")
-        t = T[self.lang]
+        t = T
         label = esc(lang or "text")
         return (
             f'<div class="code"><div class="code-bar"><span class="code-lang">{label}</span>'
@@ -413,13 +344,12 @@ class Renderer:
             url = self.links.get(slug)
             if not url:
                 return None
-            hash_parts = [p for p in (anchor, f"lang={self.lang}") if p]
-            return f"{url}#{'&'.join(hash_parts)}", {"data-xbase": url, "data-xanchor": anchor or ""}
+            return f"{url}#{anchor}" if anchor else url, {}
         if href.startswith("/"):
             return BASE + href, {"target": "_blank", "rel": "noopener"}
         if re.match(r"^https?://", href):
             return href, {"target": "_blank", "rel": "noopener"}
-        warn(f"{self.slug}.{self.lang}.md: link target '{href}' is neither a page slug, an anchor nor an app path")
+        warn(f"{self.slug}.en.md: link target '{href}' is neither a page slug, an anchor nor an app path")
         return href, {}
 
     def walk_inline(self, children) -> None:
@@ -430,7 +360,7 @@ class Renderer:
                 res = self.link_target(href)
                 if res is None:
                     tok.tag = "span"
-                    tok.attrs = {"class": "soon", "title": T[self.lang]["coming"], "data-slug": href.split("#")[0]}
+                    tok.attrs = {"class": "soon", "title": T["coming"], "data-slug": href.split("#")[0]}
                     stack.append(tok)
                     continue
                 new_href, extra = res
@@ -578,8 +508,8 @@ def mermaid_source(d: dict) -> str:
     return "\n".join(out)
 
 
-def diagram_fallback(d: dict, lang: str) -> str:
-    t = T[lang]
+def diagram_fallback(d: dict) -> str:
+    t = T
     chips = "".join(f"<li>{esc(n)}</li>" for n in d["nodes"])
     rows = "".join(
         f'<li><span class="dg-a">{esc(a)}</span><span class="dg-arrow" aria-hidden="true">→</span>'
@@ -592,8 +522,8 @@ def diagram_fallback(d: dict, lang: str) -> str:
     )
 
 
-def render_diagram(fields: dict, lang: str, where: str) -> str:
-    t = T[lang]
+def render_diagram(fields: dict, where: str) -> str:
+    t = T
     try:
         d = parse_diagram(fields, where)
         if not d["nodes"]:
@@ -601,7 +531,7 @@ def render_diagram(fields: dict, lang: str, where: str) -> str:
         src = mermaid_source(d)
         body = (
             f'<div class="dg-canvas"><pre class="mermaid" data-pending="1">{esc(src)}</pre></div>'
-            f'<div class="dg-fallback-wrap" hidden>{diagram_fallback(d, lang)}</div>'
+            f'<div class="dg-fallback-wrap" hidden>{diagram_fallback(d)}</div>'
         )
         title, caption = d["title"], d["caption"]
         open_btn = f'<button type="button" class="dg-open" hidden data-close="{esc(t["close"])}">{esc(t["open_full"])}</button>'
@@ -654,8 +584,8 @@ def shot_image(slug: str, n: int) -> str | None:
     return None
 
 
-def render_screenshot(fields: dict, slug: str, n: int, lang: str) -> str:
-    t = T[lang]
+def render_screenshot(fields: dict, slug: str, n: int) -> str:
+    t = T
     path = fields.get("path", "/")
     img = shot_image(slug, n)
     crop = fields.get("crop", "")
@@ -683,8 +613,8 @@ def render_screenshot(fields: dict, slug: str, n: int, lang: str) -> str:
     )
 
 
-def render_chart(fields: dict, lang: str) -> str:
-    t = T[lang]
+def render_chart(fields: dict) -> str:
+    t = T
     rows = "".join(f"<dt>{esc(k)}</dt><dd>{esc(v)}</dd>" for k, v in fields.items() if k not in ("title", "caption"))
     cap = fields.get("caption", "")
     return (
@@ -699,8 +629,8 @@ def badge_html(word: str) -> str:
     return f'<span class="badge badge--{cls}"><i aria-hidden="true"></i>{esc(word)}</span>'
 
 
-def render_cards(cards: list[dict], r: Renderer, lang: str, pillar: bool) -> str:
-    t = T[lang]
+def render_cards(cards: list[dict], r: Renderer, pillar: bool) -> str:
+    t = T
     out = []
     for c in cards:
         title_link = re.fullmatch(r"\[(.+)\]\((.+)\)", c["title"].strip())
@@ -759,7 +689,6 @@ class Stats:
 def process_lines(
     lines: list[str], page: dict, r: Renderer, store: dict, stats: Stats, shot_counter: list[int], shotlist: list
 ) -> list[str]:
-    lang = page["lang"]
     slug = page["slug"]
     out: list[str] = []
     blist = list(blocks(lines))
@@ -777,26 +706,25 @@ def process_lines(
                 where = f"{page['file']}:{page['body_offset'] + a + 1 + page.get('_sec_offset', 0)}"
                 if info == "diagram":
                     stats.diagrams += 1
-                    frag = render_diagram(fields, lang, where)
+                    frag = render_diagram(fields, where)
                 elif info == "screenshot":
                     stats.screenshots += 1
                     shot_counter[0] += 1
                     n = shot_counter[0]
-                    frag = render_screenshot(fields, slug, n, lang)
-                    if lang == "en":
-                        shotlist.append(
-                            {
-                                "slug": slug,
-                                "n": n,
-                                "path": fields.get("path", ""),
-                                "state": fields.get("state", ""),
-                                "crop": fields.get("crop", ""),
-                                "caption_en": fields.get("caption", ""),
-                            }
-                        )
+                    frag = render_screenshot(fields, slug, n)
+                    shotlist.append(
+                        {
+                            "slug": slug,
+                            "n": n,
+                            "path": fields.get("path", ""),
+                            "state": fields.get("state", ""),
+                            "crop": fields.get("crop", ""),
+                            "caption": fields.get("caption", ""),
+                        }
+                    )
                 else:
                     stats.charts += 1
-                    frag = render_chart(fields, lang)
+                    frag = render_chart(fields)
                 key = f"XQXBLOCK{len(store)}XQX"
                 store[key] = frag
                 out.extend(["", key, ""])
@@ -821,7 +749,7 @@ def process_lines(
                     if m2:
                         ctext = m2.group(3)
                         parts = REQ_LABEL_RE.split(ctext, maxsplit=1)
-                        requires = parts[2].strip() if len(parts) == 3 else ""
+                        requires = parts[1].strip() if len(parts) == 2 else ""
                         cards.append(
                             {"title": m2.group(1), "badge": m2.group(2), "text": parts[0].strip(), "requires": requires}
                         )
@@ -834,7 +762,7 @@ def process_lines(
                 stats.cards += len(cards)
                 pillar = slug == FRONT and any(re.fullmatch(r"\[(.+)\]\((.+)\)", c["title"].strip()) for c in cards)
                 key = f"XQXBLOCK{len(store)}XQX"
-                store[key] = render_cards(cards, r, lang, pillar)
+                store[key] = render_cards(cards, r, pillar)
                 out.extend(["", key, ""])
                 pos = end
                 continue
@@ -854,8 +782,7 @@ def fill(html_text: str, store: dict) -> str:
 
 
 def render_body(page: dict, r: Renderer, stats: Stats, shotlist: list) -> tuple[str, list[dict]]:
-    lang = page["lang"]
-    t = T[lang]
+    t = T
     sections = split_sections(page["body"])
     shot_counter = [0]
     toc: list[dict] = []
@@ -907,18 +834,17 @@ TRUST_ICONS = [
 ]
 
 
-def page_link(target: str, links: dict, current: str, lang: str, label: str, cls: str = "") -> str:
+def page_link(target: str, links: dict, current: str, label: str, cls: str = "") -> str:
     if target == current:
         return f'<a class="{cls}" href="#top" data-local="1">{esc(label)}</a>'
     url = links.get(target)
     if not url:
-        return f'<span class="soon {cls}" title="{esc(T[lang]["coming"])}">{esc(label)}</span>'
-    return f'<a class="{cls}" href="{esc(url)}#lang={lang}" data-xbase="{esc(url)}" data-xanchor="">{esc(label)}</a>'
+        return f'<span class="soon {cls}" title="{esc(T["coming"])}">{esc(label)}</span>'
+    return f'<a class="{cls}" href="{esc(url)}">{esc(label)}</a>'
 
 
 def render_hero(page: dict, r: Renderer) -> str:
-    lang = page["lang"]
-    t = T[lang]
+    t = T
     slug = page["slug"]
     chips = []
     if page["in_agnes"]:
@@ -961,8 +887,8 @@ def render_hero(page: dict, r: Renderer) -> str:
     )
 
 
-def render_toc(toc: list[dict], lang: str) -> str:
-    t = T[lang]
+def render_toc(toc: list[dict]) -> str:
+    t = T
     items = []
     builder_started = False
     for e in toc:
@@ -978,11 +904,10 @@ def render_toc(toc: list[dict], lang: str) -> str:
     )
 
 
-def render_pane(page: dict, links: dict, stats: Stats, shotlist: list, hidden: bool) -> str:
-    lang = page["lang"]
-    t = T[lang]
+def render_pane(page: dict, links: dict, stats: Stats, shotlist: list) -> str:
+    t = T
     slug = page["slug"]
-    r = Renderer(slug, lang, links)
+    r = Renderer(slug, links)
     hero = render_hero(page, r)
     body, toc = render_body(page, r, stats, shotlist)
     extra_top = ""
@@ -997,79 +922,67 @@ def render_pane(page: dict, links: dict, stats: Stats, shotlist: list, hidden: b
         cta = (
             f'<section class="cta-band"><div class="cta-in"><div><p class="eyebrow">{esc(t["cta_eyebrow"])}</p>'
             f'<p class="cta-title">{esc(t["cta_title"])}</p><p class="cta-text">{esc(t["cta_text"])}</p></div>'
-            f"{page_link(TECH, links, slug, lang, t['cta_button'] + ' →', 'pill')}</div></section>"
+            f"{page_link(TECH, links, slug, t['cta_button'] + ' →', 'pill')}</div></section>"
         )
     footer = (
         f'<footer class="foot"><div class="foot-in"><p>{esc(t["footer"])}</p><p class="foot-links">'
-        f'{page_link(FRONT, links, slug, lang, t["front"])}<span aria-hidden="true">·</span>'
-        f"{page_link(TECH, links, slug, lang, t['tech'])}</p></div></footer>"
+        f'{page_link(FRONT, links, slug, t["front"])}<span aria-hidden="true">·</span>'
+        f"{page_link(TECH, links, slug, t['tech'])}</p></div></footer>"
     )
-    hid = " hidden" if hidden else ""
     return (
-        f'<div class="pane" data-pane="{lang}" lang="{lang}"{hid}>{hero}'
-        f'<div class="layout">{render_toc(toc, lang)}<main class="main" id="main-{lang}">{extra_top}{body}</main></div>'
+        f'<div class="pane">{hero}'
+        f'<div class="layout">{render_toc(toc)}<main class="main" id="main">{extra_top}{body}</main></div>'
         f"{cta}{footer}</div>"
     )
 
 
-def crumb(page: dict, lang: str) -> str:
-    return T[lang]["overview"] if page["slug"] == FRONT else page["h1"]
+def crumb(page: dict) -> str:
+    return T["overview"] if page["slug"] == FRONT else page["h1"]
 
 
-def build_html(slug: str, en: dict, cs: dict, links: dict, shotlist: list) -> tuple[str, dict]:
-    stats = {"en": Stats(), "cs": Stats()}
-    pane_en = render_pane(en, links, stats["en"], shotlist, hidden=False)
-    pane_cs = render_pane(cs, links, stats["cs"], [], hidden=True)
+def build_html(slug: str, page: dict, links: dict, shotlist: list) -> tuple[str, dict]:
+    stats = Stats()
+    pane = render_pane(page, links, stats, shotlist)
     css = (ASSETS / "page.css").read_text(encoding="utf-8")
     js = (ASSETS / "page.js").read_text(encoding="utf-8")
     if slug == FRONT:
         wordmark = '<a class="wordmark" href="#top" data-local="1">Agnes<span class="dot">.</span></a>'
     elif links.get(FRONT):
         url = esc(links[FRONT])
-        wordmark = f'<a class="wordmark" href="{url}#lang=en" data-xbase="{url}" data-xanchor="">Agnes<span class="dot">.</span></a>'
+        wordmark = f'<a class="wordmark" href="{url}">Agnes<span class="dot">.</span></a>'
     else:
         wordmark = '<span class="wordmark">Agnes<span class="dot">.</span></span>'
-    crumbs = "".join(
-        f'<span class="crumb-page" data-l="{lang}"{" hidden" if lang == "cs" else ""}>{esc(crumb(p, lang))}</span>'
-        for lang, p in (("en", en), ("cs", cs))
-    )
-    titles = {
-        "en": f"{en['h1']} · Agnes" if slug != FRONT else "Agnes · Product overview",
-        "cs": f"{cs['h1']} · Agnes" if slug != FRONT else "Agnes · Přehled produktu",
-    }
+    crumbs = f'<span class="crumb-page">{esc(crumb(page))}</span>'
+    title = f"{page['h1']} · Agnes" if slug != FRONT else "Agnes · Product overview"
     head = f"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>{esc(titles["en"])}</title>
-<meta name="description" content="{esc(plain(en["outcome"] or ""))}">
+<title>{esc(title)}</title>
+<meta name="description" content="{esc(plain(page["outcome"] or ""))}">
 <link rel="stylesheet" href="/_static/fonts/fonts.css">
 <style>{css}</style>
 </head>
 <body>
 <div class="page" id="top">
-<a class="skip" href="#main" data-local="1"><span data-l="en">{esc(T["en"]["skip"])}</span><span data-l="cs" hidden>{esc(T["cs"]["skip"])}</span></a>
+<a class="skip" href="#main" data-local="1">{esc(T["skip"])}</a>
 <div class="topbar"><div class="topbar-in">
 <nav class="crumbs" aria-label="Breadcrumb">{wordmark}<span class="sep" aria-hidden="true">›</span>{crumbs}</nav>
-<div class="lang-switch" role="group" aria-label="{esc(T["en"]["lang_label"])} / {esc(T["cs"]["lang_label"])}">
-<button type="button" data-set-lang="en" aria-pressed="true" title="English">EN</button><button type="button" data-set-lang="cs" aria-pressed="false" title="Čeština">CZ</button>
-</div></div></div>
-{pane_en}
-{pane_cs}
+</div></div>
+{pane}
 </div>
-<script>window.__PAGE__ = {json.dumps({"titles": titles, "slug": slug}, ensure_ascii=False)};</script>
 <script src="/_static/mermaid.min.js"></script>
 <script>{js}</script>
 </body>
 </html>
 """
-    return head, {k: vars(v) for k, v in stats.items()}
+    return head, vars(stats)
 
 
-def md_special(info: str, fields: dict, lang: str) -> list[str]:
-    t = T[lang]
+def md_special(info: str, fields: dict) -> list[str]:
+    t = T
     if info == "diagram":
         d = parse_diagram(dict(fields), "")
         out = [f"**{t['diagram']}: {d['title']}**", ""]
@@ -1085,7 +998,7 @@ def md_special(info: str, fields: dict, lang: str) -> list[str]:
     return out
 
 
-def md_link_rewrite(text: str, slug: str, lang: str, links: dict) -> str:
+def md_link_rewrite(text: str, slug: str, links: dict) -> str:
     def repl(m: re.Match) -> str:
         label, href = m.group(1), m.group(2)
         sm = SLUG_LINK_RE.match(href)
@@ -1096,8 +1009,7 @@ def md_link_rewrite(text: str, slug: str, lang: str, links: dict) -> str:
             url = links.get(target)
             if not url:
                 return label
-            parts = [p for p in (anchor, f"lang={lang}") if p]
-            return f"[{label}]({url}#{'&'.join(parts)})"
+            return f"[{label}]({url}#{anchor})" if anchor else f"[{label}]({url})"
         if href.startswith("/"):
             return f"[{label}]({BASE}{href})"
         return m.group(0)
@@ -1118,7 +1030,7 @@ def build_md(page: dict, links: dict) -> str:
                 j = i + 1
                 while j < len(lines) and not is_fence(lines[j]):
                     j += 1
-                out += md_special(info, parse_fields("\n".join(lines[i + 1 : j])), page["lang"])
+                out += md_special(info, parse_fields("\n".join(lines[i + 1 : j])))
                 i = j + 1
                 continue
             in_fence = True
@@ -1132,7 +1044,7 @@ def build_md(page: dict, links: dict) -> str:
             continue
         if not in_fence:
             line = ID_SUFFIX_RE.sub("", line) if HEADING_RE.match(line) else line
-            line = md_link_rewrite(line, page["slug"], page["lang"], links)
+            line = md_link_rewrite(line, page["slug"], links)
         out.append(line)
         i += 1
     return "\n".join(out).rstrip() + "\n"
@@ -1144,30 +1056,23 @@ def main() -> None:
     shotlist: list[dict] = []
     report = []
     for slug in SLUGS:
-        en_path, cs_path = PAGES / f"{slug}.en.md", PAGES / f"{slug}.cs.md"
-        if not en_path.exists() or not cs_path.exists():
-            warn(f"{slug}: missing EN or CS source; skipped")
+        path = PAGES / f"{slug}.en.md"
+        if not path.exists():
+            warn(f"{slug}: missing source; skipped")
             continue
-        en = parse_page(en_path, slug, "en")
-        cs = parse_page(cs_path, slug, "cs")
-        assign_ids(en, cs)
-        html_text, stats = build_html(slug, en, cs, links, shotlist)
-        md_text = build_md(en, links) + "\n---\n\n" + build_md(cs, links)
+        page = parse_page(path, slug)
+        assign_ids(page)
+        html_text, stats = build_html(slug, page, links, shotlist)
+        md_text = build_md(page, links)
         (OUT / f"{slug}.html").write_text(html_text, encoding="utf-8")
         (OUT / f"{slug}.md").write_text(md_text, encoding="utf-8")
-        for lang in ("en", "cs"):
-            s = stats[lang]
-            for kind in ("diagrams", "screenshots", "cards"):
-                if stats["en"][kind] != stats["cs"][kind] and lang == "cs":
-                    warn(f"{slug}: {kind} count differs EN {stats['en'][kind]} vs CS {stats['cs'][kind]}")
         report.append((slug, len(html_text.encode()), len(md_text.encode()), stats))
     (OUT / "shotlist.json").write_text(json.dumps(shotlist, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"{'slug':26} {'html':>9} {'md':>8}  cards(en/cs) diagrams screenshots code")
+    print(f"{'slug':26} {'html':>9} {'md':>8}  cards diagrams screenshots code")
     for slug, hsize, msize, st in report:
-        e, c = st["en"], st["cs"]
         print(
-            f"{slug:26} {hsize / 1024:8.1f}K {msize / 1024:7.1f}K  {e['cards']:>4}/{c['cards']:<4}   "
-            f"{e['diagrams']}/{c['diagrams']}      {e['screenshots']}/{c['screenshots']}         {e['code']}/{c['code']}"
+            f"{slug:26} {hsize / 1024:8.1f}K {msize / 1024:7.1f}K  {st['cards']:>5} {st['diagrams']:>8} "
+            f"{st['screenshots']:>11} {st['code']:>4}"
         )
     print(f"shotlist: {len(shotlist)} screenshots -> {OUT / 'shotlist.json'}")
     if WARNINGS:

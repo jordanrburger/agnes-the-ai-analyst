@@ -1,9 +1,6 @@
 (function () {
-  var PAGE = window.__PAGE__ || { titles: {} };
-  var LANGS = ["en", "cs"];
   var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   var dark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-  var current = null;
   var mermaidReady = false;
   var DG_FONT = 16;
   var DG_MIN_PX = 12.5;
@@ -11,48 +8,22 @@
   function parseHash() {
     var raw = "";
     try { raw = decodeURIComponent((location.hash || "").slice(1)); } catch (e) { raw = (location.hash || "").slice(1); }
-    var out = { lang: null, anchor: null };
+    var out = { anchor: null };
     raw.split("&").forEach(function (part) {
-      if (!part) return;
-      if (part.indexOf("lang=") === 0) {
-        var l = part.slice(5).toLowerCase();
-        if (l === "cz") l = "cs";
-        if (LANGS.indexOf(l) >= 0) out.lang = l;
-      } else if (part.indexOf("=") < 0) {
-        out.anchor = part;
-      }
+      if (part && part.indexOf("=") < 0) out.anchor = part;
     });
     return out;
   }
 
-  function defaultLang() {
-    var nav = (navigator.languages && navigator.languages[0]) || navigator.language || "en";
-    return /^cs\b|^cs-|^cz/i.test(nav) ? "cs" : "en";
-  }
-
-  function pane(lang) { return document.querySelector('.pane[data-pane="' + (lang || current) + '"]'); }
+  function pane() { return document.querySelector(".pane"); }
 
   function setHash(anchor) {
-    var parts = [];
-    if (anchor) parts.push(anchor);
-    parts.push("lang=" + current);
-    try { history.replaceState(null, "", "#" + parts.join("&")); } catch (e) {}
+    var url = location.pathname + location.search + (anchor ? "#" + anchor : "");
+    try { history.replaceState(null, "", url); } catch (e) {}
   }
 
-  function updateCrossLinks() {
-    var links = document.querySelectorAll("a[data-xbase]");
-    for (var i = 0; i < links.length; i++) {
-      var a = links[i];
-      var parts = [];
-      var anchor = a.getAttribute("data-xanchor");
-      if (anchor) parts.push(anchor);
-      parts.push("lang=" + current);
-      a.setAttribute("href", a.getAttribute("data-xbase") + "#" + parts.join("&"));
-    }
-  }
-
-  function anchorEl(anchor, lang) {
-    var p = pane(lang);
+  function anchorEl(anchor) {
+    var p = pane();
     if (!p || !anchor) return null;
     if (anchor === "top") return p.querySelector('[data-anchor="top"]');
     var sel = '[data-anchor="' + (window.CSS && CSS.escape ? CSS.escape(anchor) : anchor) + '"]';
@@ -68,18 +39,6 @@
     window.scrollTo({ top: Math.max(0, y), behavior: smooth && !reduced ? "smooth" : "auto" });
     try { el.focus({ preventScroll: true }); } catch (e) {}
     return true;
-  }
-
-  function visibleSection() {
-    var p = pane();
-    if (!p) return null;
-    var heads = p.querySelectorAll("h2[data-anchor], h3[data-anchor]");
-    var best = null;
-    for (var i = 0; i < heads.length; i++) {
-      if (heads[i].getBoundingClientRect().top < 140) best = heads[i].getAttribute("data-anchor");
-      else break;
-    }
-    return best;
   }
 
   function mermaidConfig() {
@@ -233,8 +192,8 @@
     close.focus();
   }
 
-  function renderDiagrams(lang) {
-    var p = pane(lang);
+  function renderDiagrams() {
+    var p = pane();
     if (!p) return;
     var nodes = Array.prototype.slice.call(p.querySelectorAll('pre.mermaid[data-pending="1"]'));
     if (!nodes.length) return;
@@ -269,29 +228,6 @@
     else if (!d.hasAttribute("data-user")) d.removeAttribute("open");
   }
 
-  function setLang(lang, opts) {
-    opts = opts || {};
-    if (LANGS.indexOf(lang) < 0) lang = "en";
-    var keep = current && current !== lang && window.pageYOffset > 240 ? visibleSection() : null;
-    current = lang;
-    document.documentElement.setAttribute("lang", lang);
-    LANGS.forEach(function (l) {
-      var p = pane(l);
-      if (p) p.hidden = l !== lang;
-    });
-    var tagged = document.querySelectorAll("[data-l]");
-    for (var i = 0; i < tagged.length; i++) tagged[i].hidden = tagged[i].getAttribute("data-l") !== lang;
-    var btns = document.querySelectorAll("[data-set-lang]");
-    for (var j = 0; j < btns.length; j++) btns[j].setAttribute("aria-pressed", String(btns[j].getAttribute("data-set-lang") === lang));
-    if (PAGE.titles && PAGE.titles[lang]) document.title = PAGE.titles[lang];
-    updateCrossLinks();
-    syncToc();
-    renderDiagrams(lang);
-    if (keep && !opts.noScroll) scrollToAnchor(keep, false);
-    if (opts.updateHash) setHash(keep || parseHash().anchor);
-    updateActive();
-  }
-
   function updateActive() {
     var p = pane();
     if (!p) return;
@@ -309,7 +245,6 @@
 
   function applyHash(smooth) {
     var h = parseHash();
-    if (h.lang && h.lang !== current) setLang(h.lang, { noScroll: true });
     if (h.anchor) {
       requestAnimationFrame(function () { scrollToAnchor(h.anchor, smooth); });
     }
@@ -341,11 +276,6 @@
   document.addEventListener("click", function (ev) {
     var t = ev.target;
     if (!(t instanceof Element)) return;
-    var langBtn = t.closest("[data-set-lang]");
-    if (langBtn) {
-      setLang(langBtn.getAttribute("data-set-lang"), { updateHash: true });
-      return;
-    }
     var openBtn = t.closest(".dg-open");
     if (openBtn) { openOverlay(openBtn); return; }
     if (overlay && (t.closest(".dg-ov-close") || t === overlay.el || t.classList.contains("dg-ov-body") || t.classList.contains("dg-ov-stage"))) {
@@ -416,7 +346,10 @@
   }
 
   var initial = parseHash();
-  setLang(initial.lang || defaultLang(), { noScroll: true });
+  if ((location.hash || "").indexOf("=") >= 0) setHash(initial.anchor);
+  syncToc();
+  renderDiagrams();
+  updateActive();
   if (initial.anchor) {
     var go = function () { scrollToAnchor(initial.anchor, false); };
     requestAnimationFrame(go);

@@ -47,9 +47,7 @@
         "kind",
         "status",
         "title_en",
-        "title_cs",
         "summary_en",
-        "summary_cs",
         "link",
         "source_refs",
         "importance"
@@ -110,31 +108,17 @@
           "type": "string",
           "maxLength": 90
         },
-        "title_cs": {
-          "type": "string",
-          "maxLength": 100
-        },
         "summary_en": {
           "type": "string",
           "maxLength": 320
         },
-        "summary_cs": {
-          "type": "string",
-          "maxLength": 360
-        },
         "requires_en": {
-          "type": "string"
-        },
-        "requires_cs": {
           "type": "string"
         },
         "action_required": {
           "type": "boolean"
         },
         "action_en": {
-          "type": "string"
-        },
-        "action_cs": {
           "type": "string"
         },
         "link": {

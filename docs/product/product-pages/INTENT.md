@@ -1,4 +1,4 @@
-# Original intent (product owner, paraphrased from Czech, 2026-10-09)
+# Original intent (product owner, paraphrased, 2026-10-09)
 
 Build a product page set for Agnes so that people who do not follow it
 nonstop know what the product offers and can do.
@@ -15,8 +15,8 @@ nonstop know what the product offers and can do.
    team that wants to build against or extend Agnes and loads the page into
    its coding agent.
 
-All pages: Agnes Artifacts on devel, bilingual CZ/EN with a switch,
-beautiful, illustrated (pictures, diagrams, charts, framed screenshots).
+All pages: Agnes Artifacts on devel, in English only (product owner
+decision, 2026-10-12; no language switch), beautiful, illustrated (pictures, diagrams, charts, framed screenshots).
 The set must hold together. We document what runs on devel (main).
 Primary reader of layer 1: business user. Status badges: Available /
 Admin turns on / Experimental.

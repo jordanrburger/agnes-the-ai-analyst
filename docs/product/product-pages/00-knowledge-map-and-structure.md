@@ -17,8 +17,8 @@ what it can do, at three depths:
    how agents talk to each other, extension points), written so a hackathon
    team can load it into a coding agent.
 
-All pages are Agnes Artifacts on devel (agnes.keboola.dev), bilingual CZ/EN
-with a language switch, illustrated (diagrams, charts, framed screenshots).
+All pages are Agnes Artifacts on devel (agnes.keboola.dev), in English only,
+illustrated (diagrams, charts, framed screenshots).
 
 ## Relationship to /how-it-works
 

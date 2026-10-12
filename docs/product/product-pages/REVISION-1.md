@@ -8,34 +8,33 @@ Reviewed commit: 9010741966 (2026-10-09).
 
 The H1 is the outcome; the line under it names where it lives in the product.
 
-| Id | EN H1 | CS H1 | Product UI |
-|---|---|---|---|
-| p00 | Agnes | Agnes | — |
-| p01 | Chat with Agnes | Ptejte se Agnes | Chat, Slack |
-| p02 | Company data and access | Firemní data a přístup | Library, data packages |
-| p03 | Metrics and business definitions | Metriky a byznysové definice | Definitions |
-| p04 | Company knowledge | Firemní znalosti | Memory, Collections |
-| p05 | Agents that work for you | Agenti, kteří pracují za vás | Agents |
-| p06 | Publish and collaborate | Publikujte a spolupracujte | Artifacts |
-| p07 | Data apps | Datové aplikace | Apps |
-| p08 | Skills and plugins | Skills a pluginy | Library, Marketplace, Store |
-| p09 | Connect your own tools | Připojte své nástroje | MCP connector, CLI, Claude Code, Codex |
-| p10 | Governance, privacy and cost | Řízení, soukromí a náklady | Admin, Activity center, Notifications |
-| p11 | Agents that can pay | Agenti, kteří umí platit | Wallet |
-| t | Technical deep dive | Technický průvodce | — |
+| Id | H1 | Product UI |
+|---|---|---|
+| p00 | Agnes | — |
+| p01 | Chat with Agnes | Chat, Slack |
+| p02 | Company data and access | Library, data packages |
+| p03 | Metrics and business definitions | Definitions |
+| p04 | Company knowledge | Memory, Collections |
+| p05 | Agents that work for you | Agents |
+| p06 | Publish and collaborate | Artifacts |
+| p07 | Data apps | Apps |
+| p08 | Skills and plugins | Library, Marketplace, Store |
+| p09 | Connect your own tools | MCP connector, CLI, Claude Code, Codex |
+| p10 | Governance, privacy and cost | Admin, Activity center, Notifications |
+| p11 | Agents that can pay | Wallet |
+| t | Technical deep dive | — |
 
 Related-page references are Markdown links with these slugs:
 `[Agents that work for you](p05-agents)`.
 
 ## 2. Status badges and prerequisites
 
-- EN: `Available` · `Admin turns on` · `Experimental`.
-  CS: `Dostupné` · `Zapíná admin` · `Experimentální`. No other wording.
-- Badge format on the page line: `> **Status:** Admin turns on` /
-  `> **Stav:** Zapíná admin`. On cards: `**Title** · Available — text`.
+- `Available` · `Admin turns on` · `Experimental`. No other wording.
+- Badge format on the page line: `> **Status:** Admin turns on`. On cards:
+  `**Title** · Available — text`.
 - Mixed pages put the badge on every card. A card's badge is its own truth;
   never correct it later in the page.
-- A separate **Requires:** / **Předpoklady:** line where it applies:
+- A separate **Requires:** line where it applies:
   Postgres app-state, an AI provider key, a per-group grant, an operator step
   (a switch that is `editable=False` in `app/switches.py` is not set in
   `/admin/server-config` — say "set up by your operator").
@@ -101,44 +100,37 @@ Related-page references are Markdown links with these slugs:
 - New shared block on p00 and linked from p01/p05/p06/p07: **Which should I
   use?** — chat, agent, artifact, data app: what it is for, who maintains it,
   whose access it uses.
-- Section ids are explicit and identical in both languages, appended to the
-  heading: `## Why it matters {#why}` / `## Proč na tom záleží {#why}`.
+- Section ids are explicit, appended to the heading: `## Why it matters {#why}`.
   Ids: `why, can-do, looks, controls, how, build, extend, next, more`.
 
-## 6. Canonical Czech section headings
+## 6. Canonical section headings
 
-| id | EN | CS |
-|---|---|---|
-| why | Why it matters | Proč na tom záleží |
-| can-do | What you can do | Co můžete dělat |
-| looks | How it looks | Jak to vypadá |
-| controls | Who controls it | Kdo to řídí |
-| how | How it works | Jak to funguje |
-| build | Build on it | Jak na tom stavět |
-| extend | Extend it | Jak to rozšířit |
-| next | What's next | Co chystáme |
-| more | Learn more | Kde se dozvědět víc |
+| id | Heading |
+|---|---|
+| why | Why it matters |
+| can-do | What you can do |
+| looks | How it looks |
+| controls | Who controls it |
+| how | How it works |
+| build | Build on it |
+| extend | Extend it |
+| next | What's next |
+| more | Learn more |
 
-Divider text: "Below: for builders" / "Níže: pro vývojáře".
+Divider text: "Below: for builders".
 
-## 7. Czech quality
-
-Native Czech, not calques. Examples to fix: "oplocené" (fencing) → describe
-the effect ("nespustí se dvakrát"); "činitelé" (principals) → "identita, pod
-kterou agent jedná". Use vykání consistently.
-
-## 8. Addendum after the judge pass (binding)
+## 7. Addendum after the judge pass (binding)
 
 - Header block under the H1, each on its own line separated by blank lines:
-  `**In Agnes:** …` / `**V Agnes:** …`, then the one-sentence outcome,
-  then `> **Status:** <badge>` / `> **Stav:** <badge>` with the badge word
-  ONLY (mixed pages: the page-level badge is the one most capabilities have;
-  cards carry their own), then `**Requires:** …` / `**Předpoklady:** …`.
+  `**In Agnes:** …`, then the one-sentence outcome, then
+  `> **Status:** <badge>` with the badge word ONLY (mixed pages: the
+  page-level badge is the one most capabilities have; cards carry their own),
+  then `**Requires:** …`.
 - "Admin turns on" means: off by default; your organization turns it on —
   in Server configuration, or by the operator when the switch is locked
   (`editable=False`). Locked switches always get
   `Requires: set up by your operator`. The legend on p00 says this.
-- Card separator after the badge is an em dash `—` in both languages.
+- Card separator after the badge is an em dash `—`.
 - Business half (everything above the divider except screenshot blocks,
   headings and cards included): at most 950 words.
 - Shared chats (co-drive) are API-only today; never present an invite button.
