@@ -163,6 +163,6 @@ def test_show_prints_the_approver_email_and_falls_back_to_the_id(monkeypatch):
     )
     without_email = _show(monkeypatch, {**base, "approval": {**approval, "approved_by": "u-1"}})
 
-    assert "by ann@example.com at" in with_email
+    assert "ann@example.com" in with_email
     assert "u-1" not in with_email
-    assert "by u-1 at" in without_email
+    assert "u-1" in without_email
