@@ -20279,6 +20279,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/me/stats/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Activity Summary
+         * @description The Activity center's header for the caller: the "Your activity" strip
+         *     (active days, sessions, daily rhythm, tools, data, milestones, prompts),
+         *     the switch-gated community leaderboard (``null`` when the switch is off),
+         *     and the time of the caller's last ``agnes push`` session upload. A
+         *     leaderboard that names other people is audited as
+         *     ``usage.leaderboard_view``.
+         */
+        get: operations["get_activity_summary_api_me_stats_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/me/stats/sync": {
         parameters: {
             query?: never;
@@ -30224,6 +30249,102 @@ export interface components {
                 [key: string]: string[];
             };
         };
+        /** ActivityCount */
+        ActivityCount: {
+            /** Count */
+            count: number;
+            /** Name */
+            name: string;
+        };
+        /** ActivityDay */
+        ActivityDay: {
+            /** Day */
+            day: string;
+            /** Label */
+            label: string;
+            /** Prompts */
+            prompts: number;
+            /** Sessions */
+            sessions: number;
+        };
+        /** ActivityLeaderboard */
+        ActivityLeaderboard: {
+            /** Rows */
+            rows: components["schemas"]["LeaderboardRow"][];
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "unavailable" | "empty" | "ready";
+            /** Teams */
+            teams: components["schemas"]["LeaderboardTeam"][];
+            /** Top Count */
+            top_count?: number | null;
+        };
+        /** ActivityMilestone */
+        ActivityMilestone: {
+            /** Remaining */
+            remaining?: number | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "reached" | "remaining" | "too_far";
+            /** Threshold */
+            threshold: number;
+        };
+        /** ActivityPrompts */
+        ActivityPrompts: {
+            /** Per Session */
+            per_session?: number | null;
+            /** Prompted Sessions */
+            prompted_sessions: number;
+            /** Total */
+            total: number;
+        };
+        /** ActivityStrip */
+        ActivityStrip: {
+            /** Active Days */
+            active_days: number;
+            /** Daily */
+            daily: components["schemas"]["ActivityDay"][];
+            /** Daily Available */
+            daily_available: boolean;
+            /** Days */
+            days: number;
+            /** Distinct Resources */
+            distinct_resources: number;
+            /** Milestones */
+            milestones: components["schemas"]["ActivityMilestone"][];
+            /** Pending Sessions */
+            pending_sessions: number;
+            prompts: components["schemas"]["ActivityPrompts"];
+            /** Range Label */
+            range_label: string;
+            /** Resources Sampled */
+            resources_sampled: boolean;
+            /** Sessions */
+            sessions: number;
+            /** Tools Explored */
+            tools_explored: number;
+            /** Tools Per Session */
+            tools_per_session?: number | null;
+            /** Top Resources */
+            top_resources: components["schemas"]["ActivityCount"][];
+            /** Top Tools */
+            top_tools: components["schemas"]["ActivityCount"][];
+        };
+        /** ActivitySummaryResponse */
+        ActivitySummaryResponse: {
+            /** Days */
+            days: number;
+            /** Last Session Upload At */
+            last_session_upload_at?: string | null;
+            leaderboard?: components["schemas"]["ActivityLeaderboard"] | null;
+            /** Period Days Choices */
+            period_days_choices: number[];
+            strip: components["schemas"]["ActivityStrip"];
+        };
         /** AddGrantRequest */
         AddGrantRequest: {
             /** Allow Mutating */
@@ -33144,6 +33265,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** AuditCursor */
+        AuditCursor: {
+            /** Id */
+            id?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
+        };
         /** AuditEventIn */
         AuditEventIn: {
             /** Action */
@@ -33154,6 +33282,25 @@ export interface components {
             params?: {
                 [key: string]: unknown;
             };
+        };
+        /** AuditEventRow */
+        AuditEventRow: {
+            /** Action */
+            action?: string | null;
+            /** Client Kind */
+            client_kind?: string | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Id */
+            id?: string | null;
+            /** Params */
+            params?: unknown;
+            /** Resource */
+            resource?: string | null;
+            /** Result */
+            result?: string | null;
+            /** Timestamp */
+            timestamp?: string | null;
         };
         /** AuditEventsUploadRequest */
         AuditEventsUploadRequest: {
@@ -39696,6 +39843,40 @@ export interface components {
             /** Tx Hash */
             tx_hash: string | null;
         };
+        /** LeaderboardRow */
+        LeaderboardRow: {
+            /** Active Days */
+            active_days: number;
+            /** Display Name */
+            display_name: string;
+            /** Is Me */
+            is_me: boolean;
+            /** Rank */
+            rank: number;
+            /** Sessions */
+            sessions: number;
+            /** Team Label */
+            team_label: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** LeaderboardTeam */
+        LeaderboardTeam: {
+            /** Active Members */
+            active_members: number;
+            /** Avg Active Days */
+            avg_active_days: number;
+            /** Display Name */
+            display_name: string;
+            /** Initials */
+            initials: string;
+            /** Members */
+            members: number;
+            /** Name */
+            name: string;
+            /** Participation Pct */
+            participation_pct: number;
+        };
         /** LedgerEntryView */
         LedgerEntryView: {
             /** Amount Usd */
@@ -45103,6 +45284,95 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** SelfAuditResponse */
+        SelfAuditResponse: {
+            /** Limit */
+            limit: number;
+            next_cursor?: components["schemas"]["AuditCursor"] | null;
+            /** Rows */
+            rows: components["schemas"]["AuditEventRow"][];
+        };
+        /** SelfSessionRow */
+        SelfSessionRow: {
+            /** Active Seconds */
+            active_seconds?: number | null;
+            /** Cache Creation Tokens */
+            cache_creation_tokens?: number | null;
+            /** Cache Read Tokens */
+            cache_read_tokens?: number | null;
+            /** Download Url */
+            download_url?: string | null;
+            /** Ended At */
+            ended_at?: string | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Items Extracted */
+            items_extracted?: number | null;
+            /** Mcp Calls */
+            mcp_calls?: number | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /**
+             * Pipeline Status
+             * @enum {string}
+             */
+            pipeline_status: "pending" | "processed" | "extracted";
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Processed */
+            processed: boolean;
+            /** Session File */
+            session_file: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Subagent Dispatches */
+            subagent_dispatches?: number | null;
+            /** Tokens Total */
+            tokens_total: number;
+            /** Tool Calls */
+            tool_calls?: number | null;
+            /** Tool Errors */
+            tool_errors?: number | null;
+            /** User Messages */
+            user_messages?: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /** SelfSessionsResponse */
+        SelfSessionsResponse: {
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Rows */
+            rows: components["schemas"]["SelfSessionRow"][];
+            /** Total */
+            total: number;
+        };
+        /** SelfSyncResponse */
+        SelfSyncResponse: {
+            /** Last Pull At */
+            last_pull_at?: string | null;
+            /** Limit */
+            limit: number;
+            next_cursor?: components["schemas"]["AuditCursor"] | null;
+            /** Rows */
+            rows: components["schemas"]["AuditEventRow"][];
+        };
+        /** SelfTokensResponse */
+        SelfTokensResponse: {
+            /** By Model */
+            by_model: components["schemas"]["TokenModelRow"][];
+            /** Daily */
+            daily: components["schemas"]["TokenDay"][];
+            /** Days */
+            days: number;
+            /** Top Sessions */
+            top_sessions: components["schemas"]["TokenTopSession"][];
+            totals: components["schemas"]["TokenTotals"];
+        };
         /** SemanticAiContext */
         SemanticAiContext: {
             /**
@@ -48035,6 +48305,23 @@ export interface components {
             /** Enabled */
             enabled: boolean;
         };
+        /** TokenDay */
+        TokenDay: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Day */
+            day: string;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Sessions */
+            sessions: number;
+            /** Total */
+            total: number;
+        };
         /** TokenListItem */
         TokenListItem: {
             /** Created At */
@@ -48056,6 +48343,31 @@ export interface components {
              * @default all
              */
             surface: string | null;
+        };
+        /** TokenModelRow */
+        TokenModelRow: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Cost Label */
+            cost_label?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Grain */
+            grain?: ("session" | "turn") | null;
+            /** Input */
+            input: number;
+            /** Model */
+            model?: string | null;
+            /** Output */
+            output: number;
+            /** Sessions */
+            sessions?: number | null;
+            /** Total */
+            total: number;
+            /** Turns */
+            turns?: number | null;
         };
         /** TokenRequest */
         TokenRequest: {
@@ -48082,6 +48394,48 @@ export interface components {
             token_type: string;
             /** User Id */
             user_id: string;
+        };
+        /** TokenTopSession */
+        TokenTopSession: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Primary Model */
+            primary_model?: string | null;
+            /** Session File */
+            session_file: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Total */
+            total: number;
+        };
+        /** TokenTotals */
+        TokenTotals: {
+            /** Cache Creation */
+            cache_creation: number;
+            /** Cache Read */
+            cache_read: number;
+            /** Cost Complete */
+            cost_complete?: boolean | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Input */
+            input: number;
+            /** Output */
+            output: number;
+            /** Sessions */
+            sessions: number;
+            /** Total */
+            total: number;
         };
         /** ToolApprovalAvailable */
         ToolApprovalAvailable: {
@@ -89010,9 +89364,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SelfAuditResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -89062,9 +89414,55 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SelfSessionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_activity_summary_api_me_stats_summary_get: {
+        parameters: {
+            query?: {
+                /** @description Period in days; one of 7, 30 or 90, anything else falls back to 30 */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySummaryResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -89115,9 +89513,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SelfSyncResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -89164,9 +89560,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["SelfTokensResponse"];
                 };
             };
             /** @description Not authenticated */

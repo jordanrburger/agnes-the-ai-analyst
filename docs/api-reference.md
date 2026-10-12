@@ -7321,6 +7321,7 @@ which instance it is talking to.
 - /api/me/setup-code
 - /api/me/stats/queries
 - /api/me/stats/sessions
+- /api/me/stats/summary
 - /api/me/stats/sync
 - /api/me/stats/tokens
 
