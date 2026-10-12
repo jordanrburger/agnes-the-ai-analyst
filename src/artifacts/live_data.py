@@ -661,6 +661,7 @@ class LiveDataService:
                 # authority that has since been revoked must not publish.
                 or not self._identity_still_active(current)
             )
+            head_moved = current is not None and current.get("head_version") != head
             if superseded:
                 # A newer run already landed (or the head moved under us).
                 # Its data is by definition at least as fresh as ours, so the
@@ -682,7 +683,10 @@ class LiveDataService:
                         **write,
                     )
         if superseded:
-            return self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
+            result = self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
+            if head_moved:
+                result["head_moved_to"] = current.get("head_version")
+            return result
         # A principal-requested run is marked as such, so the usage event
         # never exports the person behind an agent as the one who acted.
         refresh_actor: dict | None = None
@@ -1086,7 +1090,14 @@ class LiveDataService:
         )
         return str(row["id"])
 
-    def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
+    def enqueue_refresh(
+        self,
+        artifact_id: str,
+        actor_user_id: str | None,
+        *,
+        by_principal: bool = False,
+        for_head: int | None = None,
+    ) -> str:
         """Queue ONE shared refresh for this artifact; return the job id.
 
         Deduplicated on the artifact, not on the caller: ten readers hitting
@@ -1103,9 +1114,34 @@ class LiveDataService:
                 "requested_by_principal": bool(by_principal),
                 "generation": self.data_repo.latest_generation(artifact_id) + 1,
             },
-            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}",
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}"
+            + (f":head{for_head}" if for_head is not None else ""),
         )
         return str(row["id"])
+
+    def enqueue_initial_run(
+        self,
+        artifact: dict,
+        actor_user_id: str | None = None,
+        *,
+        by_principal: bool = False,
+        for_head: int | None = None,
+    ) -> str | None:
+        if (artifact.get("data_mode") or "none") != "shared" or not artifact.get("data_identity_user_id"):
+            return None
+        manifest = self.manifest(artifact)
+        if not manifest.queries:
+            return None
+        current = self._current_rows(artifact, manifest)
+        if all(query.name in current for query in manifest.queries):
+            return None
+        try:
+            self._require_audience(artifact)
+        except ArtifactError:
+            return None
+        return self.enqueue_refresh(
+            str(artifact["id"]), actor_user_id, by_principal=by_principal, for_head=for_head
+        )
 
     # ------------------------------------------------------------------
     # internals

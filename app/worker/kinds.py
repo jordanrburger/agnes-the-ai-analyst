@@ -1665,13 +1665,23 @@ def _run_artifacts_refresh(payload: dict) -> dict:
             result="success",
             client_kind="scheduler",
         )
-        return result
     finally:
         if held_by_us is not None:
             try:
                 coordination().lease_release(lease_name, held_by_us)
             except CoordinationUnavailable:
                 pass
+    moved_to = result.get("head_moved_to") if isinstance(result, dict) else None
+    if moved_to is not None:
+        current = artifacts_repo().get(artifact_id)
+        if current is not None and current.get("status") != "trashed":
+            live_data_service().enqueue_initial_run(
+                current,
+                payload.get("requested_by"),
+                by_principal=bool(payload.get("requested_by_principal")),
+                for_head=int(moved_to),
+            )
+    return result
 
 
 def _run_artifacts_filtered_run(payload: dict) -> dict:
