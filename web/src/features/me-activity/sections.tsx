@@ -33,8 +33,21 @@ function stripTiles(strip: ActivityStrip, days: number): KpiTile[] {
   ]
 }
 
-function hasDailyActivity(strip: ActivityStrip): boolean {
-  return strip.daily_available && strip.daily.some((day) => day.sessions > 0 || day.prompts > 0)
+function dailyChart(strip: ActivityStrip, metric: 'sessions' | 'prompts', name: string) {
+  const active = strip.daily.some((day) => day[metric] > 0)
+  return (
+    <Chart
+      kind="bar"
+      data={strip.daily_available && active ? strip.daily : []}
+      xKey="label"
+      series={[{ dataKey: metric, name, color: metric === 'sessions' ? 1 : 2 }]}
+      empty={
+        strip.daily_available
+          ? `No ${name.toLowerCase()} on any day of this period.`
+          : 'No daily breakdown for this period yet.'
+      }
+    />
+  )
 }
 
 function countFacts(rows: ActivityStrip['top_tools']) {
@@ -96,20 +109,15 @@ export function activitySections(summary: ActivitySummary): DetailSection[] {
     },
     {
       id: 'rhythm',
-      title: 'Daily rhythm',
+      title: 'Sessions per day',
       meta: strip.range_label,
-      body: (
-        <Chart
-          kind="bar"
-          data={hasDailyActivity(strip) ? strip.daily : []}
-          xKey="label"
-          series={[
-            { dataKey: 'sessions', name: 'Sessions', color: 1 },
-            { dataKey: 'prompts', name: 'Prompts', color: 2 },
-          ]}
-          empty="No daily breakdown for this period yet."
-        />
-      ),
+      body: dailyChart(strip, 'sessions', 'Sessions'),
+    },
+    {
+      id: 'prompts',
+      title: 'Prompts per day',
+      meta: strip.range_label,
+      body: dailyChart(strip, 'prompts', 'Prompts'),
     },
   ]
   if (strip.top_tools.length > 0)

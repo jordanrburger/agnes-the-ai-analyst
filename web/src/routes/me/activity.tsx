@@ -10,7 +10,7 @@ type ActivitySearch = { days?: number }
 export const Route = createFileRoute('/me/activity')({
   validateSearch: (raw: Record<string, unknown>): ActivitySearch => {
     const days = Number(raw.days)
-    return Number.isInteger(days) && days > 0 ? { days } : {}
+    return days === 7 || days === 30 || days === 90 ? { days } : {}
   },
   component: MeActivityRoute,
 })
