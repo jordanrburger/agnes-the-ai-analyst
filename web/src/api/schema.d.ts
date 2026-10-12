@@ -23740,11 +23740,14 @@ export interface paths {
          * Mark Session Private
          * @description Mark one of the caller's own Claude Code or Codex sessions private.
          *
-         *     Deletes whatever live session telemetry already stored for it, including
-         *     the raw export batches that carry it, and makes telemetry ingest drop every
-         *     later event of that session. Idempotent. A session id the server has not
-         *     seen yet is recorded too, so telemetry that arrives later is dropped.
-         *     Answers 404 when the session belongs to another account.
+         *     The session stays listed with its token counts, models, timing and tool
+         *     names; its transcript goes. Prompts, answers and tool inputs and outputs
+         *     already received as live session telemetry are erased, the raw export
+         *     batches that carry them are deleted, the analysis derived from the text
+         *     (facets, memory signals, improvement-proposal evidence) is deleted, and
+         *     telemetry that arrives later is stored without its content. Idempotent; a
+         *     session id the server has not seen yet is recorded too. Answers 404 when
+         *     the session belongs to another account.
          */
         put: operations["mark_session_private_api_upload_private_sessions__session_id__put"];
         post?: never;
@@ -43980,6 +43983,8 @@ export interface components {
         };
         /** PrivateSessionResponse */
         PrivateSessionResponse: {
+            /** Failed */
+            failed: string[];
             /** Removed */
             removed: {
                 [key: string]: number;

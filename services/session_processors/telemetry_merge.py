@@ -9,7 +9,7 @@ from typing import Any
 
 from services.session_pipeline.lib import parse_jsonl
 from src import repositories
-from src.repositories.client_sessions_pg import VERIFIED_SOURCES, Owner, SessionOwnerConflict, SessionPrivate
+from src.repositories.client_sessions_pg import VERIFIED_SOURCES, Owner, SessionOwnerConflict
 from src.session_purge import session_roots
 from src.session_telemetry.transcript import events_from_transcript
 
@@ -104,9 +104,6 @@ def hand_off_to_store(session_key: str, file_name: str, user_id: str | None, tur
         merged = merge_file_into_store(session_key, file_name, user_id, turns)
     except SessionOwnerConflict:
         logger.info("session merge: %s belongs to another verified owner than its telemetry session", session_key)
-        return 0
-    except SessionPrivate:
-        logger.info("session merge: %s was marked private by its owner", session_key)
         return 0
     except Exception:
         logger.warning("session merge: could not hand %s to the session store", session_key, exc_info=True)

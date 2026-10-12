@@ -42036,6 +42036,13 @@
       },
       "PrivateSessionResponse": {
         "properties": {
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
           "removed": {
             "additionalProperties": {
               "type": "integer"
@@ -42055,7 +42062,8 @@
         "required": [
           "status",
           "session_id",
-          "removed"
+          "removed",
+          "failed"
         ],
         "title": "PrivateSessionResponse",
         "type": "object"
@@ -129776,7 +129784,7 @@
     },
     "/api/upload/private-sessions/{session_id}": {
       "put": {
-        "description": "Mark one of the caller's own Claude Code or Codex sessions private.\n\nDeletes whatever live session telemetry already stored for it, including\nthe raw export batches that carry it, and makes telemetry ingest drop every\nlater event of that session. Idempotent. A session id the server has not\nseen yet is recorded too, so telemetry that arrives later is dropped.\nAnswers 404 when the session belongs to another account.",
+        "description": "Mark one of the caller's own Claude Code or Codex sessions private.\n\nThe session stays listed with its token counts, models, timing and tool\nnames; its transcript goes. Prompts, answers and tool inputs and outputs\nalready received as live session telemetry are erased, the raw export\nbatches that carry them are deleted, the analysis derived from the text\n(facets, memory signals, improvement-proposal evidence) is deleted, and\ntelemetry that arrives later is stored without its content. Idempotent; a\nsession id the server has not seen yet is recorded too. Answers 404 when\nthe session belongs to another account.",
         "operationId": "mark_session_private_api_upload_private_sessions__session_id__put",
         "parameters": [
           {

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from src.repositories import client_sessions_repo, users_repo
-from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict, SessionPrivate
+from src.repositories.client_sessions_pg import Owner, SessionOwnerConflict
 from src.service_accounts import is_service_account
 from src.session_telemetry import claude_code, codex
 from src.session_telemetry.otlp import decode_logs, decode_traces
@@ -90,11 +90,8 @@ def ingest(
                 savepoint.rollback()
                 conflicts += 1
                 continue
-            except SessionPrivate:
-                savepoint.rollback()
-                private += 1
-                continue
             savepoint.commit()
+            private += result.private
             stored += result.inserted + result.replaced
             if result.changed:
                 changed.append(result.session_id)

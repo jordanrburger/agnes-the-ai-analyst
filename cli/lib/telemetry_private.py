@@ -38,9 +38,13 @@ def send_private(workspace: Path, session_id: str) -> str:
         return FOREIGN if resp.status_code == 404 else RECORDED
     if resp.status_code != 200:
         return FAILED
-    mark_private_sent(workspace, session_id)
     try:
-        removed = int((resp.json().get("removed") or {}).get("sessions") or 0)
+        body = resp.json()
+        failed = bool(body.get("failed"))
+        removed = int((body.get("removed") or {}).get("sessions") or 0)
     except (ValueError, AttributeError, TypeError):
-        removed = 0
+        failed, removed = False, 0
+    if failed:
+        return FAILED
+    mark_private_sent(workspace, session_id)
     return REMOVED if removed else RECORDED

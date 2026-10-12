@@ -26,7 +26,7 @@ from src.repositories import (
     audit_repo,
     client_sessions_repo,
 )
-from src.session_purge import purge_session_files
+from src.session_purge import purge_session_analysis, purge_session_files
 
 logger = logging.getLogger(__name__)
 
@@ -249,6 +249,7 @@ class PrivateSessionResponse(BaseModel):
     status: str
     session_id: str
     removed: dict[str, int]
+    failed: list[str]
 
 
 @router.put("/private-sessions/{session_id}", response_model=PrivateSessionResponse)
@@ -258,29 +259,40 @@ def mark_session_private(
 ) -> PrivateSessionResponse:
     """Mark one of the caller's own Claude Code or Codex sessions private.
 
-    Deletes whatever live session telemetry already stored for it, including
-    the raw export batches that carry it, and makes telemetry ingest drop every
-    later event of that session. Idempotent. A session id the server has not
-    seen yet is recorded too, so telemetry that arrives later is dropped.
-    Answers 404 when the session belongs to another account.
+    The session stays listed with its token counts, models, timing and tool
+    names; its transcript goes. Prompts, answers and tool inputs and outputs
+    already received as live session telemetry are erased, the raw export
+    batches that carry them are deleted, the analysis derived from the text
+    (facets, memory signals, improvement-proposal evidence) is deleted, and
+    telemetry that arrives later is stored without its content. Idempotent; a
+    session id the server has not seen yet is recorded too. Answers 404 when
+    the session belongs to another account.
     """
     if not _SESSION_ID_RE.match(session_id):
         raise HTTPException(status_code=400, detail="session_id must match [A-Za-z0-9_-]{1,150}")
     user_id = user["id"]
     mark = client_sessions_repo().mark_private(session_id, user_id)
+    analysis = purge_session_analysis([session_id, *mark.legacy_keys]) if mark is not None else None
     log_safe(
         user_id=user_id,
         action="session.private",
         params={"session_id": session_id, "found": mark is not None},
-        result="success" if mark is not None else "denied",
+        result="denied" if mark is None else "error" if analysis and analysis.failed else "success",
         client_kind=client_kind_from_user(user),
     )
-    if mark is None:
+    if mark is None or analysis is None:
         raise HTTPException(status_code=404, detail={"error": "session_not_found"})
     return PrivateSessionResponse(
         status="ok",
         session_id=session_id,
-        removed={"sessions": mark.sessions, "events": mark.events, "batches": mark.batches},
+        removed={
+            "sessions": mark.sessions,
+            "events": mark.events,
+            "batches": mark.batches,
+            "facets": analysis.facets,
+            "memory_signals": analysis.memory_signals,
+        },
+        failed=list(analysis.failed),
     )
 
 
