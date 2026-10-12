@@ -8063,7 +8063,9 @@ def register_foundation_tools(
 
         ``next_run_at`` is null when the schedule has no next run: it is
         paused, or ``agent_is_draft`` is true — a draft agent is not run
-        unattended at all, whatever its schedules' own switches say.
+        unattended at all, whatever its schedules' own switches say. A
+        ``next_run_at`` in the past is a run that was due then and has not
+        started: the schedule is late.
         ``runs_available`` is false on an instance whose app-state backend
         cannot record run outcomes, in which case every ``last_run`` is null
         because nothing was recorded, NOT because nothing ran.
