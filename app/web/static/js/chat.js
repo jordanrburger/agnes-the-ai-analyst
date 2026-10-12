@@ -11785,6 +11785,7 @@ function renderApprovalRequest(frame) {
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "waiting for approval";
+    _markIslandStepWaiting(inflightCard);
   }
 
   const actions = document.createElement("div");
@@ -11841,6 +11842,7 @@ function resolveApprovalCard(frame) {
     // The decision outlives the card: the tool line carries it from here on
     // (and on reload, from the persisted part — same note, same copy).
     if (frame.decision !== "cancelled") _stampToolCardApproval(inflightCard, frame.decision);
+    else if (inflightCard.dataset && inflightCard.dataset.islandStep) _dispatchIslandStep(inflightCard, { approval: "not answered" });
   }
   if (_settleApprovalViaDecisionIsland(frame)) return;
   const el = frame.request_id
@@ -12238,6 +12240,7 @@ function _askApprovalViaDecisionIsland(frame, { planText, preview, described, pr
   if (inflightCard) {
     const meta = inflightCard.querySelector(".cloud-chat-tool-meta");
     if (meta) meta.textContent = "waiting for approval";
+    _markIslandStepWaiting(inflightCard);
   }
   document.dispatchEvent(new CustomEvent("agnes:decision-open", {
     detail: {
@@ -12848,6 +12851,11 @@ function _dispatchIslandStep(stub, detail) {
   document.dispatchEvent(new CustomEvent("agnes:transcript-step", {
     detail: { runId: stub.dataset.islandRun, stepId: stub.dataset.islandStep, ...detail },
   }));
+  requestAnimationFrame(() => maybeScrollToBottom());
+}
+
+function _markIslandStepWaiting(card) {
+  if (card && card.dataset && card.dataset.islandStep) _dispatchIslandStep(card, { approval: "waiting for your OK" });
 }
 
 function _islandStepOutcome(tool, args, result, isError) {
@@ -12909,7 +12917,11 @@ function renderToolCallStart(frame) {
       ..._stepLabels(frame.tool, frame.args || {}),
       state: "running",
       startedAt: Date.now(),
-      approval: typeof frame.approval === "string" ? _TOOL_APPROVAL_LABELS[frame.approval] : undefined,
+      approval: typeof frame.approval === "string"
+        ? _TOOL_APPROVAL_LABELS[frame.approval]
+        : _pendingApprovalForTool(_toolCallId(frame))
+          ? "waiting for your OK"
+          : undefined,
     });
     maybeScrollToBottom();
     setTurnInFlight(true);
