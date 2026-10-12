@@ -336,7 +336,7 @@ function WatchForm({
                       </FormGroup>
                       <Button
                         type="button"
-                        variant="outline"
+                        variant="secondary"
                         disabled={busy === 'refresh'}
                         onClick={() => void refresh()}
                       >
@@ -377,14 +377,14 @@ function WatchForm({
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           onClick={() => void copyInstruction()}
                         >
                           {copied ? 'Copied' : 'Copy instruction'}
                         </Button>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           disabled={busy === 'refresh'}
                           onClick={() => void refresh()}
                         >
@@ -403,7 +403,7 @@ function WatchForm({
                       <div>
                         <Button
                           type="button"
-                          variant="outline"
+                          variant="secondary"
                           disabled={busy === 'refresh'}
                           onClick={() => void refresh()}
                         >
@@ -531,7 +531,7 @@ function WatchForm({
         </div>
       </Modal.Body>
       <Modal.Footer>
-        <Button type="button" variant="outline" onClick={onCancel}>
+        <Button type="button" variant="invisible" onClick={onCancel}>
           Cancel
         </Button>
         <Button

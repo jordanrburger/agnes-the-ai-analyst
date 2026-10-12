@@ -234,6 +234,7 @@ Set the env var in `.env`/Terraform, or the YAML path in `instance.yaml`.
 | Expose the unattended ANALYST onboarding layer: the three guided coach-mark tours (the welcome walkthrough on `/chat`, the `/agents` and Connect cards) and the analyst checklist card in the rail foot, with its popover, its replay control and the profile menu's "Start over onboarding" entry. **On by default** — a kill switch for a surface every instance already has, so an upgrade changes nothing. The ADMIN setup chain is a separate card and stays. UI only: `/api/chat/journey` keeps serving and keeps recording steps, so re-enabling resumes every user where they were. The chat's greeting and the empty-Stack data-package recommendation are outside the switch | `AGNES_ONBOARDING_ENABLED` | `features.onboarding_enabled` | `true` | `get_onboarding_enabled()` |
 | Expose agent profiles (`/agents` builder, `/api/v1/agents*` management + runtime API, `agnes agent`/`agnes chat` CLI). `false` hides the nav/palette entries, redirects `/agents` home, and 403s the API with `agent_profiles_disabled`; internal mechanisms (default-agent seeding, chat attribution, broker agent policy) keep running and data survives re-enabling. Deliberately not writable via the `/admin/server-config` editor — set the env var (or hand-edit the static `instance.yaml`) and restart | `AGNES_AGENT_PROFILES_ENABLED` | `agent_profiles.enabled` | `true` | `get_agent_profiles_enabled()` |
 | Answer the public inbound agent-trigger endpoint (`POST /api/v1/triggers/{trigger_id}/fire`), which starts an unattended agent run from a signed webhook without any session credential. **Off by default** for that reason; while off every fire URL answers `404`, and owners can still create and manage triggers. Needs the Postgres app-state backend and `AGNES_VAULT_KEY`. See [`agents.md`](agents.md) → *Inbound triggers* | `AGNES_AGENT_INBOUND_TRIGGERS_ENABLED` | `agents.inbound_triggers.enabled` | `false` | `get_agent_inbound_triggers_enabled()` |
+| Allowed MCP OAuth redirect-URI prefixes, read on every registration, authorization and consent submission. Absent uses the built-in Claude, VS Code, ChatGPT, Cursor, Google Antigravity, Gemini Enterprise and Vertex AI Search callback list; an explicit list replaces it, and `[]` permits only loopback; a value that is not a list also permits only loopback. Scheme, host and port must match; a path ending in `/` admits paths with that prefix, other paths match exactly. HTTP(S) loopback (`127.0.0.1`, `::1`, `localhost`, any port and path) is always allowed. Editable live in `/admin/server-config`. | none | `mcp.oauth_redirect_uri_allowlist` | built-in callback list | `get_mcp_oauth_redirect_uri_allowlist()` |
 | Expose the user-facing MCP connector surface (`/me/ai-connector`, `/mcp-connect`, and the MCP tab of `/how-it-works#connect`, plus their nav/palette entries). `false` hides all of them — for a VPN/intranet-only instance whose cloud-side MCP clients can never reach the endpoint. UI only: the MCP protocol endpoints (`/api/mcp/http`, `/api/mcp/sse`) keep serving in-network clients regardless. See [`DEPLOYMENT.md`](DEPLOYMENT.md) | `AGNES_MCP_CONNECTOR_UI_ENABLED` | `mcp.connector_ui_enabled` | `true` | `get_mcp_connector_ui_enabled()` |
 | Colour/font override block. Recolors both the legacy `--*` variable family AND, for known keys (`primary`, `background`, `surface`, `border`, `text_primary`, `text_secondary`, `success`, `warning`, `error`), the matching design-system `--ds-*` token — so it rebrands the "paper"/"navy"/"dark" surfaces too, not just the pre-redesign chrome. See `THEME_CSS_VAR_MAP` in `app/instance_config.py` for the full key-by-key mapping | — | `theme` | `{}` | `get_theme()` / `get_theme_css_overrides()` |
 
@@ -347,6 +348,40 @@ proportional to its length, so it has its own, lower cap:
 request, so a change in `/admin/server-config` applies without a restart. A
 non-positive or non-numeric value falls back to the default.
 
+### CLAUDE.local.md uploads
+
+`upload.local_md_max_bytes` defaults to 1048576 (1 MiB), in UTF-8 bytes.
+The server and the CLI read it for each upload run; it is editable in
+`/admin/server-config` without a restart. Admin saves require a positive
+integer, excluding booleans; `null` restores the default. Invalid manually
+edited values use the default. `agnes push` skips oversized notes with a warning while
+continuing other uploads. The server refuses oversized notes with
+`422 local_md_too_large` before replacing the existing file. Global HTTP-body
+admission and JSON-parsing limits are separate work.
+
+The CLI bounds the original file before redacting tokens. When the health
+probe cannot read the live limit, the CLI uses 1 MiB for that run and may
+skip a file the server would accept; retry once the health probe recovers.
+Dry-run reports the same size-based skip.
+
+### SQL execution time
+
+`query.timeout_s` limits execution of queries sent to `POST /api/query`.
+The default is 600 seconds. Admins change it in `/admin/server-config`;
+each request reads the current value without a restart. Invalid or
+non-positive values use the default. Interrupted DuckDB statements return
+`400` with `Query error: query timed out`. Internal queries use the same
+limit; direct BigQuery and Databricks calls receive the remaining budget
+and retain any shorter engine limit. BigQuery extension interruption is
+best effort; its configured job timeout remains the backstop.
+
+The execution timer starts after preparation. Catalog routing, BigQuery
+dry runs and copying internal-table rows are not cancellable by this timer.
+
+This does not cap the number of queries executing at once. Aggregate query
+admission is a separate follow-up. Artifact live-data queries retain their
+own deadline.
+
 ### Audit trail
 
 See [`observability.md`](observability.md) for the full audit/activity-trail
@@ -459,6 +494,10 @@ full reference.
 | Memory config block (`None` = off) | `corporate_memory_v2.enabled` | `false` | `get_memory_config()` |
 | Who applies a proposal | `corporate_memory_v2.approval_policy` | `review` | `get_memory_config()` |
 | Distinct users needed under `auto` | `corporate_memory_v2.min_distinct_users` | `2` | `get_memory_config()` |
+| Memory check budget, USD per UTC day | `corporate_memory_v2.check_daily_budget_usd` | `5.0` (clamped `0`-`1000`) | `get_memory_config()` |
+| Runs per arm of a memory check | `corporate_memory_v2.check_runs_per_arm` | `3` (clamped `1`-`10`) | `get_memory_config()` |
+| Pass-rate lift a proposal must show | `corporate_memory_v2.check_margin` | `0.5` (clamped `0.1`-`1.0`) | `get_memory_config()` |
+| Memory-check attempts of one proposal run at once | `corporate_memory_v2.check_parallel_attempts` | `4` (clamped `1`-`16`) | `get_memory_config()`; the check runner's chat concurrency cap is raised to it |
 | Apply an upstream-approved note without a person | `corporate_memory_v2.trust_upstream_approval` | `false` | `get_memory_config()` |
 
 Off by default. Setting `enabled: true` has session analysis record what
@@ -470,6 +509,8 @@ read on every call via the `corporate_memory_v2` switch, so a save needs no
 restart. While it is off (the default), or on the DuckDB backend, no
 corporate memory is delivered to anyone: the memory bundle and `agnes pull`'s
 domain bundles are empty. See [`corporate-memory-v2.md`](corporate-memory-v2.md).
+`check_daily_budget_usd: 0` runs no memory checks, and every proposal then
+waits for a person.
 
 The legacy `corporate_memory:` section (`distribution_mode`, `approval_mode`,
 `auto_publish_min_confidence`, `review_period_months`, `notify_on_new_items`,
@@ -781,3 +822,8 @@ Three URL variables with distinct jobs:
 - [`STORE_GUARDRAILS.md`](STORE_GUARDRAILS.md) — flea-market guardrail pipeline.
 - `infra/modules/customer-instance/variables.tf` — Terraform knobs the upstream
   module exposes (incl. `home_route`).
+
+
+### Chat message length
+
+`chat.max_message_chars` is a positive integer with a default of `100000`. The shared sender gate and agent request validators read it on every call. It is editable in `/admin/server-config` and applies without restarting any process. Invalid or non-positive values fall back to the default. This is a character limit, not a byte limit. Large documents should use file uploads.

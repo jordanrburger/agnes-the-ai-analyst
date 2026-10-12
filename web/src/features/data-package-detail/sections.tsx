@@ -150,7 +150,7 @@ export function mainSections(overview: PackageOverview): DetailSection[] {
       title: 'Sharing',
       meta: 'who can use this package',
       actions: (
-        <Button asChild size="small" variant="outline">
+        <Button asChild size="small" variant="secondary">
           <a href={editHref(pkg.id)}>Edit access</a>
         </Button>
       ),

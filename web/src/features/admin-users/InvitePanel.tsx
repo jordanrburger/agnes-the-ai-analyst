@@ -133,7 +133,7 @@ export function InvitePanel({
   const footer =
     step === 0 ? (
       <>
-        <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+        <Button type="button" variant="invisible" onClick={() => onOpenChange(false)}>
           Cancel
         </Button>
         <Button type="button" variant="primary" onClick={goToGroups}>
@@ -147,7 +147,7 @@ export function InvitePanel({
         </Button>
         <Button
           type="button"
-          variant="secondary"
+          variant="invisible"
           onClick={() => onOpenChange(false)}
           disabled={busy}
         >
@@ -268,7 +268,7 @@ export function InvitePanel({
               </Button>
               <Button
                 type="button"
-                variant="secondary"
+                variant="invisible"
                 size="small"
                 onClick={() => {
                   setCreating(false)
@@ -279,7 +279,12 @@ export function InvitePanel({
               </Button>
             </>
           ) : (
-            <Button type="button" variant="outline" size="small" onClick={() => setCreating(true)}>
+            <Button
+              type="button"
+              variant="secondary"
+              size="small"
+              onClick={() => setCreating(true)}
+            >
               + New group
             </Button>
           )}

@@ -293,6 +293,10 @@ auth:
   # AGNES_GOOGLE_GROUP_PREFIX — neither has an instance.yaml key): when set,
   # only mirror/allow groups whose identifier starts with this
   # (case-insensitive) prefix.
+  #
+  # External SSO sign-in, Entra preset: see docs/auth-sso-entra.md.
+  # sso:
+  #   group_sync_enabled: false
 
 # --- Security (optional) ---
 # security:
@@ -542,6 +546,10 @@ auth:
 #   enabled: false
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
+#   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run
+#   check_runs_per_arm: 3         # runs without and with each proposal, 1-10
+#   check_margin: 0.5             # pass-rate lift a proposal must show, 0.1-1.0
+#   check_parallel_attempts: 4    # check attempts of one proposal run at once, 1-16
 #   trust_upstream_approval: false  # apply a Keboola Kai note the project already approved, no person
 
 # --- Per-trail retention (optional, Track E3 Slice 1) ---
@@ -1298,6 +1306,9 @@ chat:
   # daily_anthropic_spend_usd). 0 disables.
   max_session_tokens: 2000000
   rate_messages_per_hour: 100
+  sidecar_max_parts: 40
+  sidecar_continuation_streak_cap: 40
+  sidecar_progress_ttl_hours: 24
   tool_calls_per_turn_budget: 50
   # How long the in-runner approval gate waits for the user to answer an
   # approval card (workspace-hook "ask" verdicts) before denying the
@@ -1584,6 +1595,8 @@ sharepoint:
 # Without those, `app/startup_guards.py::validate_deployment` refuses to
 # boot the worker container.
 extraction:
+  image_transcription:
+    enabled: true
   # How many `corpus-extraction` jobs the extraction lane runs at once
   # (Stage 1 of Agnes-owned extraction parallelism). Different connections
   # only — the per-connection idempotency key

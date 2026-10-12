@@ -17,7 +17,7 @@ spot in ``marketplace_filter``, behind ``resolve_user_groups``).
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timezone
 
 import pytest
 
@@ -787,3 +787,23 @@ class TestLegacySystemFlag:
         assert repos["plugins"].list_legacy_system_keys() == []
         # Idempotent: this is what makes the reconciler's second boot cheap.
         assert repos["plugins"].clear_legacy_system_flags() == 0
+
+
+class TestTokenExpiryStorage:
+    def test_pg_round_trips_and_register_keeps_it(self, repos):
+        reg = _make_registry_repo(repos)
+        reg.register(id="exp-a", name="Exp A", url="https://example.test/a.git", token_env="X")
+        when = datetime(2027, 1, 15, tzinfo=UTC)
+        if repos["backend"] == "duckdb":
+            from src.repository_errors import RequiresPostgresBackend
+
+            with pytest.raises(RequiresPostgresBackend):
+                reg.set_token_expiry("exp-a", when)
+            assert reg.get("exp-a").get("token_expires_at") is None
+            return
+        reg.set_token_expiry("exp-a", when)
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.register(id="exp-a", name="Exp A renamed", url="https://example.test/a.git", token_env="X")
+        assert reg.get("exp-a")["token_expires_at"] == when
+        reg.set_token_expiry("exp-a", None)
+        assert reg.get("exp-a")["token_expires_at"] is None

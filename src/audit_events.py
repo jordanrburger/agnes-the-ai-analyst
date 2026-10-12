@@ -1612,6 +1612,27 @@ CATALOG: dict[str, AuditEvent] = {
     "metric.revoke": AuditEvent(
         "metric.revoke", "mutation", "A metric owner or admin revoked the approval of a business metric."
     ),
+    "certification_request.file": AuditEvent(
+        "certification_request.file",
+        "mutation",
+        "Someone (person or agent) asked for a metric or certified query to be certified, or added a vote to an open request.",
+    ),
+    "certification_request.vote": AuditEvent(
+        "certification_request.vote", "mutation", "Someone added a vote to an open certification request."
+    ),
+    "certification_request.resolve": AuditEvent(
+        "certification_request.resolve", "mutation", "An admin resolved a certification request."
+    ),
+    "metric.reference_set": AuditEvent(
+        "metric.reference_set",
+        "mutation",
+        "A metric owner or admin coupled a business metric to a certified query's result.",
+    ),
+    "metric.reference_clear": AuditEvent(
+        "metric.reference_clear",
+        "mutation",
+        "A metric owner or admin removed a business metric's certified query coupling.",
+    ),
     "metric.policy_update": AuditEvent(
         "metric.policy_update",
         "mutation",
@@ -1955,10 +1976,55 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A reviewer approved or rejected a memory proposal; an approval changed the item store.",
     ),
+    "memory.proposal_retargeted": AuditEvent(
+        "memory.proposal_retargeted",
+        "mutation",
+        "An admin moved a semantic-layer proposal to memory: the semantic proposal closed and a memory proposal opened.",
+    ),
+    "memory.open_question_answered": AuditEvent(
+        "memory.open_question_answered",
+        "mutation",
+        "An admin answered an open knowledge question; the answer was recorded as a memory signal for review.",
+    ),
+    "memory.open_question_dismissed": AuditEvent(
+        "memory.open_question_dismissed",
+        "mutation",
+        "An admin dismissed an open knowledge question.",
+    ),
+    "memory.open_question_reopened": AuditEvent(
+        "memory.open_question_reopened",
+        "mutation",
+        "An admin reopened an answered or dismissed open knowledge question.",
+    ),
     "memory.item_retire": AuditEvent(
         "memory.item_retire",
         "mutation",
         "A reviewer retired a memory item.",
+    ),
+    "memory.item_dismissed": AuditEvent(
+        "memory.item_dismissed",
+        "mutation",
+        "A person dismissed a memory item they receive; it stops reaching them and no one else.",
+    ),
+    "memory.item_restored": AuditEvent(
+        "memory.item_restored",
+        "mutation",
+        "A person restored a memory item they had dismissed.",
+    ),
+    "memory.item_reported": AuditEvent(
+        "memory.item_reported",
+        "mutation",
+        "A person reported a problem with a memory item they receive; it was recorded as a correction signal.",
+    ),
+    "memory_check.browse": AuditEvent(
+        "memory_check.browse",
+        "read",
+        "A reviewer read memory checks and their runs.",
+    ),
+    "memory_check.evaluation_requested": AuditEvent(
+        "memory_check.evaluation_requested",
+        "mutation",
+        "A reviewer put a checked memory proposal back in the queue to be evaluated again.",
     ),
     "sharepoint_connection.acl_snapshot_read": AuditEvent(
         "sharepoint_connection.acl_snapshot_read",
@@ -2939,6 +3005,12 @@ CATALOG: dict[str, AuditEvent] = {
     "group_source.enable": AuditEvent("group_source.enable", "mutation", "A group source was turned on."),
     "group_source.disable": AuditEvent(
         "group_source.disable", "mutation", "A group source was turned off and its memberships removed."
+    ),
+    "group_source.secret_set": AuditEvent(
+        "group_source.secret_set", "mutation", "A group source's client secret was stored or rotated."
+    ),
+    "group_source.secret_clear": AuditEvent(
+        "group_source.secret_clear", "mutation", "A group source's client secret was removed."
     ),
     "group_source.bindings_read": AuditEvent(
         "group_source.bindings_read", "read", "An admin listed accounts bound to a group source."

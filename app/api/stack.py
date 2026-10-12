@@ -35,7 +35,7 @@ from typing import List, Literal, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from app.auth.access import can_access
+from app.auth.access import can_access, is_user_admin
 from app.auth.dependencies import get_current_user
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
@@ -207,6 +207,38 @@ async def browse_stack(
     return {"items": items}
 
 
+def _resource_candidates(rt: ResourceType, reference: str) -> list[dict]:
+    from src.repositories import data_packages_repo, memory_domains_repo
+
+    repo = data_packages_repo() if rt == ResourceType.DATA_PACKAGE else memory_domains_repo()
+    candidates: dict[str, dict] = {}
+    for row in (repo.get(reference), repo.get_by_slug(reference)):
+        if row:
+            candidates.setdefault(row["id"], row)
+    return list(candidates.values())
+
+
+def _resolve_resource_id(rt: ResourceType, reference: str, visible: set[str] | None) -> str | None:
+    ids = [row["id"] for row in _resource_candidates(rt, reference) if visible is None or row["id"] in visible]
+    if len(ids) > 1:
+        raise HTTPException(status_code=409, detail="ambiguous_resource_reference")
+    return ids[0] if ids else None
+
+
+def _visible_ids(user: dict, rt: ResourceType) -> set[str] | None:
+    if is_user_admin(user["id"]):
+        return None
+    return {e.id for e in StackResolver().browse(user["id"], rt)}
+
+
+def _drop_subscriptions_to_hidden(user: dict, rt: ResourceType, reference: str) -> None:
+    from src.repositories import user_stack_subscriptions_repo
+
+    candidates = _resource_candidates(rt, reference)
+    if len(candidates) == 1:
+        user_stack_subscriptions_repo().unsubscribe(user["id"], str(rt), candidates[0]["id"])
+
+
 def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     """The mutation body of ``POST /api/stack/subscribe`` — see the route's
     own docstring for the auto-membership vs. classic semantics.
@@ -216,6 +248,13 @@ def subscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None:
     never re-implementing the RBAC check (``can_access``) or the resolver
     write. The route below is now a thin HTTP wrapper over this."""
     _reject_co_session(user)
+    visible = _visible_ids(user, rt)
+    resolved = _resolve_resource_id(rt, resource_id, visible)
+    if resolved is None:
+        if visible is None:
+            raise HTTPException(status_code=404, detail="no_such_resource")
+        raise HTTPException(status_code=403, detail="no_grant")
+    resource_id = resolved
     if not can_access(user["id"], rt.value, resource_id):
         raise HTTPException(status_code=403, detail="no_grant")
     resolver = StackResolver()
@@ -234,6 +273,14 @@ def unsubscribe_resource(user: dict, rt: ResourceType, resource_id: str) -> None
     """The mutation body of ``DELETE /api/stack/subscription/{type}/{id}``
     — see :func:`subscribe_resource`'s docstring for why this is extracted."""
     _reject_co_session(user)
+    visible = _visible_ids(user, rt)
+    resolved = _resolve_resource_id(rt, resource_id, visible)
+    if resolved is None:
+        if visible is None:
+            raise HTTPException(status_code=404, detail="no_such_resource")
+        _drop_subscriptions_to_hidden(user, rt, resource_id)
+        return
+    resource_id = resolved
     resolver = StackResolver()
     resolver.remove_from_stack(user["id"], rt, resource_id)
     _emit_event(

@@ -12,6 +12,7 @@ from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
 from src.repositories import (
     agent_runs_repo,
+    agents_repo,
     client_sessions_repo,
     improvement_proposals_repo,
     llm_calls_repo,
@@ -272,6 +273,12 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
         _seed_facet("analyst", chat_id)
         _seed_run(f"run-{chat_id}", session_id=chat_id)
         _seed_llm_usage(f"lu-{chat_id}", session_id=chat_id)
+        agents_repo().record_scope_snapshot(
+            id=f"snap-{chat_id}",
+            session_id=chat_id,
+            agent_id="a1",
+            effective_scope=json.dumps({"caller_user_id": OWNER, "tables": "all"}),
+        )
 
     report = session_purge.purge_chat_sessions(["c1"], owner_user_id=OWNER)
 
@@ -294,6 +301,8 @@ def test_purging_a_chat_removes_every_copy_and_keeps_the_spend(store, pg_engine_
     assert agent_runs_repo().get("run-c2")["prompt"] != ""
     assert llm_usage_repo().list_for_session("c1") == []
     assert _count(pg_engine_with_schema, "llm_usage", "id = 'lu-c1' AND input_tokens = 100 AND user_id IS NULL") == 1
+    assert json.loads(agents_repo().list_scope_snapshots("c1")[0]["effective_scope"]) == {"tables": "all"}
+    assert json.loads(agents_repo().list_scope_snapshots("c2")[0]["effective_scope"])["caller_user_id"] == OWNER
     assert report.transcript_files == 2
     assert report.usage_events == 1
 
@@ -490,10 +499,20 @@ def test_purging_a_user_leaves_nothing_of_theirs_and_everything_of_others(store,
             conn, ClientIdentity("email", "alice@example.com"), NOW
         )
 
+    agents_repo().record_scope_snapshot(
+        id="snap-own", session_id="c1", agent_id="a1", effective_scope=json.dumps({"caller_user_id": OWNER})
+    )
+    agents_repo().record_scope_snapshot(
+        id="snap-other", session_id="c9", agent_id="a1", effective_scope=json.dumps({"caller_user_id": OTHER})
+    )
+
     report = session_purge.purge_user(OWNER, "alice@example.com", ["c1"])
 
     assert report.failed == []
     assert report.client_sessions == 1
+    assert report.agent_scope_snapshots == 1
+    assert json.loads(agents_repo().list_scope_snapshots("c1")[0]["effective_scope"]) == {}
+    assert json.loads(agents_repo().list_scope_snapshots("c9")[0]["effective_scope"]) == {"caller_user_id": OTHER}
     assert client_sessions_repo().find("claude_code", "cc-tel-1") is None
     assert client_sessions_repo().find("claude_code", "cc-tel-9") is not None
     assert client_sessions_repo().get_identity(alice_identity) is None

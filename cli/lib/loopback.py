@@ -37,6 +37,11 @@ _ERROR_HTML = (
 )
 
 
+DEFAULT_LOGIN_TIMEOUT = 180
+MIN_LOGIN_TIMEOUT = 30
+MAX_LOGIN_TIMEOUT = 3600
+
+
 @dataclass
 class LoopbackResult:
     code: Optional[str] = None
@@ -47,7 +52,7 @@ def capture_code_via_browser(
     server_url: str,
     *,
     open_browser: bool = True,
-    timeout: float = 180.0,
+    timeout: float = DEFAULT_LOGIN_TIMEOUT,
 ) -> str:
     """Open the browser, wait for the loopback callback, return the code.
 
@@ -115,6 +120,7 @@ def capture_code_via_browser(
         print(f"Open this URL in your browser to continue:\n  {start_url}")
         if not opened and open_browser:
             print("(could not launch a browser automatically)")
+        print(f"Waiting up to {int(timeout)}s for you to finish signing in in the browser.")
         if not done.wait(timeout=timeout):
             raise TimeoutError(f"timed out after {int(timeout)}s waiting for browser sign-in")
     finally:

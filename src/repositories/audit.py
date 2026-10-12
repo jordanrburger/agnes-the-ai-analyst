@@ -38,10 +38,6 @@ from src.audit_helpers import (
 #   llm_usage             created_at->timestamp, user_id=owner, action='llm.call',
 #                         resource='agent:<agent_id>', params carries model +
 #                         token counts, client_kind='agent' (source).
-#   agent_scope_snapshots created_at->timestamp, NULL user_id,
-#                         action='agent.spawn.scope', resource='agent:<agent_id>',
-#                         params carries session_id + effective_scope,
-#                         client_kind='agent' (source).
 #
 # ``chat_messages`` is NEVER part of this union — privacy decision (see
 # docs/observability.md), enforced simply by not being one of the four
@@ -88,7 +84,7 @@ _UNIFIED_UNION_SQL = """
 
     UNION ALL
 
-    SELECT id, created_at AS timestamp, CAST(NULL AS VARCHAR) AS user_id,
+    SELECT id, created_at AS timestamp, CASE WHEN json_valid(effective_scope) THEN json_extract_string(effective_scope, '$.caller_user_id') END AS user_id,
            'agent.spawn.scope' AS action,
            'agent:' || agent_id AS resource,
            json_object('session_id', session_id, 'effective_scope', effective_scope) AS params,

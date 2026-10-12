@@ -757,7 +757,7 @@ export function InboxPage({
       state="failed"
       message={failedText(listError)}
       action={
-        <Button variant="outline" size="small" onClick={() => void query.refetch()}>
+        <Button variant="secondary" size="small" onClick={() => void query.refetch()}>
           Try again
         </Button>
       }

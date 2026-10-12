@@ -178,6 +178,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     # the backend-aware factory instead of a raw DuckDB conn.
     pkg_group = user_groups_repo().create(name="c7-deleg-pkg-pg", created_by="admin1")
     user_group_members_repo().add_member("admin1", pkg_group["id"], source="admin", added_by="admin1")
+    user_group_members_repo().add_member("grantee1", pkg_group["id"], source="admin", added_by="admin1")
     pkg_id = data_packages_repo().create(
         name="c7 deleg pkg pg",
         slug="c7-deleg-pkg-pg",

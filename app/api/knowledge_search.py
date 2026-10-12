@@ -273,7 +273,7 @@ def _empty_combined_hint(collections: int, tables: int, metrics: int) -> str:
 @router.get("/search")
 async def knowledge_search(
     request: Request,
-    q: str = Query(..., min_length=1, description="Search query"),
+    q: str = Query(..., min_length=1, max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = Query(10, ge=1, le=50),
     user: dict = Depends(get_current_user),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -393,14 +393,30 @@ async def knowledge_search(
     # surface, grants notwithstanding — the same post-filter /library applies.
     plugins = _accessible_plugins(user)
 
+    from src.corporate_memory.check_sessions import check_delivery_for_session, is_check_runner
     from src.corporate_memory.delivery import audience_for, delivery_enabled
     from src.corporate_memory.search import search_items
+
+    chat_session_id = request_chat_session_id(request, user)
+    caller_email = user.get("email") if isinstance(user, dict) else None
+    check_runner = is_check_runner(caller_email)
+    check = None
+    if check_runner:
+        try:
+            check = await asyncio.to_thread(check_delivery_for_session, chat_session_id, caller_email)
+        except Exception:
+            logger.exception("knowledge search: memory check session %s could not be resolved", chat_session_id)
+
+    def _memory_search() -> list[dict[str, Any]]:
+        if check is not None:
+            return search_items(check.audience, q, k=k, overlay=check.overlay)
+        return search_items(audience_for(user), q, k=k)
 
     memory_hits: list[dict[str, Any]] | None = None
     memory_degraded = False
     if delivery_enabled():
         try:
-            memory_hits = await asyncio.to_thread(lambda: search_items(audience_for(user), q, k=k))
+            memory_hits = await asyncio.to_thread(_memory_search)
         except Exception:
             logger.exception("knowledge search: memory leg unavailable, degrading to empty")
             memory_hits = []
@@ -417,8 +433,7 @@ async def knowledge_search(
         knowledge_hits=memory_hits,
         k=k,
     )
-    chat_session_id = request_chat_session_id(request, user)
-    if memory_hits and chat_session_id:
+    if memory_hits and chat_session_id and not check_runner:
         from src.audit_helpers import identity_for_audit
         from src.corporate_memory.usage import record_retrieved
 

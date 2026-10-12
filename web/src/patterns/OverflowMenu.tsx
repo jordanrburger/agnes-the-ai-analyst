@@ -42,7 +42,7 @@ export function OverflowMenu({ label, items }: OverflowMenuProps) {
   return (
     <DropdownMenu>
       <DropdownMenu.Trigger asChild>
-        <Button type="button" variant="outline" size="icon" aria-label={label}>
+        <Button type="button" variant="secondary" size="icon" aria-label={label}>
           <EllipsisIcon aria-hidden size={16} />
         </Button>
       </DropdownMenu.Trigger>

@@ -63,7 +63,7 @@
       '  <div class="share-dialog__err" role="alert" hidden></div>' +
       '  <div class="share-dialog__foot">' +
       '    <span class="share-dialog__summary" aria-live="polite"></span>' +
-      '    <button type="button" class="btn btn-secondary" data-share-close>Cancel</button>' +
+      '    <button type="button" class="btn btn-ghost" data-share-close>Cancel</button>' +
       '    <button type="button" class="btn btn-primary" data-share-save>Save</button>' +
       '  </div>' +
       '</div>';

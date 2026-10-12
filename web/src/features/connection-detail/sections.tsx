@@ -103,7 +103,7 @@ export function headerSignIn(
   return {
     status,
     secondaryAction: (
-      <Button asChild variant="outline">
+      <Button asChild variant="secondary">
         <a href={SIGN_IN_HREF}>{state.action}</a>
       </Button>
     ),

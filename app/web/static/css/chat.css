@@ -456,22 +456,29 @@ body.chat-page-body main { margin: 0; padding: 0; }
 .cloud-chat-tools-note {
   flex: 0 0 auto;
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-6);
-  font-size: var(--text-sm);
-  color: var(--ds-accent-warn-ink);
-  background: var(--ds-accent-warn-bg);
-  border-bottom: 1px solid var(--ds-accent-warn-line);
+  padding: var(--space-1) var(--space-6);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--ds-text-secondary);
 }
 .cloud-chat-tools-note[hidden] { display: none; }
-.cloud-chat-tools-note-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.cloud-chat-tools-note-body {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-chat-tools-note-body a { color: inherit; text-decoration: underline; }
 .cloud-chat-tools-note-dismiss {
   flex: 0 0 auto;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
+  line-height: 1;
   cursor: pointer;
 }
 .cloud-chat-subject-label { flex: 0 0 auto; }
@@ -4788,7 +4795,7 @@ html[data-ui-layout="rail"] .cloud-chat-thread-action:focus-visible {
    still tint it via the base rules; a leading dot in currentColor reads
    the state at a glance. Long text ellipsizes. */
 html[data-ui-layout="rail"] .cloud-chat-status {
-  position: absolute; top: 72px; right: var(--space-6); z-index: 6;
+  position: absolute; top: calc(72px + var(--chat-thread-top-h, 0px)); right: var(--space-6); z-index: 6;
   display: inline-flex; align-items: center; gap: 6px;
   width: auto; max-width: 320px; min-height: 0;
   padding: 5px 12px 5px 10px;
@@ -4975,6 +4982,9 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .clo
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-artifact-questions {
   position: relative; z-index: 3;
   background: var(--ds-surface);
+}
+html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main > .cloud-chat-tools-note {
+  position: relative; z-index: 3;
 }
 html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after {
   bottom: 0; height: min(120px, 17vh);
@@ -6298,6 +6308,10 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .cloud-chat-agent-select-item:focus-visible {
   background: var(--ds-state-hover);
   outline: none;
+}
+.cloud-chat-agent-select-item:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: -2px;
 }
 .cloud-chat-agent-select-tick {
   flex: 0 0 auto;

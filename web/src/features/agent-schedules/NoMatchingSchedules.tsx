@@ -5,7 +5,7 @@ export function NoMatchingSchedules({ onClear }: { onClear: () => void }) {
     <>
       <div className="big">No schedules match these filters</div>
       <div>
-        <Button size="small" variant="outline" onClick={onClear}>
+        <Button size="small" variant="secondary" onClick={onClear}>
           Clear filters
         </Button>
       </div>

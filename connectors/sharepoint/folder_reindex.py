@@ -477,6 +477,7 @@ async def _reindex_async(
         retry_empty=False,
         state_for=lambda _target: state,
         save_for=lambda _target, _state: None,
+        stored_ctag_matches=crawler.stored_ctag_matcher(str(connection["id"])),
     )
     if stats.permission_skips:
         raise FolderReindexListingRefused(f"SharePoint refused the listing of {drive_id}/{folder_item_id}")

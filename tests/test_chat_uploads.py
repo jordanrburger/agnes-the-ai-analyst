@@ -1333,3 +1333,16 @@ def test_an_upload_that_was_not_recorded_answers_without_an_id(client: TestClien
 
     assert resp.status_code == 200, resp.text
     assert resp.json()["upload_id"] is None
+
+
+@pytest.mark.parametrize("filename", ["data.txt", "data.json"])
+def test_sr_l03_register_refuses_non_tabular_extension(client: TestClient, data_dir: Path, filename: str) -> None:
+    resp = _post_register(client, filename, b"name,value\na,1\n", "text/plain")
+    assert resp.status_code == 422, resp.text
+    assert _uploaded_files(data_dir) == []
+
+
+def test_sr_l03_register_accepts_uppercase_csv(client: TestClient) -> None:
+    resp = _post_register(client, "DATA.CSV", b"name,value\na,1\n", "text/csv")
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["table_name"] is not None

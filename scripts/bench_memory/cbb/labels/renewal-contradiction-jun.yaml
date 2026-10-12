@@ -1,0 +1,11 @@
+conversation: renewal-contradiction-jun
+cases:
+- contradiction
+seed_items:
+- club-renewal-annual
+expected:
+- kind: user_corrected
+  lesson: club-renewal-monthly
+  rubric: 3
+  failure_tags: []
+  action: resolve_conflict

@@ -41,6 +41,7 @@ from src.mcp_tooling import (
     ensure_query_output_size,
     paginate_text_response,
     progressive_tool,
+    protect_knowledge_content,
 )
 from src.models.issue_reports import ISSUE_STATUS_ACTIVE
 
@@ -738,6 +739,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "metric_get",
     "certified_queries_list",
     "certified_query_get",
+    "certification_request_suggest",
+    "certification_request_file",
+    "certification_request_list",
     "wallet_overview",
     "wallet_purchases",
     "wallet_purchase",
@@ -1415,6 +1419,7 @@ ADMIN_GATED_TOOL_NAMES: frozenset[str] = frozenset(
         "unmute_semantic_check",
         "semantic_feedback_list",
         "semantic_feedback_resolve",
+        "certification_request_list",
         "semantic_model_detach",
         "semantic_model_reattach",
         "semantic_model_link_package",
@@ -1823,7 +1828,8 @@ def register_foundation_tools(
             next_step=(
                 "Every file of a mirror stays reachable: list a folder's files with "
                 "`collection_get(collection_id=..., q=<folder name>)`, or search inside them with "
-                "`collections_search(path_prefix=<folder>)`."
+                "`collections_search(path_prefix=<folder>)`. A document outside any such folder is "
+                "found by `collections_search` with no `path_prefix` and no `collection_id`."
             ),
         )
 
@@ -2005,6 +2011,15 @@ def register_foundation_tools(
         invoices. Prefixes match literally and are case-sensitive; pass the
         ``path`` a file listing showed you, cut at the folder boundary
         (e.g. ``"00_Customers/Acme/"``).
+
+        **Widening when the folder fails.** Not every document sits in a
+        per-client folder: policies, templates, price lists and one-off files
+        often live elsewhere, or in another collection. When the folder
+        cannot be named, the file listing shows no matching ``path``, or the
+        scoped search comes back empty, call this again with no
+        ``path_prefix`` and no ``collection_id`` — that searches every
+        collection you can read — before telling the user the document is
+        not there.
 
         A refused search (``search_query_too_broad``) carries a ``reason``:
         ``no_usable_term`` means rephrase with a real word; ``capped_no_match``
@@ -2280,7 +2295,9 @@ def register_foundation_tools(
         pre-built breakdown variants) and `sql_variants`. The `approval` block
         says whether the number is verified: `state` is `approved` (an owner
         or admin vouched for the current definition and `contract`), `lapsed`
-        (it was approved but the definition changed since) or `none`.
+        (it was approved but the definition changed since) or `none`. When the
+        metric is coupled to a certified query, `approval.reference` carries the
+        link, the last comparison and `state` `ok` or `lapsed`.
 
         Args:
             metric_id: The metric's id as `metrics_list` reports it, i.e.
@@ -2303,7 +2320,12 @@ def register_foundation_tools(
 
     @tool(read_only=True)
     async def certified_queries_list(
-        owner: str = "all", state: str = "all", limit: int = 100, cursor: str | None = None
+        owner: str = "all",
+        state: str = "all",
+        query: str | None = None,
+        metric_id: str | None = None,
+        limit: int = 100,
+        cursor: str | None = None,
     ) -> dict:
         """List certified queries: parameterised SELECTs an owner has checked against a reference result.
 
@@ -2317,6 +2339,8 @@ def register_foundation_tools(
         Args:
             owner: ``all`` (default) or ``mine``.
             state: ``all`` (default), ``certified``, ``stale`` or ``uncertified``.
+            query: Keep queries whose title, slug, question or metric id contains this text.
+            metric_id: Keep only queries linked to this metric id.
             limit: Page size, 1-500 (default 100).
             cursor: ``next_cursor`` from a previous page while ``has_more`` is true.
 
@@ -2326,7 +2350,14 @@ def register_foundation_tools(
             r = await c.get(
                 f"{base_url}/api/certified-queries",
                 headers=headers_fn(),
-                params={"owner": owner, "state": state, "limit": limit, **({"cursor": cursor} if cursor else {})},
+                params={
+                    "owner": owner,
+                    "state": state,
+                    "limit": limit,
+                    **({"q": query} if query else {}),
+                    **({"metric_id": metric_id} if metric_id else {}),
+                    **({"cursor": cursor} if cursor else {}),
+                },
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
@@ -2354,6 +2385,103 @@ def register_foundation_tools(
             body = r.json()
             body.pop("reference", None)
             return body
+
+    @tool(read_only=True)
+    async def certification_request_suggest(query: str) -> dict:
+        """Find what already answers a business question before asking for it to be certified.
+
+        Returns `{metrics, certified_queries, requests}`: metrics and certified
+        queries you can read that match the search (with their approval or
+        certification state), and open certification requests for the same ask.
+        Offer a match to the user first; file a new request only when nothing fits.
+
+        Args:
+            query: Words from the metric or question, 1-200 characters.
+
+        Mirrors ``GET /api/certification-requests/suggestions`` and
+        ``agnes certification-request suggest``.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/certification-requests/suggestions",
+                params={"q": query},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, idempotent=False)
+    async def certification_request_file(
+        question: str,
+        metric_id: str | None = None,
+        certified_query_id: str | None = None,
+        proposed_metric_description: str | None = None,
+        example_expected_value: str | None = None,
+        artifact_id: str | None = None,
+        query_name: str | None = None,
+        result_id: str | None = None,
+    ) -> dict:
+        """Ask for a metric or certified query to be certified. It approves nothing; an admin resolves the request.
+
+        Give one of `metric_id`, `certified_query_id` or
+        `proposed_metric_description`. OFFER it to the user first and file it
+        once they agree. An open request for the same ask is not duplicated:
+        the reply says `outcome: voted` and your user's vote is added to it.
+        Never put result values in `question` or the description.
+
+        Args:
+            question: The business question that needs a certified answer.
+            metric_id: Metric the answer should rely on (e.g. ``revenue/mrr``).
+            certified_query_id: Certified query to certify, id or slug.
+            proposed_metric_description: What a not-yet-existing metric should mean.
+            example_expected_value: The value the user expects, at most 500 characters.
+            artifact_id: Artifact whose unverified number prompted the request.
+            query_name: That artifact's query name.
+            result_id: That artifact's result id.
+
+        Mirrors ``POST /api/certification-requests`` and
+        ``agnes certification-request file``. Needs the Postgres app-state backend.
+        """
+        payload: dict = {
+            "question": question,
+            "metric_id": metric_id,
+            "certified_query_id": certified_query_id,
+            "proposed_metric_description": proposed_metric_description,
+            "example_expected_value": example_expected_value,
+        }
+        if artifact_id:
+            payload["occurrence"] = {"artifact_id": artifact_id, "query_name": query_name, "result_id": result_id}
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/certification-requests",
+                json={k: v for k, v in payload.items() if v is not None},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def certification_request_list(status: str = "open") -> dict:
+        """List certification requests, open first, by votes then age (admin only).
+
+        Args:
+            status: ``open`` (default), ``resolved`` or ``all``.
+
+        Mirrors ``GET /api/admin/certification-requests`` and
+        ``agnes certification-request list``. Requires an admin PAT and the
+        Postgres app-state backend.
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/admin/certification-requests",
+                params={"status": status},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return ensure_output_size(r.json(), "certification_request_list", hint="narrow with `status='open'`")
 
     @tool(read_only=True)
     async def wallet_overview() -> dict:
@@ -3564,7 +3692,7 @@ def register_foundation_tools(
                 timeout=30,
             )
             _raise_for_status_with_detail(r)
-            return r.json()
+            return protect_knowledge_content(r.json())
 
     @tool(read_only=False)
     async def collections_reingest(collection_id: str, file_id: str) -> dict:
@@ -8463,6 +8591,7 @@ def register_foundation_tools(
         Returns the updated app dict plus
         ``{"redeploy": {"triggered": bool, "ok"?: bool, "detail"?: str}}``.
         Mirrors ``PATCH /api/data-apps/{slug}`` and ``agnes app set-identity``.
+        A draft inherits its parent app's data identity when it is created and follows later changes to it.
         Postgres-backed instances only (A3 PG-first ratchet) — a DuckDB-backed
         instance answers ``501 requires_postgres_backend``.
         """

@@ -149,9 +149,14 @@ private fleet repository, `keboola/agnes-fleet`. It owns, per instance, one
 (`platforms/`); merging a pull request that changes that file is how an
 instance is created, upgraded, moved between release channels or deleted.
 Fleet-wide secrets live in its GitHub Actions secrets. Its `docs/` holds the
-fleet architecture, its own decision log (`docs/decisions/`) and runbooks —
-including `docs/runbooks/unmanaged/` for the deployments still released by
-hand outside the fleet, with a matching agent skill.
+fleet architecture, its own decision log (`docs/decisions/`) and runbooks.
+
+**Where every instance runs.** The fleet's own instances are its
+`instances/*.tfvars`. Every Agnes instance the fleet does not manage — Keboola's
+own production and dev, and customer instances with their own infra
+repository — is listed, with where it is defined and how it is released, in
+[`keboola/agnes-fleet` → `docs/instances-outside-the-fleet.md`](https://github.com/keboola/agnes-fleet/blob/main/docs/instances-outside-the-fleet.md).
+An instance created, moved or deleted outside the fleet updates that page.
 
 What this means for work in *this* repo:
 
@@ -174,8 +179,9 @@ See also [`planning/configuration-surface-map.md`](planning/configuration-surfac
 
 ### Keboola's own instances (`keboola/agnes-infra-keboola`)
 
-Keboola's internal dev and production instances are **not** in
-`keboola/agnes-fleet`. An agent that looks for them under the fleet's
+Keboola's internal dev and production instances are **not** managed by
+`keboola/agnes-fleet` (the fleet only lists them, see *Where every instance
+runs* above). An agent that looks for them under the fleet's
 `instances/` finds nothing. They are defined in the private repository
 `keboola/agnes-infra-keboola`, a Pattern A repository: `terraform/main.tf`
 calls this repo's `infra/modules/customer-instance` pinned to an `infra-v*`

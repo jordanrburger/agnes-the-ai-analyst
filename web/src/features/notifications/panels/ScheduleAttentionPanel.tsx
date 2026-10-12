@@ -80,7 +80,7 @@ export function ScheduleAttentionPanel({
           state="failed"
           message="The schedule couldn't be loaded."
           action={
-            <Button size="small" variant="outline" onClick={() => void schedules.refetch()}>
+            <Button size="small" variant="secondary" onClick={() => void schedules.refetch()}>
               Try again
             </Button>
           }

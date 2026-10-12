@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -177,6 +178,7 @@ def run_signal_pass(
     *,
     timeout_s: float | None = None,
     policy: str | None = None,
+    other_subjects: Sequence[str] = (),
 ) -> MemorySignalDraft | None:
     excerpt = build_excerpt(record.messages, ref.turn_ids)
     if not excerpt.strip():
@@ -188,7 +190,7 @@ def run_signal_pass(
             subject_id=f"{record.source}/{record.thread_id}#{ordinal}",
         ):
             payload = extractor.extract_json(
-                prompt=build_signal_prompt(ref, excerpt),
+                prompt=build_signal_prompt(ref, excerpt, other_subjects),
                 max_tokens=MAX_SIGNAL_RESPONSE_TOKENS,
                 json_schema=SIGNAL_SCHEMA,
                 schema_name="memory_signal",

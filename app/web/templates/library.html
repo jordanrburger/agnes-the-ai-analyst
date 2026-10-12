@@ -2248,6 +2248,9 @@
       {% if destination %}
       <h1 class="page-title">{{ destination.h1 }}</h1>
       <p class="page-lede">{{ destination.lede }}</p>
+      {% if destination.received_items is not none %}
+      <p class="page-lede"><a href="/memory/items">Items you receive ({{ destination.received_items }})</a></p>
+      {% endif %}
       {% else %}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
       {# The three rail rows (Marketplace, Data Packages, Memory) and the two
@@ -2505,7 +2508,7 @@
         <button type="button" class="fbar-filter__btn" id="lib-filter-btn" aria-haspopup="true" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
-          <span class="fbar-filter__n" hidden>0</span>
+          <span class="fbar-filter__n" hidden></span>
         </button>
         <div class="fbar-menu fbar-menu--cats" id="lib-filter-menu" role="menu" aria-label="Filter library" hidden>
           {# "Not in stack yet" — the acquisition question ("what could I add?"),

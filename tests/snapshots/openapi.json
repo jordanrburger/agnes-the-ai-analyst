@@ -4029,6 +4029,18 @@
             ],
             "title": "Reason"
           },
+          "reference": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
           "refresh_on_open": {
             "anyOf": [
               {
@@ -13367,6 +13379,566 @@
         "title": "CategoryEntry",
         "type": "object"
       },
+      "CertificationRequest": {
+        "properties": {
+          "certified_query_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "example_expected_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Expected Value"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "occurrence_count": {
+            "title": "Occurrence Count",
+            "type": "integer"
+          },
+          "proposed_metric_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Metric Description"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "resolution_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Kind"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolution_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Ref"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "votes": {
+            "title": "Votes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "question",
+          "votes",
+          "occurrence_count",
+          "created_at"
+        ],
+        "title": "CertificationRequest",
+        "type": "object"
+      },
+      "CertificationRequestAdmin": {
+        "properties": {
+          "certified_query_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "example_expected_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Expected Value"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "occurrence_count": {
+            "title": "Occurrence Count",
+            "type": "integer"
+          },
+          "occurrences": {
+            "items": {
+              "$ref": "#/components/schemas/CertificationRequestOccurrence"
+            },
+            "title": "Occurrences",
+            "type": "array"
+          },
+          "proposed_metric_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Metric Description"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "requester_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester Email"
+          },
+          "requester_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester User Id"
+          },
+          "resolution_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Kind"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolution_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Ref"
+          },
+          "resolved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved At"
+          },
+          "resolved_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved By"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "votes": {
+            "title": "Votes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "question",
+          "votes",
+          "occurrence_count",
+          "created_at",
+          "occurrences"
+        ],
+        "title": "CertificationRequestAdmin",
+        "type": "object"
+      },
+      "CertificationRequestFileBody": {
+        "properties": {
+          "certified_query_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Id"
+          },
+          "example_expected_value": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Example Expected Value"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "occurrence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OccurrenceBody"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposed_metric_description": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed Metric Description"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "CertificationRequestFileBody",
+        "type": "object"
+      },
+      "CertificationRequestFiled": {
+        "properties": {
+          "outcome": {
+            "enum": [
+              "created",
+              "voted"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/CertificationRequest"
+          },
+          "vote_added": {
+            "title": "Vote Added",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "outcome",
+          "vote_added",
+          "request"
+        ],
+        "title": "CertificationRequestFiled",
+        "type": "object"
+      },
+      "CertificationRequestList": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CertificationRequestAdmin"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "count"
+        ],
+        "title": "CertificationRequestList",
+        "type": "object"
+      },
+      "CertificationRequestOccurrence": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "query_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "id",
+          "artifact_id",
+          "created_at"
+        ],
+        "title": "CertificationRequestOccurrence",
+        "type": "object"
+      },
+      "CertificationRequestResolveBody": {
+        "properties": {
+          "resolution_kind": {
+            "enum": [
+              "approved_metric",
+              "certified_query",
+              "duplicate",
+              "declined"
+            ],
+            "title": "Resolution Kind",
+            "type": "string"
+          },
+          "resolution_note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Note"
+          },
+          "resolution_ref": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolution Ref"
+          }
+        },
+        "required": [
+          "resolution_kind"
+        ],
+        "title": "CertificationRequestResolveBody",
+        "type": "object"
+      },
+      "CertificationRequestSuggestions": {
+        "properties": {
+          "certified_queries": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedCertifiedQuery"
+            },
+            "title": "Certified Queries",
+            "type": "array"
+          },
+          "metrics": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedMetric"
+            },
+            "title": "Metrics",
+            "type": "array"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/SuggestedRequest"
+            },
+            "title": "Requests",
+            "type": "array"
+          }
+        },
+        "required": [
+          "metrics",
+          "certified_queries",
+          "requests"
+        ],
+        "title": "CertificationRequestSuggestions",
+        "type": "object"
+      },
       "CertifiedQueryCapabilities": {
         "properties": {
           "can_manage": {
@@ -13713,6 +14285,13 @@
             "title": "Id",
             "type": "string"
           },
+          "linked_metric_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Linked Metric Ids",
+            "type": "array"
+          },
           "metric_id": {
             "anyOf": [
               {
@@ -13722,6 +14301,7 @@
                 "type": "null"
               }
             ],
+            "description": "Informational label only. It couples nothing; a metric is coupled to a query on the metric (PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.",
             "title": "Metric Id"
           },
           "owner": {
@@ -13929,6 +14509,7 @@
                 "type": "null"
               }
             ],
+            "description": "Informational label only. It couples nothing; a metric is coupled to a query on the metric (PUT /api/metric-approvals/{metric_id}/reference) and those metrics are listed in linked_metric_ids.",
             "title": "Metric Id"
           },
           "owner": {
@@ -17561,6 +18142,17 @@
               }
             ],
             "title": "Token"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
           },
           "url": {
             "title": "Url",
@@ -21474,6 +22066,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -21567,6 +22174,31 @@
               }
             ],
             "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
           },
           "updated_at": {
             "anyOf": [
@@ -21671,6 +22303,21 @@
             ],
             "title": "Description"
           },
+          "font_links": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stylesheets that load the head version's fonts, as URLs the app can link: Agnes's bundled font stylesheet and any external font links still on the allowed hosts.",
+            "title": "Font Links"
+          },
           "forked_from": {
             "anyOf": [
               {
@@ -21764,6 +22411,31 @@
               }
             ],
             "title": "Slug"
+          },
+          "swatches": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  ]
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The head version's role values (colours, font stacks, radius, chart palette); absent when there is no version or its bundle cannot be read.",
+            "title": "Swatches"
           },
           "updated_at": {
             "anyOf": [
@@ -22935,6 +23607,372 @@
           "message"
         ],
         "title": "EntityTurnRequest",
+        "type": "object"
+      },
+      "EntraBinding": {
+        "properties": {
+          "attempted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempted At"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "external_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
+          },
+          "last_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Outcome"
+          },
+          "login_at_link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login At Link"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email",
+          "external_id",
+          "login_at_link",
+          "last_outcome",
+          "attempted_at",
+          "synced_at"
+        ],
+        "title": "EntraBinding",
+        "type": "object"
+      },
+      "EntraBindings": {
+        "properties": {
+          "bindings": {
+            "items": {
+              "$ref": "#/components/schemas/EntraBinding"
+            },
+            "title": "Bindings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bindings"
+        ],
+        "title": "EntraBindings",
+        "type": "object"
+      },
+      "EntraConfigBody": {
+        "properties": {
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "group_prefix": {
+            "default": "",
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tenant_id",
+          "client_id"
+        ],
+        "title": "EntraConfigBody",
+        "type": "object"
+      },
+      "EntraSecretBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "EntraSecretBody",
+        "type": "object"
+      },
+      "EntraSourceStatus": {
+        "properties": {
+          "bound_users": {
+            "title": "Bound Users",
+            "type": "integer"
+          },
+          "client_id": {
+            "title": "Client Id",
+            "type": "string"
+          },
+          "conflicts": {
+            "title": "Conflicts",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "entra_memberships": {
+            "title": "Entra Memberships",
+            "type": "integer"
+          },
+          "group_prefix": {
+            "title": "Group Prefix",
+            "type": "string"
+          },
+          "it_request": {
+            "title": "It Request",
+            "type": "string"
+          },
+          "last_failure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure At"
+          },
+          "last_failure_outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Failure Outcome"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "not_eligible_users": {
+            "title": "Not Eligible Users",
+            "type": "integer"
+          },
+          "per_user_problems": {
+            "title": "Per User Problems",
+            "type": "integer"
+          },
+          "secret_present": {
+            "title": "Secret Present",
+            "type": "boolean"
+          },
+          "tenant_id": {
+            "title": "Tenant Id",
+            "type": "string"
+          },
+          "vault_ready": {
+            "title": "Vault Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "tenant_id",
+          "client_id",
+          "group_prefix",
+          "secret_present",
+          "vault_ready",
+          "bound_users",
+          "conflicts",
+          "per_user_problems",
+          "not_eligible_users",
+          "entra_memberships",
+          "last_success_at",
+          "last_failure_at",
+          "last_failure_outcome",
+          "it_request"
+        ],
+        "title": "EntraSourceStatus",
+        "type": "object"
+      },
+      "EntraStateBody": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "EntraStateBody",
+        "type": "object"
+      },
+      "EntraStateResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "removed_memberships": {
+            "title": "Removed Memberships",
+            "type": "integer"
+          },
+          "test": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EntraTestResult"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "removed_memberships",
+          "test"
+        ],
+        "title": "EntraStateResult",
+        "type": "object"
+      },
+      "EntraTestBody": {
+        "properties": {
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          }
+        },
+        "title": "EntraTestBody",
+        "type": "object"
+      },
+      "EntraTestGroup": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mirrored": {
+            "title": "Mirrored",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mirrored"
+        ],
+        "title": "EntraTestGroup",
+        "type": "object"
+      },
+      "EntraTestResult": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "entra_user_id": {
+            "title": "Entra User Id",
+            "type": "string"
+          },
+          "error_code": {
+            "title": "Error Code",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/EntraTestGroup"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "hint": {
+            "title": "Hint",
+            "type": "string"
+          },
+          "login": {
+            "title": "Login",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "error_code",
+          "hint",
+          "entra_user_id",
+          "login",
+          "groups"
+        ],
+        "title": "EntraTestResult",
         "type": "object"
       },
       "ExecutionPolicyOut": {
@@ -27981,6 +29019,34 @@
         "title": "ItemListResponse",
         "type": "object"
       },
+      "ItemReportIn": {
+        "properties": {
+          "note": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Note",
+            "type": "string"
+          }
+        },
+        "required": [
+          "note"
+        ],
+        "title": "ItemReportIn",
+        "type": "object"
+      },
+      "ItemReportOut": {
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ItemReportOut",
+        "type": "object"
+      },
       "IwtFilesResponse": {
         "properties": {
           "files": {
@@ -31940,6 +33006,44 @@
             ],
             "title": "Token Env"
           },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
+          },
+          "token_expires_in_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires In Days"
+          },
+          "token_expiry_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ok",
+                  "expiring",
+                  "expired"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expiry Status"
+          },
           "token_set_at": {
             "anyOf": [
               {
@@ -32023,6 +33127,17 @@
           "plugin_count": {
             "title": "Plugin Count",
             "type": "integer"
+          },
+          "token_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Warning"
           }
         },
         "required": [
@@ -32579,6 +33694,258 @@
         "title": "MemoryActionRequest",
         "type": "object"
       },
+      "MemoryCheckDetailOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expectations": {
+            "additionalProperties": true,
+            "title": "Expectations",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryCheckRunOut"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_per_check": {
+            "title": "Runs Per Check",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "question",
+          "expectations",
+          "origin",
+          "proposal_id",
+          "item_id",
+          "status",
+          "runs_per_check",
+          "created_at",
+          "runs"
+        ],
+        "title": "MemoryCheckDetailOut",
+        "type": "object"
+      },
+      "MemoryCheckListResponse": {
+        "properties": {
+          "checks": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryCheckOut"
+            },
+            "title": "Checks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "checks"
+        ],
+        "title": "MemoryCheckListResponse",
+        "type": "object"
+      },
+      "MemoryCheckOut": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "expectations": {
+            "additionalProperties": true,
+            "title": "Expectations",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          },
+          "origin": {
+            "title": "Origin",
+            "type": "string"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "runs_per_check": {
+            "title": "Runs Per Check",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "question",
+          "expectations",
+          "origin",
+          "proposal_id",
+          "item_id",
+          "status",
+          "runs_per_check",
+          "created_at"
+        ],
+        "title": "MemoryCheckOut",
+        "type": "object"
+      },
+      "MemoryCheckRunOut": {
+        "properties": {
+          "arm": {
+            "title": "Arm",
+            "type": "string"
+          },
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "passes": {
+            "title": "Passes",
+            "type": "integer"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          }
+        },
+        "required": [
+          "arm",
+          "role",
+          "verdict",
+          "passes",
+          "attempts",
+          "detail",
+          "cost_usd",
+          "created_at",
+          "evaluation_id"
+        ],
+        "title": "MemoryCheckRunOut",
+        "type": "object"
+      },
       "MemoryCreateRequest": {
         "properties": {
           "content": {
@@ -32782,6 +34149,158 @@
         "title": "MemoryDomainItemSummary",
         "type": "object"
       },
+      "MemoryDomainListResponse": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryDomainOut"
+            },
+            "title": "Domains",
+            "type": "array"
+          }
+        },
+        "required": [
+          "domains"
+        ],
+        "title": "MemoryDomainListResponse",
+        "type": "object"
+      },
+      "MemoryDomainOut": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name"
+        ],
+        "title": "MemoryDomainOut",
+        "type": "object"
+      },
+      "MemoryEvaluationQueuedOut": {
+        "properties": {
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "drafted",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "status"
+        ],
+        "title": "MemoryEvaluationQueuedOut",
+        "type": "object"
+      },
+      "MemoryEvaluationSummaryOut": {
+        "properties": {
+          "baseline_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Rate"
+          },
+          "candidate_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Rate"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "reason",
+          "baseline_rate",
+          "candidate_rate",
+          "finished_at"
+        ],
+        "title": "MemoryEvaluationSummaryOut",
+        "type": "object"
+      },
       "MemoryEvidenceOut": {
         "properties": {
           "confirmed_by_user": {
@@ -32924,6 +34443,13 @@
             "title": "Entities",
             "type": "array"
           },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryEvidenceOut"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -33000,7 +34526,8 @@
           "domain_ids",
           "proposal_id",
           "updated_at",
-          "revisions"
+          "revisions",
+          "evidence"
         ],
         "title": "MemoryItemDetailOut",
         "type": "object"
@@ -33112,6 +34639,135 @@
           "updated_at"
         ],
         "title": "MemoryItemOut",
+        "type": "object"
+      },
+      "MemoryItemUsageOut": {
+        "properties": {
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "outcome_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome Type"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "task_succeeded": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Succeeded"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Id"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "revision",
+          "kind",
+          "user_id",
+          "first_seen_at",
+          "task_succeeded",
+          "outcome_type"
+        ],
+        "title": "MemoryItemUsageOut",
+        "type": "object"
+      },
+      "MemoryItemUsageResponse": {
+        "properties": {
+          "totals": {
+            "$ref": "#/components/schemas/MemoryItemUsageTotalsOut"
+          },
+          "usage": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryItemUsageOut"
+            },
+            "title": "Usage",
+            "type": "array"
+          }
+        },
+        "required": [
+          "usage",
+          "totals"
+        ],
+        "title": "MemoryItemUsageResponse",
+        "type": "object"
+      },
+      "MemoryItemUsageTotalsOut": {
+        "properties": {
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "delivered": {
+            "title": "Delivered",
+            "type": "integer"
+          },
+          "retrieved": {
+            "title": "Retrieved",
+            "type": "integer"
+          },
+          "succeeded": {
+            "title": "Succeeded",
+            "type": "integer"
+          },
+          "with_facets": {
+            "title": "With Facets",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversations",
+          "delivered",
+          "retrieved",
+          "succeeded",
+          "with_facets"
+        ],
+        "title": "MemoryItemUsageTotalsOut",
         "type": "object"
       },
       "MemoryListResponse": {
@@ -33480,6 +35136,16 @@
             "title": "Domain Ids",
             "type": "array"
           },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryEvaluationSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/MemoryEvidenceOut"
@@ -33501,6 +35167,17 @@
               }
             ],
             "title": "Policy Decision"
+          },
+          "retargeted_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retargeted From"
           },
           "semantic": {
             "anyOf": [
@@ -33546,6 +35223,16 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "verification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryVerificationOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -33659,6 +35346,16 @@
             "title": "Domain Ids",
             "type": "array"
           },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MemoryEvaluationSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -33673,6 +35370,17 @@
               }
             ],
             "title": "Policy Decision"
+          },
+          "retargeted_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retargeted From"
           },
           "semantic": {
             "anyOf": [
@@ -33741,6 +35449,42 @@
           "created_at"
         ],
         "title": "MemoryProposalSummaryOut",
+        "type": "object"
+      },
+      "MemoryRetargetIn": {
+        "additionalProperties": false,
+        "properties": {
+          "domain_ids": {
+            "items": {
+              "maxLength": 200,
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "statement": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Statement"
+          },
+          "to": {
+            "const": "memory",
+            "title": "To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "to"
+        ],
+        "title": "MemoryRetargetIn",
         "type": "object"
       },
       "MemoryRetireIn": {
@@ -33926,6 +35670,17 @@
             ],
             "title": "Replaces Id"
           },
+          "shared_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared At"
+          },
           "source_session_id": {
             "anyOf": [
               {
@@ -33940,6 +35695,17 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "written_by_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Written By User Id"
           }
         },
         "required": [
@@ -34148,6 +35914,99 @@
           "counts"
         ],
         "title": "MemorySignalsResponse",
+        "type": "object"
+      },
+      "MemoryVerificationOut": {
+        "properties": {
+          "baseline_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Rate"
+          },
+          "candidate_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Candidate Rate"
+          },
+          "cost_usd": {
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "evaluation_id": {
+            "title": "Evaluation Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "margin": {
+            "title": "Margin",
+            "type": "number"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "runs_per_arm": {
+            "title": "Runs Per Arm",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evaluation_id",
+          "status",
+          "reason",
+          "baseline_rate",
+          "candidate_rate",
+          "runs_per_arm",
+          "margin",
+          "cost_usd",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "MemoryVerificationOut",
         "type": "object"
       },
       "MerchantControlResult": {
@@ -36167,6 +38026,57 @@
         "title": "OAuthRegisterRequest",
         "type": "object"
       },
+      "OccurrenceBody": {
+        "properties": {
+          "artifact_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "query_name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Name"
+          },
+          "result_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Id"
+          },
+          "version_number": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Number"
+          }
+        },
+        "required": [
+          "artifact_id"
+        ],
+        "title": "OccurrenceBody",
+        "type": "object"
+      },
       "OkResponse": {
         "properties": {
           "ok": {
@@ -36845,6 +38755,215 @@
           "messages_copied"
         ],
         "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
+      "OpenQuestionAnswerIn": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          }
+        },
+        "required": [
+          "answer"
+        ],
+        "title": "OpenQuestionAnswerIn",
+        "type": "object"
+      },
+      "OpenQuestionDismissIn": {
+        "additionalProperties": false,
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "title": "OpenQuestionDismissIn",
+        "type": "object"
+      },
+      "OpenQuestionListResponse": {
+        "properties": {
+          "questions": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionOut"
+            },
+            "title": "Questions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "questions"
+        ],
+        "title": "OpenQuestionListResponse",
+        "type": "object"
+      },
+      "OpenQuestionOut": {
+        "properties": {
+          "answer_signal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Answer Signal Id"
+          },
+          "conversations": {
+            "title": "Conversations",
+            "type": "integer"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By"
+          },
+          "distinct_users": {
+            "title": "Distinct Users",
+            "type": "integer"
+          },
+          "first_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Seen At"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "reopened": {
+            "title": "Reopened",
+            "type": "boolean"
+          },
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/OpenQuestionSampleOut"
+            },
+            "title": "Samples",
+            "type": "array"
+          },
+          "signals": {
+            "title": "Signals",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "answered",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question_id",
+          "subject",
+          "status",
+          "reopened",
+          "signals",
+          "distinct_users",
+          "conversations",
+          "first_seen_at",
+          "last_seen_at",
+          "samples",
+          "decided_by",
+          "decided_at",
+          "answer_signal_id",
+          "note"
+        ],
+        "title": "OpenQuestionOut",
+        "type": "object"
+      },
+      "OpenQuestionSampleOut": {
+        "properties": {
+          "conversation_end": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation End"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "thread_id",
+          "conversation_end"
+        ],
+        "title": "OpenQuestionSampleOut",
         "type": "object"
       },
       "OtlpExportStatus": {
@@ -40407,6 +42526,93 @@
         "title": "ReattachRequest",
         "type": "object"
       },
+      "ReceivedItemOut": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "dismissed": {
+            "title": "Dismissed",
+            "type": "boolean"
+          },
+          "domain_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Ids",
+            "type": "array"
+          },
+          "domain_names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Domain Names",
+            "type": "array"
+          },
+          "evidence_count": {
+            "title": "Evidence Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "statement": {
+            "title": "Statement",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "title",
+          "statement",
+          "domain_ids",
+          "domain_names",
+          "audience",
+          "evidence_count",
+          "dismissed",
+          "updated_at"
+        ],
+        "title": "ReceivedItemOut",
+        "type": "object"
+      },
+      "ReceivedItemsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReceivedItemOut"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "ReceivedItemsResponse",
+        "type": "object"
+      },
       "RecipeDetail": {
         "properties": {
           "color": {
@@ -41063,6 +43269,27 @@
           "failed_at"
         ],
         "title": "ReconciliationState",
+        "type": "object"
+      },
+      "ReferenceBody": {
+        "properties": {
+          "certified_query_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Certified Query Id",
+            "type": "string"
+          },
+          "reference_request": {
+            "additionalProperties": true,
+            "title": "Reference Request",
+            "type": "object"
+          }
+        },
+        "required": [
+          "certified_query_id",
+          "reference_request"
+        ],
+        "title": "ReferenceBody",
         "type": "object"
       },
       "RefreshGroupsResponse": {
@@ -50291,6 +52518,141 @@
         "title": "SuggestRequest",
         "type": "object"
       },
+      "SuggestedCertifiedQuery": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "title",
+          "question",
+          "state"
+        ],
+        "title": "SuggestedCertifiedQuery",
+        "type": "object"
+      },
+      "SuggestedMetric": {
+        "properties": {
+          "approval_state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval State"
+          },
+          "description_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Text"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "SuggestedMetric",
+        "type": "object"
+      },
+      "SuggestedRequest": {
+        "properties": {
+          "certified_query_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Certified Query Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "metric_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric Id"
+          },
+          "question": {
+            "title": "Question",
+            "type": "string"
+          },
+          "votes": {
+            "title": "Votes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "votes"
+        ],
+        "title": "SuggestedRequest",
+        "type": "object"
+      },
       "SuggestionCreatedResponse": {
         "properties": {
           "id": {
@@ -52774,14 +55136,10 @@
               "type": "string"
             },
             "maxItems": 8,
-            "minItems": 1,
             "title": "Turn Ids",
             "type": "array"
           }
         },
-        "required": [
-          "turn_ids"
-        ],
         "title": "TurnCancelBody",
         "type": "object"
       },
@@ -52830,6 +55188,17 @@
           "poll_url": {
             "title": "Poll Url",
             "type": "string"
+          },
+          "signal": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal"
           },
           "turns": {
             "items": {
@@ -54008,6 +56377,17 @@
               }
             ],
             "title": "Token"
+          },
+          "token_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Expires At"
           },
           "url": {
             "anyOf": [
@@ -64876,6 +67256,152 @@
         "summary": "Warmup Stream"
       }
     },
+    "/api/admin/certification-requests": {
+      "get": {
+        "description": "The certification request queue (admin only): open first, then by votes, then by age.",
+        "operationId": "list_certification_requests_api_admin_certification_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "enum": [
+                "open",
+                "resolved",
+                "all"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequestList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Certification Requests",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
+    "/api/admin/certification-requests/{request_id}/resolve": {
+      "post": {
+        "description": "Close one certification request with a structured resolution (admin only).\n\n`approved_metric` and `certified_query` name what now answers the request,\n`duplicate` names the open request it is merged into (its votes and\noccurrences are carried over), `declined` needs no reference.",
+        "operationId": "resolve_certification_request_api_admin_certification_requests__request_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificationRequestResolveBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequestAdmin"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resolve Certification Request",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
     "/api/admin/certified-queries/{query_id}/check": {
       "post": {
         "description": "Queue an immediate check of a certified query's current certification (admin only).\n\nThe worker runs the reference parameters as the certification's owner and compares the\nresult with the stored expected result; read the outcome in `check` on the query detail.",
@@ -67893,6 +70419,513 @@
         "summary": "Facts Stats Rebuild",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra": {
+      "get": {
+        "description": "Settings, secret presence and health of the Microsoft Entra ID group source. Never returns the client secret.",
+        "operationId": "get_entra_source_api_admin_group_sources_entra_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntraSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Entra Source",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra/bindings": {
+      "get": {
+        "description": "Accounts bound to an Entra user, or only those in conflict.",
+        "operationId": "list_entra_bindings_api_admin_group_sources_entra_bindings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "only_conflicts",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Only Conflicts",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntraBindings"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Entra Bindings",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra/bindings/{user_id}": {
+      "delete": {
+        "description": "Forget an account's Entra binding and remove its Entra memberships; the next refresh or Microsoft sign-in binds it again.",
+        "operationId": "unlink_entra_binding_api_admin_group_sources_entra_bindings__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink Entra Binding",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra/client-secret": {
+      "delete": {
+        "description": "Remove the stored client secret and turn the source off. Memberships, groups and bindings stay until the source is turned off with `PUT /state`.",
+        "operationId": "clear_entra_client_secret_api_admin_group_sources_entra_client_secret_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Entra Client Secret",
+        "tags": [
+          "admin-group-sources"
+        ]
+      },
+      "put": {
+        "description": "Store or rotate the client secret of the app registration. Write-only; the value is never returned.",
+        "operationId": "set_entra_client_secret_api_admin_group_sources_entra_client_secret_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntraSecretBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Entra Client Secret",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra/config": {
+      "put": {
+        "description": "Save the directory (tenant) ID, application (client) ID and optional group prefix. Changing the tenant or client ID turns the source off.",
+        "operationId": "put_entra_config_api_admin_group_sources_entra_config_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntraConfigBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntraSourceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Put Entra Config",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra/state": {
+      "put": {
+        "description": "Turn the source on or off. On runs the test for the caller's own address and enables only if it passes; off removes every Entra membership, including those a Microsoft sign-in wrote, while groups and their grants stay.",
+        "operationId": "set_entra_source_state_api_admin_group_sources_entra_state_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntraStateBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntraStateResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Entra Source State",
+        "tags": [
+          "admin-group-sources"
+        ]
+      }
+    },
+    "/api/admin/group-sources/entra/test": {
+      "post": {
+        "description": "Look one address up in Entra and list the groups it is a transitive member of. Writes nothing.",
+        "operationId": "test_entra_source_api_admin_group_sources_entra_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntraTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntraTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Entra Source",
+        "tags": [
+          "admin-group-sources"
         ]
       }
     },
@@ -99459,9 +102492,207 @@
         ]
       }
     },
+    "/api/certification-requests": {
+      "post": {
+        "description": "Ask for a metric or certified query to be certified (any signed-in caller, person or agent).\n\nAn open request for the same metric, certified query or description is not\nduplicated: the call adds the caller's vote (and the occurrence) to it and\nanswers 200 with `outcome: voted`. Filing approves nothing; an admin resolves it.",
+        "operationId": "file_certification_request_api_certification_requests_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CertificationRequestFileBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequestFiled"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "File Certification Request",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
+    "/api/certification-requests/suggestions": {
+      "get": {
+        "description": "Metrics, certified queries and open requests that match a search, before filing a new request.\n\nOnly metrics and certified queries the caller can read are searched.\nOffer these to the person first: filing the same ask again only adds a vote.",
+        "operationId": "certification_request_suggestions_api_certification_requests_suggestions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequestSuggestions"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Certification Request Suggestions",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
+    "/api/certification-requests/{request_id}/vote": {
+      "post": {
+        "description": "Add the caller's vote to an open certification request (idempotent).",
+        "operationId": "vote_certification_request_api_certification_requests__request_id__vote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CertificationRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Vote Certification Request",
+        "tags": [
+          "certification-requests"
+        ]
+      }
+    },
     "/api/certified-queries": {
       "get": {
-        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
+        "description": "List certified queries the caller can read, with their certification state.\n\nA query is listed only when the caller can read every table its SQL reads.\n`q` keeps queries whose title, slug, question or metric id contains it (case-insensitive)\nand `metric_id` keeps those linked to that metric; both apply after the visibility rule.\nMetadata only: the SQL and the reference result are on the detail route.\nPages follow `next_cursor` while `has_more` is true.",
         "operationId": "list_certified_queries_api_certified_queries_get",
         "parameters": [
           {
@@ -99492,6 +102723,40 @@
               ],
               "title": "State",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "metric_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Metric Id"
             }
           },
           {
@@ -102147,7 +105412,7 @@
     },
     "/api/chat/sessions/{chat_id}/turns/cancel": {
       "post": {
-        "description": "Ask the server to stop the given turns of one conversation. Works without\na live socket: the request is recorded, the executing turn is signalled and,\nif it does not stop, its sandbox is torn down. A turn reports `requested`\nuntil its execution is proven over, and only then `stopped`; `finished`\nmeans it had already ended with proof. Owner or live co-drive participant\nonly, anyone else (and any restricted principal) a uniform 404; a turn id\nthat does not belong to this conversation is `not_found`.",
+        "description": "Ask the server to stop the given turns of one conversation. Works without\na live socket: the request is recorded, the executing turn is signalled and,\nif it does not stop, its sandbox is torn down. A turn reports `requested`\nuntil its execution is proven over, and only then `stopped`; `finished`\nmeans it had already ended with proof. Owner or live co-drive participant\nonly, anyone else (and any restricted principal) a uniform 404; a turn id\nthat does not belong to this conversation is `not_found`. An empty\n`turn_ids` stops whatever turn is running, the same as the socket Stop, and\nis accepted only for a conversation durable turns do not track; `signal`\nthen says whether the stop reached the running turn (`delivered`,\n`forwarded`) or nothing was running (`no_runner`, `not_running`,\n`not_running_here`).",
         "operationId": "cancel_turns_api_chat_sessions__chat_id__turns_cancel_post",
         "parameters": [
           {
@@ -103028,10 +106293,13 @@
         "operationId": "search_collections_api_collections_search_get",
         "parameters": [
           {
+            "description": "Search query, at most 2,000 characters",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
+              "description": "Search query, at most 2,000 characters",
+              "maxLength": 2000,
               "title": "Q",
               "type": "string"
             }
@@ -105012,7 +108280,7 @@
         ]
       },
       "patch": {
-        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_\nidentity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.",
+        "description": "Update an app's description, data identity, and/or declared data\npackages \u2014 owner or Admin.\n\n**description** (hosted or linked): for a **linked** app the stored\n``description`` is refreshed by the ingest sync, and this writes an\noverride the sync won't clobber. For a **hosted** app there is no sync,\nso the same column simply holds its current description: ``POST\n/api/data-apps`` seeds one at create time and this is the only way to\nchange it afterwards. One column serves both because every data-app\nreader already resolves through ``effective_description``\n(``description_override or description``).\n\n**data_identity** (hosted, non-draft only): ``'owner'`` (default \u2014 the\napp reads data with its owner's grants, \"sharing is publication\") or\n``'viewer'`` (the proxy hands the container a per-request viewer token\nand reads are authorized as ``owner \u2229 viewer``, row policies bound to\nthe viewer \u2014 ``app/auth/data_app_viewer.py``). The owner may flip it\nthemselves. Postgres-backed instances only: the column is PG-only (A3),\nso on DuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501 before\nanything else is touched. A reachable app is redeployed synchronously\n(see ``_redeploy_for_data_identity_locked``); the response carries the outcome\nunder ``redeploy``. A draft follows its parent app's identity: it is\nset on the parent and propagated to every draft (their outcomes are\nunder ``redeploy.drafts``), and a direct PATCH on a draft is refused\n(400 ``draft_has_no_data_identity``); linked apps have no container (400, after authz so the\ndistinct code never leaks an app's kind to a caller who'd get 403).\n\n**data_package_ids** (**linked and external-hosted apps only**, issue\n#2554): an **internal-hosted** app sources this declarative claim from\nits own repo's ``agnes-config/tables.json`` at deploy time\n(``src.data_apps.tables_service.apply_tables_file``) \u2014 this write path\nexists for the two shapes that have no repo in Agnes for that hook to\nread: a ``linked`` app has no repo at all, and a ``repo_mode='external'``\napp's repo is cloned by the RUNNER, never fetched into Agnes, so\n``deploy_data_app`` skips the tables hook for it too. An internal-hosted\napp rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``\nrather than silently accepting a value the next deploy would overwrite.\nPostgres-backed instances only: the column is PG-only (A3), so on\nDuckDB the repo raises ``RequiresPostgresBackend`` \u2192 501.",
         "operationId": "patch_data_app_api_data_apps__slug__patch",
         "parameters": [
           {
@@ -105171,7 +108439,7 @@
     },
     "/api/data-apps/{slug}/drafts": {
       "post": {
-        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\ngit credential handed back is likewise minted against the parent\n(``_mint_git_credential(parent)``), since that's the repo the branch \u2014\nand thus any push \u2014 actually lives in.\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
+        "description": "Create a draft copy of the prod app ``slug`` on ``payload.branch``.\n\nThe draft row (Task 1's ``create_draft``) is a full ``data_apps`` row\nwith ``is_draft=True`` and ``parent_app_id`` pointing at the prod app \u2014\nit is deployed/stopped/deleted like any other app, just excluded from\nthe default list (Task 6). ``ensure_branch`` (Task 2) creates the\nbranch on the *prod* app's git repo (drafts don't get their own repo \u2014\nthey're a ref + a registry row layered on top of the parent's); the\ngit credential handed back is likewise minted against the parent\n(``_mint_git_credential(parent)``), since that's the repo the branch \u2014\nand thus any push \u2014 actually lives in.\n\nThe draft starts with its parent's data identity and follows later changes\nto it (``patch_data_app``).\n\nOrdering is deliberate: the registry row is inserted BEFORE the git\nbranch is created. Doing it the other way round would leave an orphaned\nbranch on the parent's repo whenever ``create_draft`` hits a slug\ncollision (409 ``slug_exists``) \u2014 a git side effect with no\ncorresponding row, invisible to any registry-driven cleanup. With the\nrow created first, a slug collision has no git side effect at all; if\n``ensure_branch`` then fails (409 ``parent_has_no_main``), the\njust-inserted row is deleted so a failed create-draft call never leaves\na dangling draft behind either.",
         "operationId": "create_draft_api_data_apps__slug__drafts_post",
         "parameters": [
           {
@@ -109239,7 +112507,7 @@
         ]
       },
       "post": {
-        "description": "Enqueue a job. 400 if ``kind`` isn't registered in ``JOB_KINDS``.\n\nDedup: passing an ``idempotency_key`` that matches an existing\nqueued/running job of the caller returns that job unchanged instead of\ninserting a duplicate (see ``JobsRepository.enqueue`` docstring).",
+        "description": "Enqueue a job. 400 unless ``kind`` is registered in ``JOB_KINDS`` or is a chat-bound kind\n(``CHAT_BOUND_JOB_KINDS``), which enqueues on any role and runs where chat runs.\n\nDedup: passing an ``idempotency_key`` that matches an existing\nqueued/running job of the caller returns that job unchanged instead of\ninserting a duplicate (see ``JobsRepository.enqueue`` docstring).",
         "operationId": "enqueue_job_api_jobs_post",
         "parameters": [
           {
@@ -109701,12 +112969,13 @@
         "operationId": "knowledge_search_api_knowledge_search_get",
         "parameters": [
           {
-            "description": "Search query",
+            "description": "Search query, at most 2,000 characters",
             "in": "query",
             "name": "q",
             "required": true,
             "schema": {
-              "description": "Search query",
+              "description": "Search query, at most 2,000 characters",
+              "maxLength": 2000,
               "minLength": 1,
               "title": "Q",
               "type": "string"
@@ -115245,6 +118514,186 @@
         ]
       }
     },
+    "/api/memory/checks": {
+      "get": {
+        "description": "Memory checks, oldest first; a domain curator sees those whose proposal and item are each in their domains.",
+        "operationId": "list_memory_checks_api_memory_checks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "proposal_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Proposal Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "item_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Item Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "active",
+              "enum": [
+                "active",
+                "superseded",
+                "retired"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryCheckListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Checks",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/checks/{check_id}": {
+      "get": {
+        "description": "One memory check with its latest 20 runs, newest first, for an admin or a curator of its proposal's and item's domains.",
+        "operationId": "get_memory_check_api_memory_checks__check_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "check_id",
+            "required": true,
+            "schema": {
+              "title": "Check Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryCheckDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Check",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/domains": {
       "get": {
         "description": "List all memory domains for pickers and dropdowns.\n\nReturns every row in ``memory_domains``. Authenticated users only \u2014 the\ndomain catalog is non-sensitive metadata.",
@@ -115271,7 +118720,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryDomainListResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -115488,7 +118939,7 @@
     },
     "/api/memory/items/{item_id}": {
       "get": {
-        "description": "One memory item with its revision history. Admins, or a curator of one of its domains.\n\nAn admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.",
+        "description": "One memory item with its revision history and evidence. Admins, or a curator of one of its domains.\n\nAn admin sees every revision; a curator sees the revisions written while the item was in a domain they curate.\n`evidence` is the evidence of the proposals behind those revisions, newest first, at most 50 rows; a curator\nnever sees the evidence of a proposal an admin moved over from the semantic layer.",
         "operationId": "get_memory_item_api_memory_items__item_id__get",
         "parameters": [
           {
@@ -115626,6 +119077,367 @@
         ]
       }
     },
+    "/api/memory/items/{item_id}/usage": {
+      "get": {
+        "description": "Conversations that received or retrieved this memory item, with session analysis's outcome for each.\n\nAdmins, or a curator of one of its domains. Newest first. `totals` counts distinct conversations: all of them,\nthose that were delivered or retrieved the item, those session analysis judged successful, and those it has\nanalysed at all. Only chat conversations are recorded.",
+        "operationId": "get_memory_item_usage_api_memory_items__item_id__usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryItemUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Memory Item Usage",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions": {
+      "get": {
+        "description": "Open knowledge questions: what people needed the organisation to have decided, and it had not.\n\nEach question gathers the `knowledge_missing` memory signals whose wording matches once case and spacing are\nignored, most-asked first. An answered or dismissed\nquestion is open again (`reopened`) when a conversation the decision did not consider asks it. Pass\n`include_decided=true` to list answered and dismissed questions too. Admin only.",
+        "operationId": "list_memory_open_questions_api_memory_open_questions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_decided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Decided",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Memory Open Questions",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/answer": {
+      "post": {
+        "description": "Answer an open knowledge question. Admin only.\n\nThe answer is recorded as a memory signal (origin `open_question`) and a direct improvement run is queued, so\nit reaches review as an improvement proposal like any taught fact; nothing is written to memory here. Contact\ndetails in the answer are masked before it is stored. A question that is already answered or dismissed answers\n`409 question_decided` until it is reopened.",
+        "operationId": "answer_memory_open_question_api_memory_open_questions__question_id__answer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionAnswerIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Answer Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/open-questions/{question_id}/dismissal": {
+      "delete": {
+        "description": "Reopen an answered or dismissed open knowledge question. Admin only.",
+        "operationId": "reopen_memory_open_question_api_memory_open_questions__question_id__dismissal_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Reopen Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      },
+      "put": {
+        "description": "Dismiss an open knowledge question, with an optional note. Admin only.\n\nIt comes back as open when a conversation the dismissal did not consider asks it again.",
+        "operationId": "dismiss_memory_open_question_api_memory_open_questions__question_id__dismissal_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "question_id",
+            "required": true,
+            "schema": {
+              "title": "Question Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenQuestionDismissIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenQuestionOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Memory Open Question",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
     "/api/memory/overview": {
       "get": {
         "description": "Browse/Yours memory-domain overview: the caller's browsable and stacked\nmemory domains with the number of active items each holds for them.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
@@ -115684,7 +119496,7 @@
     },
     "/api/memory/proposals": {
       "get": {
-        "description": "Proposals waiting for or past review. Admins see all; a domain curator sees memory proposals in their domains.\n\n`target_kind=semantic_model` lists semantic-layer findings instead; those are admin-only.",
+        "description": "Proposals waiting for or past review, newest first, each with its latest check evaluation.\n\nAdmins see all; a domain curator sees memory proposals in their domains, except one an admin moved over from\nthe semantic layer, whose evidence stays admin-only. `target_kind=semantic_model` lists semantic-layer findings\ninstead; those are admin-only. `action` narrows the list to one proposal action, e.g. `resolve_conflict`.",
         "operationId": "list_memory_proposals_api_memory_proposals_get",
         "parameters": [
           {
@@ -115695,6 +119507,8 @@
               "anyOf": [
                 {
                   "enum": [
+                    "drafted",
+                    "evaluating",
                     "unverified",
                     "verified",
                     "rejected",
@@ -115733,6 +119547,28 @@
               ],
               "title": "Target Kind",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "action",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "create",
+                    "update",
+                    "retire",
+                    "resolve_conflict"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Action"
             }
           },
           {
@@ -115919,6 +119755,408 @@
           }
         },
         "summary": "Decide Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/evaluations": {
+      "post": {
+        "description": "Queue an unverified or verified memory proposal so the next check tick evaluates it again.",
+        "operationId": "request_memory_proposal_evaluation_api_memory_proposals__proposal_id__evaluations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryEvaluationQueuedOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Memory Proposal Evaluation",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/proposals/{proposal_id}/retargeting": {
+      "post": {
+        "description": "Move an open semantic-layer proposal to memory. Admins only.\n\nThe semantic proposal is closed as rejected (`policy_decision` `retargeted`) and a memory `create` proposal\nopens with its evidence, the given `statement` (default: the proposed `new_text`) and `domain_ids`. The new\nproposal stays admin-only, because its evidence may quote conversations about data a domain's curators cannot\nread. Only `to: \"memory\"` is supported.",
+        "operationId": "retarget_memory_proposal_api_memory_proposals__proposal_id__retargeting_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryRetargetIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryProposalOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retarget Memory Proposal",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/received": {
+      "get": {
+        "description": "The memory items Agnes uses when it answers you, with how many conversations taught each one.\n\n`include_dismissed=true` also lists the items you dismissed, marked `dismissed`.",
+        "operationId": "list_received_items_api_memory_received_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_dismissed",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Dismissed",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedItemsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Received Items",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/received/{item_id}/dismissal": {
+      "delete": {
+        "description": "Undo a dismissal: the item reaches you again.",
+        "operationId": "restore_received_item_api_memory_received__item_id__dismissal_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Received Item",
+        "tags": [
+          "memory"
+        ]
+      },
+      "put": {
+        "description": "Stop an item reaching you. It still reaches everyone else, and restoring it brings it back.",
+        "operationId": "dismiss_received_item_api_memory_received__item_id__dismissal_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceivedItemOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Received Item",
+        "tags": [
+          "memory"
+        ]
+      }
+    },
+    "/api/memory/received/{item_id}/reports": {
+      "post": {
+        "description": "Report a problem with an item you receive. It goes to a reviewer as a correction; the item is unchanged until one approves a change.\n\nAt most five reports a day per person (`429 report_limit`).",
+        "operationId": "report_received_item_api_memory_received__item_id__reports_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "item_id",
+            "required": true,
+            "schema": {
+              "title": "Item Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ItemReportIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemReportOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Report Received Item",
         "tags": [
           "memory"
         ]
@@ -116218,6 +120456,137 @@
           }
         },
         "summary": "Preview Metric Approval",
+        "tags": [
+          "metrics"
+        ]
+      }
+    },
+    "/api/metric-approvals/{metric_id}/reference": {
+      "delete": {
+        "description": "Remove the metric's coupling to a certified query (owner or admin). Existing approvals are kept.",
+        "operationId": "clear_metric_reference_api_metric_approvals__metric_id__reference_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Clear Metric Reference",
+        "tags": [
+          "metrics"
+        ]
+      },
+      "put": {
+        "description": "Couple the metric to a certified query's result (owner or admin).\n\nThe metric's current approved contract is run with `reference_request` as the\ncertification's reference owner and its `value` is compared with the certified\nexpected result (exactly one row with a `value` column) under the certification's\ntolerance. A mismatch answers 422 `reference_mismatch` with a diff, a failed run\n422 `reference_execution_failed`. Later approvals of the metric repeat the check.",
+        "operationId": "set_metric_reference_api_metric_approvals__metric_id__reference_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "metric_id",
+            "required": true,
+            "schema": {
+              "title": "Metric Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReferenceBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBlock"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Metric Reference",
         "tags": [
           "metrics"
         ]

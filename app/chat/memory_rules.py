@@ -25,9 +25,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from src.memory_rules import WRITER_SANDBOX, render_rule_files, write_rule_files
+
+if TYPE_CHECKING:
+    from src.corporate_memory.overlay import CheckDelivery
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +44,7 @@ def render_memory_rule_files(
     principal: Any | None = None,
     conn: Any | None = None,
     now: datetime | None = None,
+    delivery: CheckDelivery | None = None,
 ) -> dict[str, str] | None:
     """``{filename: content}`` — the corporate-memory rule files for a session.
 
@@ -88,7 +92,9 @@ def render_memory_rule_files(
         from src.repositories import users_repo
 
         subject: Any
-        if principal is not None:
+        if delivery is not None:
+            subject = {}
+        elif principal is not None:
             subject = principal
         else:
             # Read via the factory so it honors use_pg() — a direct DuckDB read
@@ -97,14 +103,38 @@ def render_memory_rule_files(
             if not user:
                 return None
             subject = dict(user)
-        bundle = build_agent_bundle(subject, conn, now=now)
-        return render_rule_files(
-            bundle.get("mandatory") or [],
-            bundle.get("approved") or [],
-            writer=WRITER_SANDBOX,
-        )
+        bundle = build_agent_bundle(subject, conn, now=now, delivery=delivery)
+        return _rendered(bundle)
     except Exception:
         logger.exception("corporate memory render failed for %s — session continues without it", user_email)
+        return None
+
+
+def _rendered(bundle: dict) -> dict[str, str]:
+    return render_rule_files(bundle.get("mandatory") or [], bundle.get("approved") or [], writer=WRITER_SANDBOX)
+
+
+def render_check_session_rules(session: Any) -> dict[str, str] | None:
+    session_id = getattr(session, "id", None)
+    try:
+        from app.api.memory import build_agent_bundle
+        from src.corporate_memory.check_sessions import check_delivery_for_session, rules_fingerprint
+        from src.repositories import memory_checks_repo
+
+        delivery = check_delivery_for_session(session_id, getattr(session, "user_email", None))
+        if delivery is None:
+            return None
+        bundle = build_agent_bundle({}, None, now=getattr(session, "started_at", None), delivery=delivery)
+        files = _rendered(bundle)
+        memory_checks_repo().mark_materialised(
+            delivery.session_id,
+            rules_fingerprint=rules_fingerprint(files),
+            overlay_fingerprint=delivery.overlay.fingerprint() if delivery.overlay else None,
+            delivered_ids=[item["id"] for item in bundle.get("approved") or []],
+        )
+        return files
+    except Exception:
+        logger.exception("memory check rules were not materialised for session %s", session_id)
         return None
 
 
@@ -144,6 +174,10 @@ def record_session_memory_delivery(session: Any, *, owner: dict | None = None) -
         user_email = getattr(session, "user_email", None)
         thread_id = getattr(session, "id", None)
         if not user_email or not thread_id:
+            return 0
+        from src.corporate_memory.check_sessions import is_check_runner
+
+        if is_check_runner(user_email):
             return 0
         from app.api.memory import build_agent_bundle
         from app.chat.session_identity import content_principal, narrows_the_caller

@@ -138,6 +138,7 @@ from urllib.parse import parse_qs
 # No `icon`: rows in this column are label-only (the icons belong to the
 # primary rail, one tier up — see admin-nav.css's header).
 ADMIN_NAV_HOME: dict = {"label": "Overview", "href": "/admin"}
+IMPROVEMENT_PATH = "/admin/improvement"
 
 # `divider_before` — the LABEL of the half this section opens. The partial
 # renders a small labelled rule above the row; the text lives here rather than
@@ -408,6 +409,40 @@ ADMIN_NAV_SECTIONS: list[dict] = [
                 "href": "/admin/corporate-memory",
                 "gloss": "Create and share memory domains",
                 "match": ["/admin/corporate-memory"],
+            },
+            {
+                "label": "Improvement",
+                "href": IMPROVEMENT_PATH,
+                "gloss": "Review what Agnes learned and what it changed",
+                "match": [IMPROVEMENT_PATH],
+                "when": "can_corporate_memory",
+                "tabs": [
+                    {
+                        "label": "Review",
+                        "href": IMPROVEMENT_PATH,
+                        "match": [IMPROVEMENT_PATH, f"{IMPROVEMENT_PATH}/proposals"],
+                    },
+                    {
+                        "label": "Memory items",
+                        "href": f"{IMPROVEMENT_PATH}/items",
+                        "match": [f"{IMPROVEMENT_PATH}/items"],
+                    },
+                    {
+                        "label": "Conflicts",
+                        "href": f"{IMPROVEMENT_PATH}/conflicts",
+                        "match": [f"{IMPROVEMENT_PATH}/conflicts"],
+                    },
+                    {
+                        "label": "Source gaps",
+                        "href": f"{IMPROVEMENT_PATH}/source-gaps",
+                        "match": [f"{IMPROVEMENT_PATH}/source-gaps"],
+                    },
+                    {
+                        "label": "Open questions",
+                        "href": f"{IMPROVEMENT_PATH}/questions",
+                        "match": [f"{IMPROVEMENT_PATH}/questions"],
+                    },
+                ],
             },
             {
                 "label": "Knowledge digests",

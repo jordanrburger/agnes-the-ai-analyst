@@ -18,7 +18,7 @@ alembic.ini                              ; Alembic config, no DB URL
 migrations/                              ; revision chain
   env.py                                 ; reads DATABASE_URL / AGNES_DB_URL (legacy alias)
   script.py.mako
-  shipped_revision_ids.txt               ; append-only ratchet — every id ever shipped (issue #2086)
+  shipped/                               ; append-only ratchet — one empty marker file per id ever shipped (issue #2086)
   versions/
     0001_baseline.py                     ; empty anchor
     0002_audit_log.py
@@ -206,7 +206,7 @@ DATABASE_URL=... alembic revision --autogenerate -m "your message"
 ## A database stranded by a renumbered revision
 
 Revision ids are immutable once shipped — see
-`migrations/shipped_revision_ids.txt`, the append-only manifest
+`migrations/shipped/`, the append-only directory of marker files
 `tests/test_alembic_revision_ratchet.py` checks on every PR. This section is
 what to do when that discipline was violated before the ratchet existed
 (issue #2086: `facts_ingest_runs` shipped as `0077_facts_ingest_runs`, then
@@ -332,11 +332,14 @@ repo module.
    "<table_name>"`. Read the generated file; verify `downgrade()` is the
    true inverse of `upgrade()`. Nothing lands in `src/db.py` —
    `SCHEMA_VERSION` does not move.
-   Then append the new revision id on its own line to
-   `migrations/shipped_revision_ids.txt` — the append-only manifest of every
-   id that ever shipped (issue #2086, see "A database stranded by a
-   renumbered revision" below); `tests/test_alembic_revision_ratchet.py`
-   fails until it is there.
+   Then create an empty marker file named exactly like the new revision id,
+   `migrations/shipped/<revision_id>` (`touch migrations/shipped/<revision_id>`) —
+   the append-only directory of every id that ever shipped (issue #2086, see
+   "A database stranded by a renumbered revision" below);
+   `tests/test_alembic_revision_ratchet.py` fails until it is there. One file per
+   id, never a shared list: two PRs adding different markers never conflict, which
+   a single shared file did in the merge queue. A marker is never deleted or
+   renamed (`scripts/verify_syncmap.py` rejects it).
 3. **Run round-trip + drift + pairwise tests**:
    ```bash
    pytest tests/db_pg/test_alembic_skeleton.py tests/db_pg/test_alembic_roundtrip.py

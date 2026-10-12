@@ -139,7 +139,7 @@ export function CatalogBrowse({
         state="failed"
         message={`Failed to load the catalog: ${error.message}`}
         action={
-          <Button type="button" variant="outline" size="small" onClick={onRetry}>
+          <Button type="button" variant="secondary" size="small" onClick={onRetry}>
             Try again
           </Button>
         }

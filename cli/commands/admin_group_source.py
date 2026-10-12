@@ -194,3 +194,173 @@ def unlink(user_id: str, yes: bool = typer.Option(False, "--yes", help="Skip the
     if resp.status_code != 204:
         _fail(resp)
     typer.echo("Unlinked.")
+
+
+ENTRA_BASE = "/api/admin/group-sources/entra"
+entra_app = typer.Typer(help="Microsoft Entra ID group source: reads each user's groups from Microsoft Graph")
+admin_group_source_app.add_typer(entra_app, name="entra")
+
+
+def _entra_status() -> dict:
+    resp = api_get(ENTRA_BASE)
+    if resp.status_code != 200:
+        _fail(resp)
+    return resp.json()
+
+
+def _print_entra_test(body: dict) -> None:
+    if not body["ok"]:
+        typer.echo(f"FAILED ({body['error_code']}): {body['hint']}", err=True)
+        raise typer.Exit(1)
+    typer.echo(f"OK: {body['login']} is Entra user {body['entra_user_id']}")
+    for group in body["groups"]:
+        marker = "mirrored" if group["mirrored"] else "skipped"
+        typer.echo(f"  {group['name']}  [{group['id']}, {marker}]")
+
+
+@entra_app.command("status")
+def entra_status(as_json: bool = typer.Option(False, "--json", help="Machine-readable output")) -> None:
+    """Show settings, secret presence and health of the Entra group source."""
+    body = _entra_status()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    typer.echo(f"Enabled:        {'yes' if body['enabled'] else 'no'}")
+    typer.echo(f"Tenant ID:      {body['tenant_id'] or '(not set)'}")
+    typer.echo(f"Client ID:      {body['client_id'] or '(not set)'}")
+    typer.echo(f"Group prefix:   {body['group_prefix'] or '(all groups)'}")
+    typer.echo(f"Client secret:  {'stored' if body['secret_present'] else 'missing'}")
+    typer.echo(f"Bound accounts: {body['bound_users']}  (conflicts: {body['conflicts']})")
+    typer.echo(f"Memberships:    {body['entra_memberships']}")
+    typer.echo(f"Last success:   {body['last_success_at'] or 'never'}")
+    if body["last_failure_outcome"]:
+        typer.echo(f"Last failure:   {body['last_failure_outcome']} at {body['last_failure_at']}")
+    if body["per_user_problems"]:
+        typer.echo(
+            f"{body['per_user_problems']} accounts could not be matched to one Entra user; "
+            "list them with `bindings --conflicts`."
+        )
+    if not body["enabled"] and body["entra_memberships"]:
+        typer.echo(
+            f"The source is off but {body['entra_memberships']} memberships from Entra remain; "
+            "run `disable` to remove them."
+        )
+    if body["not_eligible_users"]:
+        typer.echo(
+            f"{body['not_eligible_users']} accounts get no Entra groups because no Microsoft, Google or "
+            "SSO sign-in has been recorded for them."
+        )
+
+
+@entra_app.command("set")
+def entra_set_config(
+    tenant_id: str | None = typer.Option(None, "--tenant-id", help="Directory (tenant) ID of the Entra tenant"),
+    client_id: str | None = typer.Option(None, "--client-id", help="Application (client) ID of the app registration"),
+    group_prefix: str | None = typer.Option(None, "--group-prefix", help="Mirror only groups starting with this"),
+) -> None:
+    """Save the tenant ID, client ID and group prefix. Values not passed stay as they are."""
+    current = _entra_status()
+    body = {
+        "tenant_id": current["tenant_id"] if tenant_id is None else tenant_id,
+        "client_id": current["client_id"] if client_id is None else client_id,
+        "group_prefix": current["group_prefix"] if group_prefix is None else group_prefix,
+    }
+    resp = api_put(f"{ENTRA_BASE}/config", json=body)
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo("Saved." + ("" if resp.json()["enabled"] else " The source is off; run `enable` after testing."))
+
+
+@entra_app.command("set-secret")
+def entra_set_secret() -> None:
+    """Store or rotate the client secret (hidden prompt, never on the command line)."""
+    value = typer.prompt("Client secret", hide_input=True)
+    resp = api_put(f"{ENTRA_BASE}/client-secret", json={"value": value})
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Client secret stored (encrypted in the server vault).")
+
+
+@entra_app.command("clear-secret")
+def entra_clear_secret(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation")) -> None:
+    """Remove the stored client secret. The source is turned off; memberships stay until `disable`."""
+    if not yes:
+        typer.confirm("Remove the client secret? The source is turned off until a new one is stored.", abort=True)
+    resp = api_delete(f"{ENTRA_BASE}/client-secret")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Client secret removed. The source is off.")
+
+
+@entra_app.command("request")
+def entra_request() -> None:
+    """Print the request to send to the Entra admin: app registration, permissions and admin consent."""
+    typer.echo(_entra_status()["it_request"])
+
+
+@entra_app.command("test")
+def entra_test(
+    login: str | None = typer.Option(None, "--login", help="Address to look up; defaults to your own email"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """Look an address up in Entra and list its groups. Writes nothing."""
+    resp = api_post(f"{ENTRA_BASE}/test", json={"login": login})
+    if resp.status_code != 200:
+        _fail(resp)
+    if as_json:
+        typer.echo(json.dumps(resp.json(), indent=2))
+        return
+    _print_entra_test(resp.json())
+
+
+@entra_app.command("enable")
+def entra_enable() -> None:
+    """Test the connection with your own address and turn the source on if it passes."""
+    resp = api_put(f"{ENTRA_BASE}/state", json={"enabled": True})
+    if resp.status_code != 200:
+        _fail(resp)
+    _print_entra_test(resp.json()["test"])
+    typer.echo("The Entra group source is on.")
+
+
+@entra_app.command("disable")
+def entra_disable(yes: bool = typer.Option(False, "--yes", help="Skip the confirmation")) -> None:
+    """Turn the source off and remove every Entra membership, including those written at Microsoft sign-in."""
+    if not yes:
+        typer.confirm("Turn the source off and remove all memberships that came from Entra?", abort=True)
+    resp = api_put(f"{ENTRA_BASE}/state", json={"enabled": False})
+    if resp.status_code != 200:
+        _fail(resp)
+    typer.echo(f"Removed {resp.json()['removed_memberships']} memberships. The source is off.")
+
+
+@entra_app.command("bindings")
+def entra_bindings(
+    conflicts: bool = typer.Option(False, "--conflicts", help="Only accounts in conflict"),
+    limit: int = typer.Option(50, "--limit", help="Maximum rows"),
+    as_json: bool = typer.Option(False, "--json", help="Machine-readable output"),
+) -> None:
+    """List accounts bound to an Entra user."""
+    resp = api_get(f"{ENTRA_BASE}/bindings", params={"only_conflicts": str(conflicts).lower(), "limit": limit})
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json()["bindings"]
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    if not rows:
+        typer.echo("No bindings.")
+        return
+    for row in rows:
+        typer.echo(f"{row['email']}  {row['external_id']}  {row['last_outcome'] or '-'}  ({row['user_id']})")
+
+
+@entra_app.command("unlink")
+def entra_unlink(user_id: str, yes: bool = typer.Option(False, "--yes", help="Skip the confirmation")) -> None:
+    """Forget an account's Entra binding; its Entra memberships are removed and the next refresh binds it again."""
+    if not yes:
+        typer.confirm(f"Remove the Entra binding of {user_id}?", abort=True)
+    resp = api_delete(f"{ENTRA_BASE}/bindings/{user_id}")
+    if resp.status_code != 204:
+        _fail(resp)
+    typer.echo("Unlinked.")

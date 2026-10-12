@@ -114,6 +114,10 @@ binding for all UI work.
 
 ### CSS rules (enforced by `tests/test_design_system_contract.py`)
 
+Buttons follow decision D23: `ds.button` `variant='primary'` for the one
+main action, `'secondary'` for other visible actions, `'ghost'` for Cancel
+and quiet controls, `'danger'` for a button that deletes or revokes.
+
 Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 `.empty-state`, …). **Banned:** `var(--primary)` → use `var(--ds-primary)`; raw
 `#RRGGBB` hex → use `var(--ds-*)`; `.container:has(.X-page)` opt-out → use the

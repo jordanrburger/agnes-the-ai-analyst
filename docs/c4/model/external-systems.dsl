@@ -34,7 +34,7 @@ sharepoint = softwareSystem "Microsoft SharePoint" "Per-drive Graph delta crawl 
     tags "Vendor" "DataSource"
 }
 
-entra = softwareSystem "Microsoft Entra ID" "Single-tenant OIDC sign-in, Graph group sync and app-only tokens for SharePoint." {
+entra = softwareSystem "Microsoft Entra ID" "Single-tenant OIDC sign-in, Graph group sync at sign-in and from the Entra group source, and app-only tokens for SharePoint." {
     tags "Vendor" "Identity"
 }
 

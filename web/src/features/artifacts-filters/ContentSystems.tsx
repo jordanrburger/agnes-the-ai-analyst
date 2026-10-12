@@ -144,7 +144,7 @@ export function ContentSystemsList({
         state="nothing_found"
         message="No content system matches this search."
         action={
-          <Button type="button" variant="outline" size="small" onClick={onClearSearch}>
+          <Button type="button" variant="secondary" size="small" onClick={onClearSearch}>
             Clear search
           </Button>
         }
@@ -307,7 +307,7 @@ export function ContentSystemDetails({
       <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Use it">
         <AgentPrompt prompt={contentSystemChatPrompt(row)} />
         <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-          <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
+          <Button type="button" variant="secondary" size="small" onClick={() => onUse(row)}>
             Use in new artifact
           </Button>
           <span className="tw:text-xs" style={{ color: T.textMuted }}>
@@ -484,7 +484,7 @@ export function AddContentSystemPanel({
       subtitle={`Write a content system with an AI agent: Claude Code, Codex or the ${instanceName} chat. A document type fixes the structure; a writing style shapes the sentences.`}
       footer={
         <span className="tw:flex tw:justify-end">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
             Close
           </Button>
         </span>

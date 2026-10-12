@@ -310,6 +310,17 @@ class JobsRepository:
         ).fetchone()
         return row[0] if row else None
 
+    def active_folder_job_id(self, kind: str, collection_id: str, folder: str) -> Optional[str]:
+        row = self.conn.execute(
+            "SELECT id FROM jobs "
+            "WHERE kind = ? AND status IN ('queued', 'running') "
+            "AND json_extract_string(payload_json, '$.collection_id') = ? "
+            "AND LOWER(?) = LOWER(json_extract_string(payload_json, '$.rel_path')) "
+            "ORDER BY created_at DESC LIMIT 1",
+            [kind, collection_id, folder],
+        ).fetchone()
+        return row[0] if row else None
+
     @staticmethod
     def _escape_like(value: str) -> str:
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

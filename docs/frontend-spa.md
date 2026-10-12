@@ -31,7 +31,7 @@ flip is what turns them on for a page.
 | `web/pages/<page>.json` | One file per page, named after its path (`/admin/tables` → `admin.tables.json`, `/` → `index.json`, a `{name:converter}` segment written `{name}`), so two PRs that touch different pages never edit the same file. It holds `path` plus up to five records: `status` (where the page stands in the migration — `state` one of `blocked`, `building`, `staged`, `jinja`, `flipped`, optional `pr`, and the open question in `blocked` when it is blocked; `python3 scripts/spa_status_table.py` prints them all as one table), `route` (below), `gate` (the gates' entry, written by `scripts/list_web_routes.py --write`), `mirror` and `staged` (the two heads and their shared files, see *Mirrors*). `app/web/page_registry.py` and `web/gates/lib/pageRegistry.ts` are the only readers; a file whose name does not match its path, or that carries an unknown key, fails to load. The `route` record of an SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard` (a zero-argument feature switch from `GUARDS`; off redirects to `/`), `access` (a per-user check from `ACCESS` in `app/web/spa.py`, e.g. `wallet` for Admins and Agent Wallet grant holders; a refused user gets `403`), `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path), `detail_back` (a `detail_back()` kind such as `data_package`; the server resolves the detail page's back link, honouring `named_browse_destinations`, into the bootstrap — read it with `detailBackFor`), `legacy` (default `true`; `false` for a page built in React that never had a Jinja rendering, so the gates skip its twin comparison and it needs no `mirror` record), `sheet` (bool, default `true` for `chrome: "app"` and `false` otherwise; paints the page on the white `page-sheet` surface instead of the grey app background, and `false` opts an app page out; admin chrome has its own white container), `full_width` (opt-in bool; renders the page in `.container--full` rather than the centred, padded container, for a page with its own secondary sidebar), `app_screen` (opt-in bool; a fixed, full-bleed screen: no container padding, no footer, and the window never scrolls, so the page scrolls its own panes), `public` (opt-in bool, requires `chrome: "bare"`, and `bare` requires it; the shell serves signed-out visitors with no session lookup and an empty user in the bootstrap, so it cannot be combined with `admin`, `access` or `entity`), `redirect` (a key in `REDIRECTS`, e.g. `privacy_policy`; when its resolver returns a URL the route answers `302` to it instead of the shell). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
-| `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
+| `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated and git-ignored — never commit or edit it; `pnpm --dir web gen:routes` (also run by `typecheck`, `storybook`, `build-storybook`, `build`, `dev` and `test`) writes it from `web/tsr.config.json`. |
 | `web/src/features/<page>/` | Page components, API wrappers, tests for one page. `routes/me/issues.tsx` with `web/src/features/issues/` is the model (more reference pages in `web/src/patterns/README.md`). `knowledge-digests/` was the pilot and predates the design-system guard; do not copy it. |
 | `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
 | `app/web/static/spa/` | Vite output. Gitignored; built by CI, the Docker `web` stage and `pnpm build` locally. |
@@ -158,7 +158,7 @@ PR rather than letting it land ungated.
   holding the view switch and the primary action — the legacy toolbars'
   `space-between` layout. `cards` (`{ card: (row) => ReactNode,
   storageKey? }`) adds a table/cards icon toggle (the design system's
-  `ToggleGroup`): in cards mode each row becomes a card in a fluid grid (`auto-fill`, 360px minimum track) with
+  `ToggleGroup`): in cards mode each row becomes a card in a fluid grid (`auto-fill`, 280px minimum track) with
   `body.rowActions` in its footer, and the loading/empty/failed states render
   as a plain message. The choice is kept per viewer in `localStorage` under
   `agnes.indexView:<storageKey>` when a key is given. `cards.defaultView`
@@ -576,8 +576,9 @@ variant the page needs.
 - **Do not fix legacy quirks in the React twin alone.** A wrong string in the
   Jinja page is reproduced by the React page until both are fixed in one
   change, otherwise the parity comparison diverges for the wrong reason.
-- **Generated files fail CI when stale**: `git diff --exit-code --
-  src/api/schema.d.ts src/routeTree.gen.ts` runs in the `web` job.
+- **Stale generated API types fail CI**: `git diff --exit-code --
+  src/api/schema.d.ts` runs in the `web` job. The route tree is not committed,
+  so it cannot be stale.
 - **A shared stylesheet must be reachable through `imports`, not just
   `css`.** Vite hoists a stylesheet imported by more than one entry
   (`src/main.tsx` and the `deck-preview` island both `import './styles.css'`)

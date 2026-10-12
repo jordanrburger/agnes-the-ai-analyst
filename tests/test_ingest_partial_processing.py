@@ -361,9 +361,14 @@ def test_vision_unconfigured_still_says_so(e2e_env, tmp_path, monkeypatch):
 
 
 def test_transcribe_image_separates_failure_from_missing_configuration(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "instance.yaml").write_text(
+        "extraction:\n  image_transcription:\n    enabled: true\n  scan_ocr:\n    provider: anthropic\n"
+    )
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.delenv("LLM_API_KEY", raising=False)
-    monkeypatch.setattr(vision, "_vertex", lambda: None)
     image = _png(tmp_path)
     assert vision.transcribe_image(str(image), ext="png").outcome == "unconfigured"
 

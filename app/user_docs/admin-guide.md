@@ -68,6 +68,8 @@ the project its sync reads. When your instance's main data source is not
 Keboola, Discover cannot browse that instance-level project; pick a Keboola
 project to discover its tables.
 
+A failed rebuild of a remote table is shown as an error on [Tables](/admin/tables) and included in the sync run errors and operator alert. This applies to both storage modes. A later successful rebuild clears the table error.
+
 ## 2. Register the tables you want
 
 A source can hold thousands of tables. Only the ones you register are
@@ -205,7 +207,13 @@ an owner may also be removed with `agnes admin metrics owner <id> --remove`.
 - [Marketplaces](/admin/marketplaces): register the git repositories of
   Claude Code plugins and skills that the instance ingests. They sync
   nightly, and you can sync one on demand. Grant plugins to groups from
-  [Access](/admin/access).
+  [Access](/admin/access). A private repository needs an access token: use
+  one owned by a shared or bot account rather than a person, read-only on
+  that one repository, and record its expiry in the token form (or with
+  `agnes admin marketplace set-token <slug> --expires-at YYYY-MM-DD`). The
+  Token column then shows who set it and counts down to the expiry, turns
+  amber seven days before and red once it has passed, and a sync the host
+  rejects says which token to check instead of a bare git error.
 - [MCP sources](/admin/mcp-sources): offer external MCP servers and their
   tools to people. **+ Connect an MCP server** opens a catalog of popular
   servers; pick one, connect it, choose which of its tools to turn on and
@@ -279,6 +287,13 @@ now**. Secret values are masked; re-enter a secret to change it.
 A setting you have never changed follows the instance default; to go back
 to it through the API, send `null` for the key; that removes your saved value
 instead of storing an empty one.
+
+To stop uploaded collection images from leaving the instance for text extraction,
+turn off **Transcribe images with AI** (`extraction.image_transcription.enabled`) in
+[Server config](/admin/server-config). It is on by default and changes apply to
+subsequent images without a restart. Disabled images stay pending; reprocess
+them after turning it on to make their text searchable. Image transcription
+uses the same provider selection as scanned-PDF OCR.
 
 The **Restart processes** card on the same page restarts the scheduler,
 the worker, the API or the gateway without host access. Use it after a
@@ -458,6 +473,15 @@ and `/api/admin/telemetry/identities`.
 
 - [Audit log](/admin/activity): every admin action and every action that
   changes a user's setup. It is also where to look for what failed today.
+  Queries on internal tables record the session and agent identifiers, the
+  agent owner and caller, or the data-app viewer. Shared chat sessions record
+  the session instead of naming one participant. Restricted sessions still
+  receive no internal rows.
+  An agent session's scope entry is written when the session starts. It
+  names who started it and, for an agent shared with them, what that
+  person's session could reach at that moment. A session someone starts with
+  their own default agent writes no entry while that agent is not limited in
+  any way.
 - [Telemetry](/admin/telemetry): tool, skill and agent use, query activity
   and AI cost.
 - [Analyst sessions](/admin/sessions): Claude Code and web chat
@@ -466,8 +490,11 @@ and `/api/admin/telemetry/identities`.
 - [Adoption](/admin/adoption): who is using {{ brand }}, and how often.
 - [Corporate memory](/admin/corporate-memory): create the memory domains
   that group corporate memory, and share each one with the groups that
-  should receive it. Proposals for new knowledge are reviewed with
-  `agnes admin memory proposals`, see
+  should receive it. Proposals for new knowledge are reviewed on
+  [Improvement](/admin/improvement), which also lists the memory items with
+  the conversations that used them, conflicts between items, gaps in the
+  semantic layer and open knowledge questions you can answer; the same
+  review is in the CLI as `agnes admin memory proposals`. See
   [Knowledge and memory](/documentation/corporate-memory).
 
 ## Best practices

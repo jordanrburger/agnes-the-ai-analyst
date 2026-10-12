@@ -382,7 +382,7 @@ export function ClassicConnections({
                   {copy?.about ?? c.items.slice(0, 3).join(', ')}
                 </span>
               </span>
-              <Button variant="outline" size="small" asChild>
+              <Button variant="secondary" size="small" asChild>
                 <a href={c.href} target="_blank" rel="noopener">
                   Open classic settings ↗
                 </a>

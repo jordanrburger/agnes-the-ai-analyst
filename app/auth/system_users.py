@@ -101,3 +101,31 @@ def ensure_memory_curator_user(conn: Optional[object] = None) -> dict:
         logger.info("Seeded memory-curator service user: %s", MEMORY_CURATOR_USER_EMAIL)
 
     return user
+
+
+MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
+MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
+
+
+def is_check_runner(email: Optional[str]) -> bool:
+    return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
+
+
+def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+    if not user:
+        user_id = str(uuid.uuid4())
+        users.create(
+            id=user_id,
+            email=MEMORY_CHECK_RUNNER_USER_EMAIL,
+            name=MEMORY_CHECK_RUNNER_USER_NAME,
+            password_hash=None,
+        )
+        users.mark_system_identity(user_id)
+        user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+        logger.info("Seeded memory-check-runner service user: %s", MEMORY_CHECK_RUNNER_USER_EMAIL)
+
+    return user

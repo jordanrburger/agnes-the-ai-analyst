@@ -124,7 +124,7 @@ export function CreateSourcePanel({
       subtitle="Register where semantic-layer documents come from. After saving, use Sync on its row to import."
       footer={
         <>
-          <Button type="button" variant="secondary" onClick={cancel} disabled={busy}>
+          <Button type="button" variant="invisible" onClick={cancel} disabled={busy}>
             Cancel
           </Button>
           <Button type="button" variant="primary" onClick={submit} disabled={busy}>

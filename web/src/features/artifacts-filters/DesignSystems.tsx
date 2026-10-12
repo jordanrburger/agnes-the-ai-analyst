@@ -1,6 +1,6 @@
 import { Badge, Button, FormGroup, Label, Tooltip } from '@keboola/design'
 import { ExternalLink, X } from '@keboola/design/icons'
-import { useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { IndexBody, SidePanel, StateView } from '../../patterns'
 import { AgentPrompt } from './AgentPrompt'
 import { T } from './styles'
@@ -16,6 +16,120 @@ export interface DesignSystemRow {
   head_version?: number | null
   forked_from?: Record<string, unknown> | null
   updated_at?: string | null
+  swatches?: Record<string, string | string[]> | null
+  font_links?: string[] | null
+}
+
+type Swatches = Record<string, string | string[]>
+
+function swatch(swatches: Swatches, role: string): string | undefined {
+  const value = swatches[role]
+  return typeof value === 'string' ? value : undefined
+}
+
+function palette(swatches: Swatches): string[] {
+  const chart = Array.isArray(swatches.chart_palette) ? swatches.chart_palette : []
+  const accent = swatch(swatches, 'accent')
+  return [...new Set([accent, ...chart].filter((c): c is string => Boolean(c)))].slice(0, 5)
+}
+
+const FONTS_STYLESHEET = '/static/artifacts/fonts/fonts.css'
+
+function useDesignSystemFonts(links: readonly string[] = []) {
+  const hrefs = JSON.stringify([FONTS_STYLESHEET, ...links])
+  useEffect(() => {
+    const loaded = new Set(
+      Array.from(document.head.querySelectorAll('link[rel="stylesheet"]'), (l) =>
+        l.getAttribute('href'),
+      ),
+    )
+    for (const href of JSON.parse(hrefs) as string[]) {
+      if (loaded.has(href) || !/^(https:\/\/|\/static\/)[^\s]*$/.test(href)) continue
+      const link = document.createElement('link')
+      link.rel = 'stylesheet'
+      link.href = href
+      document.head.appendChild(link)
+      loaded.add(href)
+    }
+  }, [hrefs])
+}
+
+export function fontName(stack: string | undefined): string | undefined {
+  const first = stack?.trim().match(/^(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^,]*))/)
+  const name = (first?.[1] ?? first?.[2] ?? first?.[3])?.replace(/\\(.)/g, '$1').trim()
+  return name || undefined
+}
+
+function Specimen({ swatches, large = false }: { swatches: Swatches; large?: boolean }) {
+  const text = swatch(swatches, 'text')
+  const accent = swatch(swatches, 'accent')
+  return (
+    <div
+      aria-hidden
+      className={
+        large
+          ? 'tw:flex tw:flex-col tw:gap-4 tw:rounded-lg'
+          : 'tw:flex tw:items-center tw:justify-between tw:gap-3 tw:rounded-lg'
+      }
+      style={{
+        background: swatch(swatches, 'background'),
+        boxShadow: `inset 0 0 0 1px ${swatch(swatches, 'border') ?? T.borderLight}`,
+        padding: large ? '20px 20px' : '10px 14px',
+      }}
+    >
+      <span className="tw:flex tw:min-w-0 tw:flex-col tw:gap-1">
+        <span
+          style={{
+            fontFamily: swatch(swatches, 'font_heading'),
+            fontSize: large ? 28 : 22,
+            lineHeight: 1.1,
+            color: text,
+          }}
+        >
+          Aa
+        </span>
+        {large && (
+          <span
+            className="tw:truncate"
+            style={{
+              fontFamily: swatch(swatches, 'font_body'),
+              fontSize: 14,
+              color: swatch(swatches, 'muted') ?? text,
+            }}
+          >
+            The quick brown fox jumps over the lazy dog
+          </span>
+        )}
+      </span>
+      <span className="tw:flex tw:shrink-0 tw:items-center tw:gap-1.5">
+        {palette(swatches).map((colour) => (
+          <span
+            key={colour}
+            style={{
+              width: large ? 20 : 14,
+              height: large ? 20 : 14,
+              borderRadius: '50%',
+              background: colour,
+            }}
+          />
+        ))}
+        {large && accent && (
+          <span
+            className="tw:ml-2 tw:text-xs tw:font-semibold"
+            style={{
+              background: accent,
+              color: swatch(swatches, 'on_accent'),
+              borderRadius: swatch(swatches, 'radius'),
+              fontFamily: swatch(swatches, 'font_body'),
+              padding: '4px 10px',
+            }}
+          >
+            Button
+          </span>
+        )}
+      </span>
+    </div>
+  )
 }
 
 export function matchesDesignSystem(row: DesignSystemRow, q: string | undefined): boolean {
@@ -86,6 +200,21 @@ function DesignSystemCard({
   const { label, title } = dateText(row.updated_at)
   return (
     <div className="tw:flex tw:h-full tw:flex-col tw:gap-2">
+      {row.swatches ? (
+        <Specimen swatches={row.swatches} />
+      ) : (
+        <div
+          className="tw:flex tw:items-center tw:rounded-lg tw:text-xs"
+          style={{
+            background: T.surfaceDim,
+            color: T.textMuted,
+            padding: '10px 14px',
+            minHeight: 46,
+          }}
+        >
+          No preview until its first version
+        </div>
+      )}
       <div className="tw:flex tw:items-start tw:justify-between tw:gap-3">
         <h3 className="tw:min-w-0 tw:text-base tw:font-semibold" style={{ margin: 0 }}>
           <a
@@ -138,13 +267,14 @@ export function DesignSystemsList({
   onNew: () => void
   onClearSearch: () => void
 }) {
+  useDesignSystemFonts(rows.flatMap((row) => row.font_links ?? []))
   if (state === 'ready' && rows.length === 0)
     return searching ? (
       <StateView
         state="nothing_found"
         message="No design system matches this search."
         action={
-          <Button type="button" variant="outline" size="small" onClick={onClearSearch}>
+          <Button type="button" variant="secondary" size="small" onClick={onClearSearch}>
             Clear search
           </Button>
         }
@@ -199,6 +329,7 @@ export function DesignSystemDetails({
   onClose: () => void
   onUse: (row: DesignSystemRow) => void
 }) {
+  useDesignSystemFonts(row.font_links ?? [])
   const { label, title } = dateText(row.updated_at)
   const published = Boolean(row.head_version)
   return (
@@ -245,12 +376,13 @@ export function DesignSystemDetails({
             {row.description}
           </p>
         )}
+        {row.swatches && <Specimen swatches={row.swatches} large />}
       </div>
       {published ? (
         <section className="tw:flex tw:flex-col tw:gap-3" aria-label="Use it">
           <AgentPrompt prompt={designSystemChatPrompt(row)} />
           <span className="tw:flex tw:flex-wrap tw:items-center tw:gap-3">
-            <Button type="button" variant="outline" size="small" onClick={() => onUse(row)}>
+            <Button type="button" variant="secondary" size="small" onClick={() => onUse(row)}>
               Use in new artifact
             </Button>
             <span className="tw:text-xs" style={{ color: T.textMuted }}>
@@ -280,6 +412,22 @@ export function DesignSystemDetails({
             <dt style={{ color: T.textMuted }}>Owner</dt>
             <dd className="tw:truncate" style={{ color: T.text, margin: 0 }}>
               {row.owner_email}
+            </dd>
+          </>
+        )}
+        {fontName(row.swatches ? swatch(row.swatches, 'font_heading') : undefined) && (
+          <>
+            <dt style={{ color: T.textMuted }}>Headings</dt>
+            <dd style={{ color: T.text, margin: 0 }}>
+              {fontName(swatch(row.swatches ?? {}, 'font_heading'))}
+            </dd>
+          </>
+        )}
+        {fontName(row.swatches ? swatch(row.swatches, 'font_body') : undefined) && (
+          <>
+            <dt style={{ color: T.textMuted }}>Body text</dt>
+            <dd style={{ color: T.text, margin: 0 }}>
+              {fontName(swatch(row.swatches ?? {}, 'font_body'))}
             </dd>
           </>
         )}
@@ -337,7 +485,7 @@ export function NewDesignSystemPanel({
       subtitle={`A design system is best built with an AI agent: Claude Code, Codex or the ${instanceName} chat. Give it your brand guidelines or your codebase and it drafts the tokens and components.`}
       footer={
         <span className="tw:flex tw:justify-end tw:gap-2">
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+          <Button type="button" variant="invisible" onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
           <Button

@@ -103,7 +103,7 @@
     --ds-info-ink: #1c3994;
     --ds-info-line: #4f7cf2;
     --ds-warn-bg: #fff8e6;
-    --ds-warn-ink: #6e4d00;
+    --ds-warn-ink: #b45309;
     --ds-warn-line: #f5c84b;
 
     /* Elevation — navy-tinted shadow stack. Matches the deep-navy
@@ -202,6 +202,7 @@
     --ds-accent-warn-bg:    var(--ds-warn-bg);
     --ds-accent-warn-ink:   var(--ds-warn-ink);
     --ds-accent-warn-line:  var(--ds-warn-line);
+    --ds-accent-warn-icon:  #d47206;
 
     --ds-accent-success-bg:    #dcfce7;
     --ds-accent-success-ink:   #166534;
@@ -626,11 +627,12 @@
     --ds-info-ink: #075985;
     --ds-info-line: #7dd3fc;
     --ds-warn-bg: #fff7e8;
-    --ds-warn-ink: #a16207;
+    --ds-warn-ink: #b45309;
     --ds-warn-line: #f6dfb4;
     --ds-accent-warn-bg: #fff7e8;
-    --ds-accent-warn-ink: #a16207;
+    --ds-accent-warn-ink: #b45309;
     --ds-accent-warn-line: #f6dfb4;
+    --ds-accent-warn-icon: #d47206;
     --ds-accent-success-bg: #e6f6f4;
     --ds-accent-success-ink: #0f766e;
     --ds-accent-success-line: #b7e3de;
@@ -830,6 +832,7 @@
     --ds-accent-warn-bg:    rgba(245, 200, 75, 0.18);
     --ds-accent-warn-ink:   #ffd970;
     --ds-accent-warn-line:  #f5c84b;
+    --ds-accent-warn-icon:  #f5c84b;
 
     /* Support desk identity (see :root). Only -ink changes: -soft and -line
        re-derive against this theme's surface. */

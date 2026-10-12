@@ -354,7 +354,6 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-primary-ink);
 }
 
-html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-danger,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-required {
     background: var(--ds-surface);
@@ -362,9 +361,15 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
     color: var(--ds-text-secondary);
 }
 
+html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary {
+    background: color-mix(in srgb, var(--ds-primary) 10%, transparent);
+    border: 1px solid transparent;
+    color: var(--ds-primary);
+}
+
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-secondary:hover {
-    border-color: var(--ds-text-muted);
-    color: var(--ds-text-primary);
+    background: color-mix(in srgb, var(--ds-primary) 16%, transparent);
+    color: var(--ds-primary-dark, var(--ds-primary));
 }
 
 /* Destructive actions commit to danger on hover, not on load — the

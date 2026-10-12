@@ -29,12 +29,12 @@ import json
 import logging
 import os
 import re
-from html.parser import HTMLParser
-from urllib.parse import urlsplit
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Final
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -43,7 +43,6 @@ from markupsafe import Markup, escape
 from starlette.routing import compile_path
 
 from app.auth.access import require_admin, wallet_page_visible, wallet_settings_visible
-
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
 from app.instance_config import (
@@ -107,6 +106,18 @@ def _chat_user_memory_available() -> bool:
     return chat_user_memory_available()
 
 
+def _corporate_memory_available() -> bool:
+    from src.corporate_memory.delivery import delivery_enabled
+
+    return delivery_enabled()
+
+
+def _memory_reviewer_visible(user: dict[str, Any]) -> bool:
+    from src.corporate_memory.curation import memory_reviewer_visible
+
+    return memory_reviewer_visible(user)
+
+
 def _artifacts_available() -> bool:
     from src.repositories import use_pg
 
@@ -135,6 +146,7 @@ GUARDS: dict[str, Callable[[], bool]] = {
     "mcp_connector_ui": get_mcp_connector_ui_enabled,
     "metric_governance": get_metric_governance_enabled,
     "news": get_news_enabled,
+    "corporate_memory_v2": _corporate_memory_available,
 }
 REQUEST_GUARDS: dict[str, Callable[[Request, dict[str, Any] | None], bool]] = {
     "chat": _chat_page_available,
@@ -144,6 +156,7 @@ ACCESS: dict[str, Callable[[dict[str, Any]], bool]] = {
     "wallet": wallet_page_visible,
     "wallet_settings": wallet_settings_visible,
     "user_memory": _user_memory_page_visible,
+    "memory_reviewer": _memory_reviewer_visible,
 }
 CHROMES: Final = frozenset({"admin", "app", "bare"})
 def _data_apps_library_redirect(user: dict[str, Any] | None) -> str | None:
@@ -435,6 +448,25 @@ def _metric_exists(metric_id: str, user: dict[str, Any]) -> bool:
     return False
 
 
+def _certified_query_readable(_: str, ref: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
+    from contextlib import contextmanager
+
+    from app.api.certified_queries import _find, _Reach
+    from app.auth.dependencies import _get_db
+    from src.repositories import RequiresPostgresBackend
+
+    try:
+        with contextmanager(_get_db)() as conn:
+            found = _find(ref)
+            return found is not None and _Reach(user, conn).readable(found["sql"])
+    except RequiresPostgresBackend:
+        return False
+
+
+def _certified_query_exists(ref: str, user: dict[str, Any]) -> bool:
+    return False
+
+
 def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], query: Mapping[str, str]) -> bool:
     from contextlib import contextmanager
 
@@ -447,6 +479,34 @@ def _semantic_object_exists(slug: str, object_id: str, user: dict[str, Any], que
         except SemanticObjectNotFound:
             return False
     return True
+
+
+def _memory_proposal_exists(proposal_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import improvement_proposals_repo
+
+    return improvement_proposals_repo().get(proposal_id) is not None
+
+
+def _memory_proposal_denied(proposal_id: str, user: dict[str, Any]) -> str | None:
+    from src.corporate_memory.curation import curated_domain_ids, sees_proposal
+    from src.repositories import improvement_proposals_repo
+
+    row = improvement_proposals_repo().get(proposal_id)
+    return None if row is not None and sees_proposal(curated_domain_ids(user), row) else "not_a_curator"
+
+
+def _memory_item_exists(item_id: str, user: dict[str, Any]) -> bool:
+    from src.repositories import memory_items_repo
+
+    return memory_items_repo().get(item_id) is not None
+
+
+def _memory_item_denied(item_id: str, user: dict[str, Any]) -> str | None:
+    from src.corporate_memory.curation import curated_domain_ids, sees_domains
+    from src.repositories import memory_items_repo
+
+    row = memory_items_repo().get(item_id)
+    return None if row is not None and sees_domains(curated_domain_ids(user), row["domain_ids"]) else "not_a_curator"
 
 
 ENTITIES: dict[str, EntityLookup] = {
@@ -469,9 +529,18 @@ ENTITIES: dict[str, EntityLookup] = {
         exists_for_query=_semantic_model_readable,
     ),
     "metric": EntityLookup(exists=_metric_exists, not_found="metric_not_found", splat_exists=_metric_readable),
+    "certified_query": EntityLookup(
+        exists=_certified_query_exists,
+        not_found="certified_query_not_found",
+        splat_exists=_certified_query_readable,
+    ),
     "data_app": EntityLookup(exists=_data_app_exists, not_found="data_app_not_found", denied=_data_app_denied),
     "doc_page": EntityLookup(exists=_doc_page_exists, not_found="Documentation page not found"),
     "recipe_by_slug": EntityLookup(exists=_recipe_slug_exists, not_found="recipe_not_found"),
+    "memory_proposal": EntityLookup(
+        exists=_memory_proposal_exists, not_found="proposal_not_found", denied=_memory_proposal_denied
+    ),
+    "memory_item": EntityLookup(exists=_memory_item_exists, not_found="item_not_found", denied=_memory_item_denied),
 }
 
 
