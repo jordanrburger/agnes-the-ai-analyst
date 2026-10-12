@@ -579,6 +579,9 @@ def seeded_app_both_fresh(state_backend, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+_INSTALLED_V2_REPLACEMENTS: dict[str, object] = {}
+
+
 @pytest.fixture
 def cli_client_both(seeded_app_both, monkeypatch):
     """CliRunner whose HTTP calls go to the in-process TestClient app.
@@ -700,8 +703,14 @@ def cli_client_both(seeded_app_both, monkeypatch):
     for _mod_name, _mod in list(_sys.modules.items()):
         if _mod_name.startswith("cli.commands.") and _mod is not None:
             for _attr, _replacement in _cmd_patches.items():
-                if getattr(_mod, _attr, None) is _v2_originals[_attr]:
+                _bound = getattr(_mod, _attr, None)
+                if _bound is _v2_originals[_attr] or (
+                    _bound is not None and _bound is _INSTALLED_V2_REPLACEMENTS.get(_attr)
+                ):
                     monkeypatch.setattr(_mod, _attr, _replacement)
+
+    for _attr, _replacement in _cmd_patches.items():
+        _INSTALLED_V2_REPLACEMENTS[_attr] = _replacement
 
     runner = CliRunner()
 
