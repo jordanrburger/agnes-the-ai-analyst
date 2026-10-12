@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -9,6 +10,13 @@ import sqlalchemy as sa
 from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _dated_line(note_id: str, content: str, text: str) -> bool:
+    return (
+        re.search(rf"^- \[{re.escape(note_id)}\] \(\d{{4}}-\d{{2}}-\d{{2}}\) {re.escape(content)}$", text, re.MULTILINE)
+        is not None
+    )
 
 
 @pytest.fixture
@@ -119,7 +127,9 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
         "a note activated after the conversation started is not loaded into it"
     )
     members = kai_mod._user_memory_members(conversation(), agent)
-    assert f"- [{proposed['id']}] Report volumes in hectolitres.".encode() in members[".claude/rules/agnes_memory.md"]
+    assert _dated_line(
+        proposed["id"], "Report volumes in hectolitres.", members[".claude/rules/agnes_memory.md"].decode()
+    )
 
     second = conversation()
     replacing = um.remember_from_chat(
@@ -148,7 +158,7 @@ def test_propose_approve_replace_and_the_next_conversations_workspace(memory_wor
 
     agent_memories_repo().approve(replacing["id"])
     text = kai_mod._user_memory_members(conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert f"- [{replacing['id']}] Report volumes in litres." in text and "hectolitres" not in text
+    assert _dated_line(replacing["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
     quiet = conversation(memory_off=True)
     assert um.remember_from_chat(bearer(quiet), content="x") == {"ok": False, "code": "memory_off_for_session"}
@@ -181,7 +191,7 @@ def test_an_auto_mode_replacement_retires_the_replaced_note(memory_world):
     assert result["message"].startswith("Saved.")
     assert agent_memories_repo().get("old1")["status"] == "archived"
     text = kai_mod._user_memory_members(memory_world.conversation(), agent)[".claude/rules/agnes_memory.md"].decode()
-    assert f"- [{result['id']}] Report volumes in litres." in text and "hectolitres" not in text
+    assert _dated_line(result["id"], "Report volumes in litres.", text) and "hectolitres" not in text
 
 
 def _agent_and_note(note_id: str = "old1"):
