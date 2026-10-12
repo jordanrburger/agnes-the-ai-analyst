@@ -2289,6 +2289,21 @@ def test_mcp_redirect_allowlist_is_live_editable(seeded_app):
         assert response.json()["sections"]["mcp"]["oauth_redirect_uri_allowlist"] == allowlist
 
 
+def test_saving_the_default_redirect_allowlist_keeps_inheriting_it(seeded_app):
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    client = seeded_app["client"]
+    auth = _auth(seeded_app["admin_token"])
+    response = client.post(
+        "/api/admin/server-config",
+        json={"sections": {"mcp": {"oauth_redirect_uri_allowlist": list(MCP_OAUTH_REDIRECT_URI_DEFAULTS)}}},
+        headers=auth,
+    )
+    assert response.status_code == 200, response.text
+    stored = yaml.safe_load((seeded_app["env"]["data_dir"] / "state" / "instance.yaml").read_text()) or {}
+    assert (stored.get("mcp") or {}).get("oauth_redirect_uri_allowlist") is None
+
+
 @pytest.mark.parametrize(
     ("value", "expected"),
     [

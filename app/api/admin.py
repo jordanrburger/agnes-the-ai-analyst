@@ -1634,6 +1634,19 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         )
 
 
+def _inherit_default_mcp_redirect_allowlist(sections: dict[str, dict[str, Any]]) -> None:
+    from app.instance_config import MCP_OAUTH_REDIRECT_URI_DEFAULTS
+
+    patch = sections.get("mcp")
+    if not isinstance(patch, dict):
+        return
+    value = patch.get("oauth_redirect_uri_allowlist")
+    if isinstance(value, list) and [item.strip() for item in value if isinstance(item, str)] == list(
+        MCP_OAUTH_REDIRECT_URI_DEFAULTS
+    ):
+        patch["oauth_redirect_uri_allowlist"] = None
+
+
 def _validate_data_apps_section(sections: dict[str, dict[str, Any]]) -> None:
     patch = sections.get("data_apps")
     if patch is None:
@@ -7481,6 +7494,7 @@ def update_server_config(
     # through. After the scrub the sentinel key is gone, so the merge with the
     # current overlay sees the real stored value (Devin review on #1288).
     _validate_auth_providers_in_patch(scrubbed_sections)
+    _inherit_default_mcp_redirect_allowlist(scrubbed_sections)
 
     # A `*_env` field names a server environment variable; refuse one whose
     # reader would not resolve it, so the pair (name, destination host) this

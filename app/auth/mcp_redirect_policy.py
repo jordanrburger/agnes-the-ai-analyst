@@ -37,6 +37,8 @@ def mcp_redirect_uri_allowed_by_allowlist(uri: str, allowlist: list[str]) -> boo
                     continue
                 if target.scheme != allowed.scheme or host.lower() != (allowed.hostname or "").lower():
                     continue
+                if allowed.query and target.query != allowed.query:
+                    continue
                 if (port if port is not None else defaults.get(target.scheme)) != (
                     allowed_port if allowed_port is not None else defaults.get(allowed.scheme)
                 ):

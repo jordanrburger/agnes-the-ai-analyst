@@ -73,3 +73,9 @@ def test_redirect_allowlist_matching(uri, entry, allowed):
 def test_prefix_entry_refuses_dot_segments_and_encoded_separators(uri):
     allowlist = ["https://chatgpt.com/connector/oauth/", "cursor://anysphere.cursor-mcp/oauth/"]
     assert not mcp_redirect_uri_allowed_by_allowlist(uri, allowlist)
+
+
+def test_entry_with_query_requires_the_same_query():
+    allowlist = ["https://client.example/cb?tenant=a"]
+    assert mcp_redirect_uri_allowed_by_allowlist("https://client.example/cb?tenant=a", allowlist)
+    assert not mcp_redirect_uri_allowed_by_allowlist("https://client.example/cb?tenant=b", allowlist)
