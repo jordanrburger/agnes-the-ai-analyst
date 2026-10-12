@@ -1,7 +1,7 @@
 """memory audience group ids: rewrite group:<name> audiences on memory revisions and proposals to group:<id>
 
-Revision ID: 0275_memory_audience_group_ids
-Revises: 0272_memory_open_questions
+Revision ID: 0274_memory_audience_group_ids
+Revises: 0273_memory_rechecks
 Create Date: 2026-10-12
 """
 
@@ -13,8 +13,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0275_memory_audience_group_ids"
-down_revision: str | Sequence[str] | None = "0272_memory_open_questions"
+revision: str = "0274_memory_audience_group_ids"
+down_revision: str | Sequence[str] | None = "0273_memory_rechecks"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
