@@ -140,13 +140,13 @@ A size check in `scripts/verify_syncmap.py` fails a diff that adds net lines to 
 N1–N9 were decided by the product owner on 2026-10-11 (design §0.1). Their common rule: SharePoint behaves as tables
 do today; where that is wider than the data's own rules, the risk is tracked for both sources in #4063 (Security: data
 access wider than the data's own rules (owner-run triggers and bound Slack channels, admin bypass)), and no slice
-builds a SharePoint-only restriction for it. O2–O4 are still open; the plan follows the design's recommendation, and
-a different answer changes only the slice named.
+builds a SharePoint-only restriction for it. O2 was decided on 2026-10-12. O3 and O4 are still open; the plan follows the design's recommendation, and a
+different answer changes only the slice named.
 
 | Decision | Built | Slice |
 |---|---|---|
 | O1 existence | (b), decided 2026-10-10 | 4 |
-| O2 consent | full control for the first customer; read-only works too (two cursors keep content fresh) | 5 |
+| O2 consent | (c), decided 2026-10-12: read-only `Sites.Selected` (site role `read`) on Graph and SharePoint, because the customer will not grant full control; folder, library and web permission changes take the `410` path, and two cursors keep content fresh | 5 |
 | O3 store owner | (b): the source-native spec owns the generic shape; this plan builds the SharePoint tables it describes | 2 |
 | O4 Folder Reindex | (a) with the three gaps closed as design §0.1 says | 7 |
 | N1 redeemed organization links | grant nothing; the connection page counts files with redeemed links and their redeemers; one log line per such entry (site id, drive id, item id, permission id, link scope, redeemers' ids) | 2 |
@@ -552,7 +552,7 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
 
 1. Slice 0 as soon as it is merged (no setting).
 2. Slices 1 and 2 deployed; `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
-   status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent: Graph full control (or read-only, O2), `GroupMember.Read.All`,
+   status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent: Graph and SharePoint `Sites.Selected` with site role `read` (O2), `GroupMember.Read.All`,
    `User.Read.All`, SharePoint REST with a certificate: `Sites.Read.All`, or SharePoint-API
    `Sites.Selected` with a per-site grant (design §6: role `read` is enough, `fullcontrol` also reads groups with
    hidden membership).
