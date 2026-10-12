@@ -19,7 +19,7 @@ type ActivitySearch = { days?: number; view?: RecordView; rhythm?: RhythmMetric 
 export const Route = createFileRoute('/me/activity')({
   validateSearch: (raw: Record<string, unknown>): ActivitySearch => {
     const days = Number(raw.days)
-    const asked = String(raw.view ?? raw.tab ?? '')
+    const asked = String(raw.view || raw.tab || '')
       .trim()
       .toLowerCase()
     const view = RECORD_VIEWS.find((choice) => choice === (VIEW_ALIASES[asked] ?? asked))
