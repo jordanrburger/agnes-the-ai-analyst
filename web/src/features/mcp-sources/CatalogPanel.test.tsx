@@ -675,9 +675,9 @@ describe('connecting a server that signs each person in with OAuth', () => {
     await openForm('Linear')
     await click('Set up sign-in')
     await screen.findByText('Linear is set up')
-    expect(screen.getByRole('button', { name: 'Redirect URL to add' })).toHaveTextContent(
-      'https://agnes.example/api/mcp/oauth-client/callback',
-    )
+    expect(
+      screen.getByText('https://agnes.example/api/mcp/oauth-client/callback'),
+    ).toBeInTheDocument()
   })
 
   it('can be left for later, keeping the registration', async () => {

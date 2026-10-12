@@ -541,6 +541,7 @@ def _serialize_oauth_client(row: dict[str, Any]) -> dict[str, Any]:
         "token_endpoint": row.get("token_endpoint"),
         "scopes": row.get("scopes"),
         "google_sign_in_client": uses_sign_in_client(row),
+        "redirect_uri": _oauth_redirect_uri_if_configured(),
         "created_at": row["created_at"].isoformat() if row.get("created_at") else None,
         "updated_at": row["updated_at"].isoformat() if row.get("updated_at") else None,
     }
@@ -1856,6 +1857,13 @@ def _refuse_materialize_on_oauth_source(src: dict[str, Any], mode: str | None) -
         )
 
 
+def _oauth_redirect_uri_if_configured() -> str | None:
+    from app.instance_config import get_public_url
+
+    base = get_public_url()
+    return f"{base}/api/mcp/oauth-client/callback" if base else None
+
+
 def _oauth_redirect_uri() -> str:
     """``{server_url}/api/mcp/oauth-client/callback`` — the outbound
     client's callback path, deliberately distinct from the inbound issuer's
@@ -2127,9 +2135,7 @@ async def register_oauth_client(
         },
     )
     fresh = clients_repo.get(source_id)
-    if not fresh:
-        return {"source_id": source_id}
-    return {**_serialize_oauth_client(fresh), "redirect_uri": redirect_uri}
+    return _serialize_oauth_client(fresh) if fresh else {"source_id": source_id}
 
 
 @router.put(

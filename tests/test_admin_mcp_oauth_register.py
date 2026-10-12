@@ -235,17 +235,20 @@ _GOOGLE_AS_METADATA = {
     "code_challenge_methods_supported": ["plain", "S256"],
     "token_endpoint_auth_methods_supported": ["client_secret_post", "client_secret_basic"],
 }
-_GOOGLE_SCOPES = ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"]
+_GOOGLE_SCOPES = [
+    "https://www.googleapis.com/auth/calendar.readonly",
+    "https://www.googleapis.com/auth/calendar.events",
+]
 
 
-def _patch_google_discovery(monkeypatch):
+def _patch_google_discovery(monkeypatch, as_metadata=_GOOGLE_AS_METADATA):
     import connectors.mcp.oauth_client as oc
 
     async def _fake_discover_pr(source_url, *, client):
         return {"authorization_servers": ["https://accounts.google.com/"], "scopes_supported": _GOOGLE_SCOPES}
 
     async def _fake_discover_as(issuer, *, client):
-        return _GOOGLE_AS_METADATA
+        return as_metadata
 
     monkeypatch.setattr(oc, "discover_protected_resource_metadata", _fake_discover_pr)
     monkeypatch.setattr(oc, "discover_as_metadata", _fake_discover_as)
@@ -276,12 +279,23 @@ def test_register_google_resource_uses_the_instance_google_sign_in_client(seeded
     assert client_secret_for(row) == "rotated-secret"
 
 
-def test_register_non_google_resource_never_borrows_the_google_sign_in_client(seeded_app, monkeypatch):
+@pytest.mark.parametrize(
+    "url, as_metadata",
+    [
+        ("https://mcp.example.com/mcp", _GOOGLE_AS_METADATA),
+        (
+            "https://calendarmcp.googleapis.com/mcp/v1",
+            {**_GOOGLE_AS_METADATA, "token_endpoint": "https://token.example.com/token"},
+        ),
+    ],
+    ids=["foreign_resource", "foreign_token_endpoint"],
+)
+def test_register_never_lends_the_google_sign_in_client_outside_google(seeded_app, monkeypatch, url, as_metadata):
     monkeypatch.setenv("PUBLIC_URL", "https://agnes.example.com")
     monkeypatch.setenv("GOOGLE_CLIENT_ID", "signin-client.apps.googleusercontent.com")
     monkeypatch.setenv("GOOGLE_CLIENT_SECRET", "signin-secret")
-    source_id = _seed_oauth_source("src_fake_google", url="https://mcp.example.com/mcp")
-    _patch_google_discovery(monkeypatch)
+    source_id = _seed_oauth_source("src_fake_google", url=url)
+    _patch_google_discovery(monkeypatch, as_metadata)
 
     r = seeded_app["client"].post(f"/api/admin/mcp-sources/{source_id}/oauth/register", headers=_hdr(seeded_app))
     assert r.status_code == 502
