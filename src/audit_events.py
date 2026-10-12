@@ -840,6 +840,11 @@ CATALOG: dict[str, AuditEvent] = {
     "mcp.passthrough_call": AuditEvent(
         "mcp.passthrough_call", "read", "A passthrough MCP tool call was forwarded to its upstream source."
     ),
+    "broker_action_mode_path_rejected": AuditEvent(
+        "broker_action_mode_path_rejected",
+        "system",
+        "A sandbox in action mode asked the broker for a path outside the MCP passthrough tools and was refused.",
+    ),
     "mcp.passthrough_denied": AuditEvent(
         "mcp.passthrough_denied", "system", "A passthrough MCP tool call was denied by grant/mutating/rate-limit gate."
     ),

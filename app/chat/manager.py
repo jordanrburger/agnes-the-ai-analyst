@@ -3906,9 +3906,13 @@ class ChatManager:
             self._audit_companion_denied(session, refused.reason, stage=stage)
             raise
 
-    def _prepare_action_session_dir(self, session: ChatSession) -> Path:
+    def _prepare_action_session_dir(self, session: ChatSession, *, reuse: bool = False) -> Path:
         require_enforcing_provider(self._provider)
         validate_action_session(session)
+        if reuse:
+            existing = self._workdir_mgr.existing_action_session_dir(session.id)
+            if existing is not None:
+                return existing
         return self._workdir_mgr.prepare_action_session_dir(session.id, ACTION_MODE_CLAUDE_MD)
 
     async def _prepare_companion_respawn(self, session: ChatSession, live: LiveSession, *, stage: str) -> Path | None:
@@ -4910,7 +4914,7 @@ class ChatManager:
             session_dir = self._workdir_mgr.prepare_ephemeral_session_dir(session.id, emails, inter)
         elif is_action_mode_session(session):
             emails = []
-            session_dir = self._prepare_action_session_dir(session)
+            session_dir = self._prepare_action_session_dir(session, reuse=True)
         else:
             emails = []
             self._workdir_mgr.ensure_user_workdir(session.user_email)

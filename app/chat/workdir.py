@@ -1189,6 +1189,11 @@ class WorkdirManager:
                     shutil.copytree(src, root / ".claude" / "skills" / plug, dirs_exist_ok=True)
         return root
 
+    def existing_action_session_dir(self, chat_id: str) -> Path | None:
+        _contained_session_dir(self._data_dir / "action_sessions", chat_id)
+        root = self._data_dir / "action_sessions" / chat_id
+        return root if root.is_dir() and not root.is_symlink() else None
+
     def prepare_action_session_dir(self, chat_id: str, claude_md: str) -> Path:
         import shutil
 

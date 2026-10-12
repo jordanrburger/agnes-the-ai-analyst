@@ -546,6 +546,16 @@ def agent_sign_ins(
         typer.echo(f"  {source_id}: {_SIGN_IN_MODE_TEXT.get(mode, mode)}")
 
 
+def _scalar(raw: str):
+    import json
+
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return raw
+    return parsed if isinstance(parsed, (str, int, float, bool)) else raw
+
+
 @agent_app.command("action-policy")
 def agent_action_policy(
     slug: str = typer.Argument(..., help="Agent slug"),
@@ -560,6 +570,9 @@ def agent_action_policy(
 ):
     """Show or set which MCP tools this agent may call in an action, and which argument values it may use."""
     row = _resolve_agent(slug)
+    if clear and (tool or fixed or allowed):
+        typer.echo("--clear cannot be combined with --tool, --fixed or --allowed.", err=True)
+        raise typer.Exit(2)
     if clear or tool or fixed or allowed:
         policy: dict = {} if clear else {t: {} for t in tool}
         for option, key, split in ((fixed, "fixed", False), (allowed, "allowed", True)):
@@ -569,7 +582,9 @@ def agent_action_policy(
                 if not tool_id or not arg or not value:
                     typer.echo(f"Expected TOOL_ID:ARG=VALUE, got {item!r}", err=True)
                     raise typer.Exit(2)
-                policy.setdefault(tool_id, {})[arg] = {key: value.split(",") if split else value}
+                policy.setdefault(tool_id, {})[arg] = {
+                    key: [_scalar(v) for v in value.split(",")] if split else _scalar(value)
+                }
         resp = api_put(f"/api/v1/agents/{row['id']}", json={"action_policy": policy})
         if resp.status_code != 200:
             _fail(resp)

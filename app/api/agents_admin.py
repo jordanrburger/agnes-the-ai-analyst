@@ -656,7 +656,9 @@ def _action_policies_by_agent(agent_ids: list[str]) -> dict[str, dict[str, dict[
         return {}
 
 
-def _validated_action_policy(requested: dict[str, Any] | None, *, is_default: bool = False) -> dict[str, Any] | None:
+def _validated_action_policy(
+    requested: dict[str, Any] | None, *, is_default: bool = False, warnings: list[str] | None = None
+) -> dict[str, Any] | None:
     if requested is None:
         return None
     from src.agent_action_policy import InvalidActionPolicy, validate_policy
@@ -675,12 +677,29 @@ def _validated_action_policy(requested: dict[str, Any] | None, *, is_default: bo
     from src.repositories.tool_registry import PASSTHROUGH
 
     unknown = []
+    tools = {}
     for tool_id in policy:
         tool = tool_registry_repo().get(tool_id)
         if tool is None or tool.get("mode") != PASSTHROUGH or not tool.get("enabled", True):
             unknown.append(tool_id)
+        else:
+            tools[tool_id] = tool
     if unknown:
         raise _err(400, "unknown_action_tool", f"not an enabled passthrough tool: {sorted(unknown)}")
+    for tool_id, constraints in policy.items():
+        schema = tools[tool_id].get("input_schema")
+        properties = schema.get("properties") if isinstance(schema, dict) else None
+        if not isinstance(properties, dict) or not properties:
+            if constraints and warnings is not None:
+                warnings.append(f"{tool_id}: the tool publishes no argument schema, so its constraints were not checked")
+            continue
+        bad = sorted(set(constraints) - set(properties))
+        if bad:
+            raise _err(
+                422,
+                "unknown_action_argument",
+                f"{tool_id} has no argument(s) {bad}; valid arguments: {sorted(properties)}",
+            )
     return policy
 
 
@@ -1141,8 +1160,9 @@ async def update_agent(
     # request model without a matching _UPDATABLE_FIELDS entry fails loudly
     # instead of silently reaching `agents_repo().update()`.
     sign_in_modes = _validated_sign_in_modes(updates.pop("sign_in_modes", None))
+    action_policy_warnings: list[str] = []
     action_policy = _validated_action_policy(
-        updates.pop("action_policy", None), is_default=bool(before.get("is_default"))
+        updates.pop("action_policy", None), is_default=bool(before.get("is_default")), warnings=action_policy_warnings
     )
     bad = set(updates) - _UPDATABLE_FIELDS
     if bad:
@@ -1268,6 +1288,8 @@ async def update_agent(
 
     auth = build_auth_context(user, conn=conn)
     out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    if action_policy_warnings:
+        out["action_policy_warnings"] = action_policy_warnings
     _attach_sharing(out, user, auth)
     return out
 

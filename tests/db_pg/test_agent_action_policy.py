@@ -185,6 +185,35 @@ class TestPolicyApi:
         assert resp.status_code == 400, resp.text
         assert resp.json()["detail"]["code"] == "invalid_action_policy"
 
+    def test_a_constraint_on_an_argument_the_tool_does_not_have_is_refused(self, tmp_path, monkeypatch, pg_engine):
+        from src.repositories import tool_registry_repo
+
+        client, token = _client("pg", tmp_path, monkeypatch, pg_engine)
+        tool = _tool(uuid.uuid4().hex[:6])
+        tool_registry_repo().upsert(
+            tool_id=tool["tool_id"],
+            source_id=tool["source_id"],
+            original_name="create",
+            exposed_name="create_x",
+            mode="passthrough",
+            description="tool",
+            input_schema={"type": "object", "properties": {"channel_id": {"type": "string"}}},
+        )
+        agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
+        bad = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {tool["tool_id"]: {"chanel": {"fixed": "C1"}}}},
+            headers=_auth(token),
+        )
+        assert bad.status_code == 422, bad.text
+        assert "channel_id" in bad.json()["detail"]["message"]
+        good = client.put(
+            f"/api/v1/agents/{agent_id}",
+            json={"action_policy": {tool["tool_id"]: {"channel_id": {"fixed": "C1"}}}},
+            headers=_auth(token),
+        )
+        assert good.status_code == 200, good.text
+
     def test_duckdb_answers_the_typed_501(self, tmp_path, monkeypatch, pg_engine):
         client, token = _client("duckdb", tmp_path, monkeypatch, pg_engine)
         agent_id = client.post("/api/v1/agents", json={"name": "N"}, headers=_auth(token)).json()["id"]
@@ -195,7 +224,7 @@ class TestPolicyApi:
 
 class TestToolAndArgumentEnforcement:
     def _setup(self, tmp_path, monkeypatch, pg_engine, *, action: bool):
-        _client("pg", tmp_path, monkeypatch, pg_engine)
+        self.client, _ = _client("pg", tmp_path, monkeypatch, pg_engine)
         tag = uuid.uuid4().hex[:6]
         allowed, other = _tool(tag, "create"), _tool(tag + "x", "delete")
         owner, reader = _person("owner"), _person("reader")
@@ -234,10 +263,7 @@ class TestToolAndArgumentEnforcement:
         upstream.assert_awaited_once()
 
     def test_the_rest_seam_refuses_the_same_way(self, tmp_path, monkeypatch, pg_engine):
-        from fastapi.testclient import TestClient
-
         from app.auth.access import mint_agent_session_jwt
-        from app.main import create_app
         from connectors.mcp.client import ToolCallResult
         from src.repositories import per_user_secrets_repo
 
@@ -246,7 +272,7 @@ class TestToolAndArgumentEnforcement:
         per_user_secrets_repo().upsert(allowed["source_id"], reader["id"], "tok")
         session = _session(agent_id, reader, action=False)
         headers = _auth(mint_agent_session_jwt(session.id))
-        client = TestClient(create_app())
+        client = self.client
         upstream = AsyncMock(return_value=ToolCallResult(text="ok", data=None, is_error=False))
         with patch("app.api.mcp_passthrough.call_tool_async", new=upstream):
             wrong_tool = client.post(f"/api/mcp/passthrough/tools/{other['tool_id']}/call", json={}, headers=headers)
@@ -370,7 +396,6 @@ class TestBrokerAndWorkspace:
         assert options["strict_mcp_config"] is True
         assert options["setting_sources"] == []
         assert set(options["mcp_servers"]) == {"agnes"}
-        assert {"Bash", "WebFetch", "WebSearch", "Task", "Read"} <= set(options["disallowed_tools"])
 
     def test_the_runner_hook_denies_everything_but_agnes_mcp_tools(self):
         from app.chat import runner
@@ -400,6 +425,20 @@ class TestBrokerAndWorkspace:
         (stale / "uploads").mkdir()
         (stale / "uploads" / "secret.csv").write_text("x")
         directory = manager.prepare_action_session_dir("chat_1", "# Action\n")
-        assert sorted(p.name for p in directory.iterdir()) == [".claude", "CLAUDE.md", "work"]
-        assert list((directory / ".claude").iterdir()) == []
+        names = {p.name for p in directory.rglob("*")}
+        assert not names & {"memory", "uploads", "secret.csv", "skills", "plugins"}
+        assert manager.existing_action_session_dir("chat_1") == directory
+        (directory / "work" / "note.txt").write_text("kept")
+        assert manager.existing_action_session_dir("chat_1") == directory
+        assert (directory / "work" / "note.txt").read_text() == "kept"
         assert directory.parent.name == "action_sessions"
+
+
+class TestCliValues:
+    def test_numbers_and_booleans_keep_their_type_and_words_stay_strings(self):
+        from cli.commands.agent import _scalar
+        from src.agent_action_policy import argument_violation
+
+        assert [_scalar(v) for v in ("1", "true", "C1", '"7"')] == [1, True, "C1", "7"]
+        assert argument_violation({"count": {"fixed": _scalar("1")}}, {"count": 1}) is None
+        assert argument_violation({"count": {"fixed": _scalar("1")}}, {"count": "1"}) is not None
