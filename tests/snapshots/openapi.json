@@ -1018,6 +1018,306 @@
         "title": "AclSiteGroupMapBody",
         "type": "object"
       },
+      "ActivityCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "count"
+        ],
+        "title": "ActivityCount",
+        "type": "object"
+      },
+      "ActivityDay": {
+        "properties": {
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "prompts": {
+            "title": "Prompts",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "label",
+          "sessions",
+          "prompts"
+        ],
+        "title": "ActivityDay",
+        "type": "object"
+      },
+      "ActivityLeaderboard": {
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "unavailable",
+              "empty",
+              "ready"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "teams": {
+            "items": {
+              "$ref": "#/components/schemas/LeaderboardTeam"
+            },
+            "title": "Teams",
+            "type": "array"
+          },
+          "top_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top Count"
+          }
+        },
+        "required": [
+          "state",
+          "rows",
+          "teams"
+        ],
+        "title": "ActivityLeaderboard",
+        "type": "object"
+      },
+      "ActivityMilestone": {
+        "properties": {
+          "remaining": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remaining"
+          },
+          "state": {
+            "enum": [
+              "reached",
+              "remaining",
+              "too_far"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "threshold": {
+            "title": "Threshold",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "threshold",
+          "state"
+        ],
+        "title": "ActivityMilestone",
+        "type": "object"
+      },
+      "ActivityPrompts": {
+        "properties": {
+          "per_session": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Per Session"
+          },
+          "prompted_sessions": {
+            "title": "Prompted Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "prompted_sessions"
+        ],
+        "title": "ActivityPrompts",
+        "type": "object"
+      },
+      "ActivityStrip": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "daily_available": {
+            "title": "Daily Available",
+            "type": "boolean"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "distinct_resources": {
+            "title": "Distinct Resources",
+            "type": "integer"
+          },
+          "milestones": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityMilestone"
+            },
+            "title": "Milestones",
+            "type": "array"
+          },
+          "pending_sessions": {
+            "title": "Pending Sessions",
+            "type": "integer"
+          },
+          "prompts": {
+            "$ref": "#/components/schemas/ActivityPrompts"
+          },
+          "range_label": {
+            "title": "Range Label",
+            "type": "string"
+          },
+          "resources_sampled": {
+            "title": "Resources Sampled",
+            "type": "boolean"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "tools_explored": {
+            "title": "Tools Explored",
+            "type": "integer"
+          },
+          "tools_per_session": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools Per Session"
+          },
+          "top_resources": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityCount"
+            },
+            "title": "Top Resources",
+            "type": "array"
+          },
+          "top_tools": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityCount"
+            },
+            "title": "Top Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "days",
+          "range_label",
+          "active_days",
+          "sessions",
+          "pending_sessions",
+          "daily",
+          "daily_available",
+          "tools_explored",
+          "top_tools",
+          "top_resources",
+          "distinct_resources",
+          "resources_sampled",
+          "milestones",
+          "prompts"
+        ],
+        "title": "ActivityStrip",
+        "type": "object"
+      },
+      "ActivitySummaryResponse": {
+        "properties": {
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "last_session_upload_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Session Upload At"
+          },
+          "leaderboard": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ActivityLeaderboard"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "period_days_choices": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Period Days Choices",
+            "type": "array"
+          },
+          "strip": {
+            "$ref": "#/components/schemas/ActivityStrip"
+          }
+        },
+        "required": [
+          "days",
+          "period_days_choices",
+          "strip"
+        ],
+        "title": "ActivitySummaryResponse",
+        "type": "object"
+      },
       "AddGrantRequest": {
         "properties": {
           "allow_mutating": {
@@ -11584,6 +11884,34 @@
         "title": "AudienceClassIn",
         "type": "object"
       },
+      "AuditCursor": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "title": "AuditCursor",
+        "type": "object"
+      },
       "AuditEventIn": {
         "properties": {
           "action": {
@@ -11605,6 +11933,92 @@
           "observed_at"
         ],
         "title": "AuditEventIn",
+        "type": "object"
+      },
+      "AuditEventRow": {
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "client_kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Kind"
+          },
+          "duration_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Ms"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "params": {
+            "title": "Params"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "timestamp": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timestamp"
+          }
+        },
+        "title": "AuditEventRow",
         "type": "object"
       },
       "AuditEventsUploadRequest": {
@@ -14845,6 +15259,34 @@
           "reason"
         ],
         "title": "ChatLlmRuntime",
+        "type": "object"
+      },
+      "ChatModel": {
+        "properties": {
+          "current": {
+            "title": "Current",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "seen_at": {
+            "title": "Seen At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "name",
+          "current",
+          "seen_at"
+        ],
+        "title": "ChatModel",
         "type": "object"
       },
       "ChatProbeResult": {
@@ -29920,6 +30362,87 @@
         "title": "LastDeposit",
         "type": "object"
       },
+      "LeaderboardRow": {
+        "properties": {
+          "active_days": {
+            "title": "Active Days",
+            "type": "integer"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "is_me": {
+            "title": "Is Me",
+            "type": "boolean"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "team_label": {
+            "title": "Team Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rank",
+          "display_name",
+          "team_label",
+          "active_days",
+          "sessions",
+          "is_me"
+        ],
+        "title": "LeaderboardRow",
+        "type": "object"
+      },
+      "LeaderboardTeam": {
+        "properties": {
+          "active_members": {
+            "title": "Active Members",
+            "type": "integer"
+          },
+          "avg_active_days": {
+            "title": "Avg Active Days",
+            "type": "number"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "initials": {
+            "title": "Initials",
+            "type": "string"
+          },
+          "members": {
+            "title": "Members",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "participation_pct": {
+            "title": "Participation Pct",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "name",
+          "display_name",
+          "initials",
+          "members",
+          "active_members",
+          "avg_active_days",
+          "participation_pct"
+        ],
+        "title": "LeaderboardTeam",
+        "type": "object"
+      },
       "LedgerEntryView": {
         "properties": {
           "amount_usd": {
@@ -36431,6 +36954,20 @@
               }
             ]
           },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
+          },
           "capabilities": {
             "anyOf": [
               {
@@ -36782,6 +37319,20 @@
                 "type": "null"
               }
             ]
+          },
+          "attention_reasons": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Reasons"
           },
           "capabilities": {
             "anyOf": [
@@ -45617,6 +46168,371 @@
         "title": "SecretsRequest",
         "type": "object"
       },
+      "SelfAuditResponse": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "rows"
+        ],
+        "title": "SelfAuditResponse",
+        "type": "object"
+      },
+      "SelfSessionRow": {
+        "properties": {
+          "active_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Seconds"
+          },
+          "cache_creation_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Creation Tokens"
+          },
+          "cache_read_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Read Tokens"
+          },
+          "download_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Url"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "items_extracted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Extracted"
+          },
+          "mcp_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mcp Calls"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "pipeline_status": {
+            "enum": [
+              "pending",
+              "processed",
+              "extracted"
+            ],
+            "title": "Pipeline Status",
+            "type": "string"
+          },
+          "primary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model"
+          },
+          "processed": {
+            "title": "Processed",
+            "type": "boolean"
+          },
+          "session_file": {
+            "title": "Session File",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "subagent_dispatches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subagent Dispatches"
+          },
+          "tokens_total": {
+            "title": "Tokens Total",
+            "type": "integer"
+          },
+          "tool_calls": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Calls"
+          },
+          "tool_errors": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Errors"
+          },
+          "user_messages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Messages"
+          },
+          "wall_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wall Seconds"
+          }
+        },
+        "required": [
+          "session_file",
+          "tokens_total",
+          "processed",
+          "pipeline_status"
+        ],
+        "title": "SelfSessionRow",
+        "type": "object"
+      },
+      "SelfSessionsResponse": {
+        "properties": {
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/SelfSessionRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "offset",
+          "limit",
+          "rows"
+        ],
+        "title": "SelfSessionsResponse",
+        "type": "object"
+      },
+      "SelfSyncResponse": {
+        "properties": {
+          "last_pull_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Pull At"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuditCursor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/AuditEventRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "limit",
+          "rows"
+        ],
+        "title": "SelfSyncResponse",
+        "type": "object"
+      },
+      "SelfTokensResponse": {
+        "properties": {
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/TokenModelRow"
+            },
+            "title": "By Model",
+            "type": "array"
+          },
+          "daily": {
+            "items": {
+              "$ref": "#/components/schemas/TokenDay"
+            },
+            "title": "Daily",
+            "type": "array"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "top_sessions": {
+            "items": {
+              "$ref": "#/components/schemas/TokenTopSession"
+            },
+            "title": "Top Sessions",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/TokenTotals"
+          }
+        },
+        "required": [
+          "days",
+          "daily",
+          "by_model",
+          "top_sessions",
+          "totals"
+        ],
+        "title": "SelfTokensResponse",
+        "type": "object"
+      },
       "SemanticAiContext": {
         "properties": {
           "anti_keywords": {
@@ -48005,6 +48921,16 @@
             },
             "title": "Attention",
             "type": "array"
+          },
+          "chat_model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "restart": {
             "$ref": "#/components/schemas/RestartState"
@@ -54232,6 +55158,49 @@
         "title": "ToggleRequest",
         "type": "object"
       },
+      "TokenDay": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "day": {
+            "title": "Day",
+            "type": "string"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "day",
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "sessions",
+          "total"
+        ],
+        "title": "TokenDay",
+        "type": "object"
+      },
       "TokenListItem": {
         "properties": {
           "created_at": {
@@ -54308,6 +55277,109 @@
         "title": "TokenListItem",
         "type": "object"
       },
+      "TokenModelRow": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cost_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Label"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "grain": {
+            "anyOf": [
+              {
+                "enum": [
+                  "session",
+                  "turn"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grain"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "sessions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sessions"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turns"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "TokenModelRow",
+        "type": "object"
+      },
       "TokenRequest": {
         "properties": {
           "email": {
@@ -54357,6 +55429,148 @@
           "role"
         ],
         "title": "TokenResponse",
+        "type": "object"
+      },
+      "TokenTopSession": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "primary_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Model"
+          },
+          "session_file": {
+            "title": "Session File",
+            "type": "string"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_file",
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total"
+        ],
+        "title": "TokenTopSession",
+        "type": "object"
+      },
+      "TokenTotals": {
+        "properties": {
+          "cache_creation": {
+            "title": "Cache Creation",
+            "type": "integer"
+          },
+          "cache_read": {
+            "title": "Cache Read",
+            "type": "integer"
+          },
+          "cost_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Complete"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "input": {
+            "title": "Input",
+            "type": "integer"
+          },
+          "output": {
+            "title": "Output",
+            "type": "integer"
+          },
+          "sessions": {
+            "title": "Sessions",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "input",
+          "output",
+          "cache_read",
+          "cache_creation",
+          "total",
+          "sessions"
+        ],
+        "title": "TokenTotals",
         "type": "object"
       },
       "ToolApprovalAvailable": {
@@ -118093,9 +119307,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Self Queries Api Me Stats Queries Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfAuditResponse"
                 }
               }
             },
@@ -118194,9 +119406,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Self Sessions Api Me Stats Sessions Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfSessionsResponse"
                 }
               }
             },
@@ -118220,6 +119430,80 @@
           }
         },
         "summary": "List Self Sessions",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/stats/summary": {
+      "get": {
+        "description": "The Activity center's header for the caller: the \"Your activity\" strip\n(active days, sessions, daily rhythm, tools, data, milestones, prompts),\nthe switch-gated community leaderboard (``null`` when the switch is off),\nand the time of the caller's last ``agnes push`` session upload. A\nleaderboard that names other people is audited as\n``usage.leaderboard_view``.",
+        "operationId": "get_activity_summary_api_me_stats_summary_get",
+        "parameters": [
+          {
+            "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period in days; one of 7, 30 or 90, anything else falls back to 30",
+              "title": "Days"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySummaryResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Activity Summary",
         "tags": [
           "me"
         ]
@@ -118317,9 +119601,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response List Self Sync Activity Api Me Stats Sync Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfSyncResponse"
                 }
               }
             },
@@ -118387,9 +119669,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Get Tokens Api Me Stats Tokens Get",
-                  "type": "object"
+                  "$ref": "#/components/schemas/SelfTokensResponse"
                 }
               }
             },
@@ -128820,6 +130100,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only active (true) or only deactivated (false) accounts",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only active (true) or only deactivated (false) accounts",
+              "title": "Active"
             }
           },
           {

@@ -6587,13 +6587,13 @@ function _paintTrustLine(host, agent) {
     return;
   }
   if (reach.dataOpen) {
-    host.textContent = `Answers with everything ${owner} can reach, including data you can't open yourself.`;
+    host.textContent = `Answers with your access: anything you and ${owner} can both reach.`;
   } else if (reach.nothing) {
-    host.textContent = `Answers with ${owner}'s access. Nothing is attached yet, so it can't read data.`;
+    host.textContent = `Answers with your access. Nothing is attached yet, so it can't read data.`;
   } else if (reach.otherOpen) {
-    host.textContent = `Answers with ${owner}'s access. Data is limited to what they attached; its other areas are open-ended.`;
+    host.textContent = `Answers with your access. Data is limited to what ${owner} attached; its other areas are open-ended.`;
   } else {
-    host.textContent = `Answers with ${owner}'s access, limited to what they attached.`;
+    host.textContent = `Answers with your access, limited to what ${owner} attached.`;
   }
   host.hidden = false;
 }

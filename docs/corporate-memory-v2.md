@@ -211,6 +211,20 @@ target item's domains. Title, statement and
 reason the model writes, and the entities copied from the signal, have contact
 details masked.
 
+Memory domains are audiences, not topics: an item reaches everyone a domain
+it names is shared with, so each extra domain widens delivery and adds that
+domain's curators as reviewers. The model is shown, for each domain, the groups
+it is shared with (`everyone` for an everyone-scoped grant), and, for the
+signal, the non-system groups of the person who taught it. It is told to
+choose by who will ask the questions the knowledge answers, and to name one
+domain: the one shared with everyone when people across most teams will ask
+them (revenue, customers, headline metrics), or the team's domain when the
+knowledge is about one team's own data, codes or procedures, and a second only
+when two specific teams will ask and nobody else should receive it. Domain
+descriptions that say what each team owns sharpen the choice. Domains
+shared with no group are not offered at all, so a domain the model names that
+no one receives is dropped like an unknown id.
+
 The agent cannot choose a group, so every proposal it writes has `audience:
 all` and carries the signal's `audience_hint` in its payload. A lesson whose
 hint is `team` or `engagement` is never auto-applied, whatever the approval
@@ -737,6 +751,30 @@ Proposal detail carries a `verification` block. The CLI is
 `memory_check.browse` and the mutation is `memory_check.evaluation_requested`.
 The routes are admin and curator routes under the same rules as the review
 queue.
+
+### Reading an instance's queue from outside
+
+`scripts/memory_proposal_probe.py` answers "why does every proposal say
+Checks inconclusive" from a laptop, with an admin's saved `agnes` CLI token and
+GET requests only. For each memory proposal it prints the signal kinds and
+statements behind it, its audience hint, its latest evaluation with the
+reason, and the checks and runs drafted for it. It then prints the
+`corporate_memory_v2`, `session_analysis`, `ai` and `chat` settings, the
+serving process's roles and lanes, the totals of the check and improvement
+jobs' results, and the model calls their recent working runs made, by purpose,
+model, status and error type.
+
+```bash
+AGNES_PROFILE=<profile> python scripts/memory_proposal_probe.py --server https://<your-host> --redact --json probe.json
+```
+
+`--redact` replaces titles, statements and questions with their length, and
+the phrases a check run matched or missed with their count, for a report that
+leaves the instance. `--dsn` adds the improvement agent's decision reason from
+Postgres, over a read-only connection. The server must be `https` (plain
+`http` only for localhost), a status with 200 proposals or more is reported as
+truncated, and the script exits non-zero when any request failed, so an expired
+token never reads as an empty queue.
 
 ### Promoting a check into the company-brain benchmark
 

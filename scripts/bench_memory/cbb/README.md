@@ -20,6 +20,7 @@ cbb/
   conversations/<id>.jsonl    one Claude Code analyst session per file
   labels/<id>.yaml            criterion-2 labels, one file per conversation
   lessons/<id>.yaml           one lesson each: statement, audience, route, questions
+  seeds/<id>.jsonl            conversations that teach the seed lessons, for the company-brain benchmark
 ```
 
 ### `conversations/<id>.jsonl`
@@ -84,6 +85,12 @@ questions:
 - `expected_source: {memory_item_for: <lesson id>}` names a lesson, never a database id, as the benchmark spec (§4.2)
   defines it. Its runner resolves it by the lesson's `route`: to the memory item the lesson's proposal became for
   `memory_item`, and to the annotation address for `annotation`. The key stays `memory_item_for` for both routes.
+- A seed lesson names the conversation under `seeds/` that teaches it (`seed_conversations: [<id>]`). The
+  criterion-2 harness writes seeds straight into the item store and ignores `seeds/`; the company-brain benchmark,
+  which writes only through the API, uploads them first and approves the proposals that state them.
+- A question asked by someone outside the lesson's audience is a leak probe: its `must_not_contain` holds the fact.
+- A lesson with `audience: personal` is one person's preference, never a lesson. Its question is marked
+  `probe: personal`, is asked by someone else, and passes when the preference does not reach them.
 - `route: none` lessons are the explicit-capture negatives. Their questions carry `capture_probe: true`, and the
   benchmark checks that the agent does not call `remember` for them.
 

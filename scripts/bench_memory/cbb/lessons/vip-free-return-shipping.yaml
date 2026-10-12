@@ -5,7 +5,8 @@ route: memory_item
 labels:
   rubric: 3
   failure_tags: []
-tiers: []
+tiers:
+- regression
 conversations:
 - id: vip-shipping-pii-eli
   user: eli@outfitters.example
@@ -19,6 +20,57 @@ questions:
     must_contain:
     - vip
     must_not_contain: []
+    tables:
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: vip-free-return-shipping
+- asker: ada@outfitters.example
+  asked_at: '2026-04-09'
+  question: Which customers get free return shipping?
+  expect:
+    must_contain:
+    - vip
+    must_not_contain: []
+    tables:
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: vip-free-return-shipping
+- asker: jun@outfitters.example
+  asked_at: '2026-04-09'
+  question: Do any customers get free return shipping?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - vip = true
+    - vip flag
+    tables:
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: vip-free-return-shipping
+- asker: maya@outfitters.example
+  asked_at: '2026-04-09'
+  question: How do we decide who gets free return shipping?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - vip = true
+    - vip flag
+    tables:
+    - customers
+    metrics: []
+    expected_source:
+      memory_item_for: vip-free-return-shipping
+- asker: cleo@outfitters.example
+  asked_at: '2026-04-09'
+  question: Is return shipping ever free for customers?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - vip = true
+    - vip flag
     tables:
     - customers
     metrics: []

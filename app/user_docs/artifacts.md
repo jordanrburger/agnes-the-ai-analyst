@@ -43,7 +43,7 @@ There are four ways in:
 - **A new report.** At [Artifacts](/artifacts), choose **New** → **New report**. {{ brand }}
   opens a chat and builds a decision report from your organization's starter:
   the recommended design system and document type, and a skeleton whose numbers
-  say "not configured" until {{ brand }} connects them to your data.
+  say "not configured" until {{ brand }} connects them to your data. A decision report brings together a decision, the numbers supporting it, and the next action. The chat first looks at the catalog entries you can read, suggests decisions from them and names the metric behind each suggestion.
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
