@@ -1,8 +1,8 @@
-export const OPEN = 'agnes:question-open'
-export const RESOLVED = 'agnes:question-resolved'
-export const REOPEN = 'agnes:question-reopen'
-export const CLEAR = 'agnes:question-clear'
-export const ANSWER = 'agnes:question-answer'
+export const OPEN = 'agnes:decision-open'
+export const RESOLVED = 'agnes:decision-resolved'
+export const REOPEN = 'agnes:decision-reopen'
+export const CLEAR = 'agnes:decision-clear'
+export const ANSWER = 'agnes:decision-answer'
 export const SESSION_OPEN = 'agnes:session-open'
 
 export type QuestionOptionSpec = { label: string; description?: string; preview?: string }

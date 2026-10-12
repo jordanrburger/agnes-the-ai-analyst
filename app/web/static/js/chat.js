@@ -766,7 +766,7 @@ const answeredApprovalIds = new Set();
 // approval maps above, kept separate because the render/resolve handlers
 // differ.
 const pendingQuestionFrames = new Map();
-const QUESTION_ISLAND = '[data-agnes-island="question-panel"][data-ready]';
+const DECISION_ISLAND = '[data-agnes-island="decision-panel"][data-ready]';
 const _islandQuestionIds = new Set();
 const answeredQuestionIds = new Set();
 
@@ -12014,7 +12014,7 @@ function resolveQuestionCard(frame) {
 function reopenQuestionCard(frame) {
   if (!frame.request_id) return;
   if (_islandQuestionIds.has(frame.request_id)) {
-    document.dispatchEvent(new CustomEvent("agnes:question-reopen", { detail: { requestId: frame.request_id } }));
+    document.dispatchEvent(new CustomEvent("agnes:decision-reopen", { detail: { requestId: frame.request_id } }));
     renderSystemNote(chatErrorCopy("", frame.reason), chatErrorTone("", frame.reason));
     return;
   }
@@ -12038,7 +12038,7 @@ function reopenQuestionCard(frame) {
 
 
 function _askViaQuestionIsland(frame, questions) {
-  if (!document.querySelector(QUESTION_ISLAND)) return false;
+  if (!document.querySelector(DECISION_ISLAND)) return false;
   pendingQuestionFrames.set(frame.request_id, frame);
   _islandQuestionIds.add(frame.request_id);
   clearThinkingPlaceholder();
@@ -12046,11 +12046,11 @@ function _askViaQuestionIsland(frame, questions) {
   const slot = document.createElement("div");
   slot.className = "tailwindcss-preflight";
   slot.dataset.questionId = frame.request_id;
-  slot.setAttribute("data-agnes-question-record", "");
+  slot.setAttribute("data-agnes-decision-record", "");
   slot.setAttribute("data-agnes-spa-portal", "");
   _endToolGroup();
   $("chat-messages").appendChild(slot);
-  document.dispatchEvent(new CustomEvent("agnes:question-open", {
+  document.dispatchEvent(new CustomEvent("agnes:decision-open", {
     detail: { requestId: frame.request_id, brand: _brandName(), questions, recordSlot: slot },
   }));
   maybeScrollToBottom();
@@ -12061,7 +12061,7 @@ function _settleViaQuestionIsland(requestId, decision, answers) {
   if (!requestId || !_islandQuestionIds.has(requestId)) return false;
   _islandQuestionIds.delete(requestId);
   pendingQuestionFrames.delete(requestId);
-  document.dispatchEvent(new CustomEvent("agnes:question-resolved", {
+  document.dispatchEvent(new CustomEvent("agnes:decision-resolved", {
     detail: { requestId, decision, answers: answers || {} },
   }));
   maybeScrollToBottom();
@@ -12070,16 +12070,16 @@ function _settleViaQuestionIsland(requestId, decision, answers) {
 
 function _clearQuestionIsland() {
   _islandQuestionIds.clear();
-  document.dispatchEvent(new CustomEvent("agnes:question-clear"));
+  document.dispatchEvent(new CustomEvent("agnes:decision-clear"));
 }
 
-document.addEventListener("agnes:question-answer", (e) => {
+document.addEventListener("agnes:decision-answer", (e) => {
   const d = e.detail || {};
   if (!d.requestId || !_islandQuestionIds.has(d.requestId)) return;
   const payload = d.dismissed ? { dismissed: true } : { answers: d.answers || {} };
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     setStatus("Not connected — reconnecting. Try answering again in a moment.", "warn");
-    document.dispatchEvent(new CustomEvent("agnes:question-reopen", { detail: { requestId: d.requestId } }));
+    document.dispatchEvent(new CustomEvent("agnes:decision-reopen", { detail: { requestId: d.requestId } }));
     return;
   }
   ws.send(JSON.stringify({ type: "question_answer", request_id: d.requestId, ...payload }));
