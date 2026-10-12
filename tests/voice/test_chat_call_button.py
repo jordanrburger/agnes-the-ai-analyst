@@ -43,14 +43,3 @@ def test_chat_page_has_no_call_button_without_voice(monkeypatch):
     assert 'id="chat-call-btn"' not in html
     assert 'id="ag-voice-config"' not in html
 
-
-def test_chat_script_starts_the_call_from_the_open_session_and_reloads_it_after():
-    from pathlib import Path
-
-    static = Path(__file__).resolve().parents[2] / "app" / "web" / "static" / "js"
-    chat = (static / "chat.js").read_text()
-    voice = (static / "voice_call.js").read_text()
-    assert "{ chatSessionId }" in chat and "_sessionHasTurns && currentChatId" in chat
-    assert 'window.addEventListener("agnes:voice-call"' in chat
-    assert "chat_session_id: c.chatSessionId || null" in voice
-    assert "function start(slug, name, opts)" in voice

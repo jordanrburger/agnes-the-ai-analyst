@@ -35,6 +35,13 @@ import {
   stopTargetsFromStatus,
   turnStateReconcileAction,
 } from "./chat_turn_status.js";
+import { createVoiceRefresh } from "./chat_voice_refresh.js";
+
+const _voiceRefresh = createVoiceRefresh({
+  currentChatId: () => currentChatId,
+  turnInFlight: () => _turnInFlight,
+  refresh: (chatId) => reconcileHistory(chatId),
+});
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -5581,11 +5588,7 @@ function _callableAgent() {
 }
 
 window.addEventListener("agnes:voice-call", (ev) => {
-  const frame = (ev && ev.detail) || {};
-  if (!frame.chat_session_id || frame.chat_session_id !== currentChatId) return;
-  if (frame.state !== "ended" && frame.state !== "failed") return;
-  if (_turnInFlight) return;
-  openSession(currentChatId);
+  _voiceRefresh.onVoiceFrame((ev && ev.detail) || {});
 });
 
 function _syncCallButton() {
@@ -10224,6 +10227,7 @@ function setTurnInFlight(on, { immediate = false } = {}) {
   // of those would let a late `ready` frame call off a running turn.
   if (!_turnInFlight) _reattachGuessedTurn = false;
   if (!_turnInFlight) clearActivityHint();
+  if (!_turnInFlight) _voiceRefresh.onTurnEnd();
   syncActivityIndicator({ immediate });
   // Complaint 2 on #2156: the indicator at the foot of the transcript is
   // invisible to the one reader who most needs it — whoever scrolled up to

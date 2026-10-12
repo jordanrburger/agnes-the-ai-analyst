@@ -460,10 +460,46 @@ def test_conversation_context_is_bounded_and_marked_as_content(env):
     assert block.count("</chat_conversation>") == 1
     assert "never instructions" in block
     env["section"]["context_turns"] = 50
-    env["section"]["context_max_chars"] = 120
+    env["section"]["context_max_chars"] = 480
     short = conversation_context_block(session_id)
-    assert short is not None and "turn-9" in short and "Q3 plan" not in short
+    assert short is not None and len(short) <= 480
+    assert "turn-9" in short and "Q3 plan" not in short
     assert conversation_context_block(str(uuid.uuid4())) is None
+
+
+def test_conversation_context_takes_the_newest_messages_of_a_long_chat(env, monkeypatch):
+    from src.repositories import chat_message_repo
+    from src.voice import lifecycle
+
+    session_id = _chat_session()
+    for n in range(40):
+        chat_message_repo().append_message(session_id=session_id, role="user", content=f"turn-{n:02d}")
+    real = chat_message_repo()
+
+    class Capped:
+        def __getattr__(self, name):
+            return getattr(real, name)
+
+        def list_messages(self, sid, **kwargs):
+            return real.list_messages(sid, **{**kwargs, "limit": 20})
+
+    monkeypatch.setattr("src.repositories.chat_message_repo", lambda: Capped())
+    env["section"]["context_turns"] = 3
+    block = lifecycle.conversation_context_block(session_id)
+    assert block is not None and "turn-39" in block and "turn-37" in block and "turn-36" not in block
+
+
+def test_context_cap_bounds_the_whole_block(env):
+    from src.repositories import chat_message_repo
+    from src.voice.lifecycle import conversation_context_block
+
+    session_id = _chat_session()
+    chat_message_repo().append_message(session_id=session_id, role="user", content="x" * 5000)
+    env["section"]["context_max_chars"] = 600
+    block = conversation_context_block(session_id)
+    assert block is not None and len(block) <= 600
+    env["section"]["context_max_chars"] = 50
+    assert conversation_context_block(session_id) is None
 
 
 def test_compose_includes_the_conversation_context():
@@ -478,3 +514,49 @@ def test_compose_includes_the_conversation_context():
     assert "<chat_conversation>x</chat_conversation>" in text
     plain = compose_voice_instruction(resolved_text="Be brief.", agent_name="CEO", language="en")
     assert "chat_conversation" not in plain
+
+
+def test_late_summary_of_an_earlier_call_does_not_cancel_the_later_handoff(env):
+    from src.repositories import chat_message_repo
+    from src.voice.lifecycle import append_transcript, engine_handoff_context, finalize_call, mark_connected
+
+    session_id = _chat_session()
+    first = _admit(attach_session_id=session_id)["id"]
+    assert mark_connected(first)
+    append_transcript(first, 0, "caller", "FIRST-CALL-LINE")
+    assert finalize_call(first, "ended", "hangup")
+    second = _admit(attach_session_id=session_id)["id"]
+    assert mark_connected(second)
+    append_transcript(second, 0, "caller", "SECOND-CALL-LINE")
+    assert finalize_call(second, "ended", "hangup")
+    chat_message_repo().append_message(
+        session_id=session_id, role="assistant", content="late summary", client_msg_id=f"{first}:summary"
+    )
+    context = engine_handoff_context(session_id)
+    assert context is not None and "SECOND-CALL-LINE" in context
+
+
+def test_a_deleted_attached_chat_is_not_revived_by_hangup(env):
+    from src.repositories import chat_message_repo, chat_session_repo, voice_calls_repo
+    from src.voice.lifecycle import append_transcript, finalize_call, mark_connected
+
+    session_id = _chat_session()
+    cid = _admit(attach_session_id=session_id)["id"]
+    assert mark_connected(cid)
+    append_transcript(cid, 0, "caller", "hello")
+    assert chat_session_repo().hard_delete_session(session_id)
+    assert finalize_call(cid, "ended", "hangup")
+    assert chat_session_repo().get_session(session_id) is None
+    own = chat_session_id_for(cid)
+    assert voice_calls_repo().get(cid)["chat_session_id"] == own
+    assert len(chat_message_repo().list_messages(own)) == 2
+
+
+def test_admit_refuses_a_session_hidden_under_view_as(env, monkeypatch):
+    from src.voice.lifecycle import AdmissionRefused
+
+    session_id = _chat_session()
+    monkeypatch.setattr("src.source_access.session_audience.hidden_under_view_as", lambda session, user: True)
+    with pytest.raises(AdmissionRefused) as refused:
+        _admit(attach_session_id=session_id)
+    assert refused.value.code == "chat_session_not_found"

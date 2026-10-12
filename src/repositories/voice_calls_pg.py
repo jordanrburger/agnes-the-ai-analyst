@@ -379,6 +379,13 @@ class VoiceCallsPgRepository:
                 {"id": call_id, "now": datetime.now(UTC)},
             )
 
+    def replace_chat_session_id(self, call_id: str, session_id: str) -> None:
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE voice_calls SET chat_session_id = :s WHERE id = :id"),
+                {"s": session_id, "id": call_id},
+            )
+
     def set_chat_session_id(self, call_id: str, session_id: str) -> None:
         with self._engine.begin() as conn:
             conn.execute(
