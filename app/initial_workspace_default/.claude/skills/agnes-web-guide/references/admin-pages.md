@@ -88,10 +88,6 @@ who receives it:
   Postgres app-state backend (issue reports are a Postgres-only table
   pair) — no sidebar row and the page redirects home on a DuckDB-backed
   instance.
-- `/admin/corporate-memory` — retired; it redirects to the Improvement
-  page's Corporate memory tab. Memory domains are shared with groups on
-  `/admin/access` and created, edited, deleted and restored with
-  `agnes admin memory-domain`.
 - `/admin/improvement` — the Improvement page, where reviewers work the
   Improvement Loop. Memory curators who are not admins can open it too, from
   the "Review proposals" link on `/memory`. It needs `corporate_memory_v2.enabled`
@@ -110,7 +106,9 @@ who receives it:
   - Corporate memory (`/admin/improvement/items`): every approved item with
     who it is shared with, its revisions, evidence, checks and the chat
     conversations that used it; retire one from its page. An empty domain
-    says how many proposals in it are waiting in Review.
+    says how many proposals in it are waiting in Review. Memory domains are
+    shared with groups on `/admin/access` and created, edited, deleted and
+    restored with `agnes admin memory-domain`; there is no domain page.
   - Conflicts (`/admin/improvement/conflicts`): proposals that settle a
     disagreement between items.
   - Source gaps (`/admin/improvement/source-gaps`, admins only): open
