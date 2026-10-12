@@ -28,13 +28,12 @@ the request that calls it.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 from src.repositories import source_connections_repo, user_group_members_repo
 
 
-def audience_class_map() -> dict[str, list[tuple[str, frozenset[str]]]]:
+def audience_class_map() -> Dict[str, List[Tuple[str, FrozenSet[str]]]]:
     """``{collection_id: [(class_name, frozenset(group_ids)), ...]}``, each
     collection's classes in the wizard-persisted privilege order (most-
     privileged first). Built by scanning every ``source_type='sharepoint'``
@@ -42,7 +41,7 @@ def audience_class_map() -> dict[str, list[tuple[str, frozenset[str]]]]:
     an empty list) contributes no entry, so a plain (non-tiered) collection
     is simply absent from the result rather than mapped to ``[]``.
     """
-    result: dict[str, list[tuple[str, frozenset[str]]]] = {}
+    result: Dict[str, List[Tuple[str, FrozenSet[str]]]] = {}
     for connection in source_connections_repo().list(source_type="sharepoint"):
         scopes = (connection.get("config") or {}).get("scopes")
         if not isinstance(scopes, list):
@@ -64,7 +63,7 @@ def audience_class_map() -> dict[str, list[tuple[str, frozenset[str]]]]:
     return result
 
 
-def tiered_collection_ids() -> frozenset[str]:
+def tiered_collection_ids() -> FrozenSet[str]:
     """The set of collection ids carrying a non-empty ``audience_classes``
     mapping — i.e. ``tiered`` per ``app/api/admin_sharepoint.py::_scope_out``.
     Convenience for Tasks 10/11 so neither re-derives it from
@@ -72,7 +71,7 @@ def tiered_collection_ids() -> frozenset[str]:
     return frozenset(audience_class_map().keys())
 
 
-def top_class_for(collection_id: str) -> str | None:
+def top_class_for(collection_id: str) -> Optional[str]:
     """The most-privileged class name for ``collection_id``, or ``None`` for
     a non-tiered (or unknown) collection. First entry of
     :func:`audience_class_map`'s ordered list — Task 11's "serve document
@@ -82,7 +81,7 @@ def top_class_for(collection_id: str) -> str | None:
     return classes[0][0] if classes else None
 
 
-def text_withheld_collection_ids(caller: Any, collection_ids: Iterable[str]) -> frozenset[str]:
+def text_withheld_collection_ids(caller: Any, collection_ids: Iterable[str]) -> FrozenSet[str]:
     tiered = [cid for cid in collection_ids if top_class_for(cid) is not None]
     if not tiered:
         return frozenset()
@@ -90,7 +89,7 @@ def text_withheld_collection_ids(caller: Any, collection_ids: Iterable[str]) -> 
     return frozenset(cid for cid in tiered if top_class_for(cid) not in held.get(cid, frozenset()))
 
 
-def _group_based_classes(user_id: str, classes: list[tuple[str, frozenset[str]]]) -> frozenset[str]:
+def _group_based_classes(user_id: str, classes: List[Tuple[str, FrozenSet[str]]]) -> FrozenSet[str]:
     """Which of ``classes`` (one tiered collection's ordered list) ``user_id``
     holds by plain group membership alone — deliberately NEVER applies the
     Admin god-mode short-circuit, even when the caller turns out to be an
@@ -111,7 +110,7 @@ def _group_based_classes(user_id: str, classes: list[tuple[str, frozenset[str]]]
     return frozenset(name for name, group_ids in classes if group_ids & member_groups)
 
 
-def _agent_pinned_class(caller: Any, collection_id: str, classes: list[tuple[str, frozenset[str]]]) -> str | None:
+def _agent_pinned_class(caller: Any, collection_id: str, classes: List[Tuple[str, FrozenSet[str]]]) -> Optional[str]:
     """The class name an ``AgentPrincipal``'s scope pin resolves to for
     ``collection_id``, or ``None`` when there is no pin, the pinned class no
     longer exists on this collection, or the OWNER does not currently hold
@@ -145,7 +144,7 @@ def _agent_pinned_class(caller: Any, collection_id: str, classes: list[tuple[str
     return pinned_name if owner_best_rank <= pinned_rank else None
 
 
-def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> dict[str, frozenset[str]]:
+def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> Dict[str, FrozenSet[str]]:
     """``{collection_id: frozenset(class_name, ...)}`` — the audience classes
     ``caller`` holds, for every TIERED collection in ``collection_ids``
     (§4.2). A non-tiered collection is OMITTED from the result entirely; a
@@ -179,7 +178,7 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> d
     from app.auth.session_principal import PRINCIPAL_TYPES
 
     class_map = audience_class_map()
-    result: dict[str, frozenset[str]] = {}
+    result: Dict[str, FrozenSet[str]] = {}
 
     if isinstance(caller, PRINCIPAL_TYPES):
         for collection_id in collection_ids:
@@ -215,10 +214,10 @@ def audience_classes_for_caller(caller: Any, collection_ids: Iterable[str]) -> d
     return result
 
 
-def audience_classes_readable_by_caller(caller: Any, collection_ids: Iterable[str]) -> dict[str, frozenset[str]]:
+def audience_classes_readable_by_caller(caller: Any, collection_ids: Iterable[str]) -> Dict[str, FrozenSet[str]]:
     held_by_collection = audience_classes_for_caller(caller, collection_ids)
     class_map = audience_class_map()
-    readable: dict[str, frozenset[str]] = {}
+    readable: Dict[str, FrozenSet[str]] = {}
     for collection_id, held in held_by_collection.items():
         ordered_names = [name for name, _ in class_map.get(collection_id, [])]
         best_rank = min((idx for idx, name in enumerate(ordered_names) if name in held), default=None)

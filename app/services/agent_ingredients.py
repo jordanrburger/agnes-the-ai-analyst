@@ -17,12 +17,12 @@ declared scope conveys nothing on its own.
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
 
-def policy_disclosure_for_knowledge(item_ids: list[str], owner: dict[str, Any]) -> list[dict[str, Any]]:
+def policy_disclosure_for_knowledge(item_ids: List[str], owner: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Tables reachable through ``item_ids`` (an agent's declared/candidate
     ``knowledge`` ids) that carry an access policy, each diagnosed for
     ``owner`` — the same self-audit machinery ``/api/me/effective-access``
@@ -58,7 +58,7 @@ def policy_disclosure_for_knowledge(item_ids: list[str], owner: dict[str, Any]) 
     pkg_repo = data_packages_repo()
     tr_repo = table_registry_repo()
     seen: set = set()
-    out: list[dict[str, Any]] = []
+    out: List[Dict[str, Any]] = []
     for raw_id in item_ids or []:
         item_id = (raw_id or "").strip()
         if not item_id:
@@ -91,7 +91,7 @@ def policy_disclosure_for_knowledge(item_ids: list[str], owner: dict[str, Any]) 
     return out
 
 
-def knowledge_sources_for(user: dict) -> list[dict[str, Any]]:
+def knowledge_sources_for(user: dict) -> List[Dict[str, Any]]:
     """Data packages, memory domains and artifact collections ``user`` reaches.
 
     Each row is ``{id, kind, name, description, meta}`` where ``kind`` is one
@@ -109,7 +109,7 @@ def knowledge_sources_for(user: dict) -> list[dict[str, Any]]:
     )
 
     resolver = StackResolver()
-    sources: list[dict[str, Any]] = []
+    sources: List[Dict[str, Any]] = []
 
     try:
         pkg_repo = data_packages_repo()
