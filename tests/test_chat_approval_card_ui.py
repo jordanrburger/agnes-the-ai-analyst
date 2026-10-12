@@ -83,6 +83,18 @@ def test_unreadable_artifact_is_named_as_such_and_never_linked():
 # ── XSS: every string is data ────────────────────────────────────────────────
 
 
+def test_only_a_web_link_reaches_the_card():
+    res = _describe(
+        {
+            "script": {**ACTION_PREVIEW, "artifact_url": "javascript:alert(1)"},
+            "data": {**ACTION_PREVIEW, "artifact_url": "data:text/html,x"},
+            "web": {**ACTION_PREVIEW, "artifact_url": "https://hub.example.com/p/S1"},
+        }
+    )
+    assert res["script"]["link"] is None and res["data"]["link"] is None
+    assert res["web"]["link"] == "https://hub.example.com/p/S1"
+
+
 def test_hostile_title_and_body_stay_plain_strings_in_the_model():
     res = _describe(
         {
