@@ -1821,6 +1821,12 @@ class ArtifactsService:
         version = self.repo.get_version(artifact["id"], int(head))
         return self._inherited_queries(version) if version else None
 
+    def tables_unreadable_by(self, artifact: dict, identity_user_id: str) -> list[str]:
+        manifest = self._head_manifest(artifact)
+        if manifest is None or not manifest.queries:
+            return []
+        return self.live_data.tables_unreadable_by(identity_user_id, manifest)
+
     def _require_identity_reads(self, identity_user_id: str, manifest: Manifest | None) -> None:
         if manifest is None or not manifest.queries:
             return
