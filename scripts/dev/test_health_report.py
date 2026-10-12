@@ -28,6 +28,7 @@ CI_EVENT = "merge_group"
 CI_PAGE_SIZE = 100
 CI_CHUNK = timedelta(days=1)
 CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
+CI_REQUIRED_JOB = "test"
 TEST_LINE_PATH = re.compile(r"^(tests/(?!snapshots/)|connectors/[^/]+/tests/)|^web/.+\.(test\.tsx?|spec\.ts)$")
 PRODUCTION_PATH = re.compile(r"^(src|app|cli|connectors|services|scripts|web/src)/")
 MUTATION_PROBE = "scripts/dev/mutation_probe.py"
@@ -287,7 +288,31 @@ def fetch_ci_runs(repo: Path, start_epoch: int, end_epoch: int) -> tuple[dict[in
         if fetched < total:
             notes.append(f"GitHub returned {fetched} of {total} runs created {iso(cursor)}..{iso(chunk_end)}")
         cursor = chunk_end
+    for run_id, conclusion in runs.items():
+        if conclusion == "cancelled" and required_job_failed(repo, run_id):
+            runs[run_id] = "failure"
     return runs, notes
+
+
+def required_job_failed(repo: Path, run_id: int) -> bool:
+    jq = f'.jobs[] | select(.name == "{CI_REQUIRED_JOB}") | .conclusion'
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            "--jq",
+            jq,
+            f"repos/{{owner}}/{{repo}}/actions/runs/{run_id}/jobs?filter=latest&per_page=100",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise ReportError(f"gh api failed: {result.stderr.strip()}")
+    return "failure" in result.stdout.split()
 
 
 def summarize_runs(conclusions: list[str]) -> dict[str, Any]:
