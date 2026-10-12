@@ -30726,6 +30726,237 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** AdoptionDay */
+        AdoptionDay: {
+            /** Active Hours */
+            active_hours: number;
+            /** Active Users */
+            active_users: number;
+            /** Day */
+            day: string;
+            /** Prompts */
+            prompts: number;
+            /** Sessions */
+            sessions: number;
+            /** Skill Invocations */
+            skill_invocations: number;
+            /** Tokens */
+            tokens: number;
+            /** Wall Hours */
+            wall_hours: number;
+        };
+        /** AdoptionKpisResponse */
+        AdoptionKpisResponse: {
+            /** Active Hours */
+            active_hours: number;
+            /** Active Seconds */
+            active_seconds: number;
+            /** Active Users */
+            active_users: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Distinct Skills */
+            distinct_skills: number;
+            /** Prompts */
+            prompts: number;
+            /** Sessions */
+            sessions: number;
+            /** Skill Invocations */
+            skill_invocations: number;
+            /** Tokens */
+            tokens: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** Wall Hours */
+            wall_hours: number;
+            /** Wall Seconds */
+            wall_seconds: number;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "30d";
+        };
+        /** AdoptionModelCount */
+        AdoptionModelCount: {
+            /** Count */
+            count: number;
+            /** Model */
+            model: string;
+        };
+        /** AdoptionSeriesResponse */
+        AdoptionSeriesResponse: {
+            /** Days */
+            days: components["schemas"]["AdoptionDay"][];
+            /** Start Date */
+            start_date: string;
+        };
+        /** AdoptionTopSkillRow */
+        AdoptionTopSkillRow: {
+            /** Distinct Users */
+            distinct_users: number;
+            /** Invocations */
+            invocations: number;
+            /** Skill Name */
+            skill_name: string;
+        };
+        /** AdoptionTopSkillsResponse */
+        AdoptionTopSkillsResponse: {
+            /** Rows */
+            rows: components["schemas"]["AdoptionTopSkillRow"][];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "30d";
+        };
+        /** AdoptionTopUserRow */
+        AdoptionTopUserRow: {
+            /** Active Hours */
+            active_hours: number;
+            /** Active Seconds */
+            active_seconds: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Email */
+            email: string | null;
+            /** Last Active */
+            last_active: string | null;
+            /** Name */
+            name: string | null;
+            /** Prompts */
+            prompts: number;
+            /** Registered */
+            registered: boolean;
+            /** Sessions */
+            sessions: number;
+            /** Tokens */
+            tokens: number;
+            /** User Id */
+            user_id: string | null;
+            /** Username */
+            username: string | null;
+        };
+        /** AdoptionTopUsersResponse */
+        AdoptionTopUsersResponse: {
+            /** Rows */
+            rows: components["schemas"]["AdoptionTopUserRow"][];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "30d";
+        };
+        /** AdoptionUserDay */
+        AdoptionUserDay: {
+            /** Active Hours */
+            active_hours: number;
+            /** Day */
+            day: string;
+            /** Prompts */
+            prompts: number;
+            /** Sessions */
+            sessions: number;
+            /** Skill Invocations */
+            skill_invocations: number;
+            /** Tokens */
+            tokens: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Wall Hours */
+            wall_hours: number;
+        };
+        /** AdoptionUserKpisResponse */
+        AdoptionUserKpisResponse: {
+            /** Active Days */
+            active_days: number;
+            /** Active Hours */
+            active_hours: number;
+            /** Active Seconds */
+            active_seconds: number;
+            /** Cost Unpriced Sessions */
+            cost_unpriced_sessions: number;
+            /** Cost Unpriced Tokens */
+            cost_unpriced_tokens: number;
+            /** Cost Usd */
+            cost_usd: number | null;
+            /** Distinct Skills */
+            distinct_skills: number;
+            /** Distinct Tools */
+            distinct_tools: number;
+            /** Email */
+            email: string | null;
+            /** Last Active */
+            last_active: string | null;
+            /** Models */
+            models: components["schemas"]["AdoptionModelCount"][];
+            /** Prompts */
+            prompts: number;
+            /** Sessions */
+            sessions: number;
+            /** Tokens */
+            tokens: number;
+            /** Tool Calls */
+            tool_calls: number;
+            /** Tool Errors */
+            tool_errors: number;
+            /** User Id */
+            user_id: string;
+            /** Username */
+            username: string;
+            /** Wall Hours */
+            wall_hours: number;
+            /** Wall Seconds */
+            wall_seconds: number;
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "30d";
+        };
+        /** AdoptionUserSeriesResponse */
+        AdoptionUserSeriesResponse: {
+            /** Days */
+            days: components["schemas"]["AdoptionUserDay"][];
+            /** Start Date */
+            start_date: string;
+        };
+        /** AdoptionUserSkillRow */
+        AdoptionUserSkillRow: {
+            /** Invocations */
+            invocations: number;
+            /** Skill Name */
+            skill_name: string;
+        };
+        /** AdoptionUserToolRow */
+        AdoptionUserToolRow: {
+            /** Invocations */
+            invocations: number;
+            /** Tool Name */
+            tool_name: string;
+        };
+        /** AdoptionUserTopSkillsResponse */
+        AdoptionUserTopSkillsResponse: {
+            /** Rows */
+            rows: components["schemas"]["AdoptionUserSkillRow"][];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "30d";
+        };
+        /** AdoptionUserTopToolsResponse */
+        AdoptionUserTopToolsResponse: {
+            /** Rows */
+            rows: components["schemas"]["AdoptionUserToolRow"][];
+            /**
+             * Window
+             * @enum {string}
+             */
+            window: "24h" | "7d" | "30d";
+        };
         /** AgentPromptBindingResponse */
         AgentPromptBindingResponse: {
             /** Agent Id */
@@ -52574,7 +52805,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionKpisResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52619,7 +52850,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionSeriesResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52667,7 +52898,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionTopSkillsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52716,7 +52947,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionTopUsersResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52765,7 +52996,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionUserKpisResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52812,7 +53043,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionUserSeriesResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52862,7 +53093,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionUserTopSkillsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52912,7 +53143,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AdoptionUserTopToolsResponse"];
                 };
             };
             /** @description Not authenticated */
