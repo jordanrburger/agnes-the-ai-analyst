@@ -406,7 +406,8 @@ def refresh_profile(
         profile_repo().save(table_name, profile)
         from app.api.v2_catalog import invalidate_for_table
 
-        invalidate_for_table(table_name)
+        registry_row = table_registry_repo().get(table_name) or table_registry_repo().get_by_name(table_name)
+        invalidate_for_table(registry_row["id"] if registry_row else table_name)
         restricted = _profile_restriction(table_name, user)
         if restricted is not None:
             return {"status": "ok", **restricted}

@@ -518,6 +518,20 @@ class SyncOrchestrator:
                 _capture_orchestrator_exception(exc, op="rebuild_source", source=source_name)
                 raise
 
+    def refresh_source_sync_state(self, source_name: str) -> None:
+        if not _validate_identifier(source_name, "source_name"):
+            raise InvalidSourceNameError(source_name)
+        db_file = _get_extracts_dir() / source_name / "extract.duckdb"
+        if not db_file.exists():
+            return
+        with rebuild_mutex():
+            conn = duckdb.connect(str(db_file), read_only=True)
+            try:
+                meta_rows = conn.execute("SELECT table_name, rows, size_bytes, query_mode FROM _meta").fetchall()
+            finally:
+                conn.close()
+            self._update_sync_state(meta_rows, source_name)
+
     def migrate_to_backend(self, to: str) -> dict[str, list[str]]:
         """Full rebuild into an EXPLICITLY named target backend — the
         engine behind ``agnes admin analytics migrate --to ducklake|legacy``

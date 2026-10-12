@@ -29,7 +29,8 @@ import logging
 import shutil
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -363,6 +364,19 @@ _TABLES_FILE = "agnes-config/tables.json"
 _TABLES_FILE_MAX_BYTES = 262144
 
 
+@contextmanager
+def table_membership_guard(table_id: str) -> Iterator[None]:
+    try:
+        decl = data_app_tables_repo().get_by_view_name(table_id)
+    except RequiresPostgresBackend:
+        decl = None
+    if decl is None:
+        yield
+        return
+    with tables_store.table_lock(_source_dir(decl["source_name"]), decl["view_name"]):
+        yield
+
+
 def _invalidate_schema_caches(view: str) -> None:
     from app.api.v2_catalog import invalidate_for_table
 
@@ -373,7 +387,6 @@ def _invalidate_schema_caches(view: str) -> None:
 
 
 def _maybe_schedule_rebuild_for_append(source_name: str) -> None:
-    """Trigger `rebuild_source` for an append at most once per source per `_DEBOUNCE_INTERVAL_S`, on every analytics backend."""
     now = time.monotonic()
     with _debounce_lock:
         last = _last_rebuild_at.get(source_name, 0.0)
@@ -410,6 +423,22 @@ def _arm_deferred_rebuild_locked(source_name: str, delay_s: float) -> None:
         timer.start()
 
 
+def _refresh_after_append(source_name: str) -> bool:
+    from src.analytics_backend import analytics_backend
+
+    if analytics_backend() == "ducklake":
+        return _rebuild_and_track(source_name)
+    try:
+        from src.orchestrator import SyncOrchestrator
+
+        SyncOrchestrator().refresh_source_sync_state(source_name)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("provenance refresh after data-app append on %s failed: %s", source_name, exc)
+        _mark_rebuild_pending(source_name)
+        return False
+    return True
+
+
 def _rebuild_for_append(source_name: str) -> None:
     """Run the append-triggered rebuild and, if it FAILS, keep the work pending.
 
@@ -421,7 +450,7 @@ def _rebuild_for_append(source_name: str) -> None:
     broken rebuild is logged loudly once rather than retried forever; a
     later append starts a fresh attempt budget.
     """
-    ok = _rebuild_and_track(source_name)
+    ok = _refresh_after_append(source_name)
     with _debounce_lock:
         if ok:
             _rebuild_failures.pop(source_name, None)
@@ -816,9 +845,7 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
     """Delete one declared table — parquet, registry row, declaration, and
     dependants (sync_state, view ownership).
 
-    Raises `TableNotDeclared` if `table` was never declared for `app_id`, and
-    `TableInDataPackages` (before any storage is dropped) if it is a member of
-    a data package.
+    Raises `TableNotDeclared` if `table` was never declared for `app_id`.
     Returns the `table_registry_repo().unregister()` counts
     (`package_memberships_removed`/`grants_revoked`) plus
     ``"rebuild": "ok" | "pending"`` (see the end of the function).
@@ -846,7 +873,8 @@ def delete_table(app_id: str, table: str, *, actor_id: str) -> dict:
         # already won.
         if repo.get(decl["id"]) is None:
             raise TableNotDeclared(table)
-        member_of = data_packages_repo().list_packages_of_table(view)
+        packages = data_packages_repo()
+        member_of = [p for p in packages.list_packages_of_table(view) if packages.get(p["id"])]
         if member_of:
             raise TableInDataPackages(table, member_of)
         empty = tables_store.drop_table(source_dir, view)

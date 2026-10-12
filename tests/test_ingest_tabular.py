@@ -179,3 +179,15 @@ def test_collection_table_resolves_for_metrics_and_gets_an_id_keyed_sync_state(t
     assert state is not None
     registry_by_name = {r["name"]: r for r in table_registry_repo().list_all()}
     assert resolve_sync_state_key_and_kind(table_id, registry_by_name.get(table_id)) == (table_id, "id")
+
+
+def test_metric_table_prefers_an_exact_name_over_a_row_whose_id_equals_it(tmp_path):
+    from src.repositories import table_registry_repo
+    from src.semantic.metric_approval import metric_table
+
+    repo = table_registry_repo()
+    repo.register(id="t_one", name="orders", source_type="local", query_mode="local")
+    repo.register(id="orders", name="legacy_orders", source_type="local", query_mode="local")
+
+    assert metric_table({"tables": ["orders"]})["id"] == "t_one"
+    assert metric_table({"tables": ["legacy_orders"]})["id"] == "orders"

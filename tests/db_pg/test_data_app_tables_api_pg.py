@@ -650,6 +650,26 @@ class TestDelete:
         again = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
         assert again.status_code == 204, again.text
 
+    def test_a_soft_deleted_package_does_not_block_the_delete(self, env):
+        client = env["client"]
+        declare = client.put(
+            f"/api/data-apps/{env['slug']}/tables/answers",
+            json={"columns": [{"name": "q1", "type": "VARCHAR"}]},
+            headers=_auth(env["owner_token"]),
+        )
+        view = declare.json()["view"]
+
+        from src.repositories import data_packages_repo
+
+        pkg = data_packages_repo().create(
+            name="Gone", slug="gone", description=None, icon=None, color=None, created_by="admin1"
+        )
+        data_packages_repo().add_table(pkg, view, added_by="admin1")
+        data_packages_repo().delete(pkg)
+
+        resp = client.delete(f"/api/data-apps/{env['slug']}/tables/answers", headers=_auth(env["admin_token"]))
+        assert resp.status_code == 204, resp.text
+
     def test_an_admin_can_purge_an_orphaned_declaration(self, env):
         client = env["client"]
         client.put(
@@ -1121,6 +1141,45 @@ class TestDeleteRobustness:
         from src.data_apps.tables_service import TableLimits
 
         return TableLimits.from_config({})
+
+    def test_adding_a_package_member_waits_for_the_table_lock_a_delete_holds(self, env):
+        import threading
+
+        from src.data_apps import tables_service, tables_store
+        from src.repositories import data_packages_repo
+
+        app_row = self._app_row(env)
+        tables_service.declare_table(
+            app_row, "answers", {"columns": self._COLS}, actor_id="owner1", limits=self._limits()
+        )
+        decl = tables_service.get_table(app_row["id"], "answers")
+        source_dir = tables_service._source_dir(decl["source_name"])
+        pkg = data_packages_repo().create(
+            name="Survey", slug="survey", description=None, icon=None, color=None, created_by="admin1"
+        )
+
+        holding = threading.Event()
+        release = threading.Event()
+
+        def hold_table_lock():
+            with tables_store.table_lock(source_dir, decl["view_name"]):
+                holding.set()
+                release.wait(timeout=10)
+
+        threading.Thread(target=hold_table_lock, daemon=True).start()
+        assert holding.wait(timeout=5)
+
+        added = threading.Event()
+
+        def add_member():
+            with tables_service.table_membership_guard(decl["view_name"]):
+                data_packages_repo().add_table(pkg, decl["view_name"], added_by="admin1")
+            added.set()
+
+        threading.Thread(target=add_member, daemon=True).start()
+        assert not added.wait(timeout=1.0), "a package add must wait while a delete holds the table lock"
+        release.set()
+        assert added.wait(timeout=10)
 
     def test_delete_waits_for_the_app_lock_like_declare_does(self, env):
         import threading

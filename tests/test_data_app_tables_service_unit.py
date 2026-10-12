@@ -313,8 +313,34 @@ def test_rebuild_if_owed_keeps_the_markers_when_the_rebuild_fails(data_dir, monk
     )
 
 
-def test_an_append_on_the_legacy_backend_also_rebuilds_the_source(data_dir, monkeypatch):
-    spy = _Spy(target=1)
-    monkeypatch.setattr(tables_service, "_best_effort_rebuild", spy)
+def _write_extract(data_dir, source, table):
+    import duckdb
+
+    source_dir = data_dir / "extracts" / source
+    (source_dir / "data").mkdir(parents=True)
+    duckdb.connect().execute(
+        f"COPY (SELECT 1 AS q1) TO '{source_dir / 'data' / (table + '.parquet')}' (FORMAT PARQUET)"
+    )
+    ext = duckdb.connect(str(source_dir / "extract.duckdb"))
+    ext.execute(
+        "CREATE TABLE _meta (table_name VARCHAR, description VARCHAR, rows BIGINT, size_bytes BIGINT, "
+        "extracted_at TIMESTAMP, query_mode VARCHAR)"
+    )
+    ext.execute(f"INSERT INTO _meta VALUES ('{table}', '', 1, 10, now(), 'local')")
+    ext.close()
+
+
+def test_an_append_stamps_its_own_table_and_leaves_other_tables_last_sync_alone(data_dir):
+    from src.repositories import sync_state_repo
+
+    _write_extract(data_dir, "data_app_a", "app_answers")
+    _write_extract(data_dir, "keboola", "orders")
+    repo = sync_state_repo()
+    repo.update_sync("orders", rows=1, file_size_bytes=10, hash="h")
+    before = repo.get_table_state("orders")["last_sync"]
+
     tables_service._maybe_schedule_rebuild_for_append("data_app_a")
-    assert [c[0] for c in spy.calls] == ["data_app_a"]
+
+    stamped = repo.get_table_state("app_answers")
+    assert stamped is not None and stamped["hash"]
+    assert repo.get_table_state("orders")["last_sync"] == before
