@@ -795,6 +795,29 @@ def test_a_result_is_withheld_once_its_source_answers_per_person(svc, repos, rel
     assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "withheld"
 
 
+def test_a_failing_access_gate_withholds_instead_of_raising(svc, repos, released, monkeypatch):
+    pub = _artifact(svc, repos, mode="viewer")
+    result_id = _viewer_result_id(released, pub)
+
+    def broken(results):
+        raise RuntimeError("enforcement store unreadable")
+
+    monkeypatch.setattr(released, "_stale_viewer_results", broken)
+    assert released.get_viewer_result(pub, result_id, VIEWER)["state"] == "withheld"
+
+
+def test_two_writers_on_one_ledger_do_not_lose_each_others_records(svc, repos, released, cache):
+    pub = _artifact(svc, repos, mode="viewer")
+    first = _viewer_result_id(released, pub)
+    _age_viewer_cache(cache, seconds=7200)
+    repos["pub"].set_data_settings(pub["id"], data_mode="none")
+    repos["pub"].set_data_settings(pub["id"], data_mode="viewer")
+    current = repos["pub"].get(pub["id"])
+    second = _viewer_result_id(released, current)
+    ledger = json.loads(next(v for k, v in cache.values.items() if k.startswith("artvr-ledger:")))
+    assert {first, second} <= {item["id"] for item in ledger["items"]}
+
+
 def test_an_expired_result_is_reported_expired_and_never_recomputed(svc, repos, released, runner, cache):
     pub = _artifact(svc, repos, mode="viewer")
     result_id = _viewer_result_id(released, pub)

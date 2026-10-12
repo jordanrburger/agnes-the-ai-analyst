@@ -68,8 +68,6 @@ log = logging.getLogger(__name__)
 #: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
 REFRESH_JOB_KIND = "artifacts-refresh"
 
-_VIEWER_RESULTS_PER_QUERY = 5
-
 _LAPSE_TEXT = {
     verified_metrics.APPROVAL_REVOKED: "the approval of this metric was revoked, so no rows are shown",
     verified_metrics.DEFINITION_CHANGED: (
@@ -823,7 +821,7 @@ class LiveDataService:
             # Freshness never reads the TTL -- cadence and ``stale_seconds``
             # both come from the stored stamps.
             self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
-            self._retain_viewer_results(artifact, viewer, results, enforcement_mode, ttl_s)
+            self._retain_viewer_results(conn, artifact, viewer, results, enforcement_mode, ttl_s)
         _emit_refresh(artifact, "viewer", results, actor=viewer)
         return {
             "generation": 0,
@@ -836,10 +834,12 @@ class LiveDataService:
         }
 
     def _retain_viewer_results(
-        self, artifact: dict, viewer: dict, results: dict[str, Any], enforcement_mode: str, ttl_s: int
+        self, conn: Any, artifact: dict, viewer: dict, results: dict[str, Any], enforcement_mode: str, ttl_s: int
     ) -> None:
         index = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX)
         ledger_key = f"artvr-ledger:{artifact['id']}:{self._viewer_id(viewer)}"
+        keep = min(50, max(1, int(self.limits.get("viewer_results_per_query", 5) or 5)))
+        self.data_repo.lock_viewer_cache(conn, ledger_key)
         try:
             ledger = json.loads(self.cache.kv_get(ledger_key) or "{}").get("items") or []
         except ValueError:
@@ -860,7 +860,7 @@ class LiveDataService:
         per_query: dict[str, int] = {}
         for item in reversed(ledger):
             seen = per_query.get(item["query"], 0)
-            if item["expires"] > now.timestamp() and seen < _VIEWER_RESULTS_PER_QUERY:
+            if item["expires"] > now.timestamp() and seen < keep:
                 per_query[item["query"]] = seen + 1
                 kept.append(item)
             else:
@@ -956,7 +956,14 @@ class LiveDataService:
             "execution_scope": entry.get("execution_scope"),
         }
 
-    def _result_withheld(
+    def _result_withheld(self, *args: Any) -> str | None:
+        try:
+            return self._result_withheld_checks(*args)
+        except Exception:
+            log.warning("artifacts: could not re-check a viewer result", exc_info=True)
+            return "your access to this result could not be verified"
+
+    def _result_withheld_checks(
         self, artifact: dict, manifest: Manifest, binding: dict, entry: dict, user: dict, rendered_version: Any
     ) -> str | None:
         if (

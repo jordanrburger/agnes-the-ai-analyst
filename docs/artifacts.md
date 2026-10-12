@@ -882,6 +882,7 @@ recomputed; a new number needs a new refresh.
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
 | filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
+| per-reader results kept inspectable per query (`viewer_results_per_query`, 1 to 50) | 5 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
