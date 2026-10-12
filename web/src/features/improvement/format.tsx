@@ -192,10 +192,7 @@ export interface CheckState {
 export const ITEM_VERIFICATION_LABELS: Record<string, string> = {
   verified: 'Verified',
   unverified: 'Not verified',
-  passing: 'Passing',
   failing: 'Failing',
-  flaky: 'Flaky',
-  stale: 'Stale',
 }
 
 const COULD_NOT_CHECK: Record<string, string> = {
