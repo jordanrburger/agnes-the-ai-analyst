@@ -1,7 +1,7 @@
 """memory open questions: decisions on grouped knowledge_missing signals, and the open_question signal key
 
-Revision ID: 0270_memory_open_questions
-Revises: 0269_memory_item_dismissals
+Revision ID: 0271_memory_open_questions
+Revises: 0270_agent_memory_provenance
 Create Date: 2026-10-11
 """
 
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0270_memory_open_questions"
-down_revision: str | Sequence[str] | None = "0269_memory_item_dismissals"
+revision: str = "0271_memory_open_questions"
+down_revision: str | Sequence[str] | None = "0270_agent_memory_provenance"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
