@@ -401,18 +401,35 @@ person's right to read a SharePoint document is based on. It has two values.
 - **`collection`** (the default): a SharePoint document is readable by
   everyone who can read the collection it sits in, as before. Nothing
   changes until you switch.
-- **`document`**: the right to read is decided per document instead of per
-  collection. In this release the per-document check is not built yet, so
-  `document` is a safe holding mode: SharePoint documents are hidden from
-  everyone in search, file lists, previews, the knowledge graph, chat
-  document links, and the digests and memory built from them. The
-  SharePoint collections themselves, with their names and file counts, are
-  still listed in this release.
-  The exception is an admin signed in through the browser, or using a
-  credential with full access; an admin's credential limited to the data
-  stack does not see them. Documents that did not come from SharePoint, such
-  as uploads, stay visible to their usual readers. Later releases let the
-  right people see each SharePoint document again.
+- **`document`**: the right to read is decided per document, by who may
+  open it in SharePoint. A person sees a SharePoint document in knowledge
+  search, collection search, file lists, previews, raw files and chat
+  document links only when all of these hold:
+  - they signed in with their Microsoft account through the SSO sign-in,
+    and their Membership Snapshot is complete and younger than
+    `sharepoint.access.max_age_hours`;
+  - the document's ACL Binding is verified, and its ACL Set, read by a
+    completed Permission Walk within the same limit, names them or a group
+    they belong to;
+  - they may read the collection it sits in. A SharePoint collection
+    granted to *Everyone* means "SharePoint decides"; granting it only to a
+    narrower group restricts it further, on top of SharePoint.
+
+  A collection in which a person can read no document is not listed for
+  them at all, and every file count they see counts only documents they can
+  read. Documents of a library with no completed walk, or whose permission
+  data is older than the limit, are hidden from everyone; the connection's
+  *Document permissions* panel shows such a library as *not ready*. Search
+  snippets of a collection with audience classes follow the same rule as its
+  previews. Knowledge-graph entity names, Library facets, and the digests
+  and memory built from SharePoint documents are still hidden in this
+  release. The exception is an admin signed in through the browser, or using
+  a credential with full access, who reads everything; an admin's credential
+  limited to the data stack is checked like anyone else's. Documents that did
+  not come from SharePoint, such as uploads, stay visible to their usual
+  readers. In this release permissions are re-read only when an admin starts
+  a walk, so the data turns stale after `max_age_hours`; keep `collection`
+  until the release that refreshes permissions continuously.
 
 Before the switch to `document`, {{ brand }} has to know which existing
 documents came from SharePoint. A background job works this out for every
@@ -432,8 +449,9 @@ never refused.
 This applies only when you have connected SharePoint. To decide per document
 who may read it, {{ brand }} reads the permissions of every SharePoint
 document it holds and the group memberships of everyone who signs in with
-Microsoft. In this release it only reads and shows them: nobody's access
-changes, in either read model.
+Microsoft. In the `collection` read model it only reads and shows them;
+in the `document` read model search and collection reads use them (see
+above).
 
 **What the app needs from Microsoft.** The SharePoint connection's app
 registration needs read-only consent: Microsoft Graph `Sites.Selected` and
@@ -482,6 +500,10 @@ It also counts:
 - **SharePoint documents with no binding**, among them documents that have
   no SharePoint source id, which a walk cannot find. They stay hidden once
   the `document` read model is on.
+- **Readiness**: each library is *ready* once a walk has completed within
+  `max_age_hours`, and *not ready* otherwise; a scope that was never walked
+  is listed as *not ready* too. The panel counts the documents hidden in the
+  `document` read model because no ready library covers them.
 
 **Settings** (under Privacy in [Server config](/admin/server-config)):
 `sharepoint.access.rate_limit_ru_per_minute` (default 1,000) caps how much

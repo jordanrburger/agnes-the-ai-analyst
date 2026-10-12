@@ -893,12 +893,13 @@ Hybrid retrieval over the caller's granted Collection chunks (lexical overlap pl
 
 *Component · Python*
 
-The one place that decides which corpus files, chunks, claims and aliases a caller may read, and the one reader of the sharepoint.read_model switch. A ReadScope built from the authenticated request turns the collection grants, audience tiers and the read model into SQL that every read path applies before any cap, count or rank; in document mode SharePoint-origin content is hidden from all but an admin whose request carries a full-access credential. Also holds the origin classification that marks which corpus files came from SharePoint (a light-lane job, whose completion gates the switch), and the dependency store that records which files a digest, memory revision or agent note was built from, so derived copies are readable only when their sources are.
+The one place that decides which corpus files, chunks, claims and aliases a caller may read, and the one reader of the sharepoint.read_model switch. A ReadScope built from the authenticated request turns the collection grants, audience tiers and the read model into SQL that every read path applies before any cap, count or rank; in document mode a SharePoint-origin file is readable when its verified ACL Binding points at an ACL Set the reader is granted on, through their fresh Membership Snapshot, on a library whose last completed permission walk is within the staleness limit, and a collection with no readable document disappears for that reader; the readable ACL Sets are computed once per reader and cached for at most a minute, cleared through a coordination channel when a walk or a membership refresh commits. An admin whose request carries a full-access credential bypasses the check. Also holds the origin classification that marks which corpus files came from SharePoint (a light-lane job, whose completion gates the switch), and the dependency store that records which files a digest, memory revision or agent note was built from, so derived copies are readable only when their sources are.
 
 - Uses:
   - → `appState` App state — corpus_files origin, content dependencies and the read model's inputs [SQL]
   - → `apiConfig` Runtime configuration, switches and secrets — Reads sharepoint.read_model on every call [in-process]
   - → `apiPatResolver` Caller resolution — Takes the human caller and the admin bypass from the authenticated request [in-process]
+  - → `coordination` Coordination backend — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
 - Used by:
   - ← `apiCollectionsApi` Collections and fact graph API — Scopes file lists, previews and search to what the caller may read [in-process]
   - ← `apiKnowledgeSearch` Knowledge search — Scopes chunk search and digest reads [in-process]
@@ -2274,12 +2275,13 @@ The SharePoint document pipeline: per-drive Graph delta crawl with persisted del
 
 *Component · Python, Microsoft Graph, SharePoint REST*
 
-Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. Reads do not use the store yet.
+Admin-started permission walk per drive: one Graph delta listing with the sharing Prefer values, /permissions of every item with its own permissions through $batch with per-sub-request retry, a mapper from permission entries to principals, and one commit of ACL Sets and ACL Bindings fenced on the drive lease. A self-chaining job keeps Membership Snapshots of signed-in Entra users and SharePoint site groups. Every Graph and SharePoint REST call goes through one transport and a per-tenant resource-unit limiter. In the document read model the SharePoint read scope reads the store; a committed walk or membership refresh publishes an invalidation of its cache.
 
 - Uses:
   - → `sharepoint` Microsoft SharePoint — Drive listing, item permissions, site groups and role definitions [Microsoft Graph, SharePoint REST]
   - → `entra` Microsoft Entra ID — App-only tokens; users' transitive groups, owned groups and account state [Microsoft Graph]
   - → `appState` App state — ACL Sets, ACL Bindings, drive leases and Membership Snapshots [SQL]
+  - → `coordination` Coordination backend — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
 - Used by:
   - ← `wkRuntime` Job runtime — sp-acl-walk, sp-membership-refresh [in-process]
 
@@ -2677,6 +2679,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `apiNotify` Notifications and operator mirrors — Publishes notify:{user} [Redis]
   - ← `apiWalletPayments` Agent wallet payments — Manifest refetch claims [Redis]
   - ← `apiVoice` Voice calls — Stop requests and call presence [Redis]
+  - ← `apiSharepointAccess` SharePoint read scope — Clears every replica's readable-ACL-Set cache on sp-readability-invalidate [Redis]
   - ← `gwChatApi` Chat API — Join tickets; replay and inbound streams [Redis]
   - ← `gwAgentSessions` Agent sessions API — Per-session turn lease [Redis]
   - ← `gwChatManager` ChatManager — Per-user session status pub/sub [Redis]
@@ -2688,6 +2691,7 @@ Leases, pub/sub, streams, TTL keys and counters behind one contract with Redis a
   - ← `gwSlackBot` Slack bot — Stores and atomically claims Slack binding codes [Redis]
   - ← `gwVoice` Voice call endpoints — Voice tickets and call leases [Redis]
   - ← `wkRuntime` Job runtime — Per-job leases such as artifacts-refresh [Redis]
+  - ← `wkSpPermissions` SharePoint permission store — Publishes sp-readability-invalidate after a walk or membership refresh [Redis]
   - ← `wkArtifactsJobs` Artifacts maintenance jobs — artifacts-reconcile lease [Redis]
 
 ### App state — `appState`
