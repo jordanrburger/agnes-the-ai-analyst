@@ -453,6 +453,44 @@ def test_end_call_leaked_with_arguments_is_cut_and_hangs_up_before_the_turn_comp
     assert not any("end_call" in c["text"] for c in chunks)
 
 
+def test_spoken_marker_keeps_queued_goodbye_audio_and_drops_later_output(env, fake_provider):
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript("Dík, čus! end_call{reason: bye"),
+        AudioOut(b"\x05\x00" * 240),
+        OutputTranscript(" a ještě jednou čus"),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        frames = _until_closed(ws)
+    assert not any((_json(m) or {}).get("type") == "flush" for m in frames)
+    assert not any(_is_audio(m) for m in frames)
+    call = _call(t["call_id"])
+    assert (call["state"], call["end_reason"]) == ("ended", "agent_hangup")
+    assert [c["text"] for c in _chunks(t["call_id"]) if c["speaker"] == "agent"] == ["Dík, čus!"]
+
+
+def test_agent_explaining_the_end_call_function_keeps_the_call(env, fake_provider):
+    sentence = "The function is end_call(reason) for ending a call, so I only use it when you say goodbye."
+    fake_provider.script = [
+        AudioOut(b"\x04\x00" * 240),
+        OutputTranscript(sentence),
+        _hold,
+    ]
+    t = _ticket(env)
+    with _socket(env, t) as ws:
+        _until(ws, _is_audio)
+        ws.send_json({"type": "ack", "mark": 0})
+        time.sleep(0.5)
+        ws.send_json({"type": "hangup"})
+        _until_closed(ws)
+    assert _call(t["call_id"])["end_reason"] == "hangup"
+    assert [c["text"] for c in _chunks(t["call_id"])] == [sentence]
+
+
 def test_czech_colloquial_farewell_exchange_hangs_up(env, fake_provider):
     fake_provider.script = [
         AudioOut(b"\x04\x00" * 240),

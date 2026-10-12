@@ -98,7 +98,7 @@ AGENT_FAREWELL = re.compile(
 )
 FAREWELL_REPLY_MAX_WORDS = 20
 SPOKEN_HANGUP = re.compile(r"[\s,]*\bend[_ ]call\b[.!]?\s*$", re.IGNORECASE)
-SPOKEN_HANGUP_CALL = re.compile(r"[\s,]*\bend[_ ]call\b\s*[{(].*", re.IGNORECASE | re.DOTALL)
+SPOKEN_HANGUP_CALL = re.compile(r"[\s,]*\bend[_ ]call\s*[{(]\s*[\"']?reason[\"']?\s*[:=].*", re.IGNORECASE | re.DOTALL)
 
 
 @dataclass
@@ -189,6 +189,7 @@ class VoiceSession:
         self._connected_at: float | None = None
         self._ended = False
         self._saying_goodbye = False
+        self._hanging_up = False
         self._writes: set[asyncio.Future[None]] = set()
 
     @property
@@ -366,6 +367,8 @@ class VoiceSession:
             await self._on_event(event)
 
     async def _on_event(self, event: ProviderEvent) -> None:
+        if self._hanging_up and isinstance(event, (AudioOut, OutputTranscript)):
+            return
         if isinstance(event, AudioOut):
             mark = self._next_mark
             self._next_mark += 1
@@ -375,8 +378,6 @@ class VoiceSession:
         elif isinstance(event, InputTranscript):
             self._turn.add("caller", event.text)
         elif isinstance(event, OutputTranscript):
-            if self._done.is_set():
-                return
             self._turn.add("agent", event.text)
             if self._turn.strip_spoken_hangup_call():
                 await self._hang_up_on_spoken_marker()
@@ -403,11 +404,12 @@ class VoiceSession:
             await self._on_tool_call(event)
 
     async def _hang_up_on_spoken_marker(self) -> None:
-        await self.transport.flush()
+        self._hanging_up = True
         self._completed_turns += 1
+        await self.transport.end_turn()
         await self._persist(self._write_turn(interrupted=False))
-        self._pending_marks.clear()
         self._turn_completed.set()
+        await self._wait_played(self.PLAYBACK_DRAIN_S)
         self.stop("ended", "allowance_exhausted" if self._saying_goodbye else "agent_hangup")
 
     async def _on_tool_call(self, event: ToolCall) -> None:
