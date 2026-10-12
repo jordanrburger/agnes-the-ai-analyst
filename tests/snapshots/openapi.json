@@ -128851,6 +128851,24 @@
             }
           },
           {
+            "description": "Only active (true) or only deactivated (false) accounts",
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only active (true) or only deactivated (false) accounts",
+              "title": "Active"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

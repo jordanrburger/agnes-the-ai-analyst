@@ -96470,6 +96470,8 @@ export interface operations {
                 /** @description Filter to members of this group */
                 group_id?: string | null;
                 limit?: number;
+                /** @description Only active (true) or only deactivated (false) accounts */
+                active?: boolean | null;
             };
             header?: {
                 authorization?: string | null;

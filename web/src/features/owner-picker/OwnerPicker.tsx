@@ -35,18 +35,18 @@ export function OwnerPicker({ api, id, value, onChange, disabled }: OwnerPickerP
   const people = useQuery({
     queryKey: ['owner-picker', 'users', term],
     queryFn: () =>
-      unwrap(api.GET('/api/users', { params: { query: { search: term, limit: PAGE } } })),
+      unwrap(
+        api.GET('/api/users', { params: { query: { search: term, limit: PAGE, active: true } } }),
+      ),
     enabled: searching,
   })
 
   const items: OwnerChoice[] = searching
-    ? (people.data ?? [])
-        .filter((person) => person.active !== false)
-        .map((person) => ({
-          id: person.id,
-          email: person.email,
-          label: person.name || person.email,
-        }))
+    ? (people.data ?? []).map((person) => ({
+        id: person.id,
+        email: person.email,
+        label: person.name || person.email,
+      }))
     : []
 
   const empty = people.isError

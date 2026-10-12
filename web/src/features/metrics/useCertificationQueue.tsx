@@ -1,7 +1,7 @@
 import { Button, FormGroup, Label, Select, TextInput, Textarea } from '@keboola/design'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMemo, useState, type ReactNode } from 'react'
-import { ConfirmAction, FactList, SidePanel, type Column } from '../../patterns'
+import { ConfirmAction, CopyValue, FactList, SidePanel, type Column } from '../../patterns'
 import type { ApiClient } from '../../api/client'
 import {
   certificationApi,
@@ -32,7 +32,7 @@ export function shortRequestId(id: string): string {
 }
 
 const COLUMNS: Column<CertificationRequestRow>[] = [
-  { id: 'id', header: 'Id', cell: (row) => <code>{shortRequestId(row.id)}</code> },
+  { id: 'id', header: 'Id', cell: (row) => <code title={row.id}>{shortRequestId(row.id)}</code> },
   { id: 'question', header: 'Request', cell: (row) => row.question },
   { id: 'target', header: 'For', cell: (row) => target(row) },
   { id: 'votes', header: 'Votes', cell: (row) => String(row.votes) },
@@ -182,7 +182,10 @@ export function useCertificationQueue(
         <div className="tw:flex tw:flex-col tw:gap-4">
           <FactList
             facts={[
-              { label: 'Request id', value: inspected.id },
+              {
+                label: 'Request id',
+                value: <CopyValue label="Request id" value={inspected.id} />,
+              },
               {
                 label: 'Target',
                 value: inspected.metric_id

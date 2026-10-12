@@ -4365,10 +4365,15 @@ a.prompt-list__item:is(:hover, :focus-visible) .prompt-list__go {
   color: revert-layer;
 }
 
-button[aria-pressed='true'][data-state='on'],
-[role='group'] > [role='radio'][data-state='on'] {
-  background: var(--ds-primary);
+[role='group'] > button[aria-pressed='true'][data-state='on'] {
+  background: var(--ds-state-selected-bg);
   border-color: var(--ds-primary);
-  color: var(--ds-text-inverse);
-  box-shadow: none;
+  color: var(--ds-state-selected-ink);
+  box-shadow: inset 0 0 0 1px var(--ds-primary);
+}
+
+[role='group'] > button[aria-pressed='true'][data-state='on']::before {
+  content: '\2713';
+  margin-right: 0.35em;
+  font-weight: 700;
 }

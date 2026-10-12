@@ -149,6 +149,17 @@ export function parseTolerance(abs: string, rel: string): Parsed<Tolerance> {
 
 const PERCENT = 100
 
+export function toleranceText(
+  tolerance: { abs?: unknown; rel?: unknown } | null | undefined,
+): string {
+  const parts: string[] = []
+  const abs = Number(tolerance?.abs ?? 0)
+  const rel = Number(tolerance?.rel ?? 0)
+  if (abs > 0) parts.push(`${abs} absolute`)
+  if (rel > 0) parts.push(`${relativeToPercent(rel)}%`)
+  return parts.length > 0 ? parts.join(' or ') : 'Exact match'
+}
+
 export function relativeToPercent(rel: number): string {
   return String(Number((rel * PERCENT).toPrecision(12)))
 }

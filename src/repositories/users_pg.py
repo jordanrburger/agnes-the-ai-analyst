@@ -160,11 +160,14 @@ class UsersPgRepository:
         limit: int = 10,
         search: Optional[str] = None,
         group_id: Optional[str] = None,
+        active: Optional[bool] = None,
     ) -> List[Dict[str, Any]]:
         """The N most recently registered users (``created_at`` DESC),
-        optionally narrowed by ``search`` (email OR name, case-insensitive)
-        and/or ``group_id`` membership. Mirrors DuckDB
+        optionally narrowed by ``search`` (email OR name; case and accent
+        insensitive, every term must match, any order), ``group_id``
+        membership and ``active`` state, all before ``limit``. Mirrors DuckDB
         ``UserRepository.search_recent``."""
+        from src.repositories.users import filter_people
         from src.service_accounts import SYSTEM_IDENTITY_KIND
 
         # A service account belongs here — the picker is how an admin grants
@@ -172,9 +175,9 @@ class UsersPgRepository:
         # plumbing, and adding it to a group is only ever a mistake (#2256).
         clauses: List[str] = ["u.kind IS DISTINCT FROM :system_kind"]
         params: Dict[str, Any] = {"limit": limit, "system_kind": SYSTEM_IDENTITY_KIND}
-        if search:
-            clauses.append("(u.email ILIKE :search OR u.name ILIKE :search)")
-            params["search"] = f"%{search}%"
+        if active is not None:
+            clauses.append("COALESCE(u.active, TRUE) = :active")
+            params["active"] = active
         if group_id:
             clauses.append(
                 "EXISTS (SELECT 1 FROM user_group_members m WHERE m.user_id = u.id AND m.group_id = :group_id)"
@@ -185,14 +188,16 @@ class UsersPgRepository:
             rows = (
                 conn.execute(
                     sa.text(
-                        f"SELECT u.* FROM users u{where} ORDER BY u.created_at DESC NULLS LAST, u.email LIMIT :limit"
+                        f"SELECT u.* FROM users u{where} ORDER BY u.created_at DESC NULLS LAST, u.email"
+                        + ("" if search else " LIMIT :limit")
                     ),
                     params,
                 )
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        found = [dict(r) for r in rows]
+        return filter_people(found, search)[:limit] if search else found
 
     def search_people(self, q: str, *, exclude_user_id: str, limit: int = 10) -> List[Dict[str, Any]]:
         """Type-ahead search for the artifact sharing "Add person" picker
