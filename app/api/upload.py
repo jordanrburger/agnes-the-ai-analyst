@@ -30,6 +30,36 @@ from src.session_purge import purge_session_files
 logger = logging.getLogger(__name__)
 
 _FILENAME_RE = re.compile(r"^[A-Za-z0-9._\-]{1,200}$")
+_BOOKKEEPING_TYPES = frozenset(
+    {
+        "agent-name",
+        "ai-title",
+        "atis-latch",
+        "bridge-session",
+        "cost-state",
+        "custom-title",
+        "file-history-snapshot",
+        "last-prompt",
+        "mode",
+        "permission-mode",
+        "summary",
+    }
+)
+
+
+def _holds_no_conversation(path: Path) -> bool:
+    with path.open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                return False
+            if not isinstance(entry, dict) or entry.get("type") not in _BOOKKEEPING_TYPES:
+                return False
+    return True
+
 
 router = APIRouter(prefix="/api/upload", tags=["upload"])
 
@@ -177,6 +207,9 @@ async def upload_session(
         tmp, size = await _stream_to_temp(file)
     try:
         tmp.close()
+        if _holds_no_conversation(Path(tmp.name)):
+            Path(tmp.name).unlink(missing_ok=True)
+            return {"status": "ok", "filename": filename, "size": size, "skipped": "no_conversation"}
         shutil.move(tmp.name, str(target))
     except Exception:
         Path(tmp.name).unlink(missing_ok=True)

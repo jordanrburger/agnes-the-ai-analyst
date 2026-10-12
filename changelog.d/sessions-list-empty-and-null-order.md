@@ -8,3 +8,8 @@
   messages** (an empty file, or one with only Claude Code's bookkeeping lines).
   Such uploads showed up as zero-length, zero-token sessions. The transcript is
   uploaded as soon as it gets its first message.
+- **The server no longer stores an uploaded session transcript that holds no
+  conversation** — an empty file, or one made only of Claude Code's bookkeeping
+  lines. `POST /api/upload/sessions` answers `200` with
+  `"skipped": "no_conversation"`, so clients on older versions stop adding
+  empty sessions too. A transcript with any other content is stored as before.
