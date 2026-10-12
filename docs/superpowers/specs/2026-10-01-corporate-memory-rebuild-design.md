@@ -938,8 +938,10 @@ What changes:
   allocator for `.claude/rules/` (the "one budget" this section asked for),
   `knowledge_search` over notes too. Personal items reach a person's private
   conversations on any agent, never a shared one.
-- **Moving between scopes** is a `rescope` proposal on the same item, with the
-  earlier revisions kept private, not a copy.
+- **Moving between scopes.** Promoting a personal note submits a generalised
+  statement as a confirmed signal, with a link back only the person can read;
+  the person keeps their note and reviewers never see its text. Sharing an
+  agent note with every caller is a scope change on the same item.
 
 What stands:
 
@@ -1225,7 +1227,7 @@ it is built, after M6's. None changes M6 PR 2 (#4084), M6 PR 4 (re-checks) or
 | M10 | Scopes on `memory_items` | `audience` → Memory Scope, group names → ids, indexed scope columns, `MemoryReader` on every read, the organisation reader in the pipeline, isolation sweeps. No personal rows yet. | yes |
 | M11 | Notebooks into `memory_items` | `agent_memories` migrated and dropped with its DuckDB pair; per-user consent; hard erase; admin counts and erase; the admin read removed. The notebook routes keep their shape. | yes |
 | M12 | One delivery | One allocator and renderer for `.claude/rules/`, `knowledge_search` over notes, personal items in private conversations on any agent and provider. | none |
-| M13 | Moving between scopes | `rescope` for promotion and share; the conflict card. | none |
+| M13 | Moving between scopes | Promotion through a generalising dialog with a private link back; share and unshare as `rescope`; the conflict card. | small |
 | M14 | Surfaces | **What Agnes remembers** at `/me/memories` (`/memory/items` redirects), `/api/me/memory/*`, `agnes memory notes …`, admin erase in the CLI, user docs. | none |
 
 M9 depends on M8; M10 on M6; M11 on M9 and M10; M12 and M13 on M11; M14 on M11

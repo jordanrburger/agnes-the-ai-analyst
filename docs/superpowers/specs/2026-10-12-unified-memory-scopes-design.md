@@ -93,8 +93,9 @@ scope. Checked against `main` at `3d6e3e775c`:
   `app/chat/user_memory.py:108-118`). Unifying "personal" and "agent" memory is
   free; only the organisation store is separate.
 - `memory_item_revisions.audience` is already per revision
-  (`src/models/memory_items.py:54`), so a scope change can be a new revision of
-  the same item, with each revision's visibility following its own scope (§9).
+  (`src/models/memory_items.py:54`), so sharing an agent note with every
+  caller can be a new revision of the same item, with each revision's
+  visibility following its own scope (§9).
 - `knowledge_search` already searches `memory_items` by reader
   (`src/corporate_memory/search.py`). Moving notes into the store gives
   personal recall a long tail; today a note outside the 24,000-character budget
@@ -173,8 +174,9 @@ does.
 |---|---|
 | `memory_item_revisions` | `audience` is renamed `scope` and widened to the five encodings of §3; existing `group:<name>` values are rewritten to `group:<id>` (M10). Gains `observed_at` (the date the fact was stated or observed, §10) and `origin` (`stated` / `observed`, carried from notes). |
 | `memory_items` | Gains `scope_kind` (`all`, `group`, `user`, `agent`, `agent_user`), `scope_user_id` and `scope_agent_id`, copied from the current revision in the same transaction that changes it, and indexed: the isolation filter never parses a string. `provenance` gains `note` for migrated notes. |
-| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope` (§9). A proposal whose scope is personal or agent skips evaluation: `drafted → applied / rejected`. |
-| `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. |
+| `improvement_proposals` | `payload.scope` replaces `payload.audience` (the API accepts `audience` for one release). Gains the action `rescope`, for a scope change within one agent (§9). A proposal whose scope is personal or agent skips evaluation: `drafted → applied / rejected`. |
+| `improvement_proposal_evidence` | Gains `evidence_kind = capture`: a chat turn (`source`, `thread_id`, `turn_id`) for a `remember` call, the way `signal` links a session-analysis signal. Gains `evidence_kind = promotion` (§9): the user and the statement they submitted, never the personal item's text or id. |
+| `memory_item_links` | New (M13): `(personal_item_id, organisation_item_id, created_at)`, readable only by the personal item's owner. Records that a personal item was promoted. |
 | `memory_signals` | Gains `owner_user_id`, set on every personal signal. The organisation pipeline's reads filter `owner_user_id IS NULL` through the reader (§7.1). |
 | `memory_item_usage`, `memory_item_dismissals` | Unchanged. Usage rows for personal and agent items are readable only by an owner reader. Dismissal applies only to `all` and `group:*` items. |
 | `agent_memories` | Migrated (§4.2) and dropped. |
@@ -247,10 +249,15 @@ The tool keeps its name, arguments and line (#3113). What changes:
   dates; facts about the people the person works with are allowed as they bear
   on the person;
 - from M11, the draft on the line is a `drafted` proposal whose scope the click
-  decides. A person with personal memory `off` can then still choose
-  **Suggest for everyone** (Save for me is refused), which removes half of the
-  rebuild's §5.8 known limit (row 19). A named agent or shared chat still has
-  no line; that half stands.
+  decides, and the personal `off` setting no longer hides the tool. Two guards
+  move together: `caller_may_remember` advertises `remember` while personal
+  memory is not `off` **or** organisation capture is available, and
+  `write_memory` checks the personal setting only for `scope: personal`, after
+  the scope is known. With personal memory `off`, a `personal` call is refused
+  (`memory_writes_disabled`), an `organization` call writes a draft whose only
+  choice on the line is **Suggest for everyone**, and the description tells the
+  model so. That removes half of the rebuild's §5.8 known limit (row 19). A
+  named agent or shared chat still has no line; that half stands.
 
 ### 5.2 Named agents
 
@@ -259,7 +266,8 @@ A named agent writes through the in-sandbox route `POST
 agent scope, `agent:<id>/user:<caller>`, never in the caller's personal scope
 and never in `agent:<id>`: a caller cannot write into what every other caller
 receives. The owner shares a note to every caller with `rescope` (§9), which is
-what `share` does today.
+what `share` does today. A caller with no line under the answer (the native
+runner, the one-shot API) gets the note pending for the agent's owner, as today.
 
 ### 5.3 Explicit organisation capture and Kai's notes
 
@@ -278,8 +286,22 @@ organisation kinds and names `user_stated_self` as where such a statement
 goes. One prompt version (`SIGNALS_PROMPT_VERSION` 4) carries all five kinds
 and runs where either consumer is on: `corporate_memory_v2.enabled` or the new
 `personal_memory_capture` switch (§13). Entries of a kind whose consumer is
-off are discarded before any excerpt call. Like the version 3 bump, turning
-either switch on re-extracts the corpus once.
+off are discarded before any excerpt call.
+
+The facet cache key stays `(conversation_end, prompt_version)`, so turning on
+a switch alone does not refresh a conversation already extracted at version 4.
+The two consumers handle that differently:
+
+- **Organisation** keeps today's backfill: turning corporate memory on
+  re-extracts the corpus once. A facet row records which consumers were on
+  when it was extracted (`signal_consumers`), and `already_extracted` treats a
+  version-4 row without `organisation` as stale while corporate memory is on.
+  The version bump itself re-extracts once, when M9 ships, on instances with
+  either switch on.
+- **Personal** needs no backfill, because personal routing is forward-only
+  (below): a conversation that ends after the switch was turned on has a new
+  `conversation_end` and is extracted fresh. A row without `personal` is never
+  re-extracted for the personal consumer.
 
 **Stage 2, the personal excerpt pass.** For each `user_stated_self` entry of a
 person whose setting is not `off`, in a conversation not started without
@@ -317,12 +339,26 @@ This replaces the drop at `capture.py:79`.
 with `owner_user_id`, then routed:
 
 1. an exact or near duplicate (normalised text, or similarity above a fixed
-   threshold) of an active item in the owner's scope is consumed with no
+   threshold) of an **active item** in the owner's scope is consumed with no
    proposal;
-2. otherwise a `drafted` proposal is written in `user:<owner>` with the signal
+2. a duplicate of an **open `drafted` proposal** in the owner's scope is added
+   to that proposal as evidence, so a fact repeated across conversations waits
+   once, with its count, instead of filling Waiting for you with copies;
+3. a duplicate of a proposal the owner **rejected** is consumed with no
+   proposal: a rejection is not asked again;
+4. otherwise a `drafted` proposal is written in `user:<owner>` with the signal
    as evidence (`create`, or `update` when the pass named a `replaces`);
-3. under the owner's `auto` setting the proposal is applied on write; under
+5. under the owner's `auto` setting the proposal is applied on write; under
    `propose` it waits in **Waiting for you**.
+
+**The owner's notebook before M11.** M9 writes through `write_memory` into
+`agent_memories`, which is keyed by the default agent, and a person who has
+only uploaded analyst sessions may have none yet (one is created on a first
+web conversation). The M9 router therefore resolves the owner's default agent
+through `agents_repo().get_or_create_default` before it writes, as the web chat
+does. A new default agent starts in `propose`, so its first automatic notes
+wait for the person. From M11 the router writes to `user:<owner>` and needs no
+agent.
 
 Personal routing is forward-only: only conversations that end after the person
 turned memory on, and after the switch was turned on, produce proposals, so a
@@ -479,29 +515,44 @@ search UX standard".
 
 ## 9. Moving between scopes
 
-**Personal to organisation** is an organisation proposal with action `rescope`,
-targeting the existing item:
+**Personal to organisation is a promotion, not a scope change.** A personal
+note and the organisation statement it leads to are different texts: the
+organisation one is generalised and stripped of people, and the person still
+needs their own ("Jana sends me the report on Mondays" against "the weekly
+report is sent on Mondays"). Changing the same item's scope would replace the
+person's note with the generalised one, and would put the note's text in front
+of reviewers. So:
 
-- it goes through organisation review and policy (rebuild §5.5): PII
-  redaction, generalisation (the reviewer may edit the statement), support and
-  the memory check, like any `update`;
-- applying it adds a revision in `all` or `group:<id>` to the **same item**;
-  the earlier revisions keep their personal scope, so the reviewer and every
-  later reader see the item's history only from the rescope on;
-- until it is applied the person keeps their personal revision, and a rejection
-  leaves it as it was;
-- **Suggest for everyone** on an active note in `/me/memories` opens it. On the
-  line under an answer it stays the M5a signal path, because there the fact is
-  not yet anyone's note.
+- **Suggest for everyone** on an active note in `/me/memories` opens a dialog in
+  which the person writes or accepts a generalised statement (prefilled by the
+  same prompt rules as the organisation signal pass, PII scan applied). Only
+  that statement leaves the person's scope;
+- it becomes an `explicit_capture` signal, confirmed by the user, with
+  evidence kind `promotion` (§4.1): the user and the submitted statement,
+  never the note's text, id or revisions. From there it is the M5a path
+  unchanged: improvement agent, proposal, memory check, review;
+- when the resulting proposal is applied, a `memory_item_links` row records the
+  personal item and the organisation item it led to, readable only by the
+  person; their note gains a "shared with your organisation" mark;
+- the person's item is untouched: it stays active and delivered (its precedence
+  is presentation and focus, §8.4), a rejection changes nothing, and the person
+  may retire it themselves;
+- erasing the personal item erases the link, not the organisation item;
+- on the line under an answer, **Suggest for everyone** stays the M5a path
+  exactly, because there the fact is not yet anyone's note.
 
-**Agent, one caller, to agent, every caller** (today's `share`) is a `rescope`
-the agent's owner applies with one click; `unshare` is the reverse.
+**Agent, one caller, to agent, every caller** (today's `share`) is a true scope
+change: action `rescope`, applied by the agent's owner with one click, adding a
+revision in `agent:<id>` to the same item. The text does not change and the
+caller still receives it (§8.1), so nothing is lost. The earlier revisions keep
+their own scope, so other callers see the item only from the share on.
+`unshare` is the reverse.
 
 **Organisation to personal** is not needed: dismissal covers "not for me", and
 a personal note covers "how I present it".
 
-A `rescope` never narrows an organisation item into a personal scope, and never
-moves an item between two people.
+`rescope` exists only within one agent's two scopes. It never moves an item
+into or out of a personal scope, and never between two people.
 
 ## 10. Note quality
 
@@ -519,9 +570,10 @@ The benchmark's two zeros have causes in the notes themselves.
 3. **People the person works with.** `remember`'s description today says never
    to store anything about other people. It becomes: a fact about another
    person is allowed when the person stated it and it bears on their work or
-   relationship; special-category facts and contact details are not (§5.4).
-   A note about someone else is never promotable as written; a `rescope`
-   must generalise it.
+   relationship. Special-category facts are refused; contact details are
+   allowed and flagged, as in §5.4 and #3113 (the note is the person's own).
+   A note about someone else is never promoted as written: promotion submits a
+   generalised statement (§9).
 
 LoCoMo's "other speaker" is a second human in the conversation; in Agnes the
 other party is the assistant, and the people a person talks about are
@@ -605,7 +657,7 @@ built, after the in-flight M6 migrations (§15).
 | **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline, the isolation sweep. No personal rows yet. | yes | M6 |
 | **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |
 | **M12** | **One allocator and renderer.** §8.2 and §8.3; personal items in named agents' private sessions and on every provider. | none | M11 |
-| **M13** | **`rescope`.** Promotion and share as scope changes (§9), the conflict card (§8.4). | none | M11 |
+| **M13** | **Moving between scopes.** Promotion with its generalising dialog and link, share and unshare as `rescope` (§9), the conflict card (§8.4). | small | M11 |
 | **M14** | **Surfaces.** The merged page, `/api/me/memory/*`, the CLI, user docs. | none | M11, M13 |
 
 M9 does not wait for the store: the router calls `write_memory`, which M11
@@ -664,7 +716,7 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 
 | # | Question | Decision |
 |---|---|---|
-| U1 | One store, or a shared pipeline over two stores? | One store, `memory_items`, with Memory Scopes. A shared pipeline over two stores would keep two access paths (the #4088 cost), no long-tail retrieval for notes, and promotion as a copy. |
+| U1 | One store, or a shared pipeline over two stores? | One store, `memory_items`, with Memory Scopes. A shared pipeline over two stores would keep two access paths (the #4088 cost), two budgets with no allocator, two erase paths and no long-tail retrieval for notes. |
 | U2 | In what order? | Measure first: note quality (M8) and personal signals into today's notebook (M9) before the store moves (M10, M11). |
 | U3 | Who besides the owner reads personal items? | Nobody. Admins see counts and can erase, audited; curators see nothing. Today's admin read is removed. |
 | U4 | May a personal item be about another person? | Yes, when the person stated it and it bears on their work or relationship, with the subject named; never special categories; contact details flagged. |
@@ -674,6 +726,7 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U8 | One page or two? | One: **What Agnes remembers** at `/me/memories`, with *About you* and *From your organisation*; `/memory/items` redirects. |
 | U9 | Is `team`/`domain` a scope? | No. Scope is who; domains stay what, as today. |
 | U10 | Do memory checks apply to personal items? | No; the owner approves them. |
+| U11 | Is personal → organisation a scope change on the same item? | No (revised in review on 2026-10-12): a promotion submits a generalised statement as a confirmed signal with a private link back, and the person keeps their note. A scope change would replace the person's note and expose its text to reviewers. Sharing within one agent stays a scope change (§9). |
 
 Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
 U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.
@@ -687,9 +740,10 @@ Each has the design's default, which stands unless the review changes it.
    0.25, agent 0.25, unused share flowing to the others (§8.2).
 2. **One facet prompt version for both consumers.** Default: one version (4)
    carrying all five kinds, run where either switch is on; the kinds of an off
-   consumer are discarded before any excerpt call. The alternative, a version
-   per combination, re-extracts the corpus again whenever the second consumer
-   is turned on.
+   consumer are discarded before any excerpt call, and the row records which
+   consumers were on so turning corporate memory on still backfills (§5.4).
+   The alternative, a version per combination, re-extracts the corpus whenever
+   either consumer is turned on, personal included.
 3. **Named agents and personal memory.** Default: a profile flag, on by
    default, that the agent's owner may turn off; personal items then reach a
    private conversation with that agent only while it is on (§8.1).

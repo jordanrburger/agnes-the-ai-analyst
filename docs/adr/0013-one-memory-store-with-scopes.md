@@ -15,15 +15,18 @@ organisation pipeline cannot read a personal item, let alone propose from one.
 
 Why: two stores meant two access rules (the shared-agent notebook leak fixed in
 #4078 had no counterpart in corporate delivery), three rule-file budgets with
-no allocator, no retrieval for notes beyond the budget, promotion only as a
-copy, and no route at all for the personal signals session analysis already
-finds (the 2026-10-11 memory benchmark scored automatic personal capture at
-0% because `capture.py` drops them). What still differs by scope is policy,
+no allocator, two erase paths, no retrieval for notes beyond the budget, and
+no route at all for the personal signals session analysis already
+finds (in the 2026-10-11 memory benchmark the agent wrote no note on its own,
+and the automatic-capture arm could not run because `capture.py` drops them). What still differs by scope is policy,
 written down once: the owner approves personal and agent items with no memory
 check and may hard-delete them; organisation items are reviewed, checked and
 retired with history.
 
 Considered: keeping two stores and sharing only signals and proposals (least
-churn for the notebook code, but it keeps both access paths and the copy);
+churn for the notebook code, but it keeps both access paths); promoting a
+personal note by changing its scope (rejected in review: it would replace the
+person's note and show its text to reviewers, so promotion submits a
+generalised statement and keeps a private link);
 folding domains into the scope (loses the domain grant check, so domains stay a
 separate axis). Design: [2026-10-12-unified-memory-scopes-design.md](../superpowers/specs/2026-10-12-unified-memory-scopes-design.md).
