@@ -62,7 +62,10 @@ Check once per run: `ls .github/backlog scripts/backlog 2>&1` in `$RUN/main`.
    (When writes are turned on, they will happen only after the person
    approves the proposal in Step 9.)
 2. **Never close, edit or relabel an existing issue.** You may propose a
-   comment on one; in this version it is printed, never posted.
+   comment on one; in this version it is printed, never posted. The one
+   exception is an issue this same run created: the write plan updates a new
+   parent's body once, to put the real sub-issue numbers into its sweep table
+   (Step 10). Nothing else is ever edited.
 3. **Labels only from `.github/backlog/labels.yml`** (or, until it exists, from
    the repo's existing labels). A new `feature:*` or `area:*` label is a
    proposal for the person, never created.
@@ -86,13 +89,20 @@ Check once per run: `ls .github/backlog scripts/backlog 2>&1` in `$RUN/main`.
    one double-quoted argument (`"$Q"`). Search terms go
    after `--`, as the **last** argument, so a leading `-` is not read as a flag
    (everything after `--` becomes the query, flags included). Bodies always go
-   through stdin (`--body-file -`, `-F body=@-`), never inline. The same applies
+   through stdin (`--body-file -`, `-F body=@-`), never inline. Titles and
+   bodies also stay off every process command line, because command lines
+   are visible to other users in process listings (`ps`): write them to files
+   in a `mktemp -d` directory (mode 700) through quoted heredocs, build the
+   request JSON with `jq --rawfile`, and send it with `gh api ... --input -`.
+   The same applies
    to text passed to a Linear tool: send it as a tool argument, never through
    a shell.
-10. **The log holds no request text.** `logs/agnes-backlog.jsonl` gets a short
-    sanitized summary (at most about ten words, no client or person names, no
-    credentials, no personal data, no URLs with tokens) plus ids and counts,
-    never the person's words or the restated request.
+10. **The log holds no request text.** No field of `logs/agnes-backlog.jsonl`
+    is derived from the sketch except one short sanitized summary (at most
+    about ten words, no client or person names, no credentials, no personal
+    data, no URLs with tokens). Everything else is kind, type, area,
+    priority, effort, readiness, counts and issue numbers: no titles, no
+    bodies, never the person's words or the restated request.
 
 ---
 
@@ -512,15 +522,16 @@ Check every draft against `.github/backlog/rules.yml`: the common rules and the
 rules for its kind (bug, feature, task, pattern-parent, sub-issue).
 
 ```bash
-TITLE=$(cat <<'AGNES_TITLE'
+cat > "$RUN/drafts/title-1.txt" <<'AGNES_TITLE'
 <title>
 AGNES_TITLE
-)
 python scripts/backlog/lint_issue.py --rules .github/backlog/rules.yml \
-  --kind bug --title "$TITLE" --body "$RUN/drafts/issue-1.md"
+  --kind bug --title-file "$RUN/drafts/title-1.txt" --body "$RUN/drafts/issue-1.md"   # flag names per #4149
 ```
 
-If the lint script does not exist yet (#4149), go through the rules by hand.
+The script's interface is defined by #4149; pass the title through a file or
+stdin, never as a literal argument (hard rule 9). If the lint script does not
+exist yet (#4149), go through the rules by hand.
 If `rules.yml` does not exist yet either (#4146), check the draft against its
 template in Step 7 instead: every section present, ACs in WHEN/IF ... SHALL
 form, a `path:line` for every code claim, the title at most 72 characters, the
@@ -538,7 +549,12 @@ proposal with its rule id, so the person sees it.
 | Feature | label `feature:<slug>` | only if the work belongs to an active feature in `.github/backlog/features.yml`; otherwise none |
 | Priority | org issue field `Priority` (Urgent, High, Medium, Low) | rubric below; proposed, the person confirms |
 | Effort | org issue field `Effort` (Low, Medium, High) | Low <= 1 day, Medium <= 1 week, High > 1 week |
-| Readiness | label `ready:r0`..`ready:r3` (proposed until #4146 adds them) | R0 idea; R1 cause known; R2 ACs + code pointers + no open question; R3 R2 + Effort Low/Medium + approved for an agent |
+| Readiness | label `ready:r0`..`ready:r3` (proposed until #4146 adds them) | R0 idea; R1 cause known, or a feature whose shape is known; R2 ACs + code pointers + **no unchecked Open question**; R3 R2 + Effort Low/Medium + approved for an agent |
+
+An unchecked item under *Open questions* keeps a draft at **R1** at most, and
+an open implementation choice (server or browser, which component, which
+endpoint) counts as one. A draft of any kind reaches R2 only when it has no
+*Open questions* section or every item in it is checked.
 
 Priority rubric:
 
@@ -615,45 +631,83 @@ gh api graphql -f query='{organization(login:"keboola"){issueFields(first:20){no
   ... on IssueFieldSingleSelect{id name options{id name}}}}}}'                # Priority, Effort
 
 # --- printed, NOT executed ---------------------------------------------------
-# Each command carries its own text: title and body in heredocs with QUOTED
-# delimiters (no expansion of quotes, backticks or $(...) in the text), the body
-# fed on stdin. No reference to $RUN, which cleanup deletes.
+# Self-contained: no reference to $RUN (cleanup deletes it). Titles, bodies and
+# rationales travel in files under a private temp dir and reach gh as JSON on
+# stdin, never on a command line (hard rule 9).
+
+# 0. Fresh duplicate check. RUN THIS FIRST; IF IT RETURNS A MATCH, STOP.
+#    One block per keyword used in Step 1b.
 R=keboola/agnes-the-ai-analyst
-TITLE=$(cat <<'AGNES_TITLE'
-<title>
+Q=$(cat <<'AGNES_Q'
+<keyword>
+AGNES_Q
+)
+gh search issues --repo "$R" --state open --limit 10 --json number,title,url,assignees -- "$Q"
+gh search issues --repo "$R" --created ">=<run start>" --limit 10 --json number,title,url,createdAt -- "$Q"
+gh search prs    --repo "$R" --created ">=<run start>" --limit 10 --json number,title,url,createdAt -- "$Q"
+
+# 1. A private temp dir for the texts
+D=$(mktemp -d -t agnes-backlog-write.XXXXXX) && chmod 700 "$D"
+
+# 2. Parent first, with "#<new 1>", "#<new 2>" ... placeholders in its sweep table
+cat > "$D/title" <<'AGNES_TITLE'
+<parent title>
 AGNES_TITLE
-)
-# create (type by name via REST); returns the number and the node id
-gh api "repos/$R/issues" -f title="$TITLE" -f type="Bug" -f 'labels[]=<existing label>' \
-  -F body=@- --jq '.number,.node_id' <<'AGNES_BODY'
-<full Markdown of the issue>
+cat > "$D/body" <<'AGNES_BODY'
+<full Markdown of the parent, sub-issue cells written as #<new 1>, #<new 2>>
 AGNES_BODY
+jq -n --rawfile title "$D/title" --rawfile body "$D/body" \
+  '{title: ($title|rtrimstr("\n")), body: $body, type: "Bug", labels: ["<existing label>"]}' \
+  | gh api "repos/$R/issues" --input - --jq '"\(.number) \(.node_id)"' > "$D/parent"
+read -r PARENT PARENT_NODE < "$D/parent"
 
-# attach a sub-issue to its parent (REST wants the child's numeric id, not its number)
-child_id=$(gh api "repos/$R/issues/<child>" --jq .id)
-gh api "repos/$R/issues/<parent>/sub_issues" -F sub_issue_id="$child_id"
+# 3. Each child (repeat per sub-issue); "#<parent>" in its body becomes the real number
+cat > "$D/title" <<'AGNES_TITLE'
+<child 1 title>
+AGNES_TITLE
+cat > "$D/body" <<'AGNES_BODY'
+<full Markdown of child 1, referring to its parent as #<parent>>
+AGNES_BODY
+jq -n --rawfile title "$D/title" --rawfile body "$D/body" --arg p "$PARENT" \
+  '{title: ($title|rtrimstr("\n")), body: ($body|gsub("#<parent>"; "#" + $p)), type: "Bug", labels: ["<existing label>"]}' \
+  | gh api "repos/$R/issues" --input - --jq '"\(.number) \(.id) \(.node_id)"' > "$D/child1"
+read -r CHILD1 CHILD1_ID CHILD1_NODE < "$D/child1"
+# attach it (REST wants the child's numeric id, not its number)
+jq -n --argjson id "$CHILD1_ID" '{sub_issue_id: $id}' \
+  | gh api "repos/$R/issues/$PARENT/sub_issues" --input -
 
-# set Priority / Effort with the ids resolved above; the rationale is text, so a heredoc too
-RATIONALE=$(cat <<'AGNES_WHY'
-<rationale>
+# 4. Update the parent once, with the real sub-issue numbers (an issue this run created)
+gh api "repos/$R/issues/$PARENT" --jq .body > "$D/parent-body"
+jq -n --rawfile body "$D/parent-body" --arg c1 "$CHILD1" \
+  '{body: ($body | rtrimstr("\n") | gsub("#<new 1>"; "#" + $c1))}' \
+  | gh api -X PATCH "repos/$R/issues/$PARENT" --input -
+
+# 5. Priority / Effort per issue, with the field and option ids resolved above
+cat > "$D/why" <<'AGNES_WHY'
+<one-line rationale>
 AGNES_WHY
-)
-gh api graphql -f query='mutation($i:ID!,$f:ID!,$o:ID!,$r:String){
-  setIssueFieldValue(input:{issueId:$i,issueFields:[{fieldId:$f,singleSelectOptionId:$o,rationale:$r}]}){clientMutationId}}' \
-  -f i=<issue node_id> -f f=<Priority field id> -f o=<option id> -f r="$RATIONALE"
+jq -n --rawfile r "$D/why" --arg i "$PARENT_NODE" --arg f "<Priority field id>" --arg o "<option id>" \
+  '{query: "mutation($i:ID!,$f:ID!,$o:ID!,$r:String){setIssueFieldValue(input:{issueId:$i,issueFields:[{fieldId:$f,singleSelectOptionId:$o,rationale:$r}]}){clientMutationId}}",
+    variables: {i: $i, f: $f, o: $o, r: ($r|rtrimstr("\n"))}}' \
+  | gh api graphql --input -
 
-# assign the person who will work on it (team rule: assign yourself before starting)
-gh issue edit <new #1> --repo "$R" --add-assignee @me
+# 6. Assign the person who will work on it (team rule: assign yourself before starting)
+gh issue edit "$PARENT" --repo "$R" --add-assignee @me
 
-# approved comments on existing issues
+# 7. Approved comments on existing issues: body on stdin
 gh issue comment <n> --repo "$R" --body-file - <<'AGNES_COMMENT'
 <full Markdown of the comment>
 AGNES_COMMENT
+
+# 8. Remove the temp dir
+rm -rf "$D"
 ```
 
-Print, in this order: every command with its values filled in, each one
-self-contained so it still runs after cleanup (see the next block) (use `<new #1>`
-style placeholders for numbers that only exist after creation), then the final
+Print, in this order: the line **"Run block 0 (fresh duplicate check) first;
+if it returns a match, stop."**, then every command with its values filled
+in, each one self-contained so it still runs after cleanup (use `<new 1>`
+style placeholders for numbers that only exist after creation; the parent is
+created first and updated once with the real numbers), then the final
 Markdown of every issue and comment, then the line:
 
 > Dry run: nothing was written to GitHub. Writes are turned on by a follow-up
@@ -662,9 +716,12 @@ Markdown of every issue and comment, then the line:
 Labels that do not exist yet are left out of the commands and listed under
 "proposed labels" for the person to create or drop.
 
-Report back in three lines: the proposal's shape (titles, parent first), the
-comments it would post, and anything the person changed from the proposal
-(for example "Priority Medium -> High").
+Report back in four lines: the proposal's shape (titles, parent first), the
+comments it would post, anything the person changed from the proposal (for
+example "Priority Medium -> High"), and **"Before filing by hand, run block 0
+(fresh duplicate check) first; if it returns a match, stop."** The race guard
+in Step 9b covers only the time until this report; filing by hand happens
+later.
 
 Append one JSON line to `$REPO/logs/agnes-backlog.jsonl`. `logs/` is
 gitignored and absent in a fresh clone, so create it first; write to the
@@ -679,13 +736,14 @@ AGNES_LOG
 
 `summary` is a short sanitized description (hard rule 10): no client or
 person names, no credentials, no personal data, no URLs with tokens, never
-the person's words. Everything else in the line is ids and counts.
+the person's words. No titles either: `proposed` and `final` hold only kind,
+type, area, priority, effort, readiness and, once filed, issue numbers.
 
 ```json
 {"ts":"<iso>","mode":"dry_run","outcome":"proposed|stopped_duplicate|stopped_fixed|stopped_superseded|stopped_race|rejected","linear":"checked|not_checked","summary":"<sanitized, at most ~10 words>","anchor":"path:line","pattern":"<slug>",
  "sweep":{"confirmed":2,"likely":1,"not_affected":9},"dupes_checked":["#3120"],"duplicate_of":null,"duplicate_assignees":[],"teag":null,
- "proposed":[{"title":"...","priority":"Medium","effort":"Low"}],
- "final":[],"overrides":["priority"],"approved_by":null}
+ "proposed":[{"kind":"bug","type":"Bug","area":"area:web","priority":"Medium","effort":"Low","readiness":"R2"}],
+ "final":[{"number":null,"priority":"Medium","effort":"Low","readiness":"R2"}],"overrides":["priority"],"approved_by":null}
 ```
 
 The log is how the rules get tuned: high override rates mean the rubric or the
