@@ -7,8 +7,6 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
-
-from tests.metric_governance_helpers import enable_metric_governance
 import sqlalchemy as sa
 
 import app.api.metric_approvals  # noqa: F401
@@ -17,6 +15,7 @@ from src.artifacts.errors import ArtifactError
 from src.artifacts.queries import InvalidQueries
 from tests.artifacts import reader_fixtures as _fx
 from tests.artifacts.test_live_data import (  # noqa: F401
+    VIEWER,
     FakeAccess,
     FakeAudience,
     FakeCache,
@@ -34,6 +33,7 @@ from tests.artifacts.test_live_data import (  # noqa: F401
     store,
     svc,
 )
+from tests.metric_governance_helpers import enable_metric_governance
 
 artifact = _fx.artifact
 artifacts_on = _fx.artifacts_on
@@ -256,6 +256,136 @@ def test_refresh_verifies_and_the_projection_hides_sql_from_a_reader_without_tab
 
     access.denied.add(("u2", "subs_tbl"))
     assert live.verification_detail(pub, "mrr_by_country", {"id": "u2"}, verification["result_id"]) is None
+
+
+def test_a_viewer_run_of_a_metric_entry_records_the_same_evidence_as_shared_mode(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    live._viewer_gate = lambda artifact, version: None
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+
+    found = live.get_viewer_result(pub, result_id, VIEWER)
+    assert found["state"] == "ready"
+    assert found["evidence"]["kind"] == "metric"
+    assert found["evidence"]["metric_id"] == METRIC_ID
+    assert found["evidence"]["compiled_sql"].startswith("SELECT")
+    assert found["evidence"]["execution_scope"] == {"scoped": False, "tables": []}
+
+
+def _viewer_published(svc, repos, live):
+    live._viewer_gate = lambda artifact, version: None
+    return _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+
+
+def test_a_viewer_metric_entry_is_verified_and_a_scoped_run_is_verified_narrowed(svc, repos, metrics, live, runner):
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    verification = live.snapshot(pub, "mrr_by_country", viewer=VIEWER)["verification"]
+    assert (verification["status"], verification["reason"], verification["data_mode"]) == ("verified", None, "viewer")
+
+    runner.default = FakeResult(row_scope={"policied_tables": ["subs_tbl"]})
+    live.refresh_viewer(pub, viewer={**VIEWER, "id": "u9"})
+    narrowed = live.snapshot(pub, "mrr_by_country", viewer={**VIEWER, "id": "u9"})["verification"]
+    assert (narrowed["status"], narrowed["reason"]) == ("verified_narrowed", None)
+
+
+def test_a_result_without_a_recorded_scope_is_not_silently_verified(svc, repos, metrics, live):
+    from src.artifacts import verified_metrics
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    live.refresh_viewer(pub, viewer=VIEWER)
+    entry = live._viewer_cached(pub, VIEWER)["results"]["mrr_by_country"]
+    entry["evidence"].pop("execution_scope")
+    verification = verified_metrics.evaluate(
+        live.manifest(pub).get("mrr_by_country"), mode="viewer", row=entry, has_object=True, now=datetime.now(UTC)
+    )
+    assert (verification["status"], verification["reason"]) == ("unverified", "scope_unknown")
+
+
+def test_another_readers_result_id_is_refused_like_an_unknown_one(svc, repos, metrics, live):
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+    other = {**VIEWER, "id": "u9"}
+    with pytest.raises(ArtifactError) as foreign:
+        live.get_viewer_result(pub, result_id, other)
+    with pytest.raises(ArtifactError) as unknown:
+        live.get_viewer_result(pub, "0" * 32, other)
+    assert (foreign.value.code, foreign.value.status) == (unknown.value.code, unknown.value.status)
+    assert live.get_viewer_result(pub, result_id, VIEWER)["state"] == "ready"
+
+
+def _inspect_ctx(pub, user=VIEWER):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(artifact=pub, user=user)
+
+
+def test_the_inspection_page_withholds_a_revoked_result(svc, repos, metrics, live):
+    from app.api import artifacts_reader
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    result_id = live.refresh_viewer(pub, viewer=VIEWER)["results"]["mrr_by_country"]["result_id"]
+    metrics["approvals"].revoke_active(METRIC_ID, "u1", "wrong")
+    item = artifacts_reader._viewer_result_item(live, None, _inspect_ctx(pub), None, result_id)
+    assert item["rows"] == [] and item["verification"]["status"] == "lapsed"
+
+
+def test_opening_the_inspection_page_schedules_no_code_review(svc, repos, metrics, live, monkeypatch):
+    from app.api import artifacts_reader
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"], raising=False)
+    metrics["approve"]()
+    pub = _artifact(svc, repos, mode="viewer", queries=[dict(ENTRY)])
+    head = pub["head_version"]
+    before = repos["pub"].get_version(pub["id"], head).get("code_review_state")
+    items = artifacts_reader._viewer_numbers(live, None, _inspect_ctx(pub), None, None)
+    assert items and all(item["rows"] == [] and item["error"] for item in items)
+    assert repos["pub"].get_version(pub["id"], head).get("code_review_state") == before
+
+
+def test_a_held_report_withholds_a_viewer_filtered_result_on_the_inspection_page(svc, repos, metrics, live):
+    from app.api import artifacts_reader
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    runs = FilteredRuns(live)
+    live._viewer_gate = lambda artifact, version: {"message": "held for review"}
+    item = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+    assert item["rows"] == [] and item["error"] == "held for review"
+
+
+def test_a_restricted_session_is_refused_like_an_unknown_result(svc, repos, metrics, live, monkeypatch):
+    from app.api import artifacts_reader
+    from src.artifacts.filtered_runs import FilteredRuns
+
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    runs = FilteredRuns(live)
+    unknown = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+
+    def refuse(artifact, viewer, request):
+        raise ArtifactError("principal_not_supported", 403, "restricted")
+
+    monkeypatch.setattr(live, "require_person_session", refuse)
+    refused = artifacts_reader._viewer_result_item(live, runs, _inspect_ctx(pub), None, "0" * 32)
+    assert refused["error"] == unknown["error"] and refused["rows"] == []
+
+
+def test_the_check_numbers_capability_follows_the_switch_and_the_mode(svc, repos, metrics, live, monkeypatch):
+    from app.api.artifacts_reader import verifiable_numbers_capability
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repos["pub"], raising=False)
+    metrics["approve"]()
+    pub = _viewer_published(svc, repos, live)
+    assert verifiable_numbers_capability(pub, signed_in=True) is True
+    assert verifiable_numbers_capability(pub, signed_in=False) is False
+    monkeypatch.setattr("app.instance_config.get_metric_governance_enabled", lambda: False)
+    assert verifiable_numbers_capability(pub, signed_in=True) is False
 
 
 def test_a_revoked_approval_lapses_the_number_and_withholds_its_rows(svc, repos, metrics, live):

@@ -6,9 +6,9 @@ with DAX filters inside the semantic model, and app audiences mapped to Entra
 groups. A warehouse-side consumer that reads the same tables shows more than
 Power BI does. This instrument lists what Power BI enforces so a consultant can
 count the distinct filter patterns (expected: a handful, not one per
-dashboard) and write each as a warehouse mapping table that both Power BI
-dynamic RLS and Agnes table access policies read. It enforces nothing and
-changes nothing in the tenant.
+dashboard) and find the rows each keys on, the input for replicating them as
+Agnes table access policies while Power BI stays the source of truth. It
+enforces nothing and changes nothing in the tenant.
 
 Per workspace and dataset it reports the reports and apps using the dataset,
 its data sources with the warehouse tables recovered from the Power Query (M)

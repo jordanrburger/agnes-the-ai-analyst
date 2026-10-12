@@ -43,7 +43,7 @@ There are four ways in:
 - **A new report.** At [Artifacts](/artifacts), choose **New** → **New report**. {{ brand }}
   opens a chat and builds a decision report from your organization's starter:
   the recommended design system and document type, and a skeleton whose numbers
-  say "not configured" until {{ brand }} connects them to your data.
+  say "not configured" until {{ brand }} connects them to your data. A decision report brings together a decision, the numbers supporting it, and the next action. The chat first looks at the catalog entries you can read, suggests decisions from them and names the metric behind each suggestion.
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
@@ -412,7 +412,16 @@ enough. A number from your own SQL is never verified; if the approval is
 revoked or the metric changes, its rows are withheld until you publish a new
 version. Readers open *Check numbers* in the document menu to see, on a page
 the document's author cannot change, who approved the metric, how old the data
-is and when it expires. An approved metric is needed to publish one; ask the
+is and when it expires. This works the same in shared and per-reader reports:
+a number is verified because of how it is computed, not because of who looks.
+In a per-reader report each reader sees their own latest numbers on that
+page, and a number that has not been computed yet is shown as pending; open
+the document to run it. When a reader's access limits the rows or columns a
+calculation could read, the number is marked *Verified calculation · your
+data* (*Verified calculation · shared data* in a shared report): the right
+approved calculation ran, but it covers only the data that access permits.
+Numbers stored before this state existed need one refresh before they can
+show it. A number that reads a remote table stays unverified. An approved metric is needed to publish one; ask the
 metric's owner in the metric catalog. The owner can also let reports refresh
 that metric's numbers when someone opens a report (**Refresh when a reader opens
 a report** on the metric's page); only numbers from approved metrics that are
@@ -424,25 +433,25 @@ narrow its numbers: list the dimensions in `reader_filters` (and set
 metric's owner decides which of its approved dimensions readers may really
 filter by, on the metric's page, and can switch that off at any time. A
 reader's filter narrows what the entry already shows and can never widen it;
-a filter that matches nothing returns no rows. A filtered number in a shared
-report is verified like any other and can be inspected in *Check numbers*
-while it is kept; a number computed for one reader in a per-reader report
-stays unverified. From the command line use `agnes artifact query <id> <name>
+a filter that matches nothing returns no rows. A filtered number is verified
+like any other and can be inspected in *Check numbers* while it is kept; the
+filter a reader chose is shown separately from any limit their access puts on
+the data. From the command line use `agnes artifact query <id> <name>
 --filter region=EMEA --from 2026-01-01 --to 2026-04-01`.
 
 A query can also name a certified query by its slug, with fixed parameters.
 It needs a current certification to publish, and its number is marked
-*verified* only while that certification stands, its daily check passes and
-the artifact's data runs under the account the query was certified as. If the
-artifact runs as a different account, such as a service account, the number is
-shown as unverified.
+*verified* only while that certification stands and its daily check passes.
+It does not matter which account runs it: a reader's own result need not equal
+the certified reference answer.
 
 **Report components.** When an assistant builds a report for you, it can use
 ready-made elements for live numbers: a KPI card with a target, a table, a
 chart and a provenance block. A KPI shows two separate things. *On track*,
 *At risk* or *Off track* is the author's own assessment of the number against
 a target the author chose. *Verified number*, *Not verified* or *Lapsed* is
-{{ brand }}'s statement about where the number comes from. A number is shown
+{{ brand }}'s statement about where the number comes from (*Verified
+calculation · your data* when the reader's access limits what it covered). A number is shown
 as *Unknown* rather than green whenever the data cannot support a status.
 Open *Check numbers* in the document menu to see the proof.
 

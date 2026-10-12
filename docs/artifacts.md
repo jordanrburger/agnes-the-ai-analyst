@@ -817,8 +817,9 @@ half-open, and must lie within the entry's own `time_range`.
 
 `shared` mode queues an `artifacts-filtered-run` worker job under the
 artifact's data identity (`202 {run_key, result_url}`, poll `GET
-.../runs/{run_key}`); `viewer` mode runs inline as the reader and stays
-`unverified` (`viewer_mode`); a remote table stays `remote_table`. The result
+.../runs/{run_key}`); `viewer` mode runs inline as the reader and is verified like any other run
+(`verified_narrowed` when the reader's access narrowed it); a remote table
+stays `remote_table`. The result
 is cached for the artifact's refresh interval under a key made of the
 instance, artifact, query, manifest hash, approval, compiler version, data
 generation, effective principal and the canonical typed filters with resolved
@@ -833,6 +834,45 @@ evidence bound to its effective filters and its own `result_id`;
 cached and says so once it expired, never substituting the unfiltered
 snapshot.
 
+**Viewer evidence.** Every successful `viewer` query is kept as one result
+record in that reader's cache entry, the same record the data response is cut
+from, so rows are stored once. The record has a random `result_id` (also
+returned in the data response and the snapshot), the bounded rows under the
+usual `max_rows_per_query` and `max_result_bytes` limits, the evidence a
+`shared` run builds for a metric or certified entry (compiled SQL and
+consumed table versions; never sent in the data response), the execution
+scope, and the bindings it was produced under: artifact, query and manifest
+hash, effective principal (reader and `share_generation`), credential scope,
+data generation and the access-policy revision of each table. Its retention
+(`expires_at`, two refresh cadences) is not verification freshness, which
+stays in the evidence (`data_as_of`, `expires_at`).
+
+The **execution scope** says whether Agnes narrowed what the run could see:
+`{"scoped": true, "tables": [...]}` when an access policy filtered or masked a
+table it read (a full-surface admin bypass applies none) or an internal table
+was read through its per-user row filter. It is conservative: an applied
+policy counts as scoped whether or not it removed a row, and an empty scope
+says nothing about restrictions upstream of Agnes, such as a per-person
+BigQuery grant. `POST /api/query` and the internal-table path return the same
+`row_scope` envelope this is derived from. Shared runs record the scope in
+their evidence; a shared result stored before this field existed has none,
+which means unknown, not unscoped.
+
+Each record is also kept under its own `result_id` for the whole retention
+(bounded by the per-query result cap and the cache TTL), so an earlier id stays
+inspectable after a newer refresh replaces the current cache slot.
+`LiveDataService.get_viewer_result(artifact, result_id, user, rendered_version=...)`
+re-authorizes every read: the reader and credential-type binding, the manifest,
+settings and data generation, the reader's current table grants and access-policy revisions,
+and the viewer-release gates (approved author, passed security check) for the
+version the page was rendered from as well as the head. A
+result id that belongs to another reader or credential, or that does not
+exist, raises the same `result_unavailable` (404), so ids cannot be probed.
+For the rightful reader the answer is `state: "ready"` with the record,
+`"withheld"` with a reason when access, policy or release changed, or
+`"expired"` once past retention. An expired or withheld result is never
+recomputed; a new number needs a new refresh.
+
 **Limits** (`artifacts.limits.*` in `instance.yaml`; see
 [Limits and usage](#limits-and-usage) for where they are set):
 
@@ -843,6 +883,7 @@ snapshot.
 | stored/cached result size (`max_result_bytes`) | 5 MiB |
 | refreshes per artifact per day, all readers and both modes combined (`max_refreshes_per_day`) | 500 |
 | filtered runs per artifact per hour (`max_filtered_runs_per_hour`) | 60 |
+| per-reader results kept inspectable per query (`viewer_results_per_query`, 1 to 50) | 5 |
 | filtered runs per data identity per hour, all artifacts (`max_filtered_runs_per_identity_per_hour`) | 300 |
 | filtered results one artifact may keep cached (`max_filtered_cache_bytes_per_artifact`) | 32 MiB |
 | floor under the author-set cadence (`min_refresh_interval_s`) | 60s |
@@ -937,15 +978,32 @@ An entry may also carry `"reader_filters": ["country"]` and
   the refresh commit therefore turns the entry into a lapsed one instead of a
   verified one; one that commits after is caught by the serve-time evaluator.
 - **Serve-time evaluator.** Every snapshot answer carries `verification`:
-  `status` is `verified`, `unverified` (reason `sql_entry`, `viewer_mode`,
-  `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
+  `status` is `verified`, `verified_narrowed`, `unverified` (reason `sql_entry`,
+  `scope_unknown`, `provenance_unknown`, `remote_table`, `truncated`) or `lapsed` (reason
   `approval_revoked`, `definition_changed`, `data_too_old`, the last measured
   against the approval's `max_age_s` from `data_as_of`). `approval_revoked`
   and `definition_changed` withhold the rows; `data_too_old` does not. The
   object of a result that is missing, or whose `result_id` differs from the
   row's, is not verified. The projection is `{status, reason, kind, metric_id,
   metric_name, approved_by_email, data_as_of, expires_at, checked_at,
-  result_id}`; raw evidence is never returned.
+  result_id, data_mode}`; raw evidence is never returned.
+  Verification follows how a number is computed, not who looks, so `shared`
+  and `viewer` entries run the same evaluator. `verified_narrowed` is set only
+  after every other check passes and the run's recorded `execution_scope` has
+  `scoped: true` (an applied access policy or row filter on a table the query
+  read, recorded conservatively). A result with no recorded scope (stored
+  before it was kept) is `unverified` `scope_unknown` until refreshed, never
+  silently `verified`. Labels: `Verified calculation · your data` (viewer),
+  `Verified calculation · shared data` (shared); a reader-chosen filter keeps
+  its own "Filtered by" note. A viewer entry's evidence lives in the reader's
+  cached result (`result_id`, bounded TTL); `GET /p/{share}/numbers` shows that
+  reader's latest cached results, or exactly the result named by `?result=`
+  (expired → explained, never recomputed; another reader's id answers like an
+  unknown one), never executes anything, and lists entries that never ran as
+  pending. The `GET /p/{share}/data` manifest carries `numbers`, the one
+  capability that gates both the reader menu's Check numbers and the
+  `<agnes-provenance>` link (switch, shared or viewer mode, verifiable entries,
+  signed-in reader).
 - **Who sees the SQL.** The compiled SQL, parameters and dependency tables
   (`verification_detail`) appear only on the inspection page and in
   authenticated `GET /api/artifacts/{id}/data[/{name}]`, the CLI and MCP
@@ -1002,14 +1060,11 @@ An entry may also carry `"reader_filters": ["country"]` and
   query or its owner changed → `lapsed` `definition_changed`; a newer
   certification exists → `lapsed` `certification_superseded`, which only a republish of the artifact clears, because only the newest certification is checked); its daily check
   is healthy (no check yet → `unverified` `check_missing`; mismatch, error or
-  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`); and the
-  artifact's data identity (now and when the rows were produced) is the
-  certification's reference owner, otherwise `unverified`
-  `identity_mismatch`. A certification made by a human owner therefore does
-  not verify an artifact that runs as a service account: the check proves the
-  result as that person, and access policies can give another account other
-  rows. `shared_identity` is not a difference: it only makes BigQuery
-  passthrough tables refuse, never widens what is read. `certification_revoked`
+  overdue → `lapsed` `check_mismatch`, `check_error`, `check_overdue`). The
+  execution identity is no longer compared with the certification's reference
+  owner: a different account is not a verification failure, and a run whose
+  access narrowed it is `verified_narrowed`. The ownership integrity checks
+  (`definition_changed`, `certification_superseded`) stay. `certification_revoked`
   and `definition_changed` withhold the rows; a result is `lapsed` `data_too_old`
   26 hours after its `data_as_of` (no certification carries its own max age, so
   the check's overdue window is used; a table synced less often than daily will

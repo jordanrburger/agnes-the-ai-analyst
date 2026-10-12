@@ -312,7 +312,7 @@ POSTURE: dict[str, str] = {
     # SharePoint subtree sweep (2026-08-31 plan, Task 8) — admin "re-check
     # subtrees now" trigger. Same "handler writes nothing itself; fallback
     # middleware emits" posture as the acl-sync trigger right above.
-    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_triggered",
+    "POST /api/admin/sharepoint/connections/{connection_id}/subtree-sweep": "sharepoint_acl.sweep_refused",
     # Standalone fact-graph trigger (build the graph over an already-indexed
     # corpus, no crawl required) — admin "run facts extraction now" trigger.
     # Same "handler writes nothing itself; fallback middleware emits"
@@ -1771,6 +1771,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.me_stats --
     "GET /api/me/stats/queries": "exempt:self",
     "GET /api/me/stats/sessions": "exempt:self",
+    "GET /api/me/stats/summary": "usage.leaderboard_view",
     "GET /api/me/stats/sync": "exempt:self",
     "GET /api/me/stats/tokens": "exempt:self",
     # -- app.api.memory --
@@ -1788,6 +1789,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/memory/items/{item_id}": "memory.items_browse",
     "GET /api/memory/items/{item_id}/usage": "memory.items_browse",
     "GET /api/memory/open-questions": "memory.signals_browse",
+    "GET /api/memory/pipeline": "exempt:ui_support",
+    "GET /api/memory/impact": "exempt:ui_support",
     "GET /api/memory/checks": "memory_check.browse",
     "GET /api/memory/checks/{check_id}": "memory_check.browse",
     "GET /api/memory/received": "exempt:self",
@@ -1984,6 +1987,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/access": "exempt:ui_support",
     "GET /admin/activity": "exempt:ui_support",
     "GET /admin/adoption": "exempt:ui_support",
+    "GET /_legacy/admin/adoption": "exempt:ui_support",
     "GET /admin/adoption/users/{user_id}": "exempt:ui_support",
     # Lists other people's agents (owner, reach, grants, live tokens) — new
     # admin reach, so a real read action rather than the HTML-shell exemption.
@@ -1992,6 +1996,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/agents/requests": "exempt:ui_support",
     "GET /admin/improvement": "exempt:ui_support",
     "GET /admin/improvement/conflicts": "exempt:ui_support",
+    "GET /admin/improvement/health": "exempt:ui_support",
+    "GET /admin/improvement/impact": "exempt:ui_support",
     "GET /admin/improvement/items": "exempt:ui_support",
     "GET /admin/improvement/items/{item_id}": "exempt:ui_support",
     "GET /admin/improvement/proposals/{proposal_id}": "exempt:ui_support",
@@ -2143,6 +2149,7 @@ READ_POSTURE: dict[str, str] = {
     # the action for a visit where NO cross-user data was read (switch off, or
     # nothing to rank) — which is every visit on a default instance.
     "GET /me/activity": "usage.leaderboard_view",
+    "GET /_legacy/me/activity": "usage.leaderboard_view",
     "GET /me/ai-connector": "exempt:ui_support",
     "GET /me/connections": "exempt:ui_support",
     "GET /me/cowork": "exempt:ui_support",
@@ -2416,6 +2423,8 @@ READ_SELF_AUDITING: frozenset[str] = frozenset(
         # must not claim otherwise. Verified by
         # tests/test_web_me_activity_summary.py::TestLeaderboardAudit.
         "GET /me/activity",
+        "GET /_legacy/me/activity",
+        "GET /api/me/stats/summary",
     }
 )
 
@@ -2556,6 +2565,7 @@ JOB_POSTURE: dict[str, str] = {
     "session-collector": "job.run",
     "corporate-memory-improve": "job.run",
     "corporate-memory-check": "job.run",
+    "corporate-memory-recheck": "job.run",
     "jira-refresh": "job.run",
     "jira-org-refresh": "job.run",
     "ducklake-maintenance": "job.run",

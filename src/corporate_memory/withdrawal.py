@@ -5,7 +5,7 @@ from typing import Any
 
 from sqlalchemy.engine import Connection
 
-from src.corporate_memory.checks import request_memory_checks
+from src.corporate_memory.checks import request_item_rechecks, request_memory_checks
 from src.corporate_memory.policy import CONFLICT_AWARE_KEY, IMPROVEMENT_AGENT_ACTOR
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
@@ -138,4 +138,5 @@ def withdraw_evidence(signals: Sequence[dict], *, changed: bool = False) -> dict
             out["recheck_items"].extend(i for i in found["recheck_items"] if i not in out["recheck_items"])
     finally:
         out["checks"] = request_memory_checks(out["retire_proposals"] + out["update_proposals"])
+        out["rechecks"] = request_item_rechecks(out["recheck_items"])
     return out

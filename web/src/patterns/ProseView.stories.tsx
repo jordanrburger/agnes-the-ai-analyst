@@ -3,7 +3,13 @@ import { StateView } from './StateView'
 import { ApiError } from '../api/errors'
 import { DetailPage } from './DetailPage'
 import { FactList } from './FactList'
-import { ProseBlock, ProseHtml, ProseView, type ProseNav } from './ProseView'
+import {
+  ProseBlock,
+  ProseHtml,
+  ProseView,
+  type ProseNav,
+  type ServerSanitizedHtml as SanitizedHtml,
+} from './ProseView'
 
 interface Guide {
   title: string
@@ -167,7 +173,7 @@ export const ProseBlockInDetailSection: Story = {
 const NEWS_HTML = `<h2>Faster pulls</h2>
 <p><code>agnes pull</code> now skips tables whose checksum has not changed.</p>
 <div class="callout callout-info"><p>Remote tables are still queried on the server.</p></div>
-<table><thead><tr><th>Mode</th><th>Where</th></tr></thead><tbody><tr><td>local</td><td>laptop</td></tr></tbody></table>`
+<table><thead><tr><th>Mode</th><th>Where</th></tr></thead><tbody><tr><td>local</td><td>laptop</td></tr></tbody></table>` as SanitizedHtml
 
 export const ServerSanitizedHtml: Story = {
   args: {
