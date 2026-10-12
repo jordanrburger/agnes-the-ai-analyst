@@ -246,6 +246,9 @@ class TestStrictJsonSchema:
         )
         assert named["properties"]["maximum"] == {"type": "integer"}
         assert named["properties"]["tags"]["minItems"] == 1
+        literal = {"maximum": 5, "type": "object", "properties": {}}
+        kept = _strict_json_schema({"type": "object", "properties": {}, "const": literal, "enum": [literal]})
+        assert kept["const"] == literal and kept["enum"] == [literal]
 
     def test_non_object_schemas_untouched(self):
         from connectors.llm.anthropic_provider import _strict_json_schema

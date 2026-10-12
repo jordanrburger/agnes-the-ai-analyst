@@ -57,6 +57,7 @@ _UNSUPPORTED_KEYWORDS = frozenset(
     {"maxItems", "minLength", "maxLength", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf"}
 )
 _SCHEMA_MAPS = frozenset({"properties", "patternProperties", "$defs", "definitions"})
+_LITERAL_KEYS = frozenset({"enum", "const", "default", "examples"})
 
 
 def _strict_json_schema(schema):
@@ -72,7 +73,9 @@ def _strict_json_schema(schema):
         return schema
     out = {}
     for key, value in schema.items():
-        if key in _SCHEMA_MAPS and isinstance(value, dict):
+        if key in _LITERAL_KEYS:
+            out[key] = value
+        elif key in _SCHEMA_MAPS and isinstance(value, dict):
             out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
         elif key in _UNSUPPORTED_KEYWORDS or (key == "minItems" and isinstance(value, int) and value > 1):
             continue
