@@ -194,7 +194,7 @@ builds a SharePoint-only restriction for it. O2, O3 and O4 were decided on 2026-
 |---|---|---|---|---|---|
 | 0 | Stop mirrored mode from deleting content | refusal of `access_mode: mirrored` | — | switch refused on the local instance | S |
 | 1 | Read foundation | human caller (same identity as tables), `sp_origin`, `ReadScope` with `sp_enforced` on every read method (admin bypass as for tables), the dependency store with `legacy` records, `manifest_readable`, `read_model` switch (stays `collection`) | — | in `document` mode nobody sees SharePoint content except a `surface=all` admin; `collection` mode unchanged | L |
-| 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 471 ACL sets `ok` on mirror-a (467 roots, 3 fixture roots, the drive root); persona snapshots equal SharePoint and Entra; the N1 and N9 counts and log lines (S27, S28 data part) | L |
+| 2 | Permission store and discovery | tables, rate limiter, SharePoint REST client, mapper, first walk, membership snapshots | 1 | 472 ACL sets `ok` on mirror-a (467 roots, 3 fixture roots, `C/c-notes.docx` (unique since 2026-10-12 for S28), the drive root); persona snapshots equal SharePoint and Entra; the N1 and N9 counts and log lines (S27, S28 data part) | L |
 | 3 | Predicate on search and collections | `readable_sp_sets`, converted text surfaces, readiness on the connection page | 2 | S03, S06, S07, S08 (text), S21, F01; latency within budget | L |
 | 4 | Fact graph and aliases | per-file graph visibility, alias provenance by file, readable facets | 3 | S01, S04, S08 step 3, S23 | L |
 | 5 | Freshness | `sp-delta` with two cursors, webhook generation, recovery, reconcile, `410` path, staleness | 2 | S10–S15, S19, S22, F02, F03, F07–F09 with timings | L |
@@ -400,7 +400,7 @@ which principals each signed-in user holds. Reads do not use it yet.
 10. **Consent check before the switch on the customer instance** (read-only): run the walk against one library on
     the customer's tenant from a staging instance, to measure its real rate limit and root count.
 
-**Check.** On mirror-a: the walk finishes in about 45 min; 471 ACL sets (467 + 3 fixture + library root), 0
+**Check.** On mirror-a: the walk finishes in about 45 min; 472 ACL sets (467 + 3 fixture + `C/c-notes.docx`, unique since 2026-10-12 for S28, + library root), 0
 `partial`; every fixture file is bound to the ACL set the inventory names; the eight personas' snapshots equal Entra
 (`transitiveMemberOf`) and SharePoint REST (Members group). The limiter keeps sub-request `429`s below 5 % and the
 job never fails on them. Remove `e2e-p-direct` from `A/unique.xlsx` with the job paused: the next walk changes that
