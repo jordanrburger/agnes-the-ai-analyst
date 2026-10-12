@@ -1038,8 +1038,8 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 .ag-q-other:focus { outline: none; border-color: var(--ds-primary); }
 .ag-q-acts { display: flex; gap: 8px; margin-top: 12px; }
 .ag-appr-question { font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--ds-text-primary); margin-bottom: 6px; }
-.ag-appr .cc-btn--danger { color: var(--error); border-color: var(--error); }
-.ag-appr .cc-btn--danger:hover { background: var(--error); color: var(--ds-text-inverse); }
+.ag-appr .cc-btn--danger { background: var(--ds-accent-danger-ink); border-color: var(--ds-accent-danger-ink); color: var(--ds-text-inverse); }
+.ag-appr .cc-btn--danger:hover { background: color-mix(in srgb, var(--ds-accent-danger-ink) 88%, black); border-color: color-mix(in srgb, var(--ds-accent-danger-ink) 88%, black); }
 .ag-appr-cmd { font-family: var(--ds-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); color: var(--ds-text-secondary); max-height: 160px; overflow: auto; }
 /* An artifact tool's readable card (TEAG-374): the shared body
    (approval_preview.css) under the head, the raw command one click away. */
