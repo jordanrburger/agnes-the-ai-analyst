@@ -544,7 +544,7 @@ auth:
 
 # corporate_memory_v2:
 #   enabled: false
-#   model: ""                    # memory signal pass, agent, check drafting; blank = claude-haiku-5-5
+#   model: ""
 #   approval_policy: review      # review | auto
 #   min_distinct_users: 2        # under auto only, 1-50
 #   check_daily_budget_usd: 5.0   # memory checks, USD per UTC day; 0 = none run

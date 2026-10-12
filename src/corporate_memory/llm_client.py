@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 from connectors.llm.base import StructuredExtractor
-from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError
+from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMTimeoutError
 from src.session_analysis.llm_model import extractor_model
 
 logger = logging.getLogger(__name__)
@@ -107,9 +108,21 @@ class DefaultModelExtractor:
         current = self._active
         if self._fell_back:
             return current.extract_json(*args, **kwargs)
+        started = time.monotonic()
         try:
             return current.extract_json(*args, **kwargs)
         except (LLMModelNotFoundError, LLMAuthError) as exc:
             if not default_model_unreachable(exc):
                 raise
-            return self._switch(current, exc).extract_json(*args, **kwargs)
+            replacement = self._switch(current, exc)
+            return replacement.extract_json(*args, **_remaining_budget(kwargs, time.monotonic() - started))
+
+
+def _remaining_budget(kwargs: dict[str, Any], elapsed: float) -> dict[str, Any]:
+    timeout_s = kwargs.get("timeout_s")
+    if timeout_s is None:
+        return kwargs
+    remaining = timeout_s - elapsed
+    if remaining <= 0:
+        raise LLMTimeoutError("the call budget ran out before the fallback model could be tried")
+    return {**kwargs, "timeout_s": remaining}

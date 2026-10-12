@@ -1,6 +1,6 @@
 import pytest
 
-from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMRateLimitError
+from connectors.llm.exceptions import LLMAuthError, LLMModelNotFoundError, LLMRateLimitError, LLMTimeoutError
 from src.corporate_memory.llm_client import DefaultModelExtractor, build_memory_extractor
 from src.session_analysis.llm_model import extractor_model
 
@@ -39,9 +39,11 @@ class _Fake:
         self.model = model
         self.error = error
         self.calls = 0
+        self.timeouts = []
 
-    def extract_json(self, *args, **kwargs):
+    def extract_json(self, *args, timeout_s=None, **kwargs):
         self.calls += 1
+        self.timeouts.append(timeout_s)
         if self.error:
             raise self.error
         return {"model": self.model}
@@ -55,6 +57,16 @@ def test_an_unreachable_default_falls_back_once_and_stays_there():
     assert extractor.extract_json("p", 10, {}, "s") == {"model": "claude-haiku-4-5-20251001"}
     assert (primary.calls, fallback.calls) == (1, 2)
     assert extractor_model(extractor) == "claude-haiku-4-5-20251001"
+
+
+def test_the_fallback_call_gets_only_the_budget_left():
+    primary = _Fake("claude-haiku-5-5", LLMModelNotFoundError("404"))
+    fallback = _Fake("claude-haiku-4-5-20251001")
+    DefaultModelExtractor(primary, lambda: fallback).extract_json("p", 10, {}, "s", timeout_s=30.0)
+    assert 0 < fallback.timeouts[0] <= 30.0
+    spent = DefaultModelExtractor(_Fake("claude-haiku-5-5", LLMModelNotFoundError("404")), lambda: _Fake("x"))
+    with pytest.raises(LLMTimeoutError):
+        spent.extract_json("p", 10, {}, "s", timeout_s=0.0)
 
 
 def _auth_error(status):
