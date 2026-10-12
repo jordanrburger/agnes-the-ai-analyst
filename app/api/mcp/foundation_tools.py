@@ -6483,7 +6483,9 @@ def register_foundation_tools(
         them). Write one standalone sentence that names who it is about, never "she" or "they".
         Write dates as calendar dates: turn "yesterday" or "next Friday" into the date it means,
         counted from the date the user gives for the conversation or the event, or from today's
-        date when you know it; only when you know neither, keep their words. The result's
+        date when you know it, and a date the user gives in their message wins over one you were
+        given earlier; only when you know neither, keep their words. A colleague's email address or
+        phone number may be saved when the user gives it for that purpose. The result's
         ``status`` says what happened:
         ``pending`` means the user sees a proposal under your answer and decides, and nothing is
         saved until they do; ``active`` means the note is already saved and applies from their next
