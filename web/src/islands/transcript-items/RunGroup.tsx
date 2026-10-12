@@ -109,7 +109,9 @@ export function RunGroup({ steps, live, recovered }: Props) {
     label = steps[0].past
   } else {
     label = `${n} steps`
-    if (failed > 0) label += recovered ? ` · ${failed} retried` : ` · ${failed} failed`
+    const retried = steps.filter((s) => s.state === 'error' && !s.connect).length
+    if (failed > 0 && !recovered) label += ` · ${failed} failed`
+    else if (retried > 0) label += ` · ${retried} retried`
   }
   const outcomeUnknown = steps.length > 0 && steps.every((s) => s.state === 'unknown')
   const variant = active

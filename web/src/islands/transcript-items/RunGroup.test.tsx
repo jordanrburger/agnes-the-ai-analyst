@@ -43,7 +43,7 @@ describe('the step trail', () => {
     step('s-2', { state: 'error', errorText: 'Table with name order_lines does not exist!' })
     fire(RUN_UPDATE, { id: 'r-1', recovered: true })
     fire(RUNS_SETTLE)
-    expect(slot.textContent).toContain('2 steps')
+    expect(slot.textContent).toContain('2 steps · 1 retried')
     expect(slot.textContent).not.toContain('failed')
     expect(slot.textContent).toContain('Table with name order_lines does not exist!')
   })
