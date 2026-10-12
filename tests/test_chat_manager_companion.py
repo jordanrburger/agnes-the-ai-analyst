@@ -981,3 +981,35 @@ def test_on_the_native_provider_the_live_fingerprint_still_drives_the_respawn(ma
             await manager.kill(s.id, reason="test_done")
 
     asyncio.run(_run())
+
+
+def test_a_rejected_action_workspace_is_never_reattached(manager, tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    session = SimpleNamespace(
+        id="chat_act1",
+        user_email="u@x",
+        agent_id="a1",
+        profile="agent-action",
+        profile_context={"agent_id": "a1"},
+        is_co_session=False,
+        sandbox_id="sbx-1",
+        runner_pid=42,
+    )
+
+    async def _run():
+        manager._provider.enforces_action_mode = True
+        manager._workdir_mgr._data_dir = tmp_path
+        workspace = manager._workdir_mgr.prepare_action_session_dir(session.id, "# Action\n")
+        (workspace / "work" / "escape").symlink_to(tmp_path)
+        manager._durable.prepare = AsyncMock(return_value=None)
+        manager._refuse_cancelled_respawn = AsyncMock(return_value=None)
+        manager._repo.clear_sandbox_ref = Mock()
+        manager._destroy_old_sandbox = AsyncMock()
+        manager._spawn_live = AsyncMock(return_value="fresh")
+        assert await manager._resume_from_row(session) == "fresh"
+        assert manager._provider.resume.await_count == 0
+        manager._destroy_old_sandbox.assert_awaited_once()
+
+    asyncio.run(_run())

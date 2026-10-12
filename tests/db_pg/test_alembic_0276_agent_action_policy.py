@@ -6,8 +6,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0274_agent_memory_client_session"
-_THIS = "0275_agent_action_policy"
+_PREV = "0275_collection_name_is_id"
+_THIS = "0276_agent_action_policy"
 
 
 def _cfg(db_url: str):

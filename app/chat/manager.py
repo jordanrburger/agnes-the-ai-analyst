@@ -3906,6 +3906,11 @@ class ChatManager:
             self._audit_companion_denied(session, refused.reason, stage=stage)
             raise
 
+    def _action_workspace_reusable(self, session: ChatSession) -> bool:
+        require_enforcing_provider(self._provider)
+        validate_action_session(session)
+        return self._workdir_mgr.existing_action_session_dir(session.id) is not None
+
     def _prepare_action_session_dir(self, session: ChatSession, *, reuse: bool = False) -> Path:
         require_enforcing_provider(self._provider)
         validate_action_session(session)
@@ -4877,6 +4882,12 @@ class ChatManager:
         cancelled_run = await self._refuse_cancelled_respawn(session.id, sandbox_id=session.sandbox_id)
         if cancelled_run is not None:
             raise AgentRunCancelled(session.id, cancelled_run)
+        if is_action_mode_session(session) and (
+            not self._action_workspace_reusable(session) or not self._is_current_protocol(session)
+        ):
+            await self._destroy_old_sandbox(session)
+            self._repo.clear_sandbox_ref(session.id)
+            return await self._spawn_live(session)
         if not self._is_current_protocol(session):
             # Force a fresh spawn rather than resume a possibly-legacy runner.
             # Destroy the old (paused, billable) sandbox BEFORE clearing its
