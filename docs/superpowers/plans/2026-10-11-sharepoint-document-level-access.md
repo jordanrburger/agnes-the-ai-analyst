@@ -8,8 +8,9 @@
 **Goal.** Every Agnes user sees, on every surface, only the SharePoint content they can open in SharePoint. Access is
 checked per document. Permission changes arrive within minutes. When a permission cannot be verified (the file is not
 bound yet, or the data is older than 24 h), the content is hidden, not shown. The exceptions are the ones tables have
-today, kept on purpose (design §0.1, N3–N8): an Agnes admin's browser session reads everything, and runs that act as
-the agent owner (schedules, triggers, bound Slack channels) read with the owner's access.
+today, kept on purpose (design §0.1, N3–N8): an Agnes admin's browser session reads everything, runs that act as the
+agent owner (schedules, triggers) read with the owner's access, and a Slack channel answer, built with the access of
+the person who mentioned the bot, is posted for the whole channel.
 
 **Design.** `docs/superpowers/specs/2026-09-30-sharepoint-document-level-access-design.md`, v7 (the "design" below;
 § numbers refer to it). Evidence: `docs/superpowers/specs/2026-10-10-sharepoint-document-level-access-validation.md`
