@@ -71,7 +71,7 @@ async def drives_for_connection(http: AccessHttp, config: dict[str, Any]) -> tup
     return list(dict.fromkeys(drives)), empty_sites
 
 
-def _log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tuple[ChangedSet, ...]) -> None:
+def log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tuple[ChangedSet, ...]) -> None:
     for change in changed:
         for ex in change.exclusions:
             if ex.reason == "redeemed_link":
@@ -101,7 +101,7 @@ def _log_exclusions(connection_id: str, site_id: str, drive_id: str, changed: tu
                 )
 
 
-def _log_hidden_membership_entries(
+def log_hidden_membership_entries(
     connection_id: str, site_id: str, drive_id: str, entries: list[tuple[str, str, str]]
 ) -> None:
     from src.repositories import sharepoint_memberships_repo
@@ -121,7 +121,7 @@ def _log_hidden_membership_entries(
             )
 
 
-async def _read_acl_sets(
+async def read_acl_sets(
     http: AccessHttp, drive_id: str, candidates: list[str], root_id: str, tenant_id: str, site_id: str
 ) -> tuple[dict[str, AclSetRead], BatchStats, list[tuple[str, str, str]]]:
     stats = BatchStats()
@@ -171,7 +171,7 @@ async def run_walk(connection_id: str, drive_id: str) -> dict[str, Any]:
             if not repo.fail_walk(connection_id, drive_id, epoch, f"{type(exc).__name__}: {exc}"):
                 logger.warning("sharepoint walk of drive %s lost its lease before failing", drive_id)
             raise
-    _log_exclusions(connection_id, site.site_id, drive_id, report.changed)
+    log_exclusions(connection_id, site.site_id, drive_id, report.changed)
     return {**stats, "changed_sets": len(report.changed), "unverified": report.unverified}
 
 
@@ -191,7 +191,7 @@ async def _walk(
     ingested = repo.ingested_items(connection_collection_ids(config))
     inventory = await enumerate_drive(http, drive_id, ingested.keys())
     candidates = sorted(inventory.shared)
-    reads, batch_stats, site_group_entries = await _read_acl_sets(
+    reads, batch_stats, site_group_entries = await read_acl_sets(
         http, drive_id, candidates, inventory.root_id or "", settings.tenant_id, site.site_id
     )
     plan = plan_bindings(inventory, reads.keys(), ingested)
@@ -240,5 +240,5 @@ async def _walk(
         ),
     )
     report = repo.commit_walk(connection_id, drive_id, epoch, result)
-    _log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
+    log_hidden_membership_entries(connection_id, site.site_id, drive_id, site_group_entries)
     return report, stats
