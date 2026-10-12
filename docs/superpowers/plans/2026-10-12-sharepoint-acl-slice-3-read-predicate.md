@@ -11,10 +11,9 @@ binding is verified, points at an ACL Set the reader is granted on, the drive an
 passes its site conditions. Collections with no readable document disappear for that reader, and counts count
 readable documents only (D13). `collection` mode does not change at all.
 
-**Alembic revision:** `0281_sharepoint_read_predicate`, `down_revision = "0280_sharepoint_permission_store"`
-(assigned by sp-acl-impl-lead), only if task 6 needs storage (it does under the recommended answer to the open
-question). The covering index already exists (`ix_sp_file_bindings_verified_set`, 0280), so programme-plan task 3
-needs no migration.
+**Alembic revision:** none. `0281_sharepoint_read_predicate` was reserved for a site confirmation that the product
+owner's decision on task 6 made unnecessary. The covering index already exists (`ix_sp_file_bindings_verified_set`,
+0280), so programme-plan task 3 needs no migration either.
 
 ## What the code looks like today (findings that shape the tasks)
 
@@ -181,28 +180,15 @@ and count, preview, raw, publish, chat document links (`match_filenames`; per-fi
   shown". Existing helpers and `ds.*` classes only.
 - CLI `agnes admin sharepoint access status` prints the new fields; `docs/api-reference.md`.
 
-### Task 6. Site conditions (behaviour from sp-acl-impl-lead; open question in #4179)
+### Task 6. Site conditions (decided by the product owner, 2026-10-12, through sp-acl-impl-lead)
 
-Built after tasks 1–5. Today every site policy is `unknown` (finding 6). The design hides an unknown site; built so,
-`document` mode hides every SharePoint file on a tenant whose policy cannot be read. Recommended (issue comment): an
-Agnes admin confirms per site, on the connection page and audited, that neither restricted site access nor
-restricted content discovery is used, and (plan §1) that no custom level without "Open Items" is used for documents;
-until then the site's files stay hidden in `document` mode. If that is the decision:
-
-- Migration `0281_sharepoint_read_predicate`: `sp_site_policies.admin_confirmed_at`, `admin_confirmed_by`,
-  `confirmed_levels` (jsonb, the `levels_without_open_items` seen when confirming; a new level clears the
-  confirmation). Model in `src/models/sharepoint_access.py`, writer in `sharepoint_memberships_pg.py`.
-- `site_condition_sql()` (task 1): the site passes when (`status='ok'`, fresh, and the restricted-access /
-  discovery principal rules of §3.6) or (an admin confirmation exists, `role_definitions_status='ok'`, the policy
-  row's `fetched_at` is fresh, and `levels_without_open_items` is not NULL and equals `confirmed_levels`; NULL fails
-  closed). A tenant admin turning a restricted policy on after the confirmation is not seen (it cannot be read with
-  `read` consent); the admin guide states this residual.
-- `POST/DELETE /api/admin/sharepoint/connections/{id}/sites/{site_id}/confirmation` in
-  `app/api/admin_sharepoint_access.py` (`require_admin`, audit `sharepoint.site_policy_confirmed` /
-  `…_unconfirmed` via `log_safe`, catalog and posture, `_EXEMPT` as admin configuration write), CLI `agnes admin
-  sharepoint access confirm-site|unconfirm-site`, a button per site on the page, `invalidate()`.
-- **Test** (security property): extend task 1's test: unknown policy hides; confirmed shows; a new custom level
-  after confirmation hides again.
+As built: an unread site policy (`status` other than `ok`, or no row) counts as **not restricted**; a policy read as
+`ok` that restricts the site is applied (§3.6 principal rules). No admin confirmation, no storage, no migration
+(`0281` not used). Warnings where an admin picks SharePoint scopes (scope step of the connection wizard) and next to
+the `read_model` switch in `/admin/server-config` (help, option label, `_KNOWN_FIELDS` hint, switch description):
+Agnes does not enforce restricted site access or restricted content discovery; confirm with the tenant's IT that
+neither is used before the switch. Admin guide, design §3.4 / D15 and programme plan §6 step 4 updated. Custom
+permission levels without "Open Items" stay display-only (sp-acl-impl-lead, pending the product owner).
 
 ### Task 7. Docs, changelog, glossary, C4
 
@@ -236,7 +222,7 @@ B, C granted to `Everyone` (deviation 1); one non-SharePoint upload.
 5. Freshness: set `max_age_hours` to 1 and back-date the drive's `delta_synced_at` by SQL; the files disappear within
    60 s without a restart.
 6. Latency: rebuild the validation's benchmark database (`sp_bench`, mirror-a shape, about 2.9 M chunks, script from
-   `knowledge-graph-ACL/.scratch/validation/scripts/b1_prepare.py`, adapted to the 0281 schema) in my own database;
+   `knowledge-graph-ACL/.scratch/validation/scripts/b1_prepare.py`, loaded into the Alembic-head schema) in my own database;
    time `retrieval.search_with_meta` for a common term in `collection` mode (today) and in `document` mode for a
    broad (member) and a narrow (`p-direct`-like) reader; expect ≤ 2×. Production scale (12.7 M) is re-measured on the
    customer's data before the switch (programme plan). Database dropped afterwards.
@@ -248,7 +234,7 @@ B, C granted to `Everyone` (deviation 1); one non-SharePoint upload.
 | Effect | Verdict |
 |---|---|
 | Reads, query plans, counts, collection lists, labels in `collection` mode | no change (every new branch is under `sp_active`) |
-| Migration 0281 (if task 6) | no change in behaviour: three nullable columns on an empty table |
+| Migration | none (0281 not used) |
 | Jobs | no change (no new job; the walk and refresh publish an invalidation, nobody reads it in `collection` mode) |
 | Connection page | **change**: readiness per drive and the not-walked scopes in the *Document permissions* drawer |
 | Admin API and CLI | **change**: new readiness fields; confirmation routes and commands (task 6) |
@@ -281,6 +267,14 @@ B, C granted to `Everyone` (deviation 1); one non-SharePoint upload.
    running or failed re-walk (slice 2 writes `running`/`failed`) does not hide a drive, as v7 requires.
 10. **D13 lives in `ReadScope.accessible_collection_ids`**, not in a helper called at each list surface; the
     collection detail routes get a read-only dependency so write paths are untouched.
+
+11. **Query shape is chosen per reader** (found at mirror-a scale, 2.9 M chunks; the plain `IN … OR IN …` form ran
+    for more than 10 minutes because a 650 k-row subplan cannot be hashed). When the reader's readable file ids (their
+    non-SharePoint files in readable collections plus files bound to a readable ACL Set) number at most
+    `MAX_FILE_ID_ARRAY` (100 000), they are loaded once per request and bound as an array, so Postgres combines the
+    full-text bitmap with the `file_id` index; above that, chunks use a `CROSS JOIN LATERAL` primary-key lookup that
+    keeps the parallel full-text scan, and files a `LEFT JOIN` on the bindings key. Claims and single-file checks use a
+    per-row `EXISTS`. Numbers on the PR.
 
 ## Risks
 
