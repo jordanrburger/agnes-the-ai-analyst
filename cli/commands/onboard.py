@@ -308,7 +308,8 @@ def _discard_rejected_token() -> bool:
 
 
 def _discard_rejected_token_or_fail(server_url: str, no_browser: bool) -> None:
-    if no_browser or not _discard_rejected_token():
+    discarded = _discard_rejected_token()
+    if no_browser or not discarded:
         raise CredentialRejected(
             f"{server_url} rejected the saved token (401). Run `agnes auth login --server {server_url}` "
             "to sign in again, then re-run `agnes onboard`."
