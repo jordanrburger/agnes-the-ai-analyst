@@ -333,7 +333,7 @@ which principals each signed-in user holds. Reads do not use it yet.
    are set `sharepoint_bound` only when bound and verified.
 7. **Membership snapshots** (`sp-membership-refresh`): for every user with an `sso` binding (bound at their first
    Entra sign-in; afterwards refreshed every 3 h whether they use the web, a PAT or MCP), `transitiveMemberOf`,
-   `ownedObjects` and `accountEnabled` (Graph `GroupMember.Read.All`, `User.Read.All`); per site, the group snapshot.
+   `ownedObjects` and `accountEnabled` (Graph `User.Read.All`; ids only, group names are not needed, design §6); per site, the group snapshot.
    Atomic replacement, generation and status; a failed page keeps the old snapshot and marks it `failed`.
 8. **Identity hardening** (`app/auth/providers/sso.py:391-418`): a sign-in from another tenant or provider no longer
    replaces the binding silently; it is refused and an admin relinks (audited, drops snapshots).
@@ -552,10 +552,9 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
 
 1. Slice 0 as soon as it is merged (no setting).
 2. Slices 1 and 2 deployed; `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
-   status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent: Graph and SharePoint `Sites.Selected` with site role `read` (O2), `GroupMember.Read.All`,
-   `User.Read.All`, SharePoint REST with a certificate: `Sites.Read.All`, or SharePoint-API
-   `Sites.Selected` with a per-site grant (design §6: role `read` is enough, `fullcontrol` also reads groups with
-   hidden membership).
+   status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent (design §6), added to the customer's
+   existing app, which already has Graph `Sites.Selected` with `read` site grants and a certificate:
+   SharePoint-API `Sites.Selected` (the existing site grants cover it) and Graph `User.Read.All`.
 3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
    tenant.
 4. Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs

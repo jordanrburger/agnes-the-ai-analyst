@@ -792,7 +792,11 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
 - **Microsoft Graph, app-only:**
   - `Sites.FullControl.All`, which Microsoft's delta documentation names for processing permissions. Full-control
     `Sites.Selected` is an alternative, to be proven on the test tenant (§9).
-  - `GroupMember.Read.All` and `User.Read.All`, for transitive membership, ownership and `accountEnabled`.
+  - `User.Read.All`, for transitive membership, ownership and `accountEnabled`. v7: alone it is enough (experiments
+    E-L and E-M, 2026-10-12): `transitiveMemberOf` (M365, dynamic and nested security groups), `ownedObjects` (M365
+    and security groups) and `accountEnabled` answer complete ids; only group names are empty, and the snapshot needs
+    ids only. `GroupMember.Read.All` alone answers `403` on all three; it is needed only to list a group's members,
+    which the design does not do.
 - **SharePoint REST, app-only**, for site-group membership and the site access policy (v6: **required**, not
   optional: 455 of 467 roots on the production-shaped library name a site group, and a Graph-only app gets `401` on
   SharePoint REST; validation §2.3):
@@ -1075,6 +1079,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | Redeemed organization links grant nobody but are counted on the connection page and logged | §0.1, §3.2 | N1 (option A). |
 | Redeemed organization links: SharePoint search does not return the file to the redeemer after 9.5 h | §3.2, §9 | Validation G2 recheck; supports N1. |
 | O1(b) needs no customer sign-off on the reworded TEAG-314 | §0.1 | Product owner, 2026-10-12. |
+| Graph `User.Read.All` alone is enough for membership snapshots; `GroupMember.Read.All` is not needed | §6 | Experiments E-L and E-M, 2026-10-12. |
 | O2 decided (c): read-only `Sites.Selected` (site role `read`) on Graph and SharePoint | §0.1, §6 | Product owner, 2026-10-12: the customer will not grant full control. Folder, library and web permission changes take the `410` path; hidden-membership groups grant nobody (N9). |
 | SharePoint-API `Sites.Selected` (site role `read`) is enough for site groups and role definitions | §6 | Research experiment E-H, 2026-10-12; the client already uses `Sites.Selected` for Graph. |
 | `collection` mode stays exactly today's rule; sensitive libraries are added after the switch is removed | §7 | Product owner, 2026-10-11: today every user may read every ingested document, so S21 is not a leak there; hiding files before the switch would only take content away. |
