@@ -145,7 +145,10 @@ def _answers(ctx: Any, funnel: dict, matches: dict, decisions: list[dict]) -> di
     answers = read_jsonl(run_dir / "answers.jsonl")
     if not answers:
         return None
-    judged = {(r["arm"], r["question_id"], r["response"]): r["judge"] for r in read_jsonl(run_dir / "judged.jsonl")}
+    judge_model = ctx.settings.judge_model
+    rows_judged = [r for r in read_jsonl(run_dir / "judged.jsonl") if r.get("judge_model") in (judge_model, None)]
+    rows_judged.sort(key=lambda r: r.get("judge_model") == judge_model)
+    judged = {(r["arm"], r["question_id"], r["response"]): r["judge"] for r in rows_judged}
     approvals = None
     if ctx.settings.policy != "auto":
         approvals = {d["proposal_id"] for d in decisions if d["decision"] == "approve" and not d.get("error")}

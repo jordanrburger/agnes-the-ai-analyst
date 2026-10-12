@@ -147,7 +147,6 @@ def ask_one(
     text = prompt(arm, tier, question)
     bundle = driver.bundle_items(person) if arm == M3 else []
     estimate = budget.reserve("relay")
-    before = driver.admin.user_costs()
     row: dict[str, Any] = {
         "question_id": question.id,
         "arm": arm,
@@ -165,9 +164,7 @@ def ask_one(
         row |= {"session_id": result.get("session_id"), "seconds": result.get("seconds")}
     except Exception as exc:  # noqa: BLE001
         row |= {"response": "", "error": str(exc)[:500], "session_id": None}
-    cost = agnes.cost_delta(before, driver.admin.user_costs(), person.user_id)
-    budget.settle("relay", estimate, cost["cost_usd"])
-    row["cost"] = cost
+    budget.settle("relay", estimate)
     calls: list[dict] = []
     results: list[dict] = []
     if row["session_id"]:
@@ -227,18 +224,21 @@ def ask_batch(
     finished = [time.monotonic()]
     with ThreadPoolExecutor(max_workers=max(1, workers)) as executor:
         list(executor.map(work, sorted(by_asker)))
-    return verify_models(driver, rows, answer_model, path, finished_at=finished[0])
+    return verify_models(driver, rows, answer_model, path, finished_at=finished[0], budget=budget)
 
 
 def verify_models(
-    driver: Driver, rows: Sequence[dict], answer_model: str, path: Path, *, finished_at: float
+    driver: Driver, rows: Sequence[dict], answer_model: str, path: Path, *, finished_at: float, budget: Any
 ) -> list[dict]:
     pending = [r for r in rows if r.get("session_id") and not r.get("error")]
     if pending:
         time.sleep(max(0.0, agnes.LEDGER_FLUSH_S - (time.monotonic() - finished_at)))
     verified = [r for r in rows if r not in pending]
     for row in pending:
-        calls = driver.admin.session_calls(row["session_id"])
+        session = driver.admin.session_rows(row["session_id"])
+        calls = [c for c in session if c.get("workload") not in agnes.SIDE_WORKLOADS]
+        spent = round(sum(float(c.get("cost_usd") or 0) for c in session), 6)
+        budget.settle("relay", 0.0, spent)
         models = agnes.turn_models(calls)
         failure = agnes.turn_failure(calls)
         wrong = [m for m in models if not agnes.is_model(m, answer_model)]
@@ -247,7 +247,7 @@ def verify_models(
                 f"{row['question_id']} ({row['arm']}) was answered by {', '.join(wrong)}, not {answer_model}; "
                 "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
             )
-        checked = row | {"models": models}
+        checked = row | {"models": models, "cost": {"cost_usd": spent, "calls": len(session)}}
         if failure:
             checked["error"] = f"the session's last model call did not complete ({failure})"
         elif not models:

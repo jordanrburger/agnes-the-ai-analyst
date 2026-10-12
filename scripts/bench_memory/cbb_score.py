@@ -187,7 +187,7 @@ def answer_funnel(row: Mapping, lesson_stage: Mapping, items: set[str]) -> dict:
         "approved": bool(items),
         "delivered": bool(items & delivered),
         "retrieved": bool(items & retrieved),
-        "used": bool(row["j"]["correct"]),
+        "used": bool(row["j"]["correct"] and items & (delivered | retrieved)),
     }
     stages["reached"] = stages["delivered"] or stages["retrieved"]
     stages["grounded"] = stages["reached"]

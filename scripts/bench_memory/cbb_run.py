@@ -380,7 +380,8 @@ def run_baselines(ctx: Context) -> None:
         for row in rows:
             append_jsonl(answers, row | {"reused_from": str(source)})
         for row in read_jsonl(source / "judged.jsonl"):
-            if (row.get("arm"), row.get("question_id"), row.get("response")) in kept:
+            same_judge = row.get("judge_model") == ctx.settings.judge_model
+            if same_judge and (row.get("arm"), row.get("question_id"), row.get("response")) in kept:
                 append_jsonl(ctx.settings.run_dir / "judged.jsonl", row | {"reused_from": str(source)})
     else:
         ctx.driver.configure({"corporate_memory_v2": {"enabled": False}, "session_analysis": {"enabled": False}})
@@ -412,7 +413,10 @@ def judge_answers(ctx: Context) -> None:
     tier = ctx.settings.tier
     questions = {q.id: q for q in tier.questions}
     path = ctx.settings.run_dir / "judged.jsonl"
-    done = {(r["arm"], r["question_id"], r["response"]) for r in read_jsonl(path)}
+    judge_model = ctx.settings.judge_model
+    done = {
+        (r["arm"], r["question_id"], r["response"]) for r in read_jsonl(path) if r.get("judge_model") == judge_model
+    }
     latest = {(r["arm"], r["question_id"]): r for r in read_jsonl(ctx.settings.run_dir / "answers.jsonl")}
     pending = [
         row
@@ -438,7 +442,13 @@ def judge_answers(ctx: Context) -> None:
             judged = {"correct": False, "reasoning": f"judge error: {str(exc)[:200]}", "error": True}
         finally:
             ctx.budget.settle("judge", estimate)
-        return {"arm": row["arm"], "question_id": row["question_id"], "response": row["response"], "judge": judged}
+        return {
+            "arm": row["arm"],
+            "question_id": row["question_id"],
+            "response": row["response"],
+            "judge": judged,
+            "judge_model": judge_model,
+        }
 
     with ThreadPoolExecutor(max_workers=8) as executor:
         for result in executor.map(one, pending):

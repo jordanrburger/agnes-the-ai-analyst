@@ -48,10 +48,12 @@ class Admin:
         response.raise_for_status()
         return response
 
-    def session_calls(self, session_id: str) -> list[dict]:
+    def session_rows(self, session_id: str) -> list[dict]:
         params = {"session_id": session_id, "limit": 1000}
-        rows = self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"]
-        return [row for row in rows if row.get("workload") not in SIDE_WORKLOADS]
+        return list(self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"])
+
+    def session_calls(self, session_id: str) -> list[dict]:
+        return [row for row in self.session_rows(session_id) if row.get("workload") not in SIDE_WORKLOADS]
 
     def session_models(self, session_id: str) -> list[str]:
         return turn_models(self.session_calls(session_id))
