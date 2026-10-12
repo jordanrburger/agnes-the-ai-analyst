@@ -1594,7 +1594,7 @@ function _retireNoteAction() {
  *  message is drawn. The sentence stays — it is the record of what happened —
  *  and only the control goes. */
 function renderSystemNote(text, tone, { action, detail } = {}) {
-  const kind = tone === "error" ? "error" : "warn";
+  const kind = tone === "error" ? "error" : tone === "info" ? "info" : "warn";
   const item = _transcriptSlot();
   if (item) {
     if (action) {
