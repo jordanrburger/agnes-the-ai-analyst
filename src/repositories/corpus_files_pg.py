@@ -64,6 +64,7 @@ class CorpusFilesPgRepository:
         storage_path: str | None,
         parent_file_id: str | None = None,
         path: str | None = None,
+        sp_origin: str | None = None,
     ) -> str:
         """Insert a new file row with default status 'pending'.
 
@@ -77,9 +78,9 @@ class CorpusFilesPgRepository:
             conn.execute(
                 sa.text(
                     "INSERT INTO corpus_files "
-                    "(id, corpus_id, filename, sha256, file_type, size_bytes, storage_path, parent_file_id, path) "
+                    "(id, corpus_id, filename, sha256, file_type, size_bytes, storage_path, parent_file_id, path, sp_origin) "
                     "VALUES (:id, :corpus_id, :filename, :sha256, "
-                    "        :file_type, :size_bytes, :storage_path, :parent_file_id, :path)"
+                    "        :file_type, :size_bytes, :storage_path, :parent_file_id, :path, :sp_origin)"
                 ),
                 {
                     "id": file_id,
@@ -91,6 +92,7 @@ class CorpusFilesPgRepository:
                     "storage_path": storage_path,
                     "parent_file_id": parent_file_id,
                     "path": path,
+                    "sp_origin": sp_origin or "non_sharepoint",
                 },
             )
         return file_id
@@ -481,6 +483,7 @@ class CorpusFilesPgRepository:
         size_bytes: int | None,
         storage_path: str | None,
         path: str | None,
+        sp_origin: str | None = None,
     ) -> None:
         """Postgres twin of the DuckDB ``update_in_place`` — see its
         docstring (fact-graph-over-Collections §6 prerequisite)."""
@@ -490,6 +493,7 @@ class CorpusFilesPgRepository:
                     "UPDATE corpus_files "
                     "SET filename = :filename, sha256 = :sha256, file_type = :file_type, "
                     "    size_bytes = :size_bytes, storage_path = :storage_path, path = :path, "
+                    "    sp_origin = CASE WHEN :sp_origin = 'sharepoint' THEN 'sharepoint' ELSE sp_origin END, "
                     "    updated_at = CURRENT_TIMESTAMP "
                     "WHERE id = :id"
                 ),
@@ -500,6 +504,7 @@ class CorpusFilesPgRepository:
                     "size_bytes": size_bytes,
                     "storage_path": storage_path,
                     "path": path,
+                    "sp_origin": sp_origin,
                     "id": file_id,
                 },
             )

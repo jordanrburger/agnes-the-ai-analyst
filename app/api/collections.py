@@ -1356,6 +1356,7 @@ def _upsert_corpus_file(
     storage_path: str | None,
     sources_repo: Any,
     defer_row_purge: bool = False,
+    sp_origin: str | None = None,
 ) -> tuple[str, bool, int]:
     """Match-then-insert-or-update-in-place for one uploaded file.
 
@@ -1425,6 +1426,7 @@ def _upsert_corpus_file(
             size_bytes=size_bytes,
             storage_path=storage_path,
             path=path,
+            sp_origin=sp_origin,
         )
         # Unchanged content skips re-chunking only when the row actually
         # REACHED a usable state; a failed/parked row is retried instead of
@@ -1452,6 +1454,7 @@ def _upsert_corpus_file(
             size_bytes=size_bytes,
             storage_path=storage_path,
             path=path,
+            sp_origin=sp_origin,
         )
 
     if stable_id and sources_repo is not None:

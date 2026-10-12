@@ -2212,6 +2212,12 @@ def _run_artifacts_expiry_reminders(payload: dict) -> dict:
     return run_expiry_reminders(payload)
 
 
+def _run_sharepoint_origin_classify(payload: dict):
+    from app.worker.kinds_sharepoint_origin import run_sharepoint_origin_classify
+
+    return run_sharepoint_origin_classify(payload)
+
+
 def _run_certified_queries_check(payload: dict) -> dict:
     from app.worker.kinds_certified_query_checks import run_certified_queries_check
 
@@ -2628,6 +2634,15 @@ def register_all_kinds() -> None:
         JobKind(
             name="admin-queue-notifications",
             handler=_run_admin_queue_notifications,
+            lane=LIGHT_LANE,
+            lease_seconds=_DEFAULT_LIGHT_LEASE_S,
+            retry_in_seconds=None,
+        )
+    )
+    register_kind(
+        JobKind(
+            name="sharepoint-origin-classify",
+            handler=_run_sharepoint_origin_classify,
             lane=LIGHT_LANE,
             lease_seconds=_DEFAULT_LIGHT_LEASE_S,
             retry_in_seconds=None,
