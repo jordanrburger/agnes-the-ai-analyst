@@ -284,7 +284,7 @@ def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
     not-sent row, the onboarding card or another conversation's queue takes it
     over — and only while it is still that message's."""
     body = _submit_body()
-    assert "if (!keepComposer && _readComposerDraft(draftOwner) === draftText) _saveComposerDraft(\"\", draftOwner);" in body
+    assert "if (_readComposerDraft(key) === draftText) _saveComposerDraft(\"\", key);" in body
     send = body.index('ws.send(JSON.stringify({ type: "user_msg"')
     assert body.index("_dropDraft();", send) > send
     never_left = body.index("const _neverLeft = () => {")
