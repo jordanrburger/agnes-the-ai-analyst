@@ -62,13 +62,17 @@ def _strict_json_schema(schema):
     """
     if isinstance(schema, dict):
         out = {}
+        dropped = {}
         for key, value in schema.items():
             if _rejected_keyword(key, value):
-                continue
-            if key in _SCHEMA_MAPS and isinstance(value, dict):
+                dropped[key] = value
+            elif key in _SCHEMA_MAPS and isinstance(value, dict):
                 out[key] = {name: _strict_json_schema(sub) for name, sub in value.items()}
             else:
                 out[key] = _strict_json_schema(value)
+        if dropped:
+            bounds = "{" + ", ".join(f"{key}: {value}" for key, value in dropped.items()) + "}"
+            out["description"] = f"{out['description']}\n\n{bounds}" if out.get("description") else bounds
         if out.get("type") == "object" and "additionalProperties" not in out:
             out["additionalProperties"] = False
         return out
