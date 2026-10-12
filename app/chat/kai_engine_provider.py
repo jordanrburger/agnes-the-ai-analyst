@@ -1535,10 +1535,7 @@ class KaiEngineHandle:
                     notes.append(sandbox_uploads.sidecar_note(plan.sidecars))
                     done_sidecars = [s.source for s in plan.sidecars if not s.has_more and not s.capped]
                     progress_notes = [
-                        f"{s.source.name}: part {s.part}, "
-                        f"{s.sent_bytes * 100 // s.total_bytes if s.total_bytes else 100}% delivered so far"
-                        for s in plan.sidecars
-                        if s.part > 1 or s.has_more
+                        message for message in map(sandbox_uploads.sidecar_progress_message, plan.sidecars) if message
                     ]
                 if plan.failed:
                     notes.append(sandbox_uploads.undeliverable_note([e.name for e in plan.failed]))
