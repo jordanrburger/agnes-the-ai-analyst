@@ -61,6 +61,11 @@ class FakeGraph:
                     "parentReference": {"id": "root", "path": f"/drives/{DRIVE}/root:"},
                 },
                 "folder-b": {"id": "folder-b", "name": "folder-b", "parentReference": {"id": "root"}},
+                "folder-x": {
+                    "id": "folder-x",
+                    "name": "folder-x",
+                    "parentReference": {"id": "folder-a", "path": f"/drives/{DRIVE}/root:/folder-a"},
+                },
                 "root": {"id": "root", "root": {}},
             }
             return httpx.Response(200, json=bodies[item_id]) if item_id in bodies else httpx.Response(404)
@@ -199,3 +204,26 @@ def test_resent_row_with_unchanged_ctag_downloads_nothing(env, pg_env):  # noqa:
     result = content_delta.run_content_delta("conn1", DRIVE)
     assert result["status"] == "done" and result["new"] == 0
     assert env.downloads == ["item-new"]
+
+
+def test_file_in_an_excluded_subtree_is_not_ingested_without_a_path(env, pg_env):  # noqa: F811
+    source_connections_repo().update(
+        "conn1",
+        config={
+            "scopes": [
+                {
+                    "source_scope_id": "folder-a",
+                    "drive_id": DRIVE,
+                    "collection_id": "col_a",
+                    "excluded_subtrees": [{"kind": "folder", "item_id": "folder-x"}],
+                }
+            ]
+        },
+    )
+    row = _file("item-secret", "folder-x")
+    row["parentReference"] = {"id": "folder-x"}
+    env.page = [row]
+    result = content_delta.run_content_delta("conn1", DRIVE)
+    assert result["status"] == "done"
+    assert env.downloads == []
+    assert _rows(pg_env, "SELECT id FROM corpus_files") == []

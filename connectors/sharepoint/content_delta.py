@@ -90,6 +90,7 @@ class _Route:
     ctx: _ScopeContext
     target: DriveTarget
     delete_target: DriveTarget
+    excluded_folder_ids: tuple[str, ...] = ()
 
     @property
     def whole_drive(self) -> bool:
@@ -177,8 +178,38 @@ async def _build_routes(
             stored_ctag_matches=stored_matches,
         )
         for target in targets:
-            routes.append(_Route(ctx=ctx, target=target, delete_target=DriveTarget(drive_id=drive_id, drive_name=None)))
+            routes.append(
+                _Route(
+                    ctx=ctx,
+                    target=target,
+                    delete_target=DriveTarget(drive_id=drive_id, drive_name=None),
+                    excluded_folder_ids=_excluded_folder_ids(scope),
+                )
+            )
     return routes
+
+
+def _excluded_folder_ids(scope: dict[str, Any]) -> tuple[str, ...]:
+    if scope.get("include_excluded_subtrees"):
+        return ()
+    entries = scope.get("excluded_subtrees")
+    if not isinstance(entries, list):
+        return ()
+    return tuple(
+        str(entry["item_id"])
+        for entry in entries
+        if isinstance(entry, dict) and entry.get("kind") != "file" and entry.get("item_id")
+    )
+
+
+async def _route_verdict(run: _Run, route: _Route, item_id: str) -> bool | None:
+    verdict = await run.parents.in_scope(item_id, route.folder_ids, whole_drive=route.whole_drive)
+    if verdict is not True or not route.excluded_folder_ids:
+        return verdict
+    excluded = await run.parents.in_scope(item_id, route.excluded_folder_ids, whole_drive=False)
+    if excluded is None:
+        return None
+    return not excluded
 
 
 def _candidate_collections(routes: list[_Route], drive_id: str) -> list[str]:
@@ -250,10 +281,7 @@ async def _route_page(run: _Run, rows: list[dict[str, Any]]) -> None:
     for row in rows:
         if row.get("deleted") or "file" not in row:
             continue
-        verdicts = [
-            await run.parents.in_scope(str(row["id"]), route.folder_ids, whole_drive=route.whole_drive)
-            for route in run.routes
-        ]
+        verdicts = [await _route_verdict(run, route, str(row["id"])) for route in run.routes]
         for index, verdict in enumerate(verdicts):
             if verdict is True:
                 assigned[index].append(row)
