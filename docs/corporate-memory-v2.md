@@ -214,8 +214,10 @@ shared with no group are not offered at all, so a domain the model names that
 no one receives is dropped like an unknown id.
 
 The agent cannot choose a group, so every proposal it writes has `audience:
-all` and carries the signal's `audience_hint` in its payload. A lesson whose
-hint is `team` or `engagement` is never auto-applied, whatever the approval
+all` and carries the signal's `audience_hint` in its payload (`org-wide`,
+`team` or `personal`; signals captured before 2026-10 may also carry
+`engagement`, which is treated like `team`). A lesson whose hint is anything
+but `org-wide` is never auto-applied, whatever the approval
 policy: the reviewer narrows its audience to the right `group:<id>` when
 approving it, or rejects it.
 
