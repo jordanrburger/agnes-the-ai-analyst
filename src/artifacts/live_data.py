@@ -214,11 +214,13 @@ class LiveDataService:
             return capability
         from src.artifacts.filtered_runs import FilteredRuns
 
+        runs = FilteredRuns(self)
         try:
-            _approval, allowed, allow_range = FilteredRuns(self)._policy(query)
+            _approval, allowed, allow_range = runs._policy(query)
+            reasons = runs.policy_reasons(query)
         except Exception:
             return capability
-        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range}
+        return {"reader_filters": sorted(allowed), "reader_time_range": allow_range, **reasons}
 
     def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
         """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
@@ -919,6 +921,26 @@ class LiveDataService:
         if hold is None:
             return None
         return str(hold.get("message") or "per-reader data is held for this report")
+
+    def owned_viewer_result_query(self, artifact: dict, result_id: str, user: dict | None) -> str | None:
+        if (artifact.get("data_mode") or "none") != "viewer" or not isinstance(user, dict):
+            return None
+        raw = result_records.ResultIndex(self.cache, result_records.VIEWER_INDEX_PREFIX).get(result_id)
+        try:
+            entry = json.loads(raw) if raw else None
+        except ValueError:
+            return None
+        binding = entry.get("binding") if isinstance(entry, dict) else None
+        if (
+            not isinstance(binding, dict)
+            or entry.get("result_id") != result_id
+            or binding.get("artifact_id") != artifact["id"]
+            or binding.get("mode") != "viewer"
+            or binding.get("reader") != self._viewer_id(user)
+            or binding.get("credential") != result_records.credential_scope(user)
+        ):
+            return None
+        return str(binding.get("query") or "") or None
 
     def get_viewer_result(
         self,

@@ -503,3 +503,26 @@ def test_the_inspection_page_needs_a_session_and_ignores_a_data_token(reader_cli
     )
     refused = reader_client.get("/p/sharE1/numbers", headers={**navigation, "authorization": f"Bearer {token}"})
     assert refused.status_code == 403
+
+
+def test_the_inspection_page_wears_the_instance_brand_and_offers_certification_only_where_it_helps():
+    from app.artifacts import pages
+
+    def item(name, status, reason, result_id=None):
+        verification = {"status": status, "reason": reason, "kind": "sql", "result_id": result_id}
+        return {"name": name, "columns": [], "rows": [], "total_rows": 0, "verification": verification}
+
+    page = pages.numbers_page(
+        "sharE1",
+        "Report",
+        [
+            item("author_sql", "unverified", "sql_entry"),
+            item("old_data", "lapsed", "data_too_old", "res1"),
+            item("good", "verified", None, "res2"),
+        ],
+        brand="<b>Acme</b>",
+        request={"origin": "https://main.example.com", "artifact_id": "a1", "version": 3},
+    )
+    assert "&lt;b&gt;Acme&lt;/b&gt;" in page and "<b>Acme</b>" not in page and "Agnes" not in page
+    assert page.count("Request certification") == 1
+    assert "https://main.example.com/metric-catalog/requests/new?artifact=a1&amp;query=author_sql&amp;version=3" in page
