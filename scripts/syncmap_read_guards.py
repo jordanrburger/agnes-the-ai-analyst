@@ -133,6 +133,7 @@ READ_GUARD_ALLOW: dict[str, dict[str, tuple]] = {
                 "src/repositories/sharepoint_acl_pg.py",
                 "SharePointAclPgRepository.ingested_items",
                 "SharePointAclPgRepository.unbound_sharepoint_files",
+                "SharePointAclPgRepository.files_not_ready",
             ),
             *_pairs(
                 "src/repositories/sharepoint_collection_consolidation_pg.py",
