@@ -13795,10 +13795,11 @@ function _appendSemanticValidationNotice(wrap, result) {
 const _TOOL_RESULT_FULL_ROWS_MAX = 500;
 
 const _UNFORMATTED_COLUMN_RE = /(^|_)(id|year|yr|code|zip|postcode|phone)s?($|_)/i;
-const _RESULT_NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+const _RESULT_NUMBER_FORMAT = new Intl.NumberFormat(undefined, { maximumFractionDigits: 20 });
 
 function _formatResultCell(column, value) {
   if (typeof value !== "number" || !Number.isFinite(value) || _UNFORMATTED_COLUMN_RE.test(String(column))) return null;
+  if (value !== 0 && Math.abs(value) < 1e-6) return String(value);
   return _RESULT_NUMBER_FORMAT.format(value);
 }
 
