@@ -346,16 +346,13 @@ export function ApprovalEditor({
                 left out of the numbers and keep them from being verified.
               </FormGroup.Help>
               {cast && invalidTimeCount !== undefined && (
-                <Note tone={invalidTimeCount ? 'warn' : 'neutral'}>
-                  {invalidTimeCount === null ? (
-                    'The unconvertible values could not be counted.'
-                  ) : (
-                    <>
-                      Values that cannot be converted:{' '}
-                      <strong data-testid="invalid-time-count">{invalidTimeCount}</strong>
-                    </>
-                  )}
-                </Note>
+                <div role="status">
+                  <Note tone={invalidTimeCount ? 'warn' : 'neutral'}>
+                    {invalidTimeCount === null
+                      ? 'The unconvertible values could not be counted.'
+                      : `Values that cannot be converted: ${invalidTimeCount}`}
+                  </Note>
+                </div>
               )}
             </FormGroup>
             <FormGroup>

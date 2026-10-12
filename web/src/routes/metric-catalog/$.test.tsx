@@ -131,12 +131,12 @@ describe('Metric detail', () => {
     )
     mount()
     await screen.findByRole('button', { name: 'Approve' })
-    expect(screen.queryByTestId('invalid-time-count')).toBeNull()
+    expect(screen.queryByRole('status')).toBeNull()
 
     await userEvent.click(screen.getByRole('combobox', { name: 'Convert text to date' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Text to date' }))
 
-    expect((await screen.findByTestId('invalid-time-count')).textContent).toBe('7')
+    expect((await screen.findByRole('status')).textContent).toContain('7')
   })
 
   it('approves an edited contract against the reviewed metric hash', async () => {
