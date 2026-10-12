@@ -51,7 +51,7 @@ _DROP_LOCK_TIMEOUT = "5s"
 _LOCK_NOT_AVAILABLE = "55P03"
 _ROW_KEY = "part = :part and session_id = :session_id and event_key = :event_key"
 _PRIVATE_LOCK_NAMESPACE = 7_301_301
-_PRIVATE_KEPT_ATTRS = ("agent_id", "message_id", "command_name")
+_CONVERSATION_KINDS = ("prompt", "response", "thinking")
 VERIFIED_SOURCES = frozenset({"token", "upload"})
 CLAIMED_SOURCES = frozenset({"management", "client"})
 ASSIGNED_SOURCES = frozenset({"admin"})
@@ -222,9 +222,8 @@ def _private_owner(conn: Connection, client_session_id: str) -> str | None:
     ).scalar()
 
 
-def _without_transcript(event: SessionEvent) -> SessionEvent:
-    kept = {key: value for key, value in event.attrs.items() if key in _PRIVATE_KEPT_ATTRS}
-    return replace(event, content=None, attrs=kept)
+def _without_conversation(event: SessionEvent) -> SessionEvent:
+    return replace(event, content=None) if event.kind in _CONVERSATION_KINDS else event
 
 
 def _with_attrs(statement: sa.TextClause) -> sa.TextClause:
@@ -371,7 +370,7 @@ class ClientSessionsPgRepository:
         _lock_private_mark(conn, client_session_id)
         private = _private_owner(conn, client_session_id) is not None
         if private:
-            events = [_without_transcript(event) for event in events]
+            events = [_without_conversation(event) for event in events]
         created_row = conn.execute(
             sa.text(
                 "insert into client_sessions (id, client, client_session_id, part, owner_user_id, owner_source, "
@@ -737,13 +736,10 @@ class ClientSessionsPgRepository:
             for row in sessions:
                 stripped += conn.execute(
                     sa.text(
-                        "update client_session_events set content = null, "
-                        "attrs = coalesce((select jsonb_object_agg(key, value) from jsonb_each(attrs) "
-                        "where key = any(:kept)), '{}'::jsonb) "
-                        "where part = :p and session_id = :sid and (content is not null "
-                        "or exists (select 1 from jsonb_object_keys(attrs) k where k <> all(:kept)))"
+                        "update client_session_events set content = null where part = :p and session_id = :sid "
+                        "and kind = any(:kinds) and content is not null"
                     ),
-                    {"p": row.part, "sid": row.id, "kept": list(_PRIVATE_KEPT_ATTRS)},
+                    {"p": row.part, "sid": row.id, "kinds": list(_CONVERSATION_KINDS)},
                 ).rowcount
             since = min(row.first_received_at for row in sessions).astimezone(UTC).date()
             batches = conn.execute(

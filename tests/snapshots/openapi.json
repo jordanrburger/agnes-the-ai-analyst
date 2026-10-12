@@ -129784,7 +129784,7 @@
     },
     "/api/upload/private-sessions/{session_id}": {
       "put": {
-        "description": "Mark one of the caller's own Claude Code or Codex sessions private.\n\nThe session stays listed with its token counts, models, timing and tool\nnames; its transcript goes. Prompts, answers and tool inputs and outputs\nalready received as live session telemetry are erased, the raw export\nbatches that carry them are deleted, the analysis derived from the text\n(facets, memory signals, improvement-proposal evidence) is deleted, and\ntelemetry that arrives later is stored without its content. Idempotent; a\nsession id the server has not seen yet is recorded too. Answers 404 when\nthe session belongs to another account.",
+        "description": "Mark one of the caller's own Claude Code or Codex sessions private.\n\nThe session stays listed with its token counts, models, timing and tool\ncalls; its conversation goes. The person's messages and the agent's\nreplies already received as live session telemetry are erased, the raw\nexport batches that carry them are deleted, the analysis derived from the\nconversation (facets, memory signals, improvement-proposal evidence) is\ndeleted, and telemetry that arrives later is stored without those messages. Idempotent; a\nsession id the server has not seen yet is recorded too. Answers 404 when\nthe session belongs to another account.",
         "operationId": "mark_session_private_api_upload_private_sessions__session_id__put",
         "parameters": [
           {

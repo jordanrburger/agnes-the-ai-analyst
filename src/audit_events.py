@@ -396,7 +396,7 @@ CATALOG: dict[str, AuditEvent] = {
     "register_table": AuditEvent("register_table", "mutation", "A table was registered."),
     "session.upload": AuditEvent("session.upload", "mutation", "A session file was uploaded."),
     "session.private": AuditEvent(
-        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its transcript."
+        "session.private", "mutation", "An analyst marked one of their Claude Code or Codex sessions private, erasing its conversation."
     ),
     "session.retract": AuditEvent(
         "session.retract", "mutation", "An analyst removed a session transcript they had uploaded."

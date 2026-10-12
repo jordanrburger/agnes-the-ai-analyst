@@ -94,7 +94,7 @@ If you work with the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](
 - Your workspace's `.claude/CLAUDE.local.md` holds your personal notes. It is uploaded to the server when you run `agnes push`. Don't keep anything there that you wouldn't want an admin to read.
 - `agnes search "<words>"` searches documents, knowledge, metrics, glossary terms and tables in one go.
 - `agnes memory items list` shows the memory items you receive. `agnes memory items dismiss <id>` and `restore <id>` change what reaches you, and `agnes memory items report <id> --note "<what is wrong>"` reports a problem to a reviewer.
-- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded, and erases its transcript from live session telemetry.
+- Type `/agnes-private` in a Claude Code session to keep that session's transcript from being uploaded. It also removes any copy of that session that was already uploaded, and erases its conversation from live session telemetry.
 
 ### For admins and curators
 
