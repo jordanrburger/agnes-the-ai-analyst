@@ -71,20 +71,18 @@ def _table_forms(row: Mapping) -> set[str]:
 def unmodelled_tables(rows: Iterable[Mapping], names: frozenset[str]) -> frozenset[str]:
     tables: set[str] = set()
     for row in rows:
-        forms = _table_forms(row)
-        if forms and not forms & names:
-            tables |= forms
+        tables |= _table_forms(row) - names
     return frozenset(tables)
 
 
 def coverage_from(
     model_rows: Iterable[Mapping], covered_tables: Iterable[Mapping], uncovered_tables: Iterable[Mapping]
 ) -> SemanticCoverage:
-    names = set(semantic_layer_names(model_rows))
+    declared = semantic_layer_names(model_rows)
+    names = set(declared)
     for row in covered_tables:
         names |= _table_forms(row)
-    frozen = frozenset(names)
-    return SemanticCoverage(frozen, unmodelled_tables(uncovered_tables, frozen))
+    return SemanticCoverage(frozenset(names), unmodelled_tables(uncovered_tables, declared))
 
 
 def load_semantic_coverage() -> SemanticCoverage:

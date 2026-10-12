@@ -17,7 +17,7 @@ def _row(status="valid"):
 
 def _coverage(status="valid"):
     covered = [{"id": "shop_orders_v2", "name": "web orders"}]
-    uncovered = [{"id": "in.c-hr.payroll", "name": "payroll"}]
+    uncovered = [{"id": "in.c-hr.payroll", "name": "payroll"}, {"id": "legacy_web_orders", "name": "web orders"}]
     return coverage_from([_row(status)], covered if status == "valid" else [], uncovered)
 
 
@@ -38,6 +38,7 @@ def test_an_unmodelled_table_or_another_signal_kind_stays_a_memory_signal():
     coverage = _coverage()
     assert not belongs_to_semantic_layer(_gap("payroll", "department_code"), coverage)
     assert not belongs_to_semantic_layer(_gap("payroll", "return_rate"), coverage)
+    assert not belongs_to_semantic_layer(_gap("web orders", "return_rate"), coverage)
     assert not belongs_to_semantic_layer(_gap("orders", kind="user_taught"), coverage)
 
 
