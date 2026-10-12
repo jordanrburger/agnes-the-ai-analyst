@@ -610,6 +610,27 @@ from; ask your operator to widen it. If the operator's list contains an entry
 that can never match (an IP address, or a DNS name spelling one), `show` prints
 a warning; the entry is still kept.
 
+## Limiting an agent to specific tools (action policy)
+
+An agent that will run an action on someone's behalf, such as creating one
+task or posting one message, can be limited to exactly the tools it needs and
+to fixed values for arguments like a destination channel. Only the agent's owner
+or an admin sets this:
+
+```bash
+agnes agent action-policy <slug>                                   # show the policy
+agnes agent action-policy <slug> --tool <tool_id> --fixed <tool_id>:channel_id=C123
+agnes agent action-policy <slug> --tool <tool_id> --allowed <tool_id>:team=a,b
+agnes agent action-policy <slug> --clear                           # remove it
+```
+
+Numbers and `true`/`false` keep their type; anything else is text. Argument
+names must be ones the tool publishes. A tool or argument value outside the
+policy is not offered and is refused when the agent tries it. An action runs
+with the account of the person who started it, so that person has to have
+connected the service under My connections first; you are asked to connect or
+reconnect it if not. This needs the Postgres backend.
+
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent
