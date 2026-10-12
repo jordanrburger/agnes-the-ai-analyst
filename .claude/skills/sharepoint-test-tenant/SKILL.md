@@ -138,6 +138,23 @@ there to exercise anonymization. The corpus repo's README documents the
 generator; this skill only consumes it. Uploads are idempotent (sha256 state per
 target), so re-running after a failure resumes.
 
+## Beyond the small corpus
+
+Two larger setups live in the same corpus repo. This skill does not run them; when
+the user asks for one, follow the repo's own documentation after steps 1–5 here.
+
+- **Production-shape mirror**: a library with the item count, folder shape and
+  scope-root permissions of a measured production library (~1.16 M items, 467
+  scope roots), loaded through the SharePoint Migration API from a self-deleting
+  GCP VM and checked against the production profile. It needs a loader app with
+  Graph and SharePoint `Sites.FullControl.All`, a GCP project with a bucket and
+  two secrets, and about half a day. Steps, prerequisites and known problems:
+  README section *Load the mirror into a tenant*.
+- **Delta and permission research lab** (`deltalab/README.md`): re-runs the
+  experiments behind `docs/sharepoint-delta-and-permissions.md` (delta feed,
+  change log, webhooks, Sites.Selected roles) on lab sites of their own. It
+  creates its own apps and sites and logs every tenant change before making it.
+
 ## Connecting Agnes
 
 Give the user (or put in the connect wizard at `/admin/data-sources`, after
