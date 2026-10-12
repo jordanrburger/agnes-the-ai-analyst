@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from scripts.bench_memory.agnes import is_model, turn_models
+from scripts.bench_memory.agnes import is_model, refused_calls, turn_models
 from scripts.bench_memory.cbb_ask import (
     answered,
     knowledge_refs,
@@ -248,6 +248,11 @@ def test_a_turns_model_ignores_side_calls_and_the_run_refuses_an_unrecorded_engi
         {"workload": "auto_title", "model_requested": "claude-haiku-4-5"},
     ]
     assert turn_models(calls) == ["claude-opus-4-6"]
+    refused = {"workload": "agent_api", "status": "error", "error_type": "invalid_request_error", "http_status": 400}
+    assert refused_calls(calls) == []
+    assert refused_calls([*calls, refused, {**refused, "workload": "auto_title"}]) == [
+        "invalid_request_error (HTTP 400)"
+    ]
     assert is_model("claude-sonnet-5-5-20260301", "claude-sonnet-5-5")
     assert not is_model("claude-sonnet-5-5-preview", "claude-sonnet-5-5")
     assert not is_model("claude-opus-4-6", "claude-sonnet-5-5")

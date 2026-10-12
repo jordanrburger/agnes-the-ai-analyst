@@ -131,9 +131,12 @@ def _session_models(admin: agnes.Admin | None, session_id: str | None) -> list[s
     if admin is None or not session_id:
         return ["unrecorded"]
     try:
-        return admin.session_models(str(session_id)) or ["unrecorded"]
+        calls = admin.session_calls(str(session_id))
     except httpx.HTTPError:
         return ["unrecorded"]
+    if agnes.refused_calls(calls):
+        return ["refused by the provider"]
+    return agnes.turn_models(calls) or ["unrecorded"]
 
 
 def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:

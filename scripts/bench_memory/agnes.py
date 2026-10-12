@@ -48,9 +48,13 @@ class Admin:
         response.raise_for_status()
         return response
 
-    def session_models(self, session_id: str) -> list[str]:
+    def session_calls(self, session_id: str) -> list[dict]:
         params = {"session_id": session_id, "limit": 1000}
-        return turn_models(self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"])
+        rows = self.request("GET", "/api/admin/telemetry/llm-calls", params=params).json()["rows"]
+        return [row for row in rows if row.get("workload") not in SIDE_WORKLOADS]
+
+    def session_models(self, session_id: str) -> list[str]:
+        return turn_models(self.session_calls(session_id))
 
     def user_costs(self) -> dict[str, dict[str, float]]:
         body = self.request("GET", "/api/admin/telemetry/llm-cost", params={"window": "all", "by": "user"}).json()
@@ -95,6 +99,14 @@ def turn_models(calls: list[dict]) -> list[str]:
             if call.get("workload") not in SIDE_WORKLOADS
         }
     )
+
+
+def refused_calls(calls: list[dict]) -> list[str]:
+    return [
+        f"{call.get('error_type') or 'error'} (HTTP {call.get('http_status')})"
+        for call in calls
+        if call.get("workload") not in SIDE_WORKLOADS and call.get("status") == "error"
+    ]
 
 
 def is_model(observed: str, pinned: str) -> bool:
