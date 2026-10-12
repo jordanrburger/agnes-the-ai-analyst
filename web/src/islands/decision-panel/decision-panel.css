@@ -369,7 +369,7 @@
 
 .approval-panel__body--split {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 13rem;
+  grid-template-columns: minmax(0, 1fr) 9.5rem;
   align-items: start;
   gap: 1rem 1.5rem;
 }
