@@ -990,6 +990,9 @@ def _collection_blocks(scope: ReadScope | None = None) -> list[Block]:
     except Exception:  # pragma: no cover - a corpus_files read failure
         logger.exception("file-count projection failed; listing collections without counts")
         counts = None
+    if scope is not None and counts is not None and scope.sp_active:
+        totals = corpus_files_repo().count_by_corpus()
+        rows = [r for r in rows if not totals.get(r["id"]) or counts.get(r["id"])]
     return [
         {
             "id": "collections",
@@ -1518,6 +1521,6 @@ def list_resource_types() -> list[dict[str, str]]:
 
 def list_blocks_for(spec: ResourceTypeSpec, scope: ReadScope | None) -> list[Block]:
     scoped = {ResourceType.CORPUS_FILE: _corpus_file_blocks, ResourceType.COLLECTION: _collection_blocks}.get(spec.key)
-    if scoped is None or scope is None:
+    if scoped is None or scope is None or not scope.sp_active:
         return spec.list_blocks()
     return scoped(scope)

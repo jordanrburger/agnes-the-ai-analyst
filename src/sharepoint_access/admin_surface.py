@@ -6,7 +6,7 @@ import sqlalchemy as sa
 
 from src.sharepoint_access.scope import ReadScope, merge_params
 
-_RUN_DETAIL_FIELDS = ("review_items", "claims_rejected", "deferred")
+_RUN_DETAIL_FIELDS = ("review_items", "claims_rejected", "deferred", "source_urls_rejected")
 
 
 def _engine():
@@ -28,20 +28,20 @@ def visible_subject_ids(scope: ReadScope, subject_ids: list[str]) -> set[str]:
 
 
 def subject_visible(scope: ReadScope, subject_id: str) -> bool:
-    if scope.unrestricted:
+    if not scope.sp_active:
         return True
     return subject_id in visible_subject_ids(scope, [subject_id])
 
 
 def filter_corrections(scope: ReadScope, corrections: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if scope.unrestricted:
+    if not scope.sp_active:
         return corrections
     visible = visible_subject_ids(scope, [c["subject_id"] for c in corrections])
-    return [c for c in corrections if c["subject_id"] in visible]
+    return [{**c, "natural_keys": None} for c in corrections if c["subject_id"] in visible]
 
 
 def redact_ingest_runs(scope: ReadScope, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if scope.unrestricted or not runs:
+    if not scope.sp_active or not runs:
         return runs
     from src.repositories import corpus_files_repo
 
@@ -52,6 +52,6 @@ def redact_ingest_runs(scope: ReadScope, runs: list[dict[str, Any]]) -> list[dic
     out: list[dict[str, Any]] = []
     for run in runs:
         corpus_ids = [str(cid) for cid in run.get("corpus_ids") or []]
-        hidden = any(cid in partly_hidden or not scope.can_read_corpus(cid) for cid in corpus_ids)
+        hidden = not corpus_ids or any(cid in partly_hidden or not scope.can_read_corpus(cid) for cid in corpus_ids)
         out.append({**run, **{field: [] for field in _RUN_DETAIL_FIELDS}} if hidden else run)
     return out
