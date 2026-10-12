@@ -42,7 +42,7 @@ class TestTheDoorOnDefinitions:
         model = _seed_model()
         _grant_model(model["id"])
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert r.status_code == 200
         assert 'href="/semantic-layer/new"' not in r.text
 
@@ -53,7 +53,7 @@ class TestTheDoorOnDefinitions:
         model = _seed_model()
         _grant_model(model["id"])
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["analyst_token"]))
         assert 'href="/semantic-layer/new"' in r.text
 
     def test_the_empty_collection_offers_authoring_beside_importing(self, seeded_app, studio_off):
@@ -65,7 +65,7 @@ class TestTheDoorOnDefinitions:
         register a SOURCE, and told a non-admin to go ask one. Authoring is now
         a second real path, so the panel names both."""
         c = seeded_app["client"]
-        r = c.get("/semantic-layer", headers=_auth(seeded_app["admin_token"]))
+        r = c.get("/_legacy/semantic-layer", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
         assert "No semantic model available" in r.text
         assert "/semantic-layer/new" in r.text

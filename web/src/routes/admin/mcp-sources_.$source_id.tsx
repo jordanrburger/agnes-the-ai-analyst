@@ -161,6 +161,7 @@ function McpSourceDetailRoute() {
             authorization_endpoint: detail.authorizationEndpoint,
             token_endpoint: detail.tokenEndpoint,
             issuer: detail.issuer,
+            scopes: detail.scopes,
           },
         }))
       }

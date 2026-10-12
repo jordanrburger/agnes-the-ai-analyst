@@ -194,7 +194,9 @@ Full text: [`CLAUDE.md` → "Tests are the exception, not the default"](CLAUDE.m
   narrating the test's history;
 - an unprotected test rewritten to pin a new incidental detail (copy, markup,
   a list, the shape of the implementation) — it should have been deleted;
-- a second test added beside an existing one for the same use case.
+- a second test added beside an existing one for the same use case;
+- a raised count in `tests/test_value_ratchet_frozen.json` — the ratchet
+  refuses new cases, and raising a count is how a PR would sneak one past it.
 
 **Do not flag:** a missing test — never a finding, for any change, except the
 contract case an existing frozen DuckDB-PG pair needs for a new method

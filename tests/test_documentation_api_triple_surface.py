@@ -2071,6 +2071,12 @@ _EXEMPT: dict[str, str] = {
         "POST /cli/auth/exchange (the CLI surface). A CLI or MCP caller has a token "
         "already, so minting a code from there is meaningless"
     ),
+    "/api/me/stats/summary": (
+        "self-scoped header of the /me/activity page (activity strip, leaderboard, "
+        "last session upload) read by the web page only. It aggregates the "
+        "caller's own audit trail for a chart, which a terminal or an agent "
+        "does not render"
+    ),
     "/api/me/onboarding-status": (
         "self-scoped read of users.onboarded polled by the not-yet-onboarded /home "
         "page and printed by `agnes onboarded status` (the CLI surface). An MCP "
@@ -3104,6 +3110,14 @@ _EXEMPT: dict[str, str] = {
     ),
     "/api/memory/open-questions/{question_id}/dismissal": (
         "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/pipeline": (
+        "admin reads corporate memory's loop health; CLI only (agnes admin memory pipeline), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/impact": (
+        "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
+        "never MCP: an agent never curates (spec §7)"
     ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "

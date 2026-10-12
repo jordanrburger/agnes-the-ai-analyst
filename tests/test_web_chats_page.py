@@ -166,7 +166,7 @@ class TestTheAgentCell:
         self._agent(web_client, id="agt_dh", name="Delivery Health", slug="delivery-health")
         sid = _seed(web_client, title="Q3 churn", agent_id="agt_dh")
 
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
 
         assert "agent-mark--named" in cell
         assert ">DH" in cell, "letters are what tell two agents apart at a glance"
@@ -182,7 +182,7 @@ class TestTheAgentCell:
         default_id = agents_repo().get_or_create_default("admin1")["id"]
         sid = _seed(web_client, title="Which tables have no owner?", agent_id=default_id)
 
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
 
         assert "agent-mark--default" in cell
         assert "agent-mark-ico" in cell, "the default agent wears a glyph, never letters"
@@ -198,7 +198,7 @@ class TestTheAgentCell:
         agents_repo().soft_delete("agt_rq")
         sid = _seed(web_client, title="Revenue reconciliation", agent_id="agt_rq")
 
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
 
         assert "Revenue QA" in cell
         assert "removed" in cell
@@ -216,7 +216,7 @@ class TestTheAgentCell:
         _enable_chat(web_client, monkeypatch)
         sid = _seed(web_client, title="From before agents existed")
 
-        cell = self._agent_cell(web_client.get("/chats", cookies=admin_cookie).text, sid)
+        cell = self._agent_cell(web_client.get("/_legacy/chats", cookies=admin_cookie).text, sid)
 
         assert "agent-mark--default" in cell
         assert "agent-mark-ico" in cell
@@ -231,7 +231,7 @@ class TestTheAgentCell:
         self._agent(web_client, id="agt_scratch", name="Template preview", slug="template-preview", status="scratch")
         sid = _seed(web_client, title="Preview scratch turn", agent_id="agt_scratch")
 
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
 
         assert sid not in html
         assert "Preview scratch turn" not in html
@@ -244,7 +244,7 @@ class TestTheAgentCell:
         _enable_chat(web_client, monkeypatch)
         sid = _seed(web_client, title="Terminal session", surface=Surface.API)
 
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
         row = _row(html, sid)
 
         assert 'data-surface="api"' in row
@@ -266,7 +266,7 @@ class TestTheAgentCell:
         # where it is looked up at call time.
         monkeypatch.setattr(display, "unattended_session_ids", lambda ids: {sid})
 
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
 
         assert "Automated" in html
 
@@ -280,7 +280,7 @@ class TestChatsPage:
         /chat, whose rail link is hidden for these callers too. This guards the
         direct URL hit."""
         web_client.app.state.chat_config = SimpleNamespace(enabled=False)
-        resp = web_client.get("/chats", cookies=admin_cookie, follow_redirects=False)
+        resp = web_client.get("/_legacy/chats", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 307, "same redirect the chat page issues"
         assert resp.headers["location"] == "/"
 
@@ -290,7 +290,7 @@ class TestChatsPage:
 
         monkeypatch.setattr(access, "can_access", lambda *a, **k: False)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
-        resp = web_client.get("/chats", cookies=admin_cookie, follow_redirects=False)
+        resp = web_client.get("/_legacy/chats", cookies=admin_cookie, follow_redirects=False)
         assert resp.status_code == 307
 
     def test_archiving_unpins_and_an_archived_row_never_reads_as_pinned(self, web_client, admin_cookie, monkeypatch):
@@ -305,14 +305,14 @@ class TestChatsPage:
         sid = _seed(web_client, title="Pinned then archived", pinned=True)
         repo = web_client.app.state.chat_repo
 
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
         assert 'data-pinned="1"' in _row(html, sid)
 
         r = web_client.put(f"/api/chat/sessions/{sid}/archived", json={"archived": True}, cookies=admin_cookie)
         assert r.status_code == 200, r.text
         assert repo.get_session(sid).pinned_at is None, "archiving must clear the pin"
 
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
         row = _row(html, sid)
         assert 'data-status="all|archived"' in row
         assert "data-pinned" not in row
@@ -325,7 +325,7 @@ class TestChatsPage:
         # directly because the endpoint now refuses exactly this.
         repo.set_pinned(sid, True)
         assert repo.get_session(sid).pinned_at is not None, "the DB row really is pinned"
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
         assert "data-pinned" not in _row(html, sid), "legacy pinned+archived reads as unpinned"
         assert 'data-facet="pinned"' not in html
 
@@ -366,7 +366,7 @@ class TestChatsPage:
         again."""
         _enable_chat(web_client, monkeypatch)
         _seed(web_client, title="Something")
-        html = web_client.get("/chats", cookies=admin_cookie).text
+        html = web_client.get("/_legacy/chats", cookies=admin_cookie).text
         assert "fbar-dock" not in html, "the toolbar heads the list; it does not float over its foot"
         assert 'class="ch-browse"' in html
         assert "fbar--ranked" in html, "the shared rank treatment, not a page-local copy of it"

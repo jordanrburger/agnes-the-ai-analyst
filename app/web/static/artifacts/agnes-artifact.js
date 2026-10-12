@@ -426,7 +426,7 @@
         var expires = current && current.expires_at ? Date.parse(current.expires_at) : NaN;
         var fetched = fetchedAt[name] || Date.now();
         var validUntil = Math.min(isNaN(expires) ? Infinity : expires, fetched + VERIFICATION_TTL_MS);
-        if (current && current.status === "verified" && validUntil <= Date.now()) {
+        if (current && (current.status === "verified" || current.status === "verified_narrowed") && validUntil <= Date.now()) {
           delete cache[name];
           return Agnes.data(name).then(function (fresh) { return (fresh && fresh.verification) || null; });
         }
@@ -511,6 +511,7 @@
         /* `viewer` data held for this page: `{state, error, message}` —
            awaiting / failed security check, or an unapproved author. */
         held: (manifest && manifest.held) || null,
+        numbers: !!(manifest && manifest.numbers),
         /* The token could not be renewed (access changed, or the page slept
            past its expiry): nothing more will load until a reload. */
         disconnected: disconnected,

@@ -43,6 +43,7 @@
     ".agnes-status-off-track{color:var(--agnes-bad,#b42318)}",
     ".agnes-status-unknown{color:var(--agnes-muted,var(--ds-muted,#667085))}",
     ".agnes-chip-verified{color:var(--agnes-verified,#175cd3);border-style:double;border-width:3px}",
+    ".agnes-chip-verified-narrowed{color:var(--agnes-verified,#175cd3);border-style:solid;border-width:2px}",
     ".agnes-chip-unverified{color:var(--agnes-muted,var(--ds-muted,#667085));border-style:dashed}",
     ".agnes-chip-lapsed{color:var(--agnes-warn,#b54708);border-style:dashed}",
     "agnes-table table{border-collapse:collapse;width:100%}",
@@ -267,10 +268,22 @@
     return !isNaN(expires) && expires <= Date.now();
   }
 
+  var NARROWED_NOTE = "Uses an approved calculation on data your access permits; rows or columns may be restricted.";
+
+  function isVerifiedStatus(status) { return status === "verified" || status === "verified_narrowed"; }
+
   function chipFor(verification) {
     var status = verification && verification.status;
-    if (status === "verified" && verificationExpired(verification)) { return { key: "lapsed", text: "Lapsed" }; }
+    if (isVerifiedStatus(status) && verificationExpired(verification)) { return { key: "lapsed", text: "Lapsed" }; }
     if (status === "verified") { return { key: "verified", text: "Verified number" }; }
+    if (status === "verified_narrowed") {
+      var viewer = verification.data_mode === "viewer";
+      return {
+        key: "verified-narrowed",
+        text: viewer ? "Verified calculation \u00b7 your data" : "Verified calculation \u00b7 shared data",
+        note: viewer ? NARROWED_NOTE : "Uses an approved calculation on shared data; rows or columns may be restricted."
+      };
+    }
     if (status === "lapsed") { return { key: "lapsed", text: "Lapsed" }; }
     return { key: "unverified", text: "Not verified" };
   }
@@ -280,7 +293,7 @@
   }
 
   function scheduleExpiry(verification) {
-    var expires = verification && verification.status === "verified" && verification.expires_at
+    var expires = verification && isVerifiedStatus(verification.status) && verification.expires_at
       ? Date.parse(verification.expires_at) : NaN;
     if (isNaN(expires) || expires <= Date.now()) { return; }
     if (expiryTimer && expiryAt <= expires) { return; }
@@ -506,7 +519,7 @@
     if (reason) { card.appendChild(node("div", "agnes-note", reason)); }
     var chip = chipFor(valueResult.verification);
     var chipBadge = node("span", "agnes-badge agnes-chip-" + chip.key, chip.text);
-    chipBadge.title = "Whether the number comes from an approved metric";
+    chipBadge.title = chip.note || "Whether the number comes from an approved metric";
     badges.appendChild(chipBadge);
     card.appendChild(badges);
     replace(el, card);
@@ -640,14 +653,16 @@
     }
     row("Data as of", formatTime(verification && verification.data_as_of ? verification.data_as_of : result.refreshedAt));
     row("Status", chip.text + (verification && verification.reason ? " (" + String(verification.reason).replace(/_/g, " ") + ")" : ""));
-    if (verification && verification.status === "verified") {
+    if (verification && isVerifiedStatus(verification.status)) {
       if (verification.metric_name) { row("Metric", verification.metric_name); }
       if (verification.approved_by_email) { row("Approved by", verification.approved_by_email); }
     }
     var wrap = node("div", "agnes-card");
     wrap.appendChild(list);
     var share = window.Agnes && window.Agnes.share;
-    if (share) {
+    var numbersOn = !!(window.Agnes && typeof window.Agnes.freshness === "function" && window.Agnes.freshness().numbers);
+    if (chip.note) { wrap.appendChild(node("div", "agnes-note", chip.note)); }
+    if (share && numbersOn) {
       var link = node("a", null, "Check numbers");
       var resultId = result.resultId && /^[A-Za-z0-9_-]{1,64}$/.test(result.resultId) ? result.resultId : "";
       link.href = "/p/" + encodeURIComponent(share) + "/numbers" + (resultId ? "?result=" + encodeURIComponent(resultId) : "");

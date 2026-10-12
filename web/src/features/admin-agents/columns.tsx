@@ -274,7 +274,7 @@ function WhoCell({ row }: { row: AdminAgentRow }) {
         {row.shares.length === 1 ? names[0] : `${row.shares.length} groups`}
       </a>{' '}
       {row.owner_state === 'deactivated' && (
-        <small title="A shared agent answers on its owner's access; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
+        <small title="A shared agent depends on its owner's account; with the owner deactivated every session on it is refused until the account is reactivated or the agent is deleted">
           {' · paused while the owner is deactivated'}
         </small>
       )}
@@ -327,7 +327,8 @@ export function agentColumns(h: AgentColumnHandlers): Column<AdminAgentRow>[] {
     {
       id: 'who',
       header: 'Who can use it',
-      headTitle: "Groups granted this agent — they use it on the owner's access",
+      headTitle:
+        "Groups granted this agent — each member uses it with their own access, limited to the agent's",
       cell: (r) => <WhoCell row={r} />,
     },
     {
