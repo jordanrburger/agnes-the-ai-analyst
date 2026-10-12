@@ -520,7 +520,7 @@ alias that only one deleted file carried disappears while its entity stays throu
   5-minute read finds the `410`, the refresh runs, `p-none` reads `A/` within 5 min (10 min with the webhook
   subscription deleted); remove → hidden within the same bounds.
 - S11 (Entra group) within 3 h; S13, S14, S15, S19, S22 within 5 min.
-- F02/F03 with `sharepoint.access.max_age_hours: 1`; F07 lost webhook (applied by the reconcile); F08 worker killed mid-`sp-delta`
+- F02/F03 with `sharepoint.access.refresh_interval_hours: 1` and `max_age_hours: 3`; F07 lost webhook (applied by the reconcile); F08 worker killed mid-`sp-delta`
   (recovered within 5 min, no verified binding with an old version); F09 library-level change (`410`, S06 holds
   afterwards).
 

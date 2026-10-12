@@ -153,9 +153,9 @@ Personas and files as in the appendix. "Ask in chat" means a new web chat with t
 
 **F01 Denied: no verified identity.** Trigger: `p-nosso` (magic-link account with the same email as an Entra user). Expect: S06's searches return no SharePoint content.
 
-**F02 Stale data hidden.** Induce: set `sharepoint.access.max_age_hours: 1`, block Graph egress from the worker for 70 min. Expect: SharePoint content hidden for everyone after 60 min; restored within one refresh after unblocking.
+**F02 Stale data hidden.** Induce: set `sharepoint.access.refresh_interval_hours: 1` and `sharepoint.access.max_age_hours: 3` (the cross-key check needs refresh interval + jitter below the limit, so the limit cannot go lower with the hour-based keys), let one refresh succeed, then block Graph egress from the worker for 190 min. Expect: SharePoint content hidden for everyone once its data is 3 h old; restored within one refresh after unblocking.
 
-**F03 Within the limit.** Induce: as F02 for 30 min. Expect: content still visible; the connection page shows the failing refresh.
+**F03 Within the limit.** Induce: as F02 for 90 min. Expect: content still visible; the connection page shows the failing refresh.
 
 **F04 Delegation.** Induce: `p-none` runs agent A, which delegates to `p-full`'s shared agent B. Expect: B's answer contains nothing from `B/`.
 
