@@ -9,7 +9,7 @@ export interface AskAgentLinkProps {
   prompt: string | null
   label: string
   canChat: boolean
-  variant?: 'primary' | 'outline'
+  variant?: 'primary' | 'secondary'
   size?: 'small'
 }
 
@@ -17,7 +17,7 @@ export function AskAgentLink({
   prompt,
   label,
   canChat,
-  variant = 'outline',
+  variant = 'secondary',
   size,
 }: AskAgentLinkProps) {
   if (!canChat || !prompt) return null

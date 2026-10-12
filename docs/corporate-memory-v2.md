@@ -1,9 +1,9 @@
-# Corporate memory v2 — item store, review queue, improvement agent and delivery (M2a, M2b, M3, M5a, M5b)
+# Corporate memory v2 — item store, review queue, improvement agent, delivery and memory checks (M2a, M2b, M3, M4, M5a, M5b)
 
 The rebuilt Corporate Memory: an item store with full revision history and a
 review queue that admins and domain curators decide proposals through.
 Off by default (`corporate_memory_v2.enabled`), Postgres-only. This
-page covers what M2a, M2b, M3, M5a and M5b ship. It is the only corporate memory: the
+page covers what M2a, M2b, M3, M4, M5a and M5b ship. It is the only corporate memory: the
 legacy store (`knowledge_items` with its votes, Required flag, dismissals,
 contradictions, relations, verification evidence, item↔domain junction and
 follow-ups, the `/api/memory` CRUD and admin surface, `agnes admin memory
@@ -69,18 +69,25 @@ corporate_memory_v2:
   or items. After switching memory off, admins and curators can still review
   proposals and retire items that exist.
 - **`approval_policy`** (default `review`) — `review` requires a person to
-  decide every proposal; `auto` is accepted as a value but has no code path
-  that reaches it in M2a. Applying a proposal without a person requires a
-  `verified` proposal, and nothing sets `verified` until the memory checks
-  ship in M4. A `retire`, a conflict, a directive finding, or a proposal
-  not naming exactly one domain is routed to `review` even once `auto`
-  eventually becomes reachable.
-- **`min_distinct_users`** — only consulted once `auto` is reachable; bounded
-  1-50, default 2.
+  decide every proposal; `auto` applies a `verified` `create` or `update`
+  proposal that meets the policy without a person (see
+  [Memory checks](#memory-checks-m4)). Only the memory checks set `verified`,
+  so under `auto` a proposal no check has verified still waits for a person. A
+  `retire`, a conflict, a directive finding, or a proposal not naming exactly
+  one domain is routed to `review` under `auto` too. So is an `update` the
+  improvement agent wrote before it filed contradictions as `resolve_conflict`
+  (one without `conflict_aware` in its payload): it may be a contradiction, so
+  it always waits for a person, on the trusted-upstream path as well.
+- **`min_distinct_users`** — consulted under `auto` only; bounded 1-50,
+  default 2.
 
 This is the fail-closed rule: with no configuration, `approval_policy` is
-`review`, and an unknown value falls back to `review` too. In M2a every
-proposal therefore waits for a person, because `auto` cannot be reached.
+`review`, and an unknown value falls back to `review` too, so every proposal
+waits for a person until an admin opts in to `auto`.
+
+Four more keys, `check_daily_budget_usd`, `check_runs_per_arm`,
+`check_margin` and `check_parallel_attempts`, tune the memory checks; they are described under
+[Memory checks](#memory-checks-m4) and in `CONFIGURATION.md`.
 
 ## Who can decide a proposal
 
@@ -168,10 +175,15 @@ With the `embeddings` extra installed the search is semantic; without it, it
 uses word overlap. The model then picks one of six actions:
 
 - `create` — a new item;
-- `update` — a changed statement for an existing item;
+- `update` — a changed statement for an existing item that was right when
+  written: the signal adds to it, narrows it, or says it has changed since;
 - `retire` — an item the signal shows is no longer true;
-- `resolve_conflict` — two or more items that disagree, left for a person to
-  settle;
+- `resolve_conflict` — the signal says an existing item is wrong, left for a
+  person to settle. The proposal targets the contradicted item and carries the
+  signal's statement and evidence; approving it gives the item that statement
+  and retires any other item making the same claim (`conflict_item_ids`),
+  rejecting it keeps the item. It is never applied automatically, and a single
+  contradicted item is enough;
 - `attach` — added support for a proposal that is already open;
 - `no_change` — nothing is worth proposing.
 
@@ -186,6 +198,20 @@ and an `update`, `retire` or `resolve_conflict` left with none keeps its
 target item's domains. Title, statement and
 reason the model writes, and the entities copied from the signal, have contact
 details masked.
+
+Memory domains are audiences, not topics: an item reaches everyone a domain
+it names is shared with, so each extra domain widens delivery and adds that
+domain's curators as reviewers. The model is shown, for each domain, the groups
+it is shared with (`everyone` for an everyone-scoped grant), and, for the
+signal, the non-system groups of the person who taught it. It is told to
+choose by who will ask the questions the knowledge answers, and to name one
+domain: the one shared with everyone when people across most teams will ask
+them (revenue, customers, headline metrics), or the team's domain when the
+knowledge is about one team's own data, codes or procedures, and a second only
+when two specific teams will ask and nobody else should receive it. Domain
+descriptions that say what each team owns sharpen the choice. Domains
+shared with no group are not offered at all, so a domain the model names that
+no one receives is dropped like an unknown id.
 
 The agent cannot choose a group, so every proposal it writes has `audience:
 all` and carries the signal's `audience_hint` in its payload. A lesson whose
@@ -227,14 +253,16 @@ left unconsumed and moved to the back of the queue while the run moves on to
 the next one, so conversations that keep failing are retried on later runs
 without holding up the ones behind them.
 
-Nothing is applied by the agent. After each proposal it calls the same
+Nothing is applied by the agent itself. After each proposal it calls the same
 `auto_apply_if_allowed` check the review queue uses, but the policy applies
-only `verified` proposals and nothing is `verified` until memory checks exist
-(M4). With the default `review` policy a person decides every proposal.
+only `verified` proposals, which the memory checks set. With the default
+`review` policy a person decides every proposal.
 
 The agent's policy is the instructions of the seeded `Memory Improvement`
 agent profile (slug `memory-improvement`): edit it on `/agents`, or bind the
-profile to git. Cost lands in the `llm_calls` ledger under workload
+profile to git. Stored instructions that are still an earlier built-in
+default, unedited, are read as the current default; nothing is rewritten, and
+edited or git-bound instructions are used as they are. Cost lands in the `llm_calls` ledger under workload
 `corporate_memory`, purpose `memory_improvement`, one call per new lesson.
 
 ## Explicit capture (M5a)
@@ -311,11 +339,11 @@ signal up.
 
 **Checks.** After each run, `request_memory_checks(proposal_ids)` in
 `src/corporate_memory/checks.py` is called with the proposals the run wrote
-and its answer is returned as the job's `checks`. M4 (#3836) does not exist
-yet, so the hook answers `{"status": "not_available", "milestone": "M4"}`, and
-a captured fact reaches the queue `unverified`. M4 replaces this one function;
-no caller changes. The criterion 9 test is
-`tests/db_pg/test_explicit_capture_end_to_end.py`.
+and its answer is returned as the job's `checks`. It queues a prioritised
+`corporate-memory-check` run for those proposals (see
+[Memory checks (M4)](#memory-checks-m4)), so a captured fact reaches the queue
+`drafted` and becomes `verified` or `unverified` once its checks have run. The
+criterion 9 test is `tests/db_pg/test_explicit_capture_end_to_end.py`.
 
 ## Kai's approved notes (M5b)
 
@@ -396,8 +424,8 @@ that evidence reached:
   revision;
 - the current revision keeps other support, or the earlier revision reads the
   same: nothing is proposed, and the item is listed in the run's
-  `recheck_items`. M4's memory checks will act on that list; until then it is
-  only reported.
+  `recheck_items`. The list is only reported: re-running an item's checks is
+  M6's scheduled re-check, which M4's memory checks do not include.
 
 Withdrawal never retires or changes an item by itself. Both proposals go to a
 reviewer, are opened once per item, and are asked for checks through
@@ -434,8 +462,9 @@ proposal is an `approved_upstream` create or update, is `verified`, has no
 directive findings, names exactly one domain, has no conflict items and has an
 audience hint of `org-wide` or none. Neither `approval_policy` nor
 `min_distinct_users` is consulted for it. Everything else still waits for a
-person. The setting is inert until M4: only `verified` proposals qualify and
-nothing sets `verified` before memory checks exist. A Kai note that arrives
+person. Only `verified` proposals qualify, and only the memory checks set
+`verified`: a Kai note's proposal is applied when its checks finish verified,
+not when it is written. A Kai note that arrives
 while a proposal with the same statement is already open only adds evidence to
 that proposal, whether the same-statement attach or the model's own `attach`
 decision made it. The payload is unchanged, so the proposal carries no
@@ -443,8 +472,8 @@ decision made it. The payload is unchanged, so the proposal carries no
 
 ## What is out of scope here
 
-- **M4** — memory checks, the only path that can ever mark a proposal
-  `verified`, and so the only way `approval_policy: auto` becomes reachable.
+- **M6** — the admin page for review (check results, run detail, loop
+  health) and scheduled re-checks of an item's checks.
 
 See [`session-analysis.md`](session-analysis.md) for the signal source the improvement
 agent builds memory proposals from.
@@ -465,8 +494,9 @@ domain but still need group membership for a group audience. An item with no
 domain reaches every unrestricted caller in its audience. A scoped agent or a
 co-session receives only items in its own domain scope (never a domainless
 item), with the groups shared by every person it acts for. There is no vote,
-no "required" flag, no dismissal and no `distribution_mode`: approved means
-delivered.
+no "required" flag and no `distribution_mode`: approved means delivered, except
+to a person who dismissed the item (see *Dismissals and problem reports (M6)*
+below).
 
 **Where it arrives.**
 
@@ -502,6 +532,297 @@ contributors or follow-ups on an item, and the memory-sourced suggested-action
 chips under chat answers were removed with the legacy store; the chat model's
 own `next_actions` suggestions stay.
 
-**Not yet.** Dismissing an item (no dismissal store exists for memory items),
-a web page for reviewing proposals (review is the CLI and REST surface
-above), and the analyst corpus's attribution.
+**Not yet.** A web page for reviewing proposals (review is the CLI and REST
+surface above), and the analyst corpus's attribution.
+
+## Dismissals and problem reports (M6)
+
+A person sees the items that reach them on `/memory/items` (React, behind
+`corporate_memory_v2.enabled`, Postgres-only), linked from the `/memory`
+Library page as "Items you receive (N)". Each row shows the item's title,
+statement, domains and how many conversations taught it: the distinct
+conversations in the evidence of every proposal that wrote one of its
+revisions. Withdrawn evidence and evidence with no conversation behind it
+(problem reports, Kai notes and notes suggested outside a chat) are not
+counted. The list is
+`select_items(audience_for(person))`, the same selection every delivery
+surface reads.
+
+**Dismissal.** A person can dismiss an item for themselves
+(`memory_item_dismissals`, one row per person and item). `audience_for` reads
+the dismissals of the people behind the caller into
+`DeliveryAudience.dismissed`, and `admits` refuses a dismissed item, so it
+leaves the person's chat rules, their `agnes pull` domain bundles (and with
+them the manifest md5), `knowledge_search` and the domain views and counts
+together. It narrows nobody else's delivery. A co-session or an agent session
+drops an item only when **every** person behind it dismissed it
+(`dismissed_by_all`), so one person's preference never narrows another's
+answers. An admin's dismissals apply to their own sessions; the admin browse of
+a domain still lists every item. Memory-check sessions never carry
+dismissals. Restoring removes the row and the item comes back everywhere at
+once. Dismissing is not a signal: it says nothing about whether the item is
+true, so it never reaches the improvement agent.
+
+**Problem reports.** A person can report a problem with an item they receive.
+The note is masked for contact details and recorded as one direct memory
+signal: origin `item_report`, kind `user_corrected`, source `memory_item`,
+thread id the item id, subject the item's title, statement `<note> (a
+reported problem with the item "<the item's statement>")`. The note comes
+first, so a fallback proposal cut to the statement limit keeps it. Two people
+filing the same note are two pieces of evidence: an item report's evidence key
+includes the reporter. The daily cap is counted and enforced in the insert's
+transaction, under a per-person advisory lock. A direct improvement run is
+queued at once. The agent's retrieval finds the reported item as the nearest
+candidate, so its decision is an `update`, `retire` or `resolve_conflict`
+against it, or `no_change`; the report itself never changes the item. A person
+can file at most five reports a day (`429 report_limit`). The audit record
+names the item, never the note.
+
+| Surface | Route | CLI |
+|---|---|---|
+| List what reaches you | `GET /api/memory/received[?include_dismissed=true]` | `agnes memory items list [--include-dismissed]` |
+| Dismiss for yourself | `PUT /api/memory/received/{item_id}/dismissal` | `agnes memory items dismiss <id>` |
+| Restore | `DELETE /api/memory/received/{item_id}/dismissal` (`204`) | `agnes memory items restore <id>` |
+| Report a problem | `POST /api/memory/received/{item_id}/reports` `{"note"}` (`202`) | `agnes memory items report <id> --note …` |
+
+Every route is any signed-in person's, about their own delivery only; an item
+that does not reach the caller is `404 item_not_found`, and a co-session or
+agent token is refused. None of them has an MCP tool: dismissing and reporting
+are a person's own judgement about what they receive.
+
+## Memory checks (M4)
+
+A memory check proves a proposed change makes an agent's answer better before
+anyone relies on it. It is a question plus literal phrases the answer must and
+must not contain, run against an agent twice over: once without the proposed
+change and once with it applied as a candidate overlay (the same memory bundle
+with the change in it, as it would be after approval). Only check runs
+receive the overlay; no real session ever does.
+
+### What a check holds
+
+A check has a question and an expectation block with these keys:
+
+| Key | Matched how |
+|---|---|
+| `must_contain` | Each phrase must appear in the answer. Comparison is case-insensitive over NFKC-normalised text with whitespace collapsed. |
+| `must_not_contain` | Each phrase must not appear in the answer, compared the same way. |
+| `tables` | Each table id must be touched by one of the run's tool calls (as a whole word in the call's arguments). |
+| `metrics` | Each metric id must be looked up through a metric or semantic tool call or a shell call naming it. |
+| `expected_source` | One mapping naming the item (`{"memory_item": "<id>"}`) or the semantic annotation (`{"annotation": "<address>"}`) the answer should rest on. It is recorded as grounding on every attempt and never decides the verdict. |
+
+At least one of `must_contain` and `must_not_contain` is required, at most five
+phrases each of at most 120 characters, and a `must_contain` phrase that
+already appears in the question is dropped. An attempt passes when every
+expectation in the block holds.
+
+### The lifecycle
+
+A proposal moves `drafted → evaluating → verified | unverified`. The check job
+drafts one or two checks for it (and finds up to two nearest items' checks to
+run as regression checks), runs each check `check_runs_per_arm` times without
+the change and the same number with it, then scores the result. It is
+`verified` when the candidate pass rate beats the baseline by at least
+`check_margin` and no proposal check and no regression check does worse with
+the change. Otherwise it is `unverified`, with a reason: `no_checks`,
+`incomplete`, `error`, `regression`, `no_lift`, `budget_exhausted`, `stale`
+(the evaluation's run stopped making progress: its lease expired and nothing
+renewed it for 2 hours), `audience_not_checkable` or `directive_flagged` (the
+proposal carries directive findings, so its text is not run as an agent turn;
+it ends before anything is drafted or spent). An evaluation whose proposal was
+decided while it ran is `abandoned` with reason `decided`, and the proposal
+keeps the decision a person made.
+
+Only proposals addressed to everyone are checked. The runner cannot hold a
+group's data access, so a proposal addressed to a group ends `unverified`
+with `audience_not_checkable`, without drafting a check or spending anything,
+and waits for a person. A check session sees only the memory domains the
+runner's everyone scope reaches, the same in both arms.
+
+### Settings
+
+Four keys under `corporate_memory_v2`, read on every call:
+
+- `check_daily_budget_usd` (default `5.0`, `0` to `1000`) — the day's spend cap, UTC.
+  `0` turns checks off, and every proposal then waits for a person.
+- `check_runs_per_arm` (default `3`, `1` to `10`) — attempts per arm.
+- `check_margin` (default `0.5`, `0.1` to `1.0`) — the pass-rate lift a proposal must show.
+- `check_parallel_attempts` (default `4`, `1` to `16`) — how many attempts of one
+  proposal's evaluation run at the same time, each in its own chat session. `1`
+  runs them one after another.
+
+### Cost
+
+Drafting and attempts record their calls in the `llm_calls` ledger under the
+workload `corporate_memory` with purpose `memory_check_draft` or
+`memory_check_run`. The day's budget counts those rows and also any `llm_calls`
+row whose session is a check attempt's session, so a missing label can only
+over-count, never under-count. The runner is also bound by the chat per-sender
+cap (`chat.daily_anthropic_spend_usd`) like any other sender, so raising the
+check budget above that cap has no effect until the chat cap is raised too.
+
+The check budget is checked before each attempt starts and the chat cap before
+each proposal is claimed, so attempts already running when a cap is reached
+finish and are counted: a day's check spend can exceed `check_daily_budget_usd`
+by up to `check_parallel_attempts` attempts, since that many can pass the check
+together before any of their costs are recorded.
+
+When either cap is reached the job claims no new proposals; they stay
+`drafted` for the next day. The evaluation running when a cap is reached ends
+`unverified` with `budget_exhausted`, and the run stops there rather than
+moving on to the next proposal.
+
+### The runner
+
+Checks run as `memory-check-runner@system.local`, a system identity with the
+everyone scope, the access every person has and never Admin. A question that
+needs a restricted table therefore fails in both arms and leaves the proposal
+to a person. The runner's sessions never appear in session analysis, memory
+signals, usage (`memory_item_usage`) or anyone's history, and a check
+runner's sandbox is closed after every attempt.
+
+The runner may hold `check_parallel_attempts` chat sessions at once. For this
+identity only, the per-user chat cap (`chat.concurrency_per_user`) is raised to
+`check_parallel_attempts` when that is higher; every other user keeps
+`chat.concurrency_per_user`.
+
+An evaluation's attempts run in parallel on the chat loop, on up to
+`check_parallel_attempts` threads, each driving one attempt position at a
+time. Each position runs at most one live attempt (a unique index
+on the run and ordinal), and the lease is renewed before every attempt. When
+one position has to stop the evaluation (its lease was taken, the proposal was
+decided, the budget ran out, two errors at one position, or the tick's time ran
+out), no new attempt starts anywhere; the attempts already running finish and
+are recorded, and only then is the evaluation paused or closed, once. A
+proposal has one to four checks (up to two drafted and up to two regression
+checks), so with `check_runs_per_arm: 3` its evaluation is 6 to 24 attempts;
+an explicit capture's proposal then finishes in a few rounds of parallel
+attempts rather than one attempt at a time, which is what spec §10
+criterion 9's five-minute target needs.
+
+### The job and re-queues
+
+`corporate-memory-check` runs every 10 minutes on processes that run chat
+(`all` and the gateway role), on the agent lane, one run at a time: a run that
+starts while another holds the instance-wide lock ends at once with
+`another check run is in progress`. A run first resumes any evaluation left
+running and claims new proposals only when there is none. `POST /api/jobs` accepts it on role-split
+processes too; the job then waits until a chat-capable process claims it.
+M5's `request_memory_checks` (explicit capture and Kai-note withdrawal) queues
+a prioritised run for named proposals ahead of that batch.
+
+Re-queues are bounded so a proposal is not re-run on the same evidence: a
+`budget_exhausted` proposal is re-queued only while budget is left; `error`,
+`stale` and `no_checks` at most twice; `no_lift`, `regression`,
+`audience_not_checkable`, `directive_flagged` and `verified` never. A person can always re-queue
+with `POST /api/memory/proposals/{id}/evaluations` or
+`agnes admin memory checks run --proposal ID`.
+
+### Applying and adopting
+
+Under `auto`, a `verified` `create` or `update` proposal that meets the policy
+is applied without a person. Applying a proposal, by anyone, makes its checks
+the item's checks; an `update` supersedes the item's old checks only when it
+brings checks of its own. Re-running an item's checks against later revisions
+is M6's scheduled re-check.
+
+### REST and CLI
+
+| Method | Path | What |
+|---|---|---|
+| `GET` | `/api/memory/checks` | List checks, filtered by `proposal_id`, `item_id` and `status` |
+| `GET` | `/api/memory/checks/{check_id}` | One check with its latest runs |
+| `POST` | `/api/memory/proposals/{proposal_id}/evaluations` | Re-queue the proposal's evaluation |
+
+Proposal detail carries a `verification` block. The CLI is
+`agnes admin memory checks list|show|run`. The read audit action is
+`memory_check.browse` and the mutation is `memory_check.evaluation_requested`.
+The routes are admin and curator routes under the same rules as the review
+queue.
+
+### Promoting a check into the company-brain benchmark
+
+`src/corporate_memory/check_expect.py::to_benchmark_expect` turns a check's
+expectation into a benchmark `expect` block: the keys carry over and a
+`{"memory_item": ...}` source is renamed to the benchmark's `memory_item_for`
+key, taking a lesson id when the benchmark names the lesson by another id than
+the instance's item.
+
+## The improvement page (M6)
+
+`/admin/improvement` is where reviewers work the Improvement Loop. It needs
+`corporate_memory_v2.enabled` and the Postgres app-state backend; otherwise
+every route redirects home. Each tab is its own React route sharing one tab
+strip (nav label "Improvement", under Library in the admin sidebar):
+
+| Tab | Path | Who | What |
+|---|---|---|---|
+| Review | `/admin/improvement` | admins and memory curators | Proposals by view (Waiting, Applied, Rejected) with action, support, check result, a narrower suggested audience and directive findings. Admins also see semantic-layer proposals. |
+| Proposal | `/admin/improvement/proposals/{id}` | the same | Statement (beside the current item's for an update or conflict), evidence, checks and their runs, and for a semantic proposal its edit. Approve opens an edit-then-approve dialog; Reject, Re-run checks and (admins, semantic proposals) Move to memory are in the menu. |
+| Memory items | `/admin/improvement/items` and `/items/{id}` | the same | Active and retired items; an item shows its revisions, the evidence of the proposals behind them, its checks and the chat conversations that were delivered or retrieved it, with session analysis's outcome for each. Retire is in the menu. |
+| Conflicts | `/admin/improvement/conflicts` | the same | `resolve_conflict` proposals, open and settled, naming the items involved. |
+| Source gaps | `/admin/improvement/source-gaps` | admins | Open semantic-layer proposals and the annotations already written. |
+| Open questions | `/admin/improvement/questions` | admins | Open knowledge questions, answered or dismissed here. |
+
+Who reaches the page is the `memory_reviewer` check: an admin, or anyone
+holding a `memory_domain_curation` grant on at least one domain. Curators who
+are not admins have no admin sidebar; the `/memory` Library page shows them a
+"Review proposals" link on its memory band. The API applies the same rules as
+the review queue above; the page never widens them.
+
+### Moving a semantic proposal to memory
+
+An admin can move an open semantic-layer proposal to memory
+(`POST /api/memory/proposals/{id}/retargeting`, `agnes admin memory
+proposals retarget <id> --to memory [--statement …] [--domain …]`). The
+semantic proposal closes as rejected with `policy_decision` `retargeted`, and
+a memory `create` proposal opens with every live evidence row copied and
+`retargeted_from` naming the original. Only this direction is built: moving a
+memory proposal into the semantic layer needs an address and a data probe,
+which is the semantic layer's own machinery. The new proposal stays
+admin-only (a curator neither lists, reads nor decides it), because its
+evidence may quote conversations about data a domain's curators cannot read.
+Once approved, the item is an ordinary item; the evidence stays on the
+proposal, and an item's evidence list leaves it out for curators.
+
+### Open knowledge questions
+
+An open knowledge question gathers the `knowledge_missing` memory signals of
+the current signals prompt version whose subject is the same once case and
+spacing are ignored. Signals are read by kind, never by the improvement
+agent's consumption watermark, so a conversation the agent already processed
+still counts. A question has no state until it is decided:
+
+- **Answer** records the answer as a direct memory signal (origin and source
+  `open_question`, kind `user_taught`, confirmed, contact details masked) and
+  queues a direct improvement run. The answer reaches Review as an
+  improvement proposal like any taught fact; nothing is written to memory
+  until a reviewer approves it.
+- **Dismiss** takes an optional note.
+- **Reopen** clears the decision.
+
+A decision stores the conversations it considered. The question is open again
+(`reopened`) as soon as a conversation outside that set asks it; re-analysing
+a conversation the decision already saw does not reopen it, even though its
+signals are rewritten. There is no grouping by meaning: two different
+wordings of one question show as two rows.
+
+Routes (admin only, person credential, Postgres-only):
+`GET /api/memory/open-questions`, `POST /api/memory/open-questions/{id}/answer`,
+`PUT /api/memory/open-questions/{id}/dismissal` and `DELETE` on the same path.
+CLI: `agnes admin memory questions list [--all] | answer <id> --answer "…" |
+dismiss <id> [--note …] | reopen <id>`. Audit actions:
+`memory.open_question_answered`, `memory.open_question_dismissed`,
+`memory.open_question_reopened`; the list is audited as
+`memory.signals_browse`.
+
+### Other additions
+
+- `GET /api/memory/proposals?action=<create|update|retire|resolve_conflict>`
+  (`agnes admin memory proposals list --action …`), and every summary carries
+  its latest check `evaluation` and `retargeted_from`.
+- `GET /api/memory/items/{id}/usage` (`agnes admin memory items usage <id>`):
+  the conversations that used an item, with totals.
+- An item's detail carries `evidence`.
+- An approval records `edited_fields` on the proposal: which of title,
+  statement, entities, audience and domains the reviewer changed.

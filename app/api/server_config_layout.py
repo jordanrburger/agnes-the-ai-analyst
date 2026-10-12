@@ -223,6 +223,20 @@ CARDS: list[_Card] = [
         ],
     },
     {
+        "card_id": "entra-group-source-section",
+        "title": "Entra group sync",
+        "area": "access",
+        "group": "Group sync",
+        "items": [
+            "Entra tenant ID",
+            "Entra client ID",
+            "Entra group name prefix",
+            "Entra client secret",
+            "Test Entra connection",
+            "Entra group sync on",
+        ],
+    },
+    {
         "card_id": "artifact-summaries-section",
         "title": "Artifact summaries",
         "area": "integrations",
@@ -246,6 +260,33 @@ CARDS: list[_Card] = [
 ]
 
 FIELDS: dict[str, _Field] = {
+    "chat.max_message_chars": {
+        "label": "Characters per message",
+        "area": "costs",
+        "group": "Chat limits",
+        "tier": "basic",
+        "unit": "characters",
+        "control": "number",
+        "help": "Maximum length of one chat message. Positive integer; changes apply without a restart. Upload longer documents as files.",
+    },
+    "upload.local_md_max_bytes": {
+        "label": "CLAUDE.local.md upload limit",
+        "area": "knowledge",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "bytes",
+        "control": "number",
+        "help": "Maximum UTF-8 size of CLAUDE.local.md sent by agnes push. Positive integer; changes apply without a restart.",
+    },
+    "query.timeout_s": {
+        "label": "Query timeout",
+        "area": "costs",
+        "group": "Query limits",
+        "tier": "basic",
+        "unit": "seconds",
+        "control": "number",
+        "help": "Stop server queries after this time. Positive number; changes apply without a restart.",
+    },
     "chat.enabled": {
         "label": "Web chat",
         "area": "chat",
@@ -429,6 +470,42 @@ FIELDS: dict[str, _Field] = {
         "tier": "basic",
         "help": "Shows the client ID of the Okta app Agnes signs in with. Nothing "
         "is saved here. Edit Okta in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.enabled": {
+        "label": "Entra group sync on",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows whether Entra group sync is on. It switches on by itself after "
+        "a passing test. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.tenant_id": {
+        "label": "Entra tenant ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the directory (tenant) ID in use. Nothing is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.client_id": {
+        "label": "Entra client ID",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows the application (client) ID Agnes reads groups with. Nothing "
+        "is saved here. Edit Entra in the Group sync card instead.",
+        "hidden": "duplicate",
+    },
+    "group_sources.entra.group_prefix": {
+        "label": "Entra group name prefix",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "basic",
+        "help": "Shows which Entra groups are mirrored: only those whose mail (or display "
+        "name, for a group without mail) starts with this text, or all if empty. Edit "
+        "Entra in the Group sync card instead.",
         "hidden": "duplicate",
     },
     "group_sources.okta.group_prefix": {
@@ -1122,6 +1199,15 @@ FIELDS: dict[str, _Field] = {
         "unit": "seconds",
         "help": "A running crawl is shown as stalled when its last checkpoint is older than this many seconds.",
     },
+    "extraction.crawl_overdue_alert_hours": {
+        "label": "Alert when a crawl is overdue by",
+        "area": "server",
+        "group": "Knowledge & memory",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "Admins get an inbox item when a SharePoint connection has gone this many hours past its "
+        "scheduled crawl without one completing, 1 to 720.",
+    },
     "extraction.crawler.concurrency": {
         "label": "Files in flight per crawl",
         "area": "server",
@@ -1184,6 +1270,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Minimum seconds between crawls of one SharePoint connection "
         "started by change notifications; later ones wait, they are "
         "never dropped.",
+    },
+    "extraction.image_transcription.enabled": {
+        "label": "Transcribe images with AI",
+        "area": "knowledge",
+        "group": "SharePoint & extraction",
+        "tier": "basic",
+        "help": "Sends supported images to the configured AI provider to read their text. "
+        "On by default. Turning it off takes effect on the next image without a restart.",
+        "control": "toggle",
     },
     "extraction.facts.enabled": {
         "label": "Extract facts from documents",
@@ -1319,8 +1414,7 @@ FIELDS: dict[str, _Field] = {
         "area": "knowledge",
         "group": "Optional pages",
         "tier": "advanced",
-        "help": "Metric approvals, the Metrics catalog and verified numbers in "
-        "Artifacts. Off by default.",
+        "help": "Metric approvals, the Metrics catalog and verified numbers in Artifacts. Off by default.",
         "control": "toggle",
     },
     "features.knowledge_digests_enabled": {
@@ -1402,6 +1496,16 @@ FIELDS: dict[str, _Field] = {
         "help": "Shows Report a problem in the menus, along with the My reports "
         "and admin issues pages. Off by default. Also needs a support "
         "channel set up.",
+    },
+    "mcp.oauth_redirect_uri_allowlist": {
+        "label": "Allowed MCP sign-in callbacks",
+        "area": "integrations",
+        "group": "MCP access",
+        "tier": "advanced",
+        "help": "Where an AI tool may send people back after signing in to Agnes. When not "
+        "set, the built-in list of supported tools applies; a list you set replaces it, "
+        "and an empty list allows only the person's own computer. HTTP(S) callbacks to "
+        "localhost, 127.0.0.1 or ::1 are always allowed.",
     },
     "mcp.allow_query_param_token": {
         "label": "Accept MCP token in URL",
@@ -1930,6 +2034,15 @@ FIELDS: dict[str, _Field] = {
         "help": "Syncs Microsoft Entra groups at sign-in. Off by default. It "
         "asks for extra permission that needs admin consent in Entra, "
         "and a restart.",
+    },
+    "auth.sso.group_sync_enabled": {
+        "label": "Sync Entra groups at SSO sign-in",
+        "area": "access",
+        "group": "Group sync",
+        "tier": "advanced",
+        "help": "Syncs Microsoft Entra groups when people sign in through "
+        "external SSO with Microsoft Entra ID. Off by default. Grant the "
+        "GroupMember.Read.All permission in Entra first, or sign-in fails.",
     },
     "ai.base_url": {
         "label": "OpenAI-compatible endpoint",
@@ -2602,6 +2715,31 @@ FIELDS: dict[str, _Field] = {
         "unit": "files",
         "help": "How many uploads one person can have waiting for conversion at once.",
     },
+    "chat.sidecar_max_parts": {
+        "label": "Parts a large document may arrive in",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "parts",
+        "help": "A document too large for one message arrives in numbered parts over several automatic turns. "
+        "Text past this many parts is not sent.",
+    },
+    "chat.sidecar_continuation_streak_cap": {
+        "label": "Stop a delivery that gets nowhere after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "turns",
+        "help": "How many automatic turns in a row may deliver nothing new before the delivery stops.",
+    },
+    "chat.sidecar_progress_ttl_hours": {
+        "label": "Forget an unfinished delivery after",
+        "area": "server",
+        "group": "Chat",
+        "tier": "advanced",
+        "unit": "hours",
+        "help": "How long Agnes remembers how far a large document got, so a later message can carry on.",
+    },
     "features.agent_run_cancel": {
         "label": "Let people stop a running agent",
         "area": "server",
@@ -2661,8 +2799,40 @@ FIELDS: dict[str, _Field] = {
         "group": "Corporate memory",
         "tier": "advanced",
         "help": "Apply a note a Keboola Kai admin already approved without a second person, "
-        "when its check passes. Applies nothing yet, because memory checks aren't built.",
+        "once its memory check passes.",
         "control": "toggle",
+    },
+    "corporate_memory_v2.check_daily_budget_usd": {
+        "label": "Memory check budget per day",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "unit": "USD",
+        "help": "How much memory checks may spend per UTC day, drafting and runs together. "
+        "0 runs no checks, so every proposal waits for a person. Between 0 and 1000.",
+    },
+    "corporate_memory_v2.check_runs_per_arm": {
+        "label": "Runs per memory check",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many times each memory check runs without the proposal and again with it. Between 1 and 10.",
+    },
+    "corporate_memory_v2.check_margin": {
+        "label": "Required improvement",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How much higher the pass rate with the proposal must be than without it "
+        "for the proposal to count as verified. Between 0.1 and 1.0.",
+    },
+    "corporate_memory_v2.check_parallel_attempts": {
+        "label": "Memory check attempts at once",
+        "area": "knowledge",
+        "group": "Corporate memory",
+        "tier": "advanced",
+        "help": "How many attempts of one proposal's memory check run at the same time. The check runner may hold "
+        "this many chat sessions at once. Between 1 and 16.",
     },
     "voice.switchboard_number": {
         "label": "Switchboard number",

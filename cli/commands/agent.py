@@ -1659,6 +1659,9 @@ def _print_memory(row: dict) -> None:
     typer.echo(f"status:     {row.get('status')}")
     if row.get("status") == "active":
         typer.echo(f"in_budget:  {_memory_in_budget_marker(row)}")
+    if row.get("written_by_user_id"):
+        typer.echo(f"written_by: {row.get('written_by_user_id')}")
+    typer.echo(f"shared:     {'yes' if row.get('shared_at') else 'no'}")
     typer.echo(f"content:    {row.get('content')}")
     typer.echo(f"created_at: {row.get('created_at')}")
 
@@ -1770,6 +1773,46 @@ def memory_archive(
         typer.echo(json.dumps(body, indent=2))
         return
     typer.echo(f"Memory {memory_id} archived (status={body.get('status')})")
+
+
+def _set_memory_shared(slug: str, memory_id: str, action: str, as_json: bool) -> None:
+    row = _resolve_agent(slug)
+    resp = api_patch(f"/api/v1/agents/{row['id']}/memories/{memory_id}", json={"action": action})
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2))
+        return
+    verdict = "now reaches everyone who runs the agent" if body.get("shared_at") else "reaches only you and its writer"
+    typer.echo(f"Memory {memory_id} {verdict}")
+
+
+@memory_app.command("share")
+def memory_share(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Share a note with everyone the agent is shared with.
+
+    Without this, a colleague who runs a shared agent sees only the notes their
+    own runs wrote. Needs an interactive (web) sign-in and a Postgres-backed instance.
+    """
+    _set_memory_shared(slug, memory_id, "share", as_json)
+
+
+@memory_app.command("unshare")
+def memory_unshare(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    memory_id: str = typer.Argument(..., help="Memory id (from `agnes agent memory list`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Stop sharing a note: it reaches only you and the person whose run wrote it.
+
+    Needs an interactive (web) sign-in and a Postgres-backed instance.
+    """
+    _set_memory_shared(slug, memory_id, "unshare", as_json)
 
 
 @memory_app.command("suggest")

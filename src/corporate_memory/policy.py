@@ -4,6 +4,16 @@ from typing import Any
 
 AUTO_ACTIONS = frozenset({"create", "update"})
 ORG_WIDE_HINT = "org-wide"
+IMPROVEMENT_AGENT_ACTOR = "improvement-agent"
+CONFLICT_AWARE_KEY = "conflict_aware"
+
+
+def _legacy_agent_update(proposal: dict[str, Any], payload: dict[str, Any]) -> bool:
+    return (
+        proposal.get("action") == "update"
+        and proposal.get("created_by") == IMPROVEMENT_AGENT_ACTOR
+        and not payload.get(CONFLICT_AWARE_KEY)
+    )
 
 
 def _trusted_upstream(proposal: dict[str, Any], payload: dict[str, Any], config: dict[str, Any]) -> bool:
@@ -25,6 +35,8 @@ def policy_decision(proposal: dict[str, Any], config: dict[str, Any] | None) -> 
     if not config:
         return "review"
     payload = proposal.get("payload") or {}
+    if _legacy_agent_update(proposal, payload):
+        return "review"
     if _trusted_upstream(proposal, payload, config):
         return "auto"
     if config.get("approval_policy") != "auto":

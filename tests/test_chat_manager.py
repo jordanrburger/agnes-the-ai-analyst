@@ -7420,6 +7420,138 @@ def test_cancel_without_an_expected_turn_id_is_unchanged(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_a_queued_turns_span_is_not_stolen_by_a_later_delivery(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+
+        await manager._deliver_local_user_message(live, "first", turn_id="turn-b")
+        live.turn_tool_calls = 3
+
+        await manager._deliver_local_user_message(live, "[Agnes: continuing delivery]", turn_id="turn-c")
+
+        assert live.turn_tool_calls == 3, "the queued delivery must not reset the executing turn's bookkeeping"
+        assert "turn-c" in live.deferred_turn_opens
+        assert list(live.turns_undone) == ["turn-b", "turn-c"]
+
+        live.handle.emit({"type": "done"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert live.turn_id == "turn-c"
+        assert live.turn_tool_calls == 0
+        assert "turn-c" not in live.deferred_turn_opens
+        assert list(live.turns_undone) == ["turn-c"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_queues_its_own_tracked_turn(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone)[0] == "turn-a", "the real queued turn must not be displaced"
+        assert len(live.turns_undone) == 2, "the continuation gets its own tracked turn"
+        assert b"[Agnes: continuing delivery]" in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_is_not_broadcast_to_sinks(manager: ChatManager):
+    async def _run():
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", ws)
+
+        pump_task = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert not [f for f in ws.sent if f.get("type") == "continue_attachment_delivery"]
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_continue_attachment_delivery_frame_stops_at_the_sender_budget(tmp_path):
+    from tests.chat_fakes import FakeWS
+
+    conn = migrated_system_db()
+    repo = ChatRepository(conn)
+    workdir_mgr = _make_workdir_mgr(tmp_path, repo)
+    provider = MagicMock()
+    provider.spawn = AsyncMock()
+    cfg = ChatConfig(
+        enabled=True,
+        concurrency_per_user=5,
+        daily_anthropic_spend_usd=1.0,
+        max_session_tokens=10**9,
+        rate_messages_per_hour=10**6,
+    )
+    mgr = ChatManager(provider=provider, workdir_mgr=workdir_mgr, repo=repo, config=cfg)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        repo.append_message(session_id=s.id, role="assistant", content="hi", tokens_in=0, tokens_out=100_000)
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")
+
+        pump_task = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "[Agnes: continuing delivery]"})
+        await _wait_until(lambda: live.handle.pump_parked)
+
+        assert list(live.turns_undone) == ["turn-a"], "the refused continuation must not queue a turn"
+        assert b"[Agnes: continuing delivery]" not in b"".join(live.handle._stdin_buf)
+
+        live.handle.emit_eof()
+        await pump_task
+
+    asyncio.run(_run())
+
+
+def test_a_running_only_cancel_leaves_an_idle_session_untouched(manager: ChatManager):
+    async def _run():
+        from app.chat.manager import CANCEL_DELIVERED, CANCEL_NOT_RUNNING
+        from tests.chat_fakes import FakeWS
+
+        s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
+        live.turn_id = "turn-a"
+
+        assert await manager.cancel(s.id, running_only=True) == CANCEL_NOT_RUNNING
+        assert b"cancel" not in b"".join(live.handle._stdin_buf)
+        assert not any(m.tool_calls for m in manager._repo.list_messages(s.id))
+
+        live.turns_undone.append("turn-a")
+        assert await manager.cancel(s.id, running_only=True) == CANCEL_DELIVERED
+        assert b"cancel" in b"".join(live.handle._stdin_buf)
+
+    asyncio.run(_run())
+
+
 def test_an_answer_for_a_card_this_session_never_raised_is_refused(manager: ChatManager):
     """Devin review round 3, second half: ONE rule for both runtimes. The
     native gate lives in another process, so the manager uses its own registry
@@ -7564,3 +7696,84 @@ def test_only_a_permanent_delete_tears_down_without_exporting_a_transcript(
     chat_id = asyncio.run(_run())
 
     assert calls == ([chat_id] if exported else [])
+
+
+def test_message_length_refusal_preserves_history_and_reads_live_limit(manager, monkeypatch):
+    from app import instance_config
+
+    settings = {"chat": {"max_message_chars": 5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+    for invalid_limit in (True, 1.5):
+        settings["chat"]["max_message_chars"] = invalid_limit
+        assert instance_config.chat_message_max_chars() == 100000
+    settings["chat"]["max_message_chars"] = 5
+
+    async def _run():
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        await manager.attach(session.id, ws)
+        with pytest.raises(RuntimeError, match="^message_too_long$"):
+            await manager.send_user_message(session.id, "é" * 6)
+        assert not manager._repo.list_messages(session.id)
+        assert any(frame.get("kind") == "message_too_long" for frame in ws.sent)
+        await manager.send_user_message(session.id, "é" * 5)
+        settings["chat"]["max_message_chars"] = 6
+        await manager.send_user_message(session.id, "é" * 6)
+        contents = [message.content for message in manager._repo.list_messages(session.id) if message.role == "user"]
+        assert contents == ["é" * 5, "é" * 6]
+        await manager.kill(session.id, reason="test_done")
+        handle.emit_eof()
+
+    asyncio.run(_run())
+
+
+def test_forwarded_message_and_agent_inputs_share_live_character_limit(manager, monkeypatch):
+    from pydantic import ValidationError
+
+    from app import instance_config
+    from app.api.agent_runtime import AgentResponseRequest
+    from app.api.agent_sessions import SendSessionMessageBody
+    from app.chat.manager import produce_inbound_user_message
+
+    settings = {"chat": {"max_message_chars": 5}}
+    monkeypatch.setattr(instance_config, "_instance_config", settings)
+
+    async def _run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.API)
+        with pytest.raises(RuntimeError, match="^message_too_long$"):
+            await produce_inbound_user_message(manager._repo, manager._config, session.id, "é" * 6)
+        assert not manager._repo.list_messages(session.id)
+        await produce_inbound_user_message(manager._repo, manager._config, session.id, "é" * 5)
+        assert [message.content for message in manager._repo.list_messages(session.id)] == ["é" * 5]
+
+    asyncio.run(_run())
+    for model in (SendSessionMessageBody, AgentResponseRequest):
+        assert model(input="é" * 5).input == "é" * 5
+        with pytest.raises(ValidationError) as refused:
+            model(input="é" * 6)
+        assert refused.value.errors()[0]["type"] == "message_too_long"
+    settings["chat"]["max_message_chars"] = 6
+    for model in (SendSessionMessageBody, AgentResponseRequest):
+        assert model(input="é" * 6).input == "é" * 6
+
+
+def test_engine_continuation_obeys_message_limit(manager: ChatManager, monkeypatch):
+    from app import instance_config
+    from tests.chat_fakes import FakeWS
+
+    monkeypatch.setattr(instance_config, "_instance_config", {"chat": {"max_message_chars": 5}})
+
+    async def _run():
+        session = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+        live = _attach_fake_live_with_fake_handle(manager, session.id, "u@x", FakeWS())
+        pump = asyncio.create_task(manager._pump_subprocess_to_ws(live))
+        live.handle.emit({"type": "continue_attachment_delivery", "text": "123456"})
+        await _wait_until(lambda: live.handle.pump_parked)
+        assert not manager._repo.list_messages(session.id)
+        assert b"123456" not in b"".join(live.handle._stdin_buf)
+        live.handle.emit_eof()
+        await pump
+
+    asyncio.run(_run())

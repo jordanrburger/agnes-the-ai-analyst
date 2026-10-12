@@ -901,6 +901,31 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="sso_group_sync",
+        config_keys=("auth", "sso", "group_sync_enabled"),
+        env_var="",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="operations",
+        editable=True,
+        description=(
+            "Mirror the signed-in user's Entra ID group memberships (Microsoft Graph "
+            "GET /me/transitiveMemberOf/microsoft.graph.group) into user_group_members "
+            "(source='microsoft_sync', groups keyed entra:<object-id>) on every sign-in "
+            "through the external SSO provider's Microsoft Entra ID preset. Separate from "
+            "microsoft_group_sync because the SSO tenant is usually a different "
+            "organization than the microsoft provider's tenant, with its own admin consent. "
+            "Off by default: turning it on adds the delegated Graph permission "
+            "GroupMember.Read.All to the scope requested at /auth/sso/login on the next "
+            "sign-in, no restart. The customer's Entra admin must add that permission to "
+            "the app registration and grant admin consent first, or Entra refuses the "
+            "sign-in (see docs/auth-sso-entra.md). A Graph error or an empty result leaves "
+            "existing memberships untouched. AGNES_MICROSOFT_GROUP_PREFIX does not apply "
+            "to this path. No effect on the Okta and generic OIDC presets."
+        ),
+    ),
+    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
@@ -1179,6 +1204,22 @@ SWITCHES: tuple[Switch, ...] = (
             "document crawling/extraction (schedule, jobs, change webhooks), and "
             "source-ACL mirroring including permission zones and the ingest gate. "
             "One flag; per-scope choices (mirrored access, anonymize) stay in the wizard."
+        ),
+    ),
+    Switch(
+        name="image_transcription",
+        config_keys=("extraction", "image_transcription", "enabled"),
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Transcribe images uploaded to collections using the scan OCR model-provider "
+            "selection. Enabled by default to preserve existing image search. Turning it "
+            "off prevents image uploads from reaching the model provider and leaves them "
+            "pending until transcription is enabled and they are reprocessed."
         ),
     ),
     Switch(

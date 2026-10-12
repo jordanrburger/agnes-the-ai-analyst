@@ -609,7 +609,7 @@ export function ArtifactDrawer({
             </Button>
           )}
           {shareable && (
-            <Button type="button" variant="outline" size="small" onClick={openShare}>
+            <Button type="button" variant="secondary" size="small" onClick={openShare}>
               Share
             </Button>
           )}

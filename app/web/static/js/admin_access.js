@@ -3026,8 +3026,10 @@
       </div>`;
 
     const total = FACET_KEYS.reduce((n, k) => n + facets.get(k).size, 0);
-    nBadge.textContent = String(total);
+    nBadge.textContent = total ? String(total) : "";
     nBadge.hidden = !total;
+    if (total) btn.setAttribute("aria-label", `Filter, ${total} applied`);
+    else btn.removeAttribute("aria-label");
     btn.classList.toggle("is-on", !!total);
 
     const row = el("ax-chiprow");
@@ -4509,7 +4511,7 @@
       '      <div class="fbar-filter ax-picker__filter">' +
       '        <button type="button" class="fbar-filter__btn" data-pk="filterbtn" aria-haspopup="true" aria-expanded="false">' +
       '          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>' +
-      '          Filter<span class="fbar-filter__n" data-pk="filtern" hidden>0</span>' +
+      '          Filter<span class="fbar-filter__n" data-pk="filtern" hidden></span>' +
       '        </button>' +
       '        <div class="fbar-menu fbar-menu--cats" data-pk="kinds" role="menu" aria-label="Filter by kind" hidden></div>' +
       '      </div>' +
@@ -4550,7 +4552,7 @@
       '      <div class="ax-picker__chosen" data-pk="chosenpop" role="dialog"' +
       '           aria-label="What is selected" hidden></div>' +
       '    </span>' +
-      '    <button type="button" class="btn btn-secondary" data-pk-close>Cancel</button>' +
+      '    <button type="button" class="btn btn-ghost" data-pk-close>Cancel</button>' +
       '    <button type="button" class="btn btn-primary" data-pk-apply disabled>Apply</button>' +
       '  </div>' +
       '</div>';
@@ -5079,7 +5081,11 @@
                  "Remove section filter")
           : "",
       ].filter(Boolean);
-      if (nEl) { nEl.textContent = String(activeChips.length); nEl.hidden = !activeChips.length; }
+      if (nEl) { nEl.textContent = activeChips.length ? String(activeChips.length) : ""; nEl.hidden = !activeChips.length; }
+      if (btnEl) {
+        if (activeChips.length) btnEl.setAttribute("aria-label", `Filter, ${activeChips.length} applied`);
+        else btnEl.removeAttribute("aria-label");
+      }
       if (btnEl) btnEl.classList.toggle("is-on", activeChips.length > 0);
       chipsEl.innerHTML = activeChips.length
         ? activeChips.join("") + `<button type="button" class="fbar-chips__clear" data-pk-clear>Clear all</button>`

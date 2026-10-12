@@ -7,6 +7,8 @@ from typing import Any
 from sqlalchemy.engine import Connection
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.check_adoption import adopt_checks
+from src.corporate_memory.payload import edited_fields, merged_payload
 from src.corporate_memory.policy import policy_decision as decide_policy
 from src.knowledge_directive_scan import scan_for_agent_directives
 from src.repositories import improvement_proposals_repo, memory_items_repo
@@ -23,7 +25,6 @@ logger = logging.getLogger(__name__)
 
 ALLOWED_AUDIENCE_PREFIX = "group:"
 POLICY_DECISIONS = frozenset({"review", "auto"})
-_EDITABLE = ("title", "statement", "entities", "audience", "domain_ids")
 
 
 class ReviewError(Exception):
@@ -31,20 +32,6 @@ class ReviewError(Exception):
         super().__init__(code)
         self.code = code
         self.status = status
-
-
-def _merged_payload(payload: dict[str, Any], edits: dict[str, Any] | None) -> dict[str, Any]:
-    merged = dict(payload)
-    for key in _EDITABLE:
-        if edits and edits.get(key) is not None:
-            merged[key] = edits[key]
-    merged["statement"] = str(merged.get("statement") or "").strip()
-    merged["title"] = " ".join(str(merged.get("title") or "").split())
-    merged["entities"] = [str(e) for e in merged.get("entities") or []]
-    merged["domain_ids"] = list(dict.fromkeys(str(d) for d in merged.get("domain_ids") or []))
-    merged["audience"] = str(merged.get("audience") or "all")
-    merged["conflict_item_ids"] = [str(i) for i in merged.get("conflict_item_ids") or []]
-    return merged
 
 
 def _validate(action: str, payload: dict[str, Any]) -> None:
@@ -152,6 +139,8 @@ def decide(
         if proposal is None:
             raise ReviewError("proposal_not_found", 404)
         original = proposal["payload"] or {}
+        if curated is not None and original.get("admin_only") is True:
+            raise ReviewError("not_a_curator", 403)
         _require_curated(curated, original.get("domain_ids") or [])
         if proposal["status"] not in OPEN_STATUSES:
             raise ReviewError("proposal_not_open", 409)
@@ -172,7 +161,9 @@ def decide(
         else:
             if decision == "approve" and edits and "new_text" in edits:
                 raise ReviewError("fields_not_editable", 422)
-            payload = _merged_payload(original, edits) if decision == "approve" else original
+            payload = merged_payload(original, edits) if decision == "approve" else original
+            if decision == "approve":
+                payload["edited_fields"] = edited_fields(original, payload) if edits else []
             if decision == "approve":
                 _require_curated(curated, payload["domain_ids"])
             findings = [f.to_dict() for f in scan_for_agent_directives(str(payload.get("statement") or ""))]
@@ -183,6 +174,7 @@ def decide(
             if decision == "approve":
                 _validate(proposal["action"], payload)
                 item = _apply(conn, proposal, payload, actor_id, curated)
+            adopt_checks(conn, proposal={**proposal, "payload": payload}, item=item, decision=decision)
             proposals.mark_decided(
                 proposal_id,
                 status=STATUS_APPLIED if decision == "approve" else STATUS_REJECTED,

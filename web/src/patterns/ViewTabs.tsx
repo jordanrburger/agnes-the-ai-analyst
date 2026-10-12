@@ -221,7 +221,7 @@ function ViewTabsBody({
       <nav aria-label="Views" className="tw:mb-4 tw:flex tw:items-center tw:gap-2">
         <DropdownMenu>
           <DropdownMenu.Trigger asChild>
-            <Button type="button" variant="outline" size="small" aria-label={`View: ${current}`}>
+            <Button type="button" variant="secondary" size="small" aria-label={`View: ${current}`}>
               {activeSaved ? <Layers aria-hidden size={14} /> : null}
               <span className="tw:max-w-56 tw:truncate">{current}</span>
               {currentView?.changed && <ChangedDot name={current} />}

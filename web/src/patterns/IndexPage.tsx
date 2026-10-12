@@ -13,6 +13,7 @@ import { useFacetMenu } from './FacetFilter'
 import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
 import { usePaneHost } from './PaneHost'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
+import { matchesAllTerms } from './quickFilter'
 import type { ViewState } from './StateView'
 import { FlatBody, FlatDisplay, isKindGrouping, orderingCompare, type FlatList } from './sharedFlat'
 import { useNarrow } from './useNarrow'
@@ -24,12 +25,29 @@ export interface QueryLike<T> {
   error?: unknown
 }
 
-export interface IndexSearch<T> {
+interface IndexSearchBase {
   label: string
   placeholder?: string
   value: string
   onChange: (v: string) => void
-  matches: (row: T, term: string) => boolean
+}
+
+export interface IndexSearchLocal<T> extends IndexSearchBase {
+  searchText: (row: T) => string | string[]
+  server?: never
+}
+
+export interface IndexSearchServer extends IndexSearchBase {
+  server: true
+  searchText?: never
+}
+
+export type IndexSearch<T> = IndexSearchLocal<T> | IndexSearchServer
+
+export function searchRows<T>(rows: T[], search: IndexSearch<T> | undefined): T[] {
+  if (!search || search.server || search.value.trim() === '') return rows
+  const { searchText, value } = search
+  return rows.filter((row) => matchesAllTerms(searchText(row), value))
 }
 
 export type PageAction = { label: string; hint?: string } & (
@@ -114,7 +132,13 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): Vi
   return 'ready'
 }
 
-function ActionButton({ action, variant }: { action: PageAction; variant: 'primary' | 'outline' }) {
+function ActionButton({
+  action,
+  variant,
+}: {
+  action: PageAction
+  variant: 'primary' | 'secondary'
+}) {
   if ('href' in action) {
     return (
       <Button asChild variant={variant}>
@@ -225,7 +249,7 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
           secondaryAction={
             header.secondaryAction ??
             (secondaryAction ? (
-              <ActionButton action={secondaryAction} variant="outline" />
+              <ActionButton action={secondaryAction} variant="secondary" />
             ) : undefined)
           }
         />
@@ -343,8 +367,7 @@ function SingleList<T>({
   )
   const all = query.data ?? []
   const term = search?.value ?? ''
-  const searched =
-    search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
+  const searched = searchRows(all, search)
   const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
   const narrowed = term.trim() !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
   const state = deriveState(query, rows, narrowed)

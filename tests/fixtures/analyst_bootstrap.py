@@ -40,6 +40,7 @@ class _ServerHandle:
     analyst_user_id: str
     everyone_group_id: str
     admin_group_id: str
+    log_path: Path | None = None
 
     def shutdown(self) -> None:
         if self.proc.poll() is None:
@@ -53,6 +54,15 @@ class _ServerHandle:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+_SERVER_LOGS: dict[str, Path] = {}
+
+
+def _log_tail(path: Path | None, limit: int) -> str:
+    if path is None or not path.exists():
+        return "<no server log>"
+    return path.read_bytes()[-limit:].decode("utf-8", errors="replace")
 
 
 def _find_free_port() -> int:
@@ -222,10 +232,16 @@ def _login_session(server_url: str, email: str, password: str) -> httpx.Client:
     means we capture the cookie without chasing the redirect chain.
     """
     client = httpx.Client(base_url=server_url, follow_redirects=False, timeout=10.0)
-    resp = client.post(
-        "/auth/password/login/web",
-        data={"email": email, "password": password},
-    )
+    try:
+        resp = client.post(
+            "/auth/password/login/web",
+            data={"email": email, "password": password},
+        )
+    except httpx.TimeoutException:
+        pytest.fail(
+            f"login as {email} timed out against {server_url}\n"
+            f"server log tail:\n{_log_tail(_SERVER_LOGS.get(server_url), 4000)}"
+        )
     assert resp.status_code == 302, (
         f"login expected 302 redirect, got {resp.status_code}: {resp.text[:300]}"
     )
@@ -362,29 +378,32 @@ def fastapi_test_server(tmp_path: Path) -> Iterator[_ServerHandle]:
     # Disable LOCAL_DEV_MODE — the smoke test must exercise real auth.
     env.pop("LOCAL_DEV_MODE", None)
 
+    log_path = tmp_path / "server.log"
+    log_file = log_path.open("wb")
     proc = subprocess.Popen(
         [sys.executable, "-m", "uvicorn", "app.main:app",
          "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"],
         env=env,
-        stdout=subprocess.PIPE,
+        stdout=log_file,
         stderr=subprocess.STDOUT,
     )
+    log_file.close()
+    _SERVER_LOGS[url] = log_path
 
     try:
         _wait_for_server(url)
     except RuntimeError:
         proc.terminate()
-        try:
-            stdout = proc.stdout.read().decode("utf-8", errors="replace") if proc.stdout else ""
-        except Exception:
-            stdout = "<unreadable>"
-        proc.wait(timeout=2)
-        pytest.fail(f"fastapi_test_server failed to start on {url}\nstdout:\n{stdout[:3000]}")
+        proc.wait(timeout=5)
+        pytest.fail(
+            f"fastapi_test_server failed to start on {url}\nstdout:\n{_log_tail(log_path, 3000)}"
+        )
 
     handle = _ServerHandle(
         url=url,
         data_dir=data_dir,
         proc=proc,
+        log_path=log_path,
         admin_user_id=seeded["admin_user_id"],
         analyst_user_id=seeded["analyst_user_id"],
         admin_group_id=seeded["admin_group_id"],

@@ -47,8 +47,10 @@ Deploying, configuring, and running an Agnes instance.
 - [`migrations.md`](migrations.md) — Alembic revisions, the frozen DuckDB ladder, and the recipe for a Postgres-only feature
 - [`jobs-classification.md`](jobs-classification.md) — every scheduler row and whether it runs through the job queue or as a synchronous HTTP call
 - [`leak-matrix.md`](leak-matrix.md) — persona × resource leak sweep against a live instance (`scripts/leak_matrix.py`)
+- [`power-bi-access-inventory.md`](power-bi-access-inventory.md) — read-only inventory of a client's Power BI RLS roles, filters, app access and source tables, with the tenant-admin runbook (`scripts/pbi_access_inventory.py`)
 - [`runbooks/892-spurious-rollback.md`](runbooks/892-spurious-rollback.md) — incident runbook: a post-merge smoke test that failed for reasons other than the image
 - [`runbooks/wal-recovery.md`](runbooks/wal-recovery.md) — incident runbook: recovering `system.duckdb` from a WAL-replay failure
+- [`runbooks/incident-bundle.md`](runbooks/incident-bundle.md) — incident runbook: collecting a redacted evidence bundle (restarts, OOM, stalls, Postgres, audit log) for a time window on the VM
 - [`runbooks/desktop-web-chat-gap.md`](runbooks/desktop-web-chat-gap.md) — runbook: measure from `llm_calls` whether the desktop client's better answers are an agent-profile difference
 - [`branding.md`](branding.md) — rebranding an instance with a brand file (`AGNES_BRAND_FILE` / `instance.brand_file`): colours, shell, logos, the contrast warnings
 - [`../SECURITY.md`](../SECURITY.md) — threat model, trust boundaries, known limitations, operator security checklist
@@ -68,7 +70,7 @@ Deploying, configuring, and running an Agnes instance.
 - [`auth-sso-entra.md`](auth-sso-entra.md) — external SSO sign-in (runtime-configured OIDC; the `entra` preset): setup checklist, trust model, identity capture
 - [`auth-sso-okta.md`](auth-sso-okta.md) — external SSO sign-in through Okta (the `okta` preset, and `generic` for any other OIDC issuer): Okta-side setup, issuer pinning, `sub` as the identity, how it combines with Google sign-in and the Okta group source
 - [`auth-groups.md`](auth-groups.md) — Google Workspace group sync
-- [`auth-group-sources.md`](auth-group-sources.md) — Okta group source: service app setup, identity matching, outcomes
+- [`auth-group-sources.md`](auth-group-sources.md) — Okta and Microsoft Entra ID group sources: service app setup, identity matching, outcomes
 - [`admin/query-modes.md`](admin/query-modes.md) — table registration query modes, and `server_only` for queryable-but-never-distributed tables
 - [`admin/collections-vs-data-packages.md`](admin/collections-vs-data-packages.md) — uploading files vs. registering a live source
 - [`agents.md`](agents.md) — running agents unattended: inbound webhook triggers (GitHub, Linear, signed scripts)
@@ -117,6 +119,7 @@ Working on the Agnes codebase.
 - [`RELEASING.md`](RELEASING.md) — release process, deploy workflows, CI quirks
 - [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md) — pre-merge checks for bootstrap-path changes
 - [`frontend-spa.md`](frontend-spa.md) — React SPA pages: the shell, `web/pages/`, the `/_legacy` twin, adding or flipping a page.
+- [`ux-principles/`](ux-principles/) — UX principles: user-facing rules every UI change follows, one entry per principle with its enforcement and known gaps; the agent index is `.claude/rules/ux-principles.md`.
 - [`marketplace.md`](marketplace.md) — Claude Code marketplace ingestion + re-serving internals
 - [`global-distribution.md`](global-distribution.md) — Agnes skills + data in every repository (user-scope layer, remote MCP, fleet managed settings)
 - [`clients.md`](clients.md) — local coding clients (Claude Code, Codex): capability table, what each adapter writes, hooks review, CLI access, sessions, adding a client

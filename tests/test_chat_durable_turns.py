@@ -217,7 +217,7 @@ def test_an_answer_persisted_before_done_leaves_the_turn_delivered_and_done_ends
     assert before == ("delivered", "delivered")
     assert executing == ["completed", "queued"]
     assert (after["outcome"], after["evidence"], after["evidence_source"]) == ("completed", "verified", "executor_end")
-    assert contents == ["answer one"]
+    assert contents == ["answer one", ""]
 
 
 def test_a_done_without_an_answer_fails_the_turn_and_an_unverified_done_is_not_proof(tmp_path, durable):

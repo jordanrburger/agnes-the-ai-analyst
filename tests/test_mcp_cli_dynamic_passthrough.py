@@ -81,7 +81,7 @@ def test_registered_callable_posts_to_invoke_endpoint():
 
     def _fake_post(path, payload):
         posted.append((path, payload))
-        return {"is_error": False, "text": "ok"}
+        return {"is_error": False, "text": "Found 1 record", "data": {"rows": [{"name": "Alice"}]}}
 
     with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
         with patch("cli.mcp._dynamic_passthrough.api_post_json", side_effect=_fake_post):
@@ -94,7 +94,8 @@ def test_registered_callable_posts_to_invoke_endpoint():
             # parameter validation — sufficient for routing assertion.
             result = tool.fn(query="Alice", limit=5)
 
-    assert result == "ok"
+    assert result.content[0].text == "Found 1 record"
+    assert result.structured_content == {"rows": [{"name": "Alice"}]}
     assert posted == [
         (
             "/api/mcp/passthrough/tools/test-upstream.lookup/call",

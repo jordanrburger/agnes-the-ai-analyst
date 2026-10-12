@@ -26,6 +26,8 @@ from urllib.parse import quote
 from app.auth_context import AuthContext
 from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
+from app.web.admin_nav import IMPROVEMENT_PATH
+from src.corporate_memory.curation import memory_review_reachable
 
 logger = logging.getLogger(__name__)
 
@@ -1339,6 +1341,14 @@ def _resume_index(
         if srank > section_rank:
             return pos
     return len(coords)
+
+
+def _band_link(key: str, auth: AuthContext) -> dict[str, str] | None:
+    if key == "agent":
+        return {"href": "/agents?from_template=1", "label": "Start from a template"}
+    if key == "memory_domain" and isinstance(auth.user, dict) and memory_review_reachable(auth.user):
+        return {"href": IMPROVEMENT_PATH, "label": "Review proposals"}
+    return None
 
 
 def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> dict:
@@ -2916,9 +2926,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # second link beside that one competed with it for a fixed
                 # 170px column while offering something true of every row in
                 # the band equally.
-                "band_link": (
-                    {"href": "/agents?from_template=1", "label": "Start from a template"} if key == "agent" else None
-                ),
+                "band_link": _band_link(key, auth),
                 # Top-level entries only — a folder counts once, not once per
                 # file inside it (its own count rides the folder row).
                 "count": len(rows),

@@ -53,7 +53,7 @@ function RecipeTables({
         lead={<KindTile kind="table" size={40} />}
         footer={
           open && (
-            <Button asChild variant="outline">
+            <Button asChild variant="secondary">
               <a href={tableHref(open.id)}>
                 Open table page
                 <ArrowRightIcon className="tw:size-4" aria-hidden="true" />

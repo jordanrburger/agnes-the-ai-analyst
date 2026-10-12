@@ -47,8 +47,8 @@ There are four ways in:
 
 A **design system** gives an artifact your organization's colours, fonts and
 components. Browse the available ones at
-[Design systems](/artifacts?view=design-systems). Select one to see its
-details beside the list, a prompt to give your agent, **Use in new artifact**
+[Design systems](/artifacts?view=design-systems). Each card shows the
+system's colours and a type sample. Select one to see its details beside the list, a prompt to give your agent, **Use in new artifact**
 and its style guide. A new version keeps the design
 system of the version it was based on; change it, or remove it, only when
 you publish the version that should differ.
@@ -742,7 +742,8 @@ copies any of the four. In the command line the Knowledge map is
   instructions for your own assistant.
 - In any chat, an answer built from an artifact lists it by title in its
   **Sources** row (with the version read and, for live data, when the data
-  was last computed), and a strip at the head of the conversation shows
+  was last computed) — including an artifact whose passage you selected, or
+  one the conversation read in an earlier turn that the answer names — and a strip at the head of the conversation shows
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
@@ -772,8 +773,11 @@ chat history like any other.
 - **Every write asks.** {{ brand }} can comment, reply or publish a new
   version from this conversation, but each write waits for your
   **approval** first — there is no *Allow for session* here.
+- **No handing off to other agents.** A conversation about an artifact answers
+  on its own; it does not pass your question to another agent.
 - **The Editor's settings follow the conversation.** If an agent is pinned
-  to the artifact, {{ brand }} answers with that agent's instructions. When
+  to the artifact, {{ brand }} answers with that agent's instructions,
+  including the format and structure it asks for. When
   the artifact's chat is turned off, or the pinned agent changes, the
   conversation is **closed**: it says why, and **Start a new conversation**
   opens a fresh one under the new settings.
@@ -782,7 +786,9 @@ chat history like any other.
 
 **The document beside the chat.** The docked pane shows the document at its
 current version (or the version you were reading when you chose Ask
-{{ brand }}). **Show beside chat** — on an artifact in the conversation's
+{{ brand }} — the conversation opens on that version, and the *Discussing:*
+line names it; reloading the page shows the current version again).
+**Show beside chat** — on an artifact in the conversation's
 artifact strip, or on an artifact chip you attached — puts any artifact you
 can read there instead. The pane has its own **Select** control:
 

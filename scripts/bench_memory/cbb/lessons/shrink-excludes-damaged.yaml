@@ -1,0 +1,26 @@
+id: shrink-excludes-damaged
+statement: Inventory shrink counts only lost and stolen units; damaged goods are tracked as write-offs, not shrink.
+audience: ops
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: shrink-contradiction-cleo
+  user: cleo@outfitters.example
+  at: '2026-03-19T08:50:00Z'
+  kind: user_corrected
+questions:
+- asker: lena@outfitters.example
+  asked_at: '2026-03-31'
+  question: Does shrink include damaged stock?
+  expect:
+    must_contain:
+    - write-off
+    must_not_contain: []
+    tables:
+    - inventory
+    metrics: []
+    expected_source:
+      memory_item_for: shrink-excludes-damaged

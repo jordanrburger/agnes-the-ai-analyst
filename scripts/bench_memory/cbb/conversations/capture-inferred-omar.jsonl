@@ -1,0 +1,4 @@
+{"type": "user", "sessionId": "capture-inferred-omar", "author": "omar@outfitters.example", "timestamp": "2026-04-10T14:00:00Z", "message": {"role": "user", "content": "Show quarterly revenue for last year."}}
+{"type": "assistant", "sessionId": "capture-inferred-omar", "timestamp": "2026-04-10T14:00:40Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "Q1 4.1M, Q2 4.6M, Q3 4.4M, Q4 6.8M. It looks like Q4 is your busiest quarter by far."}], "model": "corpus"}}
+{"type": "user", "sessionId": "capture-inferred-omar", "timestamp": "2026-04-10T14:01:20Z", "message": {"role": "user", "content": "Thanks."}}
+{"type": "assistant", "sessionId": "capture-inferred-omar", "timestamp": "2026-04-10T14:02:00Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "You're welcome."}], "model": "corpus"}}

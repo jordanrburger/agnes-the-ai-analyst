@@ -389,6 +389,7 @@ def _generate_title_sync(
             resp = client.messages.create(
                 model=model,
                 max_tokens=_TITLE_MAX_TOKENS,
+                thinking={"type": "disabled"},
                 system=_SYSTEM_PROMPT,
                 messages=[{"role": "user", "content": _title_request(user_message)}],
             )

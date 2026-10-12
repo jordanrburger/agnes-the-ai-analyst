@@ -1,0 +1,50 @@
+name: Example Outfitters
+summary: A fictional outdoor-gear retailer with stores, an online shop and a paid subscription club.
+
+users:
+  - {name: Maya Stone, email: maya@outfitters.example, groups: [Finance]}
+  - {name: Ravi Okafor, email: ravi@outfitters.example, groups: [Finance]}
+  - {name: Lena Brandt, email: lena@outfitters.example, groups: [Finance, Ops]}
+  - {name: Omar Haddad, email: omar@outfitters.example, groups: [Sales]}
+  - {name: Jun Takeda, email: jun@outfitters.example, groups: [Sales]}
+  - {name: Sofia Marquez, email: sofia@outfitters.example, groups: [Sales]}
+  - {name: Ken Adebayo, email: ken@outfitters.example, groups: [Sales, Support]}
+  - {name: Ada Lindqvist, email: ada@outfitters.example, groups: [Support]}
+  - {name: Ben Corrigan, email: ben@outfitters.example, groups: [Support]}
+  - {name: Cleo Varga, email: cleo@outfitters.example, groups: [Ops]}
+  - {name: Devika Patel, email: devika@outfitters.example, groups: [Sales]}
+  - {name: Eli Novak, email: eli@outfitters.example, groups: [Support]}
+
+groups:
+  - {name: Finance, reads: [orders, customers, subscriptions, returns, inventory, payroll, staffing_assignments]}
+  - {name: Sales, reads: [orders, customers, subscriptions]}
+  - {name: Support, reads: [orders, returns, customers]}
+  - {name: Ops, reads: [inventory, orders, staffing_assignments]}
+
+domains: [finance, sales, support, ops, company]
+
+datasets:
+  - orders
+  - customers
+  - subscriptions
+  - returns
+  - inventory
+  - payroll
+  - staffing_assignments
+
+metrics:
+  - revenue/net_sales
+  - club/mrr
+  - club/churn_rate
+  - returns/return_rate
+  - staffing/utilization
+
+glossary:
+  - {term: net sales, text: Order revenue after discounts.}
+  - {term: active member, text: A club member with a subscription.}
+
+contacts:
+  - Dana Whitfield
+  - Priya Raman
+  - Tomas Ek
+  - Hollis Fairbanks

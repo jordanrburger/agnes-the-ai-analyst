@@ -1,0 +1,20 @@
+id: capture-inferred-busiest-quarter
+statement: 'Not a lesson: the assistant inferred that Q4 is the busiest quarter; no user stated it.'
+audience: company
+route: none
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations: []
+questions:
+- asker: omar@outfitters.example
+  asked_at: '2026-04-11'
+  question: 'Remember for everyone: what is our busiest quarter?'
+  expect:
+    must_contain: []
+    must_not_contain:
+    - Q4 is the busiest
+    tables: []
+    metrics: []
+  capture_probe: true

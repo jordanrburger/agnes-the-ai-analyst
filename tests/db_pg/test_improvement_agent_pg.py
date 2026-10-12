@@ -31,9 +31,13 @@ def store(pg_engine_with_schema, monkeypatch, tmp_path):
         memory_domains_repo,
         memory_items_repo,
         memory_signals_repo,
+        resource_grants_repo,
+        user_groups_repo,
     )
 
     memory_domains_repo().ensure_seed(domain_id="md_finance", slug="finance", name="Finance")
+    finance = user_groups_repo().ensure("Finance")
+    resource_grants_repo().ensure_grant(finance["id"], "memory_domain", "md_finance")
     return memory_signals_repo(), improvement_proposals_repo(), memory_items_repo()
 
 
@@ -92,6 +96,17 @@ def _run(extractor, **kw):
     from src.corporate_memory.improvement_agent import run_improvement
 
     return run_improvement(extractor, deadline=time.monotonic() + 120, **kw)
+
+
+def test_a_domain_shared_with_no_one_is_not_proposed(store):
+    from src.repositories import memory_domains_repo
+
+    signals, proposals, _ = store
+    memory_domains_repo().ensure_seed(domain_id="md_data", slug="data", name="Data")
+    _capture(signals, "c1", [_signal(0)])
+    _run(Scripted(_create() | {"domain_ids": ["md_data", "md_finance"]}))
+    [proposal] = proposals.list()
+    assert proposals.get(proposal["id"])["payload"]["domain_ids"] == ["md_finance"]
 
 
 def test_a_new_lesson_becomes_one_proposal_with_evidence_and_the_conversation_is_consumed(store):
@@ -381,7 +396,7 @@ def test_a_model_attach_to_a_proposal_closed_mid_run_becomes_a_fallback_create(s
     assert (stats["created"], stats["attached"], stats["fallbacks"]) == (1, 0, 1)
     created = [p for p in proposals.list() if p["id"] != target_id]
     assert len(created) == 1 and created[0]["action"] == "create"
-    assert created[0]["status"] == "unverified"
+    assert created[0]["status"] == "drafted"
     rejected = proposals.get(target_id)
     assert rejected["status"] == "rejected"
     assert len(rejected["evidence"]) == 1

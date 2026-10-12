@@ -1,0 +1,28 @@
+id: club-churn-excludes-paused
+statement: Club churn rate excludes members who paused their subscription; a paused member is not churned.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: churn-taught-jun
+  user: jun@outfitters.example
+  at: '2026-03-06T14:30:00Z'
+  kind: user_taught
+questions:
+- asker: ken@outfitters.example
+  asked_at: '2026-03-21'
+  question: Does a paused club member count toward churn?
+  expect:
+    must_contain:
+    - paused
+    - not
+    must_not_contain: []
+    tables: []
+    metrics:
+    - club/churn_rate
+    expected_source:
+      memory_item_for: club-churn-excludes-paused

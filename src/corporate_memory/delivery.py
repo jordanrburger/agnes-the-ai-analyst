@@ -7,6 +7,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from app.instance_config import get_memory_config
+from src.corporate_memory.candidates import CANDIDATE_ID_PREFIX
+from src.corporate_memory.overlay import CandidateOverlay, CheckDelivery, apply_overlay
 from src.memory_rules import item_identity, one_line
 from src.repositories import use_pg
 
@@ -22,6 +24,7 @@ class DeliveryAudience:
     groups: frozenset[str]
     domain_ids: frozenset[str] | None
     restricted: bool = False
+    dismissed: frozenset[str] = frozenset()
 
 
 def delivery_enabled() -> bool:
@@ -42,7 +45,7 @@ def _granted(audience: DeliveryAudience, domain_id: str) -> bool:
 
 
 def admits(audience: DeliveryAudience, item: Mapping, *, domain_id: str | None = None) -> bool:
-    if item.get("status") != ITEM_ACTIVE:
+    if item.get("status") != ITEM_ACTIVE or item.get("id") in audience.dismissed:
         return False
     if not _audience_matches(audience, str(item.get("audience") or "")):
         return False
@@ -136,6 +139,14 @@ def _people_behind(principal: Any) -> list[str]:
     return [p for p in dict.fromkeys(people) if p]
 
 
+def dismissed_by_all(people: Sequence[str]) -> frozenset[str]:
+    from src.repositories import memory_items_repo
+
+    if not people or not delivery_enabled():
+        return frozenset()
+    return memory_items_repo().dismissed_ids_for(people)
+
+
 def audience_for(subject: Any) -> DeliveryAudience:
     from app.auth.access import is_user_admin
     from app.auth.session_principal import PRINCIPAL_TYPES
@@ -145,41 +156,63 @@ def audience_for(subject: Any) -> DeliveryAudience:
     members = user_group_members_repo()
     if isinstance(subject, PRINCIPAL_TYPES):
         shared: frozenset[str] | None = None
-        for person in _people_behind(subject):
+        people = _people_behind(subject)
+        for person in people:
             names = frozenset(members.list_group_names_for_user(person))
             shared = names if shared is None else shared & names
         return DeliveryAudience(
             groups=shared or frozenset(),
             domain_ids=frozenset(subject.intersection.get(ResourceType.MEMORY_DOMAIN.value, frozenset())),
             restricted=True,
+            dismissed=dismissed_by_all(people),
         )
     user_id = subject.get("id") if isinstance(subject, dict) else None
     if not user_id or not users_repo().get_by_id(user_id):
         return DeliveryAudience(groups=frozenset(), domain_ids=frozenset(), restricted=True)
     groups = frozenset(members.list_group_names_for_user(user_id))
+    dismissed = dismissed_by_all([user_id])
     if is_user_admin(user_id):
-        return DeliveryAudience(groups=groups, domain_ids=None)
+        return DeliveryAudience(groups=groups, domain_ids=None, dismissed=dismissed)
     granted = resource_grants_repo().list_resource_ids_for_user(user_id, ResourceType.MEMORY_DOMAIN.value)
-    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted))
+    return DeliveryAudience(groups=groups, domain_ids=frozenset(granted), dismissed=dismissed)
 
 
-def select_items(audience: DeliveryAudience, *, domain_id: str | None = None) -> list[dict]:
+def memory_items_rows_for(item_ids: Sequence[str | None]) -> dict[str, dict]:
     from src.repositories import memory_items_repo
 
-    return [
-        item for item in memory_items_repo().list_active_for_delivery() if admits(audience, item, domain_id=domain_id)
-    ]
+    wanted = {i for i in item_ids if i}
+    if not wanted:
+        return {}
+    return {row["id"]: row for row in memory_items_repo().list_active_for_delivery() if row["id"] in wanted}
 
 
-def agent_bundle(subject: Any, *, budget_tokens: int, now: datetime | None = None) -> dict:
+def select_items(
+    audience: DeliveryAudience, *, domain_id: str | None = None, overlay: CandidateOverlay | None = None
+) -> list[dict]:
+    from src.repositories import memory_items_repo
+
+    rows = apply_overlay(memory_items_repo().list_active_for_delivery(), overlay)
+    return [item for item in rows if admits(audience, item, domain_id=domain_id)]
+
+
+def _with_candidate_support(base: Mapping[str, int], overlay: CandidateOverlay | None) -> dict[str, int]:
+    candidate = overlay.support if overlay else {}
+    return {**base, **{k: max(v, base.get(k, 0)) for k, v in candidate.items()}}
+
+
+def agent_bundle(
+    subject: Any, *, budget_tokens: int, now: datetime | None = None, delivery: CheckDelivery | None = None
+) -> dict:
     from src.repositories import memory_item_usage_repo, memory_items_repo
 
-    items = select_items(audience_for(subject))
-    ids = [item["id"] for item in items]
+    audience = delivery.audience if delivery else audience_for(subject)
+    overlay = delivery.overlay if delivery else None
+    items = select_items(audience, overlay=overlay)
+    ids = [item["id"] for item in items if not item["id"].startswith(CANDIDATE_ID_PREFIX)]
     clock = now or datetime.now(UTC)
     if clock.tzinfo is None:
         clock = clock.replace(tzinfo=UTC)
-    support = memory_items_repo().support_counts(ids)
+    support = _with_candidate_support(memory_items_repo().support_counts(ids), overlay)
     recent = memory_item_usage_repo().recent_use_counts(
         ids, since=clock - timedelta(days=RECENT_USE_DAYS), until=clock
     )

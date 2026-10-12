@@ -100,6 +100,8 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "metric_execution_policies": ["metric_id"],
     "metric_owners": ["metric_id"],
     "certified_query_checks": ["certification_id"],
+    "metric_reference_links": ["metric_id"],
+    "semantic_feedback_votes": ["feedback_id", "user_id"],
     "mcp_source_status": ["source_id"],
     "agent_trigger_deliveries": ["trigger_id", "delivery_id"],
     "facts_llm_cache": ["cache_key"],  # 0097: content-hash LLM response cache (PG-only, but keep the map honest)
@@ -230,7 +232,10 @@ _PK_COLUMNS: dict[str, list[str]] = {
     "session_topic_assignments": ["run_id", "source", "thread_id"],
     "memory_signal_captures": ["source", "thread_id", "prompt_version"],
     "memory_item_domains": ["item_id", "domain_id"],
+    "memory_item_dismissals": ["user_id", "item_id"],
     "memory_item_usage": ["source", "thread_id", "item_id", "revision", "kind"],
+    "memory_check_attempts": ["session_id"],
+    "memory_open_questions": ["question_key"],
     "agent_job_bindings": ["job_id"],
     "agent_turn_outcomes": ["chat_id", "turn_id"],
 }

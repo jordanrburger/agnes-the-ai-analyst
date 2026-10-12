@@ -96,6 +96,7 @@ class FolderReindexPanel:
     files_in_folder: int
     size_level: SizeLevel | None
     link: str | None
+    active_job_id: str | None
 
 
 @dataclass(frozen=True)
@@ -159,7 +160,7 @@ def folder_link_target(collection_id: str, raw_query: str | None, user: dict) ->
 def folder_reindex_panel(
     collection_id: str, raw_folder: str | None, link_target: FolderLinkTarget | None
 ) -> FolderReindexPanel | None:
-    from src.repositories import corpus_files_repo
+    from src.repositories import corpus_files_repo, jobs_repo
 
     try:
         if link_target is not None:
@@ -177,6 +178,7 @@ def folder_reindex_panel(
             files_in_folder=files_in_folder,
             size_level=folder_size_level(files_in_folder),
             link=link_target.link if link_target is not None else None,
+            active_job_id=jobs_repo().active_folder_job_id(FOLDER_REINDEX_JOB_KIND, collection_id, folder),
         )
     except RequiresPostgresBackend:
         return None
@@ -198,6 +200,7 @@ def _public_error(raw: object) -> str:
 class Requester:
     user_id: str
     agent_id: str | None
+    caller_user_id: str | None
     notify_user_id: str
     can_access: Callable[[str], bool]
 
@@ -207,12 +210,14 @@ def _requester(user: Any) -> Requester:
         return Requester(
             user_id=user.owner_user_id,
             agent_id=user.agent_id,
+            caller_user_id=user.caller_user_id,
             notify_user_id=user.caller_user_id or user.owner_user_id,
             can_access=lambda collection_id: can_access_session(user, ResourceType.COLLECTION.value, collection_id),
         )
     return Requester(
         user_id=user["id"],
         agent_id=None,
+        caller_user_id=None,
         notify_user_id=user["id"],
         can_access=lambda collection_id: can_access_collection(user["id"], collection_id),
     )
@@ -299,6 +304,7 @@ async def request_folder_reindex(
             "destination_collection_ids": list(resolved.destination_collection_ids),
             "requested_by": requester.user_id,
             "requested_by_agent": requester.agent_id,
+            "requested_by_caller": requester.caller_user_id,
             "notify_user_id": requester.notify_user_id,
         },
         idempotency_key=folder_reindex_idempotency_key(resolved.connection_id, resolved.folder_item_id),

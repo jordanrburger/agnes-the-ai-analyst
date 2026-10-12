@@ -271,11 +271,11 @@ def test_choosing_the_resting_state_explicitly_is_not_an_applied_filter():
     "Show: Active" over an unfiltered list is noise, and the badge would read 1
     on a page with nothing applied."""
     rest, archived, back = _run([["pick", "archived"], ["pick", "active"]])
-    assert rest["status"] == "active" and rest["chips"] == [] and rest["badge"] == "0"
+    assert rest["status"] == "active" and rest["chips"] == [] and rest["badge"] == ""
     assert archived["badge"] == "1"
     assert back["status"] == "active"
     assert back["chips"] == [] and back["chips_hidden"] is True
-    assert back["badge"] == "0" and back["badge_hidden"] is True
+    assert back["badge"] == "" and back["badge_hidden"] is True
     assert back["filter_lit"] is False
     assert back["visible"] == rest["visible"]
 
@@ -288,7 +288,7 @@ def test_clear_returns_the_state_to_resting_and_unticks_the_attributes():
     assert cleared["status"] == "active", "the radio goes back to resting, not to no-choice"
     assert cleared["status_checked"] == 1
     assert cleared["onlys"] == []
-    assert cleared["chips"] == [] and cleared["badge"] == "0"
+    assert cleared["chips"] == [] and cleared["badge"] == ""
     assert cleared["visible"] == rest["visible"]
     assert cleared["count"] == rest["count"]
 

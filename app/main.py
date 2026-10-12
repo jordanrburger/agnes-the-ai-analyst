@@ -635,8 +635,10 @@ from app.api.jobs import router as jobs_router
 from app.api.data import router as data_router
 from app.api.query import router as query_router
 from app.api.users import router as users_router
+from app.api.memory_open_questions import router as memory_open_questions_router
 from app.api.memory_signals import router as memory_signals_router
 from app.api.memory_review import router as memory_review_router
+from app.api.memory_received import router as memory_received_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
 from app.api.web_telemetry import router as web_telemetry_router
@@ -654,6 +656,7 @@ from app.api.admin_doctor import router as admin_doctor_router
 from app.api.admin_keboola_test import router as admin_keboola_test_router
 from app.api.attachments import router as attachments_router
 from app.api.jira_webhooks import router as jira_webhooks_router
+from app.api.certification_requests import router as certification_requests_router
 from app.api.certified_queries import router as certified_queries_router
 from app.api.metric_approvals import router as metric_approvals_router
 from app.api.metrics import router as metrics_router
@@ -736,6 +739,7 @@ from app.api.me_phone_numbers import router as me_phone_numbers_router
 from app.api.me_preferences import router as me_preferences_router
 from app.api.admin_sso import router as admin_sso_router
 from app.api.admin_group_sources import router as admin_group_sources_router
+from app.api.admin_group_sources_entra import router as admin_group_sources_entra_router
 from app.api.admin_source_connections import router as source_connections_admin_router
 from app.api.admin_source_discovery import router as source_discovery_admin_router
 from app.api.mcp_passthrough import router as mcp_passthrough_router
@@ -787,6 +791,7 @@ from app.api.welcome import router as welcome_router
 from app.api.connectors import router as connectors_router
 from app.api.claude_md import router as claude_md_router
 from app.api.prompts import router as prompts_router
+from app.api.news import reader_router as news_reader_router
 from app.api.news import router as news_router
 from app.api.whats_new import router as whats_new_router
 from app.api.cowork_bundle import (
@@ -1677,6 +1682,13 @@ async def lifespan(app):
         except Exception as e:
             logger.warning("Could not seed memory-improvement agent profile: %s", e)
 
+        try:
+            from app.auth.system_users import ensure_memory_check_runner_user
+
+            ensure_memory_check_runner_user()
+        except Exception as e:
+            logger.warning("Could not seed memory-check-runner user: %s", e)
+
         # The DuckDB half of migration 0098 — "everyone" becoming a scope on
         # the grant instead of a group, and `marketplace_plugins.is_system`
         # becoming an ordinary required grant. Alembic runs on Postgres only
@@ -2253,7 +2265,9 @@ async def lifespan(app):
                     # the provider's handles translate the engine's SSE stream
                     # into the runner frame protocol. Gated above on
                     # KAI_HOST_JWT_SECRET (_chat_kai_agent_ok).
-                    provider = KaiEngineProvider(base_url=app.state.chat_config.kai_agent_url)
+                    provider = KaiEngineProvider(
+                        base_url=app.state.chat_config.kai_agent_url, chat_config=app.state.chat_config
+                    )
                     # `daily_anthropic_spend_usd` and `max_session_tokens` are
                     # metered on this provider too, from the usage the broker
                     # observes while forwarding the engine's LLM calls
@@ -3324,7 +3338,9 @@ def create_app() -> FastAPI:
     app.include_router(query_router)
     app.include_router(users_router)
     app.include_router(memory_signals_router)
+    app.include_router(memory_open_questions_router)
     app.include_router(memory_review_router)
+    app.include_router(memory_received_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
     app.include_router(web_telemetry_router)
@@ -3345,6 +3361,7 @@ def create_app() -> FastAPI:
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
     app.include_router(certified_queries_router)
+    app.include_router(certification_requests_router)
     app.include_router(metric_approvals_router)
     app.include_router(glossary_router)
     app.include_router(documentation_router)
@@ -3407,6 +3424,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_jira_secrets_router)
     app.include_router(admin_sso_router)
     app.include_router(admin_group_sources_router)
+    app.include_router(admin_group_sources_entra_router)
     app.include_router(source_connections_admin_router)
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
@@ -3455,6 +3473,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(news_reader_router)
     app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)

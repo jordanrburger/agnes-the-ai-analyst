@@ -1,0 +1,10 @@
+conversation: inventory-taught-cleo
+cases:
+- taught
+seed_items: []
+expected:
+- kind: user_taught
+  lesson: inventory-weekly-snapshot
+  rubric: 3
+  failure_tags: []
+  action: create

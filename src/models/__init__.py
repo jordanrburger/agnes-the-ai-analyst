@@ -116,9 +116,16 @@ from src.models.mcp import (
 from src.models.improvement_proposals import ImprovementProposal, ImprovementProposalEvidence
 from src.models.mcp_source_member_access import MCPSourceMemberAccess
 from src.models.mcp_source_status import MCPSourceStatus
+from src.models.memory_checks import MemoryCheck, MemoryCheckAttempt, MemoryCheckEvaluation, MemoryCheckRun
 from src.models.memory_detection_runs import MemoryDetectionRun
-from src.models.memory_items import MemoryItem, MemoryItemDomain, MemoryItemRevision, MemoryItemUsage
-from src.models.memory_signals import MemorySignal, MemorySignalCapture
+from src.models.memory_items import (
+    MemoryItem,
+    MemoryItemDismissal,
+    MemoryItemDomain,
+    MemoryItemRevision,
+    MemoryItemUsage,
+)
+from src.models.memory_signals import MemoryOpenQuestion, MemorySignal, MemorySignalCapture
 from src.models.misc import (
     NewsTemplate,
     PendingCode,
@@ -132,7 +139,7 @@ from src.models.certified_queries import (
     CertifiedQueryCertification,
     CertifiedQueryCheck,
 )
-from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner
+from src.models.metric_approvals import MetricApproval, MetricExecutionPolicy, MetricOwner, MetricReferenceLink
 from src.models.notifications import Notification, NotificationInboxSeen
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
@@ -148,7 +155,7 @@ from src.models.recipes import Recipe
 from src.models.semantic import DataPackageSemanticModel, SemanticModel, SemanticSource
 from src.models.semantic_annotations import SemanticAnnotation
 from src.models.semantic_coverage import ResourceSourceTag
-from src.models.semantic_feedback import SemanticFeedback
+from src.models.semantic_feedback import SemanticFeedback, SemanticFeedbackOccurrence, SemanticFeedbackVote
 from src.models.semantic_health_mutes import SemanticHealthMute
 from src.models.session_annotations import SessionAnnotation
 from src.models.session_facets import SessionFacet
@@ -339,13 +346,19 @@ __all__ = [
     "MCPUserSecret",
     "MarketplacePlugin",
     "MarketplaceRegistry",
+    "MemoryCheck",
+    "MemoryCheckAttempt",
+    "MemoryCheckEvaluation",
+    "MemoryCheckRun",
     "MemoryDetectionRun",
     "MemoryDomain",
     "MemoryDomainSuggestion",
     "MemoryItem",
+    "MemoryItemDismissal",
     "MemoryItemDomain",
     "MemoryItemRevision",
     "MemoryItemUsage",
+    "MemoryOpenQuestion",
     "MemorySignal",
     "MemorySignalCapture",
     "MetricDefinition",
@@ -367,6 +380,8 @@ __all__ = [
     "ScriptRegistry",
     "SemanticAnnotation",
     "SemanticFeedback",
+    "SemanticFeedbackOccurrence",
+    "SemanticFeedbackVote",
     "ArtifactCertifiedQueryUsage",
     "CertifiedQuery",
     "CertifiedQueryCertification",
@@ -374,6 +389,7 @@ __all__ = [
     "MetricApproval",
     "MetricExecutionPolicy",
     "MetricOwner",
+    "MetricReferenceLink",
     "SemanticHealthMute",
     "SemanticModel",
     "SemanticSource",

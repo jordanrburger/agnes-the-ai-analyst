@@ -105,6 +105,20 @@ The full rules, with a live example, are the `Rules` story at `Patterns/ListTool
 | Edit or inspect a record beside the list              | `SidePanel`                                                                                                              |
 | A multi-step flow                                     | `PanelSteps` (decision D12: grow it, no second stepper)                                                                  |
 
+### Which button style (decision D23)
+
+Patterns above already pick the style; these rules are for a `Button` you place yourself. See them all at `Foundations/Buttons` in Storybook.
+
+| Job                                                                                | `@keboola/design` `Button` variant                              |
+| ---------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The one main action on a page, in a dialog, on a row                               | `primary` (the default)                                         |
+| Any other visible action: header secondary, row actions, form side actions, cards  | `secondary`                                                     |
+| Back out of a dialog or panel without doing anything (Cancel, Keep editing, Close) | `invisible`                                                     |
+| A quiet control: toolbar, panel close, icon button                                 | `invisible` (in a list toolbar, use `ToolbarButton`)            |
+| Delete or revoke something: a row's Delete, a danger zone, the destructive Confirm | `danger`                                                        |
+| A text-like action beside other controls (Clear, Undo, Show all)                   | `inline` or `ButtonInline`                                      |
+| `outline`                                                                          | never; retired, refused by the `agnes/button-variant` lint rule |
+
 ### Status, notices and empty states
 
 | Need                                             | Use                                                                                                                                                                                                                                                                 |

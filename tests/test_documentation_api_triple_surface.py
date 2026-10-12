@@ -43,6 +43,9 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    "/api/certification-requests": ("certification-request file", "certification_request_file"),
+    "/api/certification-requests/suggestions": ("certification-request suggest", "certification_request_suggest"),
+    "/api/admin/certification-requests": ("certification-request list", "certification_request_list"),
     "/api/certified-queries": ("certified-query list", "certified_queries_list"),
     "/api/certified-queries/{query_id}": ("certified-query show", "certified_query_get"),
     "/api/notifications": ("notifications list", "notifications_list"),
@@ -1196,6 +1199,14 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    "/api/certification-requests/{request_id}/vote": (
+        "voting is a person's signal of demand, reached by `agnes certification-request vote`; an agent that "
+        "files the same ask is counted as a vote by `certification_request_file`, so there is no separate MCP tool"
+    ),
+    "/api/admin/certification-requests/{request_id}/resolve": (
+        "resolving a request is an admin decision, reached by `agnes certification-request resolve`; an agent "
+        "may file but never resolve, so there is no MCP tool"
+    ),
     "/api/certified-queries/{query_id}/certification": (
         "certifying a query is an owner/admin decision that runs it as its owner, reached by "
         "`agnes certified-query certify`; an agent reads the state in `certified_query_get` and cannot "
@@ -1236,6 +1247,11 @@ _EXEMPT: dict[str, str] = {
     "/api/metric-approvals/{metric_id}/preview": (
         "the approver's review step, reached by `agnes admin metrics approval-preview`; the approval state an agent "
         "needs is the `approval` block of `metric_get`, so there is no MCP tool"
+    ),
+    "/api/metric-approvals/{metric_id}/reference": (
+        "coupling a metric to a certified query is an owner/admin governance decision, reached by "
+        "`agnes admin metrics reference`; an agent reads the link in `approval.reference` of `metric_get` "
+        "and cannot change it, so there is no MCP tool"
     ),
     "/api/metric-approvals/{metric_id}/policy": (
         "the owner's refresh-on-open switch, reached by `agnes admin metrics policy`; an agent reads it in the "
@@ -1833,6 +1849,34 @@ _EXEMPT: dict[str, str] = {
         "it reconfigures which directory this instance trusts to assign group "
         "memberships and the credential it authenticates with (the 'admin "
         "credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra status`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/config": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra set`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/client-secret": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra set-secret` and `clear-secret`, "
+        "deliberately never MCP-exposed: it stores the credential it authenticates with; vault writes are never MCP-exposed (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/test": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra test`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/state": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra enable` and `disable`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/bindings": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra bindings`, "
+        "deliberately never MCP-exposed: it enumerates the instance's auth posture (the 'operator security-posture diagnostics' standing exemption in CONTRIBUTING.md)"
+    ),
+    "/api/admin/group-sources/entra/bindings/{user_id}": (
+        "Entra group source (TEAG-398) — CLI-reachable via `agnes admin group-source entra unlink`, "
+        "deliberately never MCP-exposed: it reconfigures which directory this instance trusts to assign group memberships (the 'admin credential-provisioning writes' standing exemption in CONTRIBUTING.md)"
     ),
     "/api/admin/sso/client-secret": (
         "external SSO client secret (write-only vault write) — CLI-reachable "
@@ -3047,6 +3091,30 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/items": "memory item store for reviewers, CLI-reachable (agnes admin memory items); never MCP",
     "/api/memory/items/{item_id}": "same item store as /api/memory/items; CLI only, never MCP",
     "/api/memory/items/{item_id}/retire": "a reviewer retires an item; CLI only, never MCP",
+    "/api/memory/items/{item_id}/usage": "a reviewer reads which conversations used an item; CLI only, never MCP",
+    "/api/memory/checks": "agents never run or read memory checks (spec §7)",
+    "/api/memory/checks/{check_id}": "agents never run or read memory checks (spec §7)",
+    "/api/memory/proposals/{proposal_id}/evaluations": "agents never run or read memory checks (spec §7)",
+    "/api/memory/open-questions": (
+        "admin reads open knowledge questions grouped from memory signals; CLI only "
+        "(agnes admin memory questions list), never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/answer": (
+        "admin answers an open knowledge question as a memory signal; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/open-questions/{question_id}/dismissal": (
+        "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
+    ),
+    "/api/memory/proposals/{proposal_id}/retargeting": (
+        "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/received": (
+        "a person's own memory delivery, CLI-reachable (agnes memory items list) but deliberately not MCP-exposed: "
+        "dismissing or reporting an item is a person's judgement, never an agent's"
+    ),
+    "/api/memory/received/{item_id}/dismissal": "a person dismisses or restores an item for themselves; CLI only, never MCP",
+    "/api/memory/received/{item_id}/reports": "a person reports a problem with an item to reviewers; CLI only, never MCP",
     "/api/admin/sharepoint/connections/{connection_id}/extraction/config": (
         "read-only effective extraction configuration with per-leaf origins for the "
         "source card's config drawer — admin display primitive, no analyst CLI/MCP analogue"
@@ -3743,6 +3811,11 @@ _EXEMPT: dict[str, str] = {
         "human-awareness surface (self-upgrade's 'what changed'), not an "
         "agent task, mirroring the exempt `GET /whats-new` web page it reads "
         "the same parse as"
+    ),
+    "/api/news": (
+        "web-page-only read backing the /news SPA migration (#3132): the "
+        "admin-authored announcement a person reads, not an agent task, so "
+        "no MCP tool; no CLI analogue, as with the sibling `GET /news` page"
     ),
     "/api/catalog/tables/{table_id}": (
         "web-page-only detail read backing the /catalog/t/{id} SPA migration "

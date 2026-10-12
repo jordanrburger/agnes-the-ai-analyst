@@ -272,6 +272,8 @@ async def run_one_shot(
     start_guard: Callable[[str | None], None] | None = None,
     bind_run: Callable[[str, str], str] | None = None,
     run_id: str | None = None,
+    memory_off: bool = False,
+    on_session_created: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Create a FRESH session, send ``prompt``, and wait up to
     ``timeout_s`` seconds for the turn to complete.
@@ -312,8 +314,15 @@ async def run_one_shot(
         agent_id=agent_id,
         profile=profile,
         origin=origin,
+        **({"memory_off": True} if memory_off else {}),
     )
     chat_id = session.id
+    if on_session_created is not None:
+        try:
+            on_session_created(chat_id)
+        except (Exception, asyncio.CancelledError):
+            await _kill_abandoned(manager, chat_id, "one_shot_hook_refused", archive=True)
+            raise
     if start_guard is not None:
         try:
             start_guard(chat_id)

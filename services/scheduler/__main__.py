@@ -569,6 +569,19 @@ def _corporate_memory_improve_schedule() -> "str | None":
     return _seconds_to_schedule(3600)
 
 
+def _corporate_memory_check_schedule() -> "str | None":
+    try:
+        from app.instance_config import get_memory_config
+        from src.repositories import use_pg
+
+        if not use_pg() or get_memory_config() is None:
+            return None
+    except Exception:
+        logger.exception("scheduler: could not read corporate memory config; no corporate-memory-check row")
+        return None
+    return _seconds_to_schedule(600)
+
+
 def _artifacts_expiry_reminders_schedule() -> "str | None":
     """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
     ``None`` (omitted on DuckDB).
@@ -619,6 +632,18 @@ def _admin_queue_notifications_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no admin-queue-notifications row")
         return None
     return "every 5m"
+
+
+def _sharepoint_crawl_watch_schedule() -> "str | None":
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no sharepoint-crawl-watch row")
+        return None
+    return "every 1h"
 
 
 def _agent_job_deliveries_schedule() -> "str | None":
@@ -909,6 +934,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
         "kind": "corporate-memory-improve",
         "idempotency_key": "corporate-memory-improve",
     },
+    "corporate-memory-check": {
+        "kind": "corporate-memory-check",
+        "idempotency_key": "corporate-memory-check",
+    },
     # design 2026-09-16: conversation-topic clustering, assign half. The
     # handler (app/worker/kinds_session_topics.py::run_assign) no-ops when
     # session_analysis.clustering is off, the embeddings extra is absent, or
@@ -937,6 +966,10 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "admin-queue-notifications": {
         "kind": "admin-queue-notifications",
         "idempotency_key": "admin-queue-notifications",
+    },
+    "sharepoint-crawl-watch": {
+        "kind": "sharepoint-crawl-watch",
+        "idempotency_key": "sharepoint-crawl-watch",
     },
     "wallet-catalog-sync": {
         "kind": "wallet-catalog-sync",
@@ -1427,6 +1460,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
             )
         )
 
+    check_sched = _corporate_memory_check_schedule()
+    if check_sched is not None:
+        jobs.append(
+            (
+                "corporate-memory-check",
+                check_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["corporate-memory-check"],
+            )
+        )
+
     # design 2026-09-16: conversation-topic clustering. Only ONE row — the
     # fit is job-chained off the assign tick, not cron'd (see
     # _session_topics_schedule) — omitted entirely when
@@ -1496,6 +1542,19 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 "POST",
                 _ENQUEUE_TIMEOUT_SEC,
                 _ENQUEUE_BODIES["admin-queue-notifications"],
+            )
+        )
+
+    crawl_watch_sched = _sharepoint_crawl_watch_schedule()
+    if crawl_watch_sched is not None:
+        jobs.append(
+            (
+                "sharepoint-crawl-watch",
+                crawl_watch_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["sharepoint-crawl-watch"],
             )
         )
 
