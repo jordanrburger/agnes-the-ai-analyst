@@ -15,6 +15,7 @@ d97ba0c13345567098a0058bb8db7dc3fc116c201bca798caa0c76c8b5c3a8e9  .agents/skills
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-rc-regression/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-test-review/agents/openai.yaml
 a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/agnes-wayfinder/agents/openai.yaml
+a1499d95abd8447558c535fe5554adcc3c9b988a0a39264a6283d430effe1e94  .claude/skills/sharepoint-test-tenant/agents/openai.yaml
 d13558412a906dca21304e14217fa1ca89933c1d87a2aa404d4b7567cb495836  .codex/agents/agnes-builder.toml
 ac7ae825918dcb8c5a8700283f808e6a0c6adee051f7570a6bfa4603770830a9  .codex/agents/agnes-decomposer.toml
 ce5ab1bceedc25037da0ad7511d5c8eade4228d57671265d54d12df0488e6912  .codex/agents/agnes-e2e-tester.toml
