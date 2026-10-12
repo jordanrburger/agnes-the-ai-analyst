@@ -4,6 +4,7 @@ import {
   ANSWER,
   CLEAR,
   OPEN,
+  RECORDS_CLEAR,
   REOPEN,
   RESOLVED,
   SESSION_OPEN,
@@ -137,6 +138,7 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
       if (!id) return
       update((list) => list.map((p) => (p.requestId === id ? { ...p, sending: false } : p)))
     }
+    const onRecordsClear = () => setSettled([])
     const onClear = () => {
       update(() => [])
       setSettled([])
@@ -145,6 +147,7 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
     document.addEventListener(RESOLVED, onResolved)
     document.addEventListener(REOPEN, onReopen)
     document.addEventListener(CLEAR, onClear)
+    document.addEventListener(RECORDS_CLEAR, onRecordsClear)
     document.addEventListener(SESSION_OPEN, onClear)
     mount.dataset.ready = '1'
     return () => {
@@ -153,6 +156,7 @@ export function QuestionPanelIsland({ mount }: { mount: HTMLElement }) {
       document.removeEventListener(RESOLVED, onResolved)
       document.removeEventListener(REOPEN, onReopen)
       document.removeEventListener(CLEAR, onClear)
+      document.removeEventListener(RECORDS_CLEAR, onRecordsClear)
       document.removeEventListener(SESSION_OPEN, onClear)
     }
   }, [mount, update])

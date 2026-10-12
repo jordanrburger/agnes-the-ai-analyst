@@ -7320,6 +7320,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // draw — see `_openGeneration`.
   const gen = _openGeneration;
   $("chat-messages").innerHTML = "";
+  document.dispatchEvent(new CustomEvent("agnes:decision-records-clear"));
   _flushUserNoteDismissals();
   _resetUserNoteIndex();
   _endToolGroup();
@@ -12128,7 +12129,10 @@ function _askApprovalViaDecisionIsland(frame, { planText, preview, described, pr
       requestId: frame.request_id,
       brand: _brandName(),
       question,
-      consequences: (described && described.warnings) || [],
+      consequences: [
+        ...((described && described.warnings) || []),
+        ...(described && described.kind === "action" && described.truncatedNotice ? [described.truncatedNotice] : []),
+      ],
       refusal: (described && described.refusal) || undefined,
       object: object || undefined,
       detailsHtml: details ? details.querySelector(".cloud-chat-approval-details-panel").innerHTML : undefined,
