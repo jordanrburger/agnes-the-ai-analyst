@@ -1316,13 +1316,11 @@ class ArtifactsService:
             raise InsufficientLevel("only an Editor can delete a version")
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
             version = self._require_version(artifact_id, number)
             if version["state"] != "live":
                 raise InvalidState(f"v{number} is {version['state']}, not live")
             if artifact["head_version"] == number:
-                # This covers the pin too: ``recompute_head`` keeps a live pin
-                # seated as ``head_version``, so a pinned version is never
-                # anything other than the head.
                 hint = (
                     "set the head back to latest first"
                     if artifact["head_mode"] == "pinned"
@@ -1359,6 +1357,7 @@ class ArtifactsService:
                 raise InvalidState(f"v{number} is {version['state']}, only a live version can be the head")
         with self.repo.reach_lock(artifact_id):
             current = self._require(artifact_id)
+            self._reauthorize(actor, current, "manage")
             if current.get("data_mode") == "shared" and current.get("data_identity_user_id"):
                 self._require_head_candidate_reads(current, number if mode == "pinned" else None)
             with self.repo.engine.begin() as conn:
