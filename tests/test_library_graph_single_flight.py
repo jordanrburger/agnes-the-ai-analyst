@@ -17,7 +17,7 @@ import pytest
 from app.web import router
 from types import SimpleNamespace
 
-_SCOPE = SimpleNamespace(cache_key=())
+_SCOPE = SimpleNamespace(cache_key=(), sp_enforced=False)
 
 
 class _SlowFactsRepo:

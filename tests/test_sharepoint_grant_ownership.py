@@ -115,6 +115,7 @@ class TestTheClassificationWorksOnBothBackends:
 
         import app.api.access as access_mod
         from app.resource_types import ResourceType, enabled_resource_types
+        from src.sharepoint_access.scope import read_scope_for_user
 
         row = {
             "id": "g-acl",
@@ -161,7 +162,12 @@ class TestTheClassificationWorksOnBothBackends:
         payload = (
             asyncio.get_event_loop_policy()
             .new_event_loop()
-            .run_until_complete(access_mod.access_overview(user={"id": "admin1", "email": "admin@x"}))
+            .run_until_complete(
+                access_mod.access_overview(
+                    user={"id": "admin1", "email": "admin@x"},
+                    scope=read_scope_for_user({"id": "admin1", "email": "admin@x"}),
+                )
+            )
         )
         grant = next(g for g in payload["grants"] if g["id"] == "g-acl")
         assert grant["source"] == "sharepoint_acl_sync"
