@@ -2804,7 +2804,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 from app.api.certified_queries import _Reach
                 from src.repositories import certified_queries_repo
 
-                _reach = _Reach(auth.user, None)
+                _reach = _Reach(auth.user, conn)
                 _certified_query_count = sum(
                     1 for q in certified_queries_repo().list_active() if _reach.readable(q["sql"])
                 )
