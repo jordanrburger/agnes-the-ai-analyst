@@ -799,6 +799,14 @@ webhooks. One revoke in PR #3319's tests produced no security notification; the 
   - A separate token audience (`https://<tenant>.sharepoint.com`).
   - Requires **certificate** authentication; the connector already supports certificate credentials.
   - Graph consent alone does not cover it.
+  - v7: SharePoint-API `Sites.Selected` with a per-site grant works instead of `Sites.Read.All` (research
+    experiment E-H, 2026-10-12). With site role `read`, the calls this design uses answer: site groups and members
+    with visible membership (each member carries `AadObjectId.NameId`) and role definitions. Members of a group with
+    hidden membership answer `403` below `fullcontrol`; under N9 such a group grants nobody, so `fullcontrol` only
+    widens access to what SharePoint already grants. `roleassignments` and `IsSiteAdmin` need `fullcontrol` (`read`
+    returns an empty admin list without an error), but the design reads neither: ACLs come from Graph
+    `/permissions`, and site collection admins are readers through their `owner` entry (N2). The restricted site
+    access read returns `{}` for every role, so it stays open (§9).
 - **Graph's `sharePointGroup` resource is not usable here.** It covers SharePoint Embedded containers, not
   classic-site groups.
 
@@ -1058,6 +1066,7 @@ data's own rules (owner-run triggers and bound Slack channels, admin bypass)).
 | `document` mode is switched on once, after all converting slices and the whole test plan | §7 | Product owner, 2026-10-11: the slices are built in days, so a partial switch after slices 3–5 would hide derived content for a short time and is not worth a split rollout. |
 | Redeemed organization links grant nobody but are counted on the connection page and logged | §0.1, §3.2 | N1 (option A). |
 | Redeemed organization links: SharePoint search does not return the file to the redeemer after 9.5 h | §3.2, §9 | Validation G2 recheck; supports N1. |
+| SharePoint-API `Sites.Selected` (site role `read`) is enough for site groups and role definitions | §6 | Research experiment E-H, 2026-10-12; the client already uses `Sites.Selected` for Graph. |
 | `collection` mode stays exactly today's rule; sensitive libraries are added after the switch is removed | §7 | Product owner, 2026-10-11: today every user may read every ingested document, so S21 is not a leak there; hiding files before the switch would only take content away. |
 
 ### v6, 2026-10-11

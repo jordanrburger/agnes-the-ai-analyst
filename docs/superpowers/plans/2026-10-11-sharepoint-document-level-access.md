@@ -553,7 +553,9 @@ lost; every SharePoint file still bound; the leak matrix unchanged before and af
 1. Slice 0 as soon as it is merged (no setting).
 2. Slices 1 and 2 deployed; `read_model` stays `collection`. The first walk runs; the connection page shows ACL set
    status, ignored entries (N9), redeemed organization links (N1) and the measured rate. Users see no change. Consent: Graph full control (or read-only, O2), `GroupMember.Read.All`,
-   `User.Read.All`, SharePoint REST `Sites.Read.All` with a certificate.
+   `User.Read.All`, SharePoint REST with a certificate: `Sites.Read.All`, or SharePoint-API
+   `Sites.Selected` with a per-site grant (design §6: role `read` is enough, `fullcontrol` also reads groups with
+   hidden membership).
 3. Slices 3–7 deployed (6a, 6b and 7 are built alongside 4 and 5); Run B of the whole test plan passes on the test
    tenant.
 4. Announce (D18), then switch the customer instance to `document`. TEAG-314's reworded negative test (O1(b)) runs
