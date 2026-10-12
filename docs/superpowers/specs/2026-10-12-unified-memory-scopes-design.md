@@ -287,24 +287,22 @@ knowing. The section that lists what is not a knowledge signal keeps
 "preferences about how the assistant should write or format" out of the four
 organisation kinds and names `user_stated_self` as where such a statement
 goes. One prompt version (`SIGNALS_PROMPT_VERSION` 4) carries all five kinds
-and runs where either consumer is on: `corporate_memory_v2.enabled` or the new
-`personal_memory_capture` switch (§13). Entries of a kind whose consumer is
-off are discarded before any excerpt call.
+and runs wherever corporate memory runs (`corporate_memory_v2.enabled`).
+Personal capture **requires corporate memory** (M9 ruling 1, 2026-10-12):
+the `user_stated_self` entries are discarded before any excerpt call unless
+the new `personal_memory_capture` switch (§13) is also on. The facet output
+caps the two groups separately (at most five organisation entries and three
+personal ones), so personal entries never crowd out organisation ones.
 
-The facet cache key stays `(conversation_end, prompt_version)`, so turning on
-a switch alone does not refresh a conversation already extracted at version 4.
-The two consumers handle that differently:
-
-- **Organisation** keeps today's backfill: turning corporate memory on
-  re-extracts the corpus once. A facet row records which consumers were on
-  when it was extracted (`signal_consumers`), and `already_extracted` treats a
-  version-4 row without `organisation` as stale while corporate memory is on.
-  The version bump itself re-extracts once, when M9 ships, on instances with
-  either switch on.
-- **Personal** needs no backfill, because personal routing is forward-only
-  (below): a conversation that ends after the switch was turned on has a new
-  `conversation_end` and is extracted fresh. A row without `personal` is never
-  re-extracted for the personal consumer.
+Why not a version that runs where either switch is on: the analyst runner
+records a file as processed per prompt version, so a version-4 file is never
+offered again when corporate memory is turned on later, and about ten signal
+readers key on one `SIGNALS_PROMPT_VERSION` constant. A per-consumer done
+state in the runner and the capture ledger would fix both, at the cost of
+touching the runner's bookkeeping; it is left to a later milestone, if an
+instance wants personal capture without corporate memory. The bump itself
+re-extracts the corpus once on instances with corporate memory on, as the
+version 3 bump did, and the labelled corpus is re-scored before it merges.
 
 **Stage 2, the personal excerpt pass.** For each `user_stated_self` entry of a
 person whose setting is not `off`, in a conversation not started without
@@ -363,10 +361,14 @@ does. A new default agent starts in `propose`, so its first automatic notes
 wait for the person. From M11 the router writes to `user:<owner>` and needs no
 agent.
 
-Personal routing is forward-only: only conversations that end after the person
-turned memory on, and after the switch was turned on, produce proposals, so a
-re-extraction never floods a person's list with their history (§18,
-question 4).
+**Which conversations propose** (M9 ruling 2, 2026-10-12). A conversation
+proposes personal notes when it is new or has continued since it was last
+analysed (its `conversation_end` moved), and also when a re-extraction that
+only changed the prompt version finds it ended within the last 14 days. So
+turning capture on gives a small, recent backlog, a version bump never floods
+a person's list with their history, and no "turned on at" state is stored. A
+chat co-session, a chat started without memory, and a person whose setting is
+`off` produce nothing.
 
 **Cost.** The personal pass runs on the flagged minority, like the organisation
 pass, under the `llm_calls` workload `corporate_memory` with purpose
@@ -660,7 +662,8 @@ The existing "personal stays personal" check stays.
   improvement agent already uses where the embeddings extra is absent.
 - New `Switch` in `app/switches.py`: `personal_memory_capture`, off by default,
   for the automatic personal origin (§5.4). It also needs
-  `session_analysis.enabled` and `chat_user_memory`.
+  `corporate_memory_v2.enabled`, `session_analysis.enabled` and
+  `chat_user_memory`.
 - New keys in a new `memory:` section of `instance.yaml`, not under
   `corporate_memory_v2` (an instance may run personal memory with corporate
   memory off). The section is declared in `_KNOWN_FIELDS`, added to
@@ -668,8 +671,9 @@ The existing "personal stays personal" check stays.
   (`app/api/admin.py`), so it is editable in `/admin/server-config`; every key
   is read on every call: `rules_budget_tokens`
   (default 12,000), `rules_share_organisation`, `rules_share_personal`,
-  `rules_share_agent` (defaults 0.5, 0.25, 0.25),
-  `personal_auto_proposals_per_conversation` (default 3).
+  `rules_share_agent` (defaults 0.5, 0.25, 0.25), from M12. The cap of three
+  automatic proposals per conversation is a code constant (the facet output's
+  personal cap), not a setting.
 - No environment variable, Terraform variable or secret.
 
 ## 14. Milestones M8–M14
@@ -682,7 +686,7 @@ built, after the in-flight M6 migrations (§15).
 | | Milestone | Migration | Depends on |
 |---|---|---|---|
 | **M8** | **Note quality.** `agnes_memory.md` renders dates; `remember`'s description resolves relative dates, names the subject, and allows people the person works with (§10). Measured on B1. | none | — |
-| **M9** | **Personal signals, into today's notebook.** Facet kind `user_stated_self` (prompt version 4), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
+| **M9** | **Personal signals, into today's notebook.** Requires corporate memory (U12). Facet kind `user_stated_self` (prompt version 4), the personal excerpt pass, the re-run for personal-hint drafts, `memory_signals.owner_user_id`, the router writing through `write_memory` into `agent_memories` (pending notes linked to their signal by `capture_id`), the `personal_memory_capture` switch, and the B2 arm. | small | M8 |
 | **M10** | **Scopes on `memory_items`.** `audience` → `scope`, group names → ids, the scope columns, `MemoryReader` on every read, the organisation reader in the pipeline, the isolation sweep. No personal rows yet. | yes | M6 |
 | **M11** | **Notebooks move into `memory_items`.** The §4.2 migration, `write_memory` re-pointed, the façade, `user_memory_settings`, personal hard erase, the admin counts and erase, the admin read removed, `agent_memories` and its DuckDB pair deleted. | yes | M9, M10 |
 | **M12** | **One allocator and renderer.** §8.2 and §8.3; personal items in named agents' private sessions and on every provider. | none | M11 |
@@ -756,6 +760,8 @@ Settled with Jordan Burger on 2026-10-11/12, while designing this amendment.
 | U9 | Is `team`/`domain` a scope? | No. Scope is who; domains stay what, as today. |
 | U10 | Do memory checks apply to personal items? | No; the owner approves them. |
 | U11 | Is personal → organisation a scope change on the same item? | No (revised in review on 2026-10-12): a promotion submits a generalised statement as a confirmed signal with a private link back, and the person keeps their note. A scope change would replace the person's note and expose its text to reviewers. Sharing within one agent stays a scope change (§9). |
+| U12 | What does M9's facet prompt depend on? | Personal capture requires corporate memory; prompt version 4 runs wherever corporate memory runs, and personal entries are discarded unless `personal_memory_capture` is on (M9 ruling 1, 2026-10-12, Jordan Burger). Replaces the `signal_consumers` design, which the analyst runner's per-version bookkeeping defeats. |
+| U13 | Which conversations propose personal notes? | New or continued ones, plus re-extracted ones that ended within the last 14 days; no "turned on at" state (M9 ruling 2, 2026-10-12, Jordan Burger). |
 
 Rows superseded in the rebuild's §13: row 13 (personal signals dropped) by
 U2/U5 and §5.4; the §6 schema note "no `is_personal` flag" by §3–§4.
@@ -767,25 +773,24 @@ Each has the design's default, which stands unless the review changes it.
 
 1. **Rules budget.** Default: 12,000 tokens, split organisation 0.5, personal
    0.25, agent 0.25, unused share flowing to the others (§8.2).
-2. **One facet prompt version for both consumers.** Default: one version (4)
-   carrying all five kinds, run where either switch is on; the kinds of an off
-   consumer are discarded before any excerpt call, and the row records which
-   consumers were on so turning corporate memory on still backfills (§5.4).
-   The alternative, a version per combination, re-extracts the corpus whenever
-   either consumer is turned on, personal included.
+2. **Personal capture without corporate memory.** Decided for M9 (ruling 1):
+   not supported; personal capture requires `corporate_memory_v2`. Open for a
+   later milestone, which needs a per-consumer done state in the analyst
+   runner and the capture ledger (§5.4).
 3. **Named agents and personal memory.** Default: a profile flag, on by
    default, that the agent's owner may turn off; personal items then reach a
    private conversation with that agent only while it is on (§8.1).
-4. **Backfill of personal capture.** Default: forward-only. Only conversations
-   ending after the person turned memory on, and after the switch was turned
-   on, produce proposals (§5.4).
+4. **Backfill of personal capture.** Decided for M9 (ruling 2): new or
+   continued conversations, plus re-extracted ones that ended within the last
+   14 days (§5.4).
 5. **Both corpora.** Default: personal capture reads chat and uploaded analyst
    sessions alike, with the uploader as the owner. B2 depends on the analyst
    corpus.
 6. **Personal items in `agnes pull`.** Default: yes from M12. A person's local
    Claude Code workspace is a private conversation, so `agnes pull` writes
    `.claude/rules/agnes_memory.md` while their setting is not `off`.
-7. **Automatic proposals per conversation.** Default: at most 3 (§6).
+7. **Automatic proposals per conversation.** Default: at most 3, a code
+   constant (§6, §13).
 8. **`auto` for the personal setting.** Default: stays API-only, as today; the
    page offers on and off.
 9. **What an admin erase covers.** Default: personal memory only (items,
