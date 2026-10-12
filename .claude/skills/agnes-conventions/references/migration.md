@@ -26,7 +26,9 @@ write, and `SCHEMA_VERSION` must not move.
    moved. `tests/test_alembic_revision_ratchet.py` (smoke set) fails until
    both are there. When `migrations/HEAD` later conflicts with `main`, another
    PR took your parent: merge `main` and run the same command — it renumbers
-   only your branch's own revisions, never one `main` already has. See
+   only your branch's own revisions, never one `main` already has, and
+   writes a boot repair in `migrations/renumbered/` for every old id a remote
+   branch carries, since its dev image may have applied it. See
    `docs/migrations.md` → "Two pull requests on the same parent".
 3. Update `src/db_pg.py` `Base.metadata` (the SQLAlchemy models) to match
    the new structural change — same as always.

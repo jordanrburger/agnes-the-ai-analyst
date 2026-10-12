@@ -3111,6 +3111,14 @@ _EXEMPT: dict[str, str] = {
     "/api/memory/open-questions/{question_id}/dismissal": (
         "admin dismisses or reopens an open knowledge question; CLI only, never MCP (spec §7)"
     ),
+    "/api/memory/pipeline": (
+        "admin reads corporate memory's loop health; CLI only (agnes admin memory pipeline), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
+    "/api/memory/impact": (
+        "admin reads corporate memory's impact on chat conversations; CLI only (agnes admin memory impact), "
+        "never MCP: an agent never curates (spec §7)"
+    ),
     "/api/memory/proposals/{proposal_id}/retargeting": (
         "an admin moves a semantic-layer proposal to memory; CLI only (agnes admin memory proposals retarget), "
         "never MCP: an agent never curates (spec §7)"

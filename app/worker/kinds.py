@@ -2056,6 +2056,12 @@ def _run_corporate_memory_checks(payload: dict) -> dict:
     return run_corporate_memory_checks(payload)
 
 
+def _run_corporate_memory_rechecks(payload: dict) -> dict:
+    from app.worker.kinds_memory_rechecks import run_corporate_memory_rechecks
+
+    return run_corporate_memory_rechecks(payload)
+
+
 def _run_session_topics_assign(payload: dict) -> dict:
     """``session-topics-assign`` — embed pending facet text, assign it to the
     nearest centroid of the active clustering run, and decide whether a
@@ -2960,6 +2966,15 @@ def register_all_kinds() -> None:
             JobKind(
                 name="corporate-memory-check",
                 handler=_run_corporate_memory_checks,
+                lane=AGENT_LANE,
+                lease_seconds=900,
+                retry_in_seconds=600,
+            )
+        )
+        register_kind(
+            JobKind(
+                name="corporate-memory-recheck",
+                handler=_run_corporate_memory_rechecks,
                 lane=AGENT_LANE,
                 lease_seconds=900,
                 retry_in_seconds=600,
