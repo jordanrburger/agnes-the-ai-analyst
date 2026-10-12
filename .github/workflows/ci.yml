@@ -184,6 +184,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
         # `scripts/ci/shard_files.py` packs whole test files onto the matrix's
         # jobs, balanced by the committed `.test_durations` file, and pytest
         # gets only this shard's paths — so each xdist worker collects its shard's
@@ -287,6 +288,7 @@ jobs:
         run: scripts/ci/install-from-lock.sh dev server extraction
 
       - name: Run Postgres contract tests (shard ${{ matrix.group }}/${{ strategy.job-total }})
+        timeout-minutes: 40
         run: |
           echo "runner: $(nproc) logical CPUs, $(free -g | awk '/^Mem/{print $2}') GB RAM"
           shard_list="$RUNNER_TEMP/shard-files.txt"
