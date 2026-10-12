@@ -79,25 +79,32 @@ export function listsWithoutSearch(source: string): Offender[] {
     )
   }
   const visit = (node: ts.Node, covered: boolean): void => {
-    let inner = covered
-    if (ts.isJsxSelfClosingElement(node) || ts.isJsxOpeningElement(node)) {
-      const kind = bindings.get(node.tagName.getText(sf))
-      if (kind) {
-        const attrs = new Map(
-          node.attributes.properties.flatMap((a) =>
-            ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
-          ),
-        )
-        const container = kind === 'IndexPage' && attrs.has('sections')
-        if (container && sharedSearch(attrs.get('sharedToolbar'))) inner = true
-        if (!container && !covered && !attrs.has('search'))
-          offenders.push({
-            tag: kind,
-            line: sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1,
-          })
-      }
+    const head = ts.isJsxElement(node)
+      ? node.openingElement
+      : ts.isJsxSelfClosingElement(node)
+        ? node
+        : undefined
+    const kind = head && bindings.get(head.tagName.getText(sf))
+    if (!head || !kind) {
+      ts.forEachChild(node, (child) => visit(child, covered))
+      return
     }
-    ts.forEachChild(node, (child) => visit(child, inner))
+    const attrs = new Map(
+      head.attributes.properties.flatMap((a) =>
+        ts.isJsxAttribute(a) ? [[a.name.getText(sf), a] as const] : [],
+      ),
+    )
+    const container = kind === 'IndexPage' && attrs.has('sections')
+    const filteredByShared = covered && attrs.has('sectionId')
+    if (!container && !filteredByShared && !attrs.has('search'))
+      offenders.push({
+        tag: kind,
+        line: sf.getLineAndCharacterOfPosition(head.getStart(sf)).line + 1,
+      })
+    const sharedSections =
+      container && sharedSearch(attrs.get('sharedToolbar')) ? attrs.get('sections') : undefined
+    for (const attr of head.attributes.properties) visit(attr, attr === sharedSections)
+    if (ts.isJsxElement(node)) for (const child of node.children) visit(child, false)
   }
   visit(sf, false)
   return offenders
@@ -154,11 +161,21 @@ describe('list-quick-filter: detector', () => {
     expect(listsWithoutSearch(source)).toEqual([])
   })
 
-  it('counts a shared toolbar search for the sections under it, and only one that has a search', () => {
-    const covered = `${imports}const A = () => <IndexPage header={h} sharedToolbar={{ search: s, sections: x }} sections={<IndexSection title="a" query={q} body={b} />} />`
-    const bare = `${imports}const A = () => <IndexPage header={h} sharedToolbar={{ sections: x }} sections={<IndexSection title="a" query={q} body={b} />} />`
-    expect(listsWithoutSearch(covered)).toEqual([])
-    expect(listsWithoutSearch(bare)).toEqual([{ tag: 'IndexSection', line: 2 }])
+  it('counts a shared toolbar search only for named sections in the page sections', () => {
+    const page = (toolbar: string, section: string, body = 'b') =>
+      `${imports}const A = () => <IndexPage header={h} sharedToolbar={${toolbar}} body={${body}} sections={${section}} />`
+    const named = '<IndexSection title="a" sectionId="a" query={q} body={b} />'
+    const unnamed = '<IndexSection title="a" query={q} body={b} />'
+    expect(listsWithoutSearch(page('{ search: s, sections: x }', named))).toEqual([])
+    expect(listsWithoutSearch(page('{ sections: x }', named))).toEqual([
+      { tag: 'IndexSection', line: 2 },
+    ])
+    expect(listsWithoutSearch(page('{ search: s, sections: x }', unnamed))).toEqual([
+      { tag: 'IndexSection', line: 2 },
+    ])
+    expect(listsWithoutSearch(page('{ search: s, sections: x }', `<>${named}</>`, named))).toEqual([
+      { tag: 'IndexSection', line: 2 },
+    ])
   })
 
   it('treats an IndexPage with sections as a container', () => {
