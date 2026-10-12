@@ -32,8 +32,9 @@ background and let it wake you: it checks once a minute and exits as soon as
 the state changes (`ci-pending` to `awaiting-queue` to `in-queue` each wake
 you) or the verdict is ACT, ESCALATE or DONE, so it always ends. A new WAIT
 means start it again. A WAIT with a deadline is watched until the deadline
-turns it into ESCALATE; one without a deadline stops after 60 minutes in the
-same state and says so: do not start another watch, tell the human. Do not end your turn on a WAIT without it.
+passes, when it escalates or moves on (`devin-settling` moves on); one without
+a deadline stops after 60 minutes in the same state and says so: do not start
+another watch, tell the human. Do not end your turn on a WAIT without it.
 The hooks run the script with the repository's `.venv` Python when there is
 one, since it needs Python 3.11 or newer.
 
