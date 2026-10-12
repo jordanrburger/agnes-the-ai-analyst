@@ -148,7 +148,8 @@ can also call an agent. See [Calling an agent](/documentation/voice-calls).
 
 **When a schedule needs you.** Every schedule across your agents is on the
 **Schedules** tab of [Agents](/agents/schedules), with its next run and how
-the last one went. A run that failed, asked a question or had a tool call
+the last one went. A run whose time passed without it starting reads **Late**
+with the time it was due. A run that failed, asked a question or had a tool call
 refused while nobody was watching adds to the count beside
 [Agents](/agents), and the tab's **N schedules need you** card lists each schedule once
 with one next step:

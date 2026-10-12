@@ -449,6 +449,16 @@ def _next_cron_occurrence(now: datetime, fields: list[set[int]]) -> datetime | N
     return None
 
 
+def _next_daily_occurrence(after: datetime, times: list[tuple[int, int]]) -> datetime | None:
+    candidates = []
+    for hour, minute in times:
+        candidate = after.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate <= after:
+            candidate += timedelta(days=1)
+        candidates.append(candidate)
+    return min(candidates) if candidates else None
+
+
 def _is_cron_due(
     last_sync: datetime,
     now: datetime,
@@ -579,6 +589,8 @@ def next_due_at(
     schedule: str | None,
     last_sync_iso: str | None,
     now: datetime | None = None,
+    *,
+    report_missed: bool = False,
 ) -> datetime | None:
     """Best-effort "when will this next fire" — DISPLAY ONLY (TCRD-226's
     source-card "last/next scheduled run" line). Never the source of truth
@@ -629,18 +641,21 @@ def next_due_at(
     def _pending() -> bool:
         return not last_sync_iso or is_table_due(schedule, last_sync_iso, now=now)
 
+    def _last_run() -> datetime | None:
+        if not (report_missed and last_sync_iso):
+            return None
+        parsed = _parse_timestamp(last_sync_iso)
+        if parsed is None:
+            return None
+        return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
     match = DAILY_PATTERN.match(schedule)
     if match:
-        if _pending():
-            return now
         target_times = _parse_daily_times(match.group(1))
-        candidates = []
-        for hour, minute in target_times:
-            candidate = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if candidate <= now:
-                candidate += timedelta(days=1)
-            candidates.append(candidate)
-        return min(candidates) if candidates else None
+        if _pending():
+            last_run = _last_run()
+            return _next_daily_occurrence(last_run, target_times) if last_run else now
+        return _next_daily_occurrence(now, target_times)
 
     cron_match = CRON_PATTERN.match(schedule)
     if cron_match:
@@ -648,7 +663,8 @@ def next_due_at(
         if fields is None:
             return None
         if _pending():
-            return now
+            last_run = _last_run()
+            return (_next_cron_occurrence(last_run, fields) or now) if last_run else now
         return _next_cron_occurrence(now, fields)
 
     return None
