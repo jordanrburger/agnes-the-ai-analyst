@@ -143,11 +143,14 @@ git worktree add --detach ../agnes-memory-bench origin/main
 cd ../agnes-memory-bench
 uv sync --frozen --extra dev --extra server
 VIRTUAL_ENV=$PWD/.venv uv pip install nltk
-scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui
+scripts/bench_memory/stack.sh up --key-from ~/code/agnes-the-ai-analyst/.env --ui-repo ~/Keboola/ui --engine-model claude-opus-4-6
 .venv/bin/python -m scripts.bench_memory all --tier dev
 ```
 
 Notes:
+- `--engine-model` is required: it is the kai engine's `LLM_MODEL_NAME`, the model every chat turn (end-to-end
+  answers, CBB answers, memory checks) runs on. `up` records it in `.bench-runs/instance/engine.model`. Left unset,
+  the engine falls back to its own schema default.
 - Every phase resumes: `download`, `ingest`, `answer`, `judge`, `diagnose` and `report` each skip work already on
   disk.
 - `--tier regression` runs the milestone tier instead; its time and cost are below.
@@ -241,6 +244,12 @@ Review policies (`--policy`):
 | `scripted-oracle` | `approval_policy: review`, checks off | approves a proposal whose statement states a current lesson, once per lesson, setting its domains to the lesson's audience; rejects the rest |
 | `approve-all` | `approval_policy: review`, checks off | approves every proposal that is not a `retire` or `resolve_conflict`, unedited |
 | `auto` | `approval_policy: auto`, `min_distinct_users: 1`, `check_runs_per_arm: 1`, a $20 check budget | decides nothing; runs the memory-check job the way the scheduler would, until no proposal is left drafted or evaluating, two ticks make no progress, or `--check-timeout-s` passes |
+
+The answers' model is the engine's: `stack.sh up --engine-model` sets and records it, and the runner refuses to start
+without a recorded model or when `--answer-model` names another. Each answer stores the models its session's
+`llm_calls` rows name (title calls aside), and a turn on any other model stops the run. `--baselines-from` reuses only
+answers recorded on the same model. The runs measured below predate this and answered on the engine's default,
+`claude-opus-4-6`.
 
 Every run needs a fresh instance: the runner refuses one that already holds memory items or proposals.
 `stack.sh reset` drops the app-state database and the instance directory's state, restarts Agnes and bootstraps a new

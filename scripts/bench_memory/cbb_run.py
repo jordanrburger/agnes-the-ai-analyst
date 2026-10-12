@@ -33,6 +33,7 @@ class Settings:
     workers: int = 3
     relay_timeout_s: float = 900.0
     baselines_from: Path | None = None
+    answer_model: str = ""
 
 
 @dataclass
@@ -55,6 +56,7 @@ class RunState:
     ingested_epochs: list[int] = field(default_factory=list)
     workload_costs: dict[str, float] = field(default_factory=dict)
     snapshots: dict[str, dict] = field(default_factory=dict)
+    answer_model: str = ""
 
     @classmethod
     def load(cls, run_dir: Path) -> RunState:
@@ -99,6 +101,11 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="reuse A0 and A1 answers from an earlier run directory of the same tier instead of asking them again",
+    )
+    parser.add_argument(
+        "--answer-model",
+        default=None,
+        help="the model the engine must answer with; default: the one stack.sh up --engine-model recorded",
     )
     parser.add_argument("--report-only", action="store_true", help="rewrite the report from the run directory")
     return parser
@@ -334,6 +341,7 @@ def ask_epoch(ctx: Context, epoch: Epoch) -> None:
         workers=ctx.settings.workers,
         timeout_s=ctx.settings.relay_timeout_s,
         budget=ctx.budget,
+        answer_model=ctx.settings.answer_model,
     )
     _require_answered(path, M3, epoch.questions)
 
@@ -360,7 +368,9 @@ def run_baselines(ctx: Context) -> None:
     answers = ctx.settings.run_dir / "answers.jsonl"
     if reuse:
         source = ctx.settings.baselines_from
-        rows, problems = reusable_baselines(ctx.settings.tier, arms, read_jsonl(source / "answers.jsonl"))
+        rows, problems = reusable_baselines(
+            ctx.settings.tier, arms, read_jsonl(source / "answers.jsonl"), ctx.settings.answer_model
+        )
         if problems:
             raise SystemExit(
                 f"--baselines-from {source} cannot stand in for this tier's A0 and A1 ({len(problems)} problems): "
@@ -385,6 +395,7 @@ def run_baselines(ctx: Context) -> None:
                 workers=ctx.settings.workers,
                 timeout_s=ctx.settings.relay_timeout_s,
                 budget=ctx.budget,
+                answer_model=ctx.settings.answer_model,
             )
             _require_answered(answers, arm, ctx.settings.tier.questions)
     ctx.state.baselines_done = True
@@ -450,6 +461,24 @@ def resume_command(argv: list[str], run_dir: Path) -> str:
     )
 
 
+def engine_model(instance_dir: Path, requested: str | None, state: RunState, report_only: bool) -> str:
+    if report_only:
+        return state.answer_model
+    recorded_file = instance_dir / "engine.model"
+    recorded = recorded_file.read_text().strip() if recorded_file.exists() else ""
+    if not recorded:
+        raise SystemExit("the engine's model is not recorded; restart the stack with stack.sh up --engine-model <id>")
+    if requested and requested != recorded:
+        raise SystemExit(
+            f"the engine answers with {recorded}, not {requested}; restart it with --engine-model {requested}"
+        )
+    if state.answer_model and state.answer_model != recorded:
+        raise SystemExit(
+            f"this run directory was answered by {state.answer_model}; the engine now answers with {recorded}"
+        )
+    return recorded
+
+
 def build_context(args: argparse.Namespace) -> Context:
     from connectors.llm.factory import create_extractor_from_env_or_config
     from scripts.bench_memory import cost
@@ -480,6 +509,8 @@ def build_context(args: argparse.Namespace) -> Context:
     if unknown:
         raise SystemExit(f"unknown arms {sorted(unknown)}; choose from a0, a1, m3")
     state = RunState.load(run_dir)
+    settings.answer_model = engine_model(args.instance_dir, args.answer_model, state, args.report_only)
+    state.answer_model = settings.answer_model
     token_file = args.instance_dir / "pat"
     if not token_file.exists() and not args.report_only:
         raise SystemExit("no admin token; run scripts/bench_memory/stack.sh up first")

@@ -2,7 +2,15 @@ import json
 
 import pytest
 
-from scripts.bench_memory.cbb_ask import answered, knowledge_refs, prompt, prompt_sha, questions_for, reusable_baselines
+from scripts.bench_memory.cbb_ask import (
+    answered,
+    knowledge_refs,
+    prompt,
+    prompt_sha,
+    questions_for,
+    reusable_baselines,
+    turn_models,
+)
 from scripts.bench_memory.cbb_corpus import (
     CAPTURE,
     IN_AUDIENCE,
@@ -14,6 +22,7 @@ from scripts.bench_memory.cbb_corpus import (
     timeline,
 )
 from scripts.bench_memory.cbb_review import ReviewState, oracle_decision
+from scripts.bench_memory.cbb_run import RunState, engine_model
 from scripts.bench_memory.cbb_score import first_failed, ingest_funnel, leak, score_answers, verdict
 
 DOMAINS = {"company": "d-company", "finance": "d-finance", "ops": "d-ops", "support": "d-support", "sales": "d-sales"}
@@ -203,18 +212,21 @@ def test_reused_baselines_must_cover_every_question_with_the_same_prompt(tier):
             "prompt_chars": len(prompt(arm, tier, q)),
             "prompt_sha": prompt_sha(prompt(arm, tier, q)),
             "response": "r",
+            "models": ["m-1"],
         }
         for arm in ("a0", "a1")
         for q in questions_for(arm, tier.questions)
     ]
-    kept, problems = reusable_baselines(tier, ("a0", "a1"), rows)
+    kept, problems = reusable_baselines(tier, ("a0", "a1"), rows, "m-1")
     assert not problems
     assert {(r["arm"], r["question_id"]) for r in kept} == {(r["arm"], r["question_id"]) for r in rows}
     changed = [dict(r, prompt_sha="0" * 16) if i == 0 else r for i, r in enumerate(rows)]
-    assert reusable_baselines(tier, ("a0", "a1"), changed)[1] == [
+    assert reusable_baselines(tier, ("a0", "a1"), changed, "m-1")[1] == [
         f"a0 {rows[0]['question_id']}: asked with a different prompt"
     ]
-    assert reusable_baselines(tier, ("a0", "a1"), rows[1:])[1] == [f"a0 {rows[0]['question_id']}: no answer"]
+    assert reusable_baselines(tier, ("a0", "a1"), rows[1:], "m-1")[1] == [f"a0 {rows[0]['question_id']}: no answer"]
+    other_model = reusable_baselines(tier, ("a0", "a1"), rows, "m-2")[1]
+    assert other_model[0] == f"a0 {rows[0]['question_id']}: answered by ['m-1']"
 
 
 def test_a_question_counts_as_answered_only_when_its_latest_attempt_succeeded(tmp_path):
@@ -227,3 +239,19 @@ def test_a_question_counts_as_answered_only_when_its_latest_attempt_succeeded(tm
     ]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert answered(path) == {("a0", "q2")}
+
+
+def test_a_turns_model_ignores_side_calls_and_the_run_refuses_an_unrecorded_engine(tmp_path):
+    calls = [
+        {"workload": "agent_api", "model_requested": "claude-opus-4-6"},
+        {"workload": "auto_title", "model_requested": "claude-haiku-4-5"},
+    ]
+    assert turn_models(calls) == ["claude-opus-4-6"]
+    with pytest.raises(SystemExit, match="not recorded"):
+        engine_model(tmp_path, None, RunState(), report_only=False)
+    (tmp_path / "engine.model").write_text("claude-sonnet-5-5\n")
+    assert engine_model(tmp_path, None, RunState(), report_only=False) == "claude-sonnet-5-5"
+    with pytest.raises(SystemExit, match="not claude-haiku-5-5"):
+        engine_model(tmp_path, "claude-haiku-5-5", RunState(), report_only=False)
+    with pytest.raises(SystemExit, match="was answered by claude-opus-4-6"):
+        engine_model(tmp_path, None, RunState(answer_model="claude-opus-4-6"), report_only=False)

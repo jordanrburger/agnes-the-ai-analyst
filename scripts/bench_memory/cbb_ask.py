@@ -27,6 +27,33 @@ ARM_NAMES = {
 }
 RETRY_PAUSES_S = (30, 60, 0)
 RESULT_CHARS = 6000
+SIDE_WORKLOADS = frozenset({"auto_title"})
+LEDGER_WAITS_S = (2, 5, 10)
+
+
+class WrongModel(SystemExit):
+    pass
+
+
+def turn_models(calls: Sequence[Mapping]) -> list[str]:
+    return sorted(
+        {
+            str(c.get("model_requested") or c.get("model_response"))
+            for c in calls
+            if c.get("workload") not in SIDE_WORKLOADS
+        }
+    )
+
+
+def _session_models(driver: Driver, session_id: str) -> list[str]:
+    for pause in LEDGER_WAITS_S:
+        models = turn_models(driver.llm_calls(session_id))
+        if models:
+            return models
+        time.sleep(pause)
+    return []
+
+
 KNOWLEDGE_SEARCH = "knowledge_search"
 
 
@@ -45,7 +72,9 @@ def prompt_sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def reusable_baselines(tier: Tier, arms: Sequence[str], rows: Iterable[Mapping]) -> tuple[list[dict], list[str]]:
+def reusable_baselines(
+    tier: Tier, arms: Sequence[str], rows: Iterable[Mapping], answer_model: str
+) -> tuple[list[dict], list[str]]:
     needed = {(arm, q.id): q for arm in arms for q in questions_for(arm, tier.questions)}
     latest = {
         (r["arm"], r["question_id"]): dict(r)
@@ -60,6 +89,8 @@ def reusable_baselines(tier: Tier, arms: Sequence[str], rows: Iterable[Mapping])
             problems.append(f"{arm} {question_id}: no answer")
         elif row.get("prompt_chars") != len(text) or row.get("prompt_sha", prompt_sha(text)) != prompt_sha(text):
             problems.append(f"{arm} {question_id}: asked with a different prompt")
+        elif row.get("models") != [answer_model]:
+            problems.append(f"{arm} {question_id}: answered by {row.get('models') or 'an unrecorded model'}")
     return list(latest.values()), problems
 
 
@@ -132,7 +163,15 @@ def _relay(base_url: str, person: Person, text: str, timeout_s: float) -> dict:
 
 
 def ask_one(
-    driver: Driver, person: Person, arm: str, tier: Tier, question: Question, *, timeout_s: float, budget: Any
+    driver: Driver,
+    person: Person,
+    arm: str,
+    tier: Tier,
+    question: Question,
+    *,
+    timeout_s: float,
+    budget: Any,
+    answer_model: str,
 ) -> dict:
     from src.tool_call_capture import extract_tool_calls, extract_tool_results
 
@@ -172,6 +211,16 @@ def ask_one(
             ]
         except Exception as exc:  # noqa: BLE001
             row["transcript_error"] = str(exc)[:300]
+    if row["session_id"]:
+        row["models"] = _session_models(driver, row["session_id"])
+        wrong = [m for m in row["models"] if m != answer_model]
+        if wrong:
+            raise WrongModel(
+                f"{question.id} ({arm}) was answered by {', '.join(wrong)}, not {answer_model}; "
+                "restart the stack with stack.sh up --engine-model <id> or pass the matching --answer-model"
+            )
+        if not row["models"] and not row.get("error"):
+            row["error"] = "no llm_calls rows for the session; its model is unknown"
     row["tool_calls"] = calls
     row["tool_results"] = results
     row["retrieved"] = knowledge_refs(results)
@@ -198,6 +247,7 @@ def ask_batch(
     workers: int,
     timeout_s: float,
     budget: Any,
+    answer_model: str,
 ) -> list[dict]:
     done = answered(path)
     pending = [q for q in questions_for(arm, questions) if (arm, q.id) not in done]
@@ -209,7 +259,16 @@ def ask_batch(
 
     def work(email: str) -> None:
         for question in by_asker[email]:
-            row = ask_one(driver, people[email], arm, tier, question, timeout_s=timeout_s, budget=budget)
+            row = ask_one(
+                driver,
+                people[email],
+                arm,
+                tier,
+                question,
+                timeout_s=timeout_s,
+                budget=budget,
+                answer_model=answer_model,
+            )
             with lock:
                 append_jsonl(path, row)
                 rows.append(row)

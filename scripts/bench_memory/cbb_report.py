@@ -91,6 +91,7 @@ def build(ctx: Any, elapsed_s: float) -> dict[str, Any]:
     return {
         "tier": tier.name,
         "policy": ctx.settings.policy,
+        "answer_model": state.answer_model,
         "started_at": state.started_at,
         "elapsed_s": round(elapsed_s),
         "epochs_done": len(state.epochs_done),
@@ -178,6 +179,7 @@ def markdown(result: dict[str, Any]) -> str:
     lines = [
         f"# Company-brain benchmark — {result['tier']} tier, `{result['policy']}`",
         "",
+        f"- Answers by `{result.get('answer_model') or 'an unrecorded model'}` (the engine's `LLM_MODEL_NAME`)",
         (
             f"- Started {result['started_at']}, {result['elapsed_s'] // 60} min; "
             f"epochs {result['epochs_done']} of {result['epochs']}; "
