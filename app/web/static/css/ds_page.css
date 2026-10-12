@@ -84,7 +84,7 @@
      KEYBOARD path is the caret button alone, never a click handler on a
      div. */
   .ds-src__head { cursor: pointer; }
-  .ds-src__head:hover { background: var(--ds-surface-dim); }
+  .ds-src__head:hover { background: var(--ds-state-hover); }
 
   /* The connector's mark. The categorical "sticker" palette (--ds-kind-*),
      never the brand primary: a connector is a KIND, and a tile in the action
@@ -165,7 +165,7 @@
     border: 1px solid transparent; border-radius: var(--ds-radius-pill);
     background: transparent; color: var(--ds-text-muted); cursor: pointer;
   }
-  .ds-src__caret:hover { background: var(--ds-surface-sunken); color: var(--ds-text-primary); }
+  .ds-src__caret:hover { background: var(--ds-state-hover); color: var(--ds-text-primary); }
   .ds-src__caret:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .ds-src__caret .ui-ico { transition: transform var(--ds-motion-fast, 140ms) var(--ds-ease-standard, ease); }
   .ds-src__caret[aria-expanded="true"] .ui-ico { transform: rotate(90deg); }
@@ -215,7 +215,7 @@
   .ds-badge.badge-ok     { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
   .ds-badge.badge-ok::before     { background: var(--ds-accent-success-ink); }
   .ds-badge.badge-warn   { background: var(--ds-accent-warn-bg);    color: var(--ds-accent-warn-ink); }
-  .ds-badge.badge-warn::before   { background: var(--ds-accent-warn-line); }
+  .ds-badge.badge-warn::before   { background: var(--ds-accent-warn-icon); }
   .ds-badge.badge-danger { background: var(--ds-accent-danger-bg);  color: var(--ds-accent-danger-ink); }
   .ds-badge.badge-danger::before { background: var(--ds-accent-danger-line); }
   /* The file-source card's error-category badges are BUTTONS (they open the
@@ -289,6 +289,7 @@
     border-radius: 8px; border: 1px solid var(--ds-border);
     background: var(--ds-surface); color: var(--ds-text-primary);
   }
+  .ds-rotate-row__note { flex-basis: 100%; margin: 0; font-size: 12px; line-height: 1.5; color: var(--ds-text-secondary); }
   .ds-sp-split-result { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .ds-sp-split-table { border-collapse: collapse; font-size: 12.5px; }
   .ds-sp-split-table th, .ds-sp-split-table td {
@@ -313,7 +314,7 @@
     background: transparent; cursor: pointer; text-align: left; font: inherit;
     color: var(--ds-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
-  .ds-sp-scope-row:hover { background: var(--ds-surface-sunken); border-color: var(--ds-primary); }
+  .ds-sp-scope-row:hover { background: var(--ds-state-hover); border-color: var(--ds-primary); }
 
   /* ── Six-panel card body (source-card redesign §2) ─────────────────────
      A panel is a `<section>` (or, for the collapsed Settings panel, a
@@ -356,7 +357,7 @@
     padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border-light, var(--ds-border-light));
     vertical-align: middle;
   }
-  .sp-scopes th { color: var(--ds-text-muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.02em; }
+  .sp-scopes th { color: var(--ds-text-muted); font-weight: 500; font-size: 12px; line-height: 16px; }
   .sp-scopes td { color: var(--ds-text-primary); }
 
   /* Scopes list — grouping, filter, and the facts hoisted out of the table.
@@ -476,7 +477,7 @@
     border: 1px solid transparent; background: none; cursor: pointer;
     color: var(--ds-primary-dark, var(--ds-primary));
   }
-  .ds-picker-link:hover { background: var(--ds-surface-sunken); }
+  .ds-picker-link:hover { background: var(--ds-state-hover); }
   .ds-picker-link[disabled] { opacity: 0.45; cursor: default; background: none; }
   .ds-picker-link:focus-visible {
     outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset);
@@ -542,7 +543,7 @@
     border-radius: 6px;
   }
   .ds-table-row[hidden] { display: none; }
-  .ds-table-row:hover { background: var(--border-light, var(--ds-surface-dim)); }
+  .ds-table-row:hover { background: var(--ds-state-hover); }
   .ds-table-row label { flex: 1; cursor: pointer; display: flex; align-items: center; gap: 8px; min-width: 0; }
   .ds-table-name { color: var(--text-primary, var(--ds-text-primary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .ds-table-name-input {
@@ -995,7 +996,7 @@
 
   /* ── Step 4: share cards ── */
   .ds-wshare-card {
-    border: 1px solid var(--border, var(--ds-border)); border-radius: 10px;
+    border: 1px solid var(--border, var(--ds-border)); border-radius: var(--ds-radius-card);
     padding: 2px 14px 8px; margin-bottom: 12px; background: var(--surface, var(--ds-surface));
   }
   /* "New group…" closes the gap where the audience you want does not exist
@@ -1126,7 +1127,7 @@
      the scope-tree/share-preview rows below are new vocabulary. */
   .sp-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 0 10px; font-size: 12.5px; }
   .sp-crumbs button { border: none; background: none; padding: 2px 4px; font: inherit; color: var(--ds-primary); cursor: pointer; border-radius: 4px; }
-  .sp-crumbs button:hover { background: var(--ds-surface-sunken); }
+  .sp-crumbs button:hover { background: var(--ds-state-hover); }
   .sp-crumbs button[disabled] { color: var(--ds-text-primary); font-weight: 700; cursor: default; }
   .sp-crumbs .sep { color: var(--ds-text-muted); }
   .sp-tree { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); overflow: hidden; }
@@ -1136,7 +1137,7 @@
     font-size: 12.5px;
   }
   .sp-tree__row:last-child { border-bottom: none; }
-  .sp-tree__row:hover { background: var(--ds-surface-sunken); }
+  .sp-tree__row:hover { background: var(--ds-state-hover); }
   /* `.sp-tree__row` sets `display: flex` as an author rule, which otherwise
      always beats the user-agent `[hidden] { display: none }` rule
      regardless of specificity (UA-origin declarations lose to author-origin
@@ -1272,7 +1273,7 @@
      being observed — a run past its checkpoint window renders `stalled`
      with a static warn dot, never an unbounded pulse. */
   .ext-dot--live { animation: ext-pulse 1.6s var(--ds-ease-standard) infinite; }
-  .ext-dot--warn { background: var(--ds-accent-warn-ink); }
+  .ext-dot--warn { background: var(--ds-accent-warn-icon); }
   .ext-dot--danger { background: var(--ds-accent-danger-ink); }
   .ext-dot--ok { background: var(--ds-accent-success-ink); }
   .ext-dot--idle { background: var(--ds-text-muted); }

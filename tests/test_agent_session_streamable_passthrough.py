@@ -8,7 +8,7 @@ import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
 import app.api.mcp_streamable as ms
 from app.chat.types import Surface
@@ -37,6 +37,7 @@ def _seed(tag: str) -> dict:
     users.create(id=caller_id, email=caller_email, name="Colleague")
     group = user_groups_repo().create(name=f"runners-{tag}", description="tool group")
     user_group_members_repo().add_member(owner_id, group["id"], source="admin")
+    user_group_members_repo().add_member(caller_id, group["id"], source="admin")
     source_id = f"src_{tag}"
     mcp_sources_repo().upsert(id=source_id, name=f"up-{tag}", transport="stdio", command="/bin/true", args=[])
     tool_id = f"up-{tag}.run"
@@ -141,7 +142,7 @@ def test_agent_session_token_resolves_to_the_owner_derived_principal(seeded_app,
     assert principal.caller_user_id == seed["caller_id"]
 
 
-def test_shared_agent_session_lists_and_calls_the_owners_granted_tools(seeded_app, monkeypatch):
+def test_shared_agent_session_lists_and_calls_a_tool_the_owner_and_caller_both_hold(seeded_app, monkeypatch):
     from app.api.mcp.tools_generator import _allowed_passthrough_names
 
     seed = _seed(uuid.uuid4().hex[:8])
@@ -150,25 +151,22 @@ def test_shared_agent_session_lists_and_calls_the_owners_granted_tools(seeded_ap
     principal = ms._current_passthrough_caller()
 
     assert seed["exposed"] in _allowed_passthrough_names(principal)
-    assert seed["exposed"] not in _allowed_passthrough_names(seed["caller_id"])
     with _upstream() as upstream:
-        assert _forward(seed, principal) == "ok"
+        assert _forward(seed, principal).content[0].text == "ok"
     assert upstream.await_args.kwargs["caller_user_id"] == seed["owner_id"]
     assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
 
 
 def test_agent_session_tools_list_filter_uses_the_principal(seeded_app, monkeypatch):
-    from app.api.mcp.tools_generator import install_grant_filtered_list_tools, register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough
 
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
-    mcp = FastMCP("t")
-    names = register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
-    filtered = install_grant_filtered_list_tools(
+    mcp = MCPServer("t")
+    filtered = install_passthrough(
         mcp,
         caller_id_fn=ms._current_caller_id,
-        passthrough_names=names,
         caller_agent_fn=ms._current_caller_agent_id,
         passthrough_caller_fn=ms._current_passthrough_caller,
     )
@@ -199,14 +197,6 @@ def test_agent_session_of_a_deactivated_owner_resolves_no_caller(seeded_app, mon
     assert ms._current_passthrough_caller() is None
 
 
-def test_plain_session_token_resolves_to_the_user_id(monkeypatch):
-    from app.auth.jwt import create_access_token
-
-    monkeypatch.setattr(ms, "get_access_token", lambda: _Access(create_access_token("analyst1", "a@test.com")))
-
-    assert ms._current_passthrough_caller() == "analyst1"
-
-
 def test_missing_token_resolves_no_caller(monkeypatch):
     monkeypatch.setattr(ms, "get_access_token", lambda: None)
 
@@ -235,13 +225,13 @@ def test_a_disabled_source_is_not_listed_for_an_agent_session(seeded_app, monkey
 
 
 def test_agent_session_tool_calls_are_audited_under_the_agent_owner(seeded_app, monkeypatch):
-    from app.api.mcp.tools_generator import install_tool_call_audit, register_passthrough_tools
+    from app.api.mcp.tools_generator import install_passthrough, install_tool_call_audit
 
     seed = _seed(uuid.uuid4().hex[:8])
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
-    mcp = FastMCP("t")
-    register_passthrough_tools(mcp, caller_id_fn=ms._current_passthrough_caller)
+    mcp = MCPServer("t")
+    install_passthrough(mcp, caller_id_fn=ms._current_passthrough_caller)
     audited = install_tool_call_audit(mcp, caller_id_fn=ms._current_passthrough_caller)
 
     with _upstream(), patch("src.audit_helpers.log_safe") as log_safe:
@@ -265,11 +255,13 @@ def test_a_deactivated_account_loses_passthrough_tools_despite_a_live_token(seed
     upstream.assert_not_awaited()
 
 
-def test_shared_agent_hides_and_refuses_sources_that_use_the_owners_personal_login(seeded_app, monkeypatch):
+def test_shared_agent_hides_and_refuses_sources_kept_to_the_owner(seeded_app, monkeypatch):
+    import app.api.mcp_policy as policy
     from app.api.mcp.tools_generator import _allowed_passthrough_names, _forward_with_gates
 
     seed = _seed(uuid.uuid4().hex[:8])
     personal = _add_personal_login_tool(seed)
+    monkeypatch.setattr(policy, "agent_sign_in_modes", lambda agent_id: {personal["source_id"]: "owner_only"})
     _, token = _agent_session(seed)
     monkeypatch.setattr(ms, "get_access_token", lambda: _Access(token))
     principal = ms._current_passthrough_caller()
@@ -301,9 +293,12 @@ def test_owner_driving_their_own_narrowed_agent_keeps_personal_login_sources(see
     assert personal["exposed"] in _allowed_passthrough_names(principal)
 
 
-def test_rest_passthrough_applies_the_same_personal_login_gate_to_a_shared_agent(seeded_app):
+def test_rest_passthrough_applies_the_same_personal_login_gate_to_a_shared_agent(seeded_app, monkeypatch):
+    import app.api.mcp_policy as policy
+
     seed = _seed(uuid.uuid4().hex[:8])
     personal = _add_personal_login_tool(seed)
+    monkeypatch.setattr(policy, "agent_sign_in_modes", lambda agent_id: {personal["source_id"]: "owner_only"})
     _, token = _agent_session(seed)
     client = seeded_app["client"]
     hdr = {"Authorization": f"Bearer {token}"}
@@ -373,7 +368,7 @@ def test_shared_agent_keeps_a_personal_login_source_it_holds_its_own_credential_
                 source=source, original_name="read", arguments={}, caller=principal, tool_id=personal["tool_id"]
             )
         )
-    assert result == "ok"
+    assert result.content[0].text == "ok"
     assert upstream.await_args.kwargs["caller_agent_id"] == agent_id
 
     client = seeded_app["client"]

@@ -34,8 +34,8 @@ import logging
 import re
 import secrets
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse, urlunparse
+from typing import Any, Dict, List, Optional, Sequence
+from urllib.parse import quote, quote_plus, urlparse, urlunparse
 
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
@@ -76,6 +76,10 @@ _CLIENT_AUTH_REJECTED = "invalid_client"
 class OAuthDiscoveryError(Exception):
     """Raised when RFC 9728 / RFC 8414 discovery or RFC 7591 registration
     cannot produce a usable client registration."""
+
+
+class ManualClientRequired(OAuthDiscoveryError):
+    pass
 
 
 class OAuthTokenError(Exception):
@@ -377,7 +381,7 @@ def _choose_token_endpoint_auth_method(as_metadata: Dict[str, Any]) -> str:
     for method in ("client_secret_basic", "client_secret_post", "none"):
         if method in supported:
             return method
-    raise OAuthDiscoveryError(
+    raise ManualClientRequired(
         "authorization server supports only these client-auth methods at the token endpoint: "
         f"{supported!r}; Agnes implements 'client_secret_basic', 'client_secret_post' and 'none'. "
         "Configure the client manually via PUT …/oauth/client if the server offers another "
@@ -404,7 +408,7 @@ async def register_dynamic_client(
     require_https_endpoints(as_metadata)
     registration_endpoint = as_metadata.get("registration_endpoint")
     if not registration_endpoint:
-        raise OAuthDiscoveryError(
+        raise ManualClientRequired(
             "authorization server has no 'registration_endpoint' — dynamic "
             "registration is unsupported; use PUT …/oauth/client to configure "
             "a manually-provisioned client instead"
@@ -441,7 +445,7 @@ async def register_dynamic_client(
     # the one path that check cannot see (Devin Review on #1124).
     granted_auth_method = body.get("token_endpoint_auth_method")
     if granted_auth_method and granted_auth_method not in _IMPLEMENTED_AUTH_METHODS:
-        raise OAuthDiscoveryError(
+        raise ManualClientRequired(
             f"authorization server registered the client with token_endpoint_auth_method="
             f"{granted_auth_method!r}; Agnes implements "
             f"{', '.join(repr(m) for m in _IMPLEMENTED_AUTH_METHODS)}. "
@@ -460,7 +464,7 @@ async def register_dynamic_client(
     effective_auth_method = granted_auth_method or auth_method
     client_secret = body.get("client_secret")
     if effective_auth_method in _CONFIDENTIAL_AUTH_METHODS and not client_secret:
-        raise OAuthDiscoveryError(
+        raise ManualClientRequired(
             f"authorization server registered the client for {effective_auth_method!r} but issued "
             "no client_secret, so no client authentication could ever be sent. Configure the "
             "client manually via PUT …/oauth/client, or use an authorization server that "
@@ -555,36 +559,34 @@ class TokenSet:
     refresh_token: Optional[str]
     expires_in: Optional[int]  # seconds; caller converts to an absolute expires_at
     scopes: Optional[str]
+    id_token: Optional[str] = None
+
+
+def _scrub(text: str, redact: Sequence[Optional[str]]) -> str:
+    for secret in redact:
+        if secret:
+            text = text.replace(secret, "***")
+            for form in {quote(secret), quote(secret, safe=""), quote_plus(secret)} - {secret}:
+                text = re.sub(re.escape(form), "***", text, flags=re.IGNORECASE)
+    return text
 
 
 async def _raise_as_error(
-    resp: httpx.Response, *, action: str, redact: Optional[str] = None
+    resp: httpx.Response, *, action: str, redact: Sequence[Optional[str]] = ()
 ) -> None:
-    """Turn a non-200 token response into an ``OAuthTokenError``.
-
-    ``redact`` is scrubbed from the message before it is raised. It matters
-    because this detail comes from the authorization server and ends up in
-    logs and in an admin-facing error: while the client secret only ever
-    travelled in the ``Authorization`` header, no response body could contain
-    it, but ``client_secret_post`` puts it in the POST body — and a server
-    that echoes the submitted parameters into its error page (or into
-    ``error_description``) would hand the secret straight back to us to log.
-    Scrubbed BEFORE the 500-character cut, so a truncation cannot leave half
-    of one behind.
-    """
-    detail = ""
+    code = ""
+    desc = ""
     try:
         body = resp.json()
         if isinstance(body, dict):
-            err = body.get("error", "")
-            desc = body.get("error_description", "")
-            detail = f"{err}: {desc}" if desc else err
+            code = str(body.get("error", ""))
+            desc = str(body.get("error_description", ""))
     except ValueError:
         pass
-    if not detail:
-        detail = resp.text
-    if redact:
-        detail = detail.replace(redact, "***")
+    if code:
+        detail = f"{code}: {_scrub(desc, redact)}" if desc else code
+    else:
+        detail = _scrub(resp.text, redact)
     raise OAuthTokenError(f"{action} failed (HTTP {resp.status_code}): {detail[:500]}")
 
 
@@ -615,11 +617,13 @@ def _token_set_from_response(body: Dict[str, Any]) -> TokenSet:
     if not access_token:
         raise OAuthTokenError("token response carries no 'access_token'")
     scope = body.get("scope")
+    id_token = body.get("id_token")
     return TokenSet(
         access_token=access_token,
         refresh_token=body.get("refresh_token"),
         expires_in=_coerce_expires_in(body.get("expires_in")),
         scopes=scope if isinstance(scope, str) else None,
+        id_token=id_token if isinstance(id_token, str) else None,
     )
 
 
@@ -667,17 +671,18 @@ async def _post_token_request(
     Redirects are never followed (an AS redirecting a token response is
     never legitimate).
     """
-    attempts: List[Dict[str, Any]] = [{"auth": (client_id, client_secret)} if client_secret else {}]
+    attempts: List[Dict[str, Any]] = [{"data": data}]
     if client_secret:
-        attempts.append({"form": {"client_secret": client_secret}})
+        attempts = [
+            {"auth": (client_id, client_secret), "data": {k: v for k, v in data.items() if k != "client_id"}},
+            {"data": {**data, "client_secret": client_secret}},
+        ]
 
     resp: Optional[httpx.Response] = None
     for index, style in enumerate(attempts):
-        body_params = {**data, **style.pop("form", {})}
         try:
             resp = await client.post(
                 token_endpoint,
-                data=body_params,
                 follow_redirects=False,
                 **style,
             )
@@ -692,7 +697,16 @@ async def _post_token_request(
                 action,
             )
             continue
-        await _raise_as_error(resp, action=action, redact=client_secret)
+        await _raise_as_error(
+            resp,
+            action=action,
+            redact=(
+                client_secret,
+                data.get("code"),
+                data.get("code_verifier"),
+                data.get("refresh_token"),
+            ),
+        )
 
     assert resp is not None  # every loop path either breaks, continues or raises
     try:

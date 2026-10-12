@@ -48,11 +48,6 @@
   flex: 0 0 auto;
 }
 
-/* ── header ──────────────────────────────────────────────────────────────
- * Same surface as the data-app preview pane's head, so the two right-hand
- * panes read as one family. The page's legacy stylesheet styles bare `header`
- * (wrap, 24px margin, and a column layout under 600px) — pin every property
- * it sets. */
 [data-agnes-island='deck-preview'] .deck-pane__head {
   display: flex;
   flex-direction: row;
@@ -169,7 +164,7 @@
   transition: background-color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 [data-agnes-island='deck-preview'] .deck-pane__button:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 [data-agnes-island='deck-preview'] .deck-pane__button--primary {
   border-color: var(--ds-primary);
@@ -196,7 +191,7 @@
     color var(--ds-motion-fast) var(--ds-ease-standard);
 }
 [data-agnes-island='deck-preview'] .deck-pane__icon:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
   color: var(--ds-text-primary);
 }
 [data-agnes-island='deck-preview'] .deck-pane__icon[aria-pressed='true'] {
@@ -284,7 +279,7 @@
   opacity: 1;
 }
 [data-agnes-island='deck-preview'] .deck-pane__page:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 [data-agnes-island='deck-preview'] .deck-pane__page:disabled {
   visibility: hidden;
@@ -397,7 +392,7 @@
   text-decoration: none;
 }
 [data-agnes-island='deck-preview'] .deck-pane__more a:hover {
-  background: var(--ds-surface-sunken);
+  background: var(--ds-state-hover);
 }
 [data-agnes-island='deck-preview'] .deck-pane__more strong {
   color: var(--ds-text-primary);

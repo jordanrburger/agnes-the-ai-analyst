@@ -108,6 +108,7 @@ export async function assertLanded(
   phase: LandingPhase = 'on load',
 ): Promise<void> {
   const url = new URL(page.url())
+  const target = gateUrl(requested)
   expect(
     url.pathname,
     `${requested} redirected to the login page ${phase} — is LOCAL_DEV_MODE=1 set on the server?`,
@@ -118,8 +119,25 @@ export async function assertLanded(
       : 'a script on the page redirected after the page had already landed, so the capture and the axe audit ' +
         'would both be of that page under this route\'s name — fix the route, or give it a "skip" with a reason in pages.json'
   expect(url.pathname, `${requested} redirected to ${url.pathname} ${phase} — ${remedy}`).toBe(
-    requested,
+    target.pathname,
   )
+  for (const name of new Set(target.searchParams.keys())) {
+    const sorted = (values: string[]) => [...values].sort()
+    expect(
+      sorted(url.searchParams.getAll(name)),
+      `${requested} lost or changed its query parameter ${name} ${phase} — ${remedy}`,
+    ).toEqual(sorted(target.searchParams.getAll(name)))
+  }
+}
+
+const GATE_ORIGIN = 'http://gate.invalid'
+
+export function gateUrl(path: string): URL {
+  const url = new URL(path, GATE_ORIGIN)
+  if (url.origin !== GATE_ORIGIN || !path.startsWith('/')) {
+    throw new Error(`${path} is not a path on the gate server — a seed returns a path, never a URL`)
+  }
+  return url
 }
 
 /** Wait for the page's own fetches to finish, fonts, an optional page-specific selector, then a
@@ -303,7 +321,7 @@ export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest):
   }
   const out = await mod.seed(page)
   const path = out?.path ?? entry.path
-  if (!matchesTemplate(entry.path, path)) {
+  if (!matchesTemplate(entry.path, gateUrl(path).pathname)) {
     throw new Error(`seed ${entry.seed} returned ${path}, which does not match ${entry.path}`)
   }
   seededPath.set(page, path)
@@ -347,26 +365,18 @@ export async function assertNotANotice(
   ).toEqual([])
 }
 
-/** Fail when a React route's mount is still empty once the page has settled.
- *
- *  The shell renders `<div id="agnes-spa"></div>` and the bundle fills it. Every way the bundle
- *  can fail to run — a manifest entry pointing at a script that 404s, a module that throws before
- *  it mounts — leaves that div exactly as the server sent it, and nothing else about the page
- *  looks wrong: the status is 200, the path is the requested one, and neither notice element is
- *  present (the shell's own needs a MISSING manifest, the router's needs the router to be
- *  running). An empty shell screenshots identically twice and gives axe nothing to find, so both
- *  gates would go green over a route that renders no page at all — the exact failure
- *  `assertNotANotice` exists to catch, by the one route it cannot see. A Jinja page has no mount
- *  and is not asked for one. */
 export async function assertSpaMounted(page: Page, requested: string): Promise<void> {
   const mount = page.locator('#agnes-spa')
   if ((await mount.count()) === 0) return
   expect(
-    await mount.evaluate((el) => el.childElementCount),
-    `${requested}: the SPA mount #agnes-spa is still empty after settling — the bundle never ` +
-      'rendered into it (a script the manifest names that the server does not serve, or one that ' +
-      'threw on the way to mounting). Run `pnpm --dir web build` and check the browser console.',
-  ).toBeGreaterThan(0)
+    await mount.evaluate(
+      (el) => el.childElementCount > 0 && !el.querySelector(':scope > [data-page-skeleton]'),
+    ),
+    `${requested}: the SPA mount #agnes-spa is still empty or still the page skeleton after ` +
+      'settling — the bundle never rendered into it (a script the manifest names that the server ' +
+      'does not serve, or one that threw on the way to mounting). Run `pnpm --dir web build` and ' +
+      'check the browser console.',
+  ).toBe(true)
 }
 
 /** Navigate, settle, and prove the landing a SECOND time — the entry point both gates use.

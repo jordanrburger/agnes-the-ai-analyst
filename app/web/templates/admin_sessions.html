@@ -1,7 +1,7 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Analyst sessions — Admin{% endblock %}
 
-{% set page_hero_eyebrow = "Activity Center" %}
+{% set page_hero_eyebrow = "Activity center" %}
 {% set page_hero_title = "Analyst sessions" %}
 {% set page_hero_plain = True %}
 {% set page_hero_subtitle = "Every collected JSONL across users plus a transcript viewer with next-error navigation." %}
@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <style>
 .obs-page { font: 14px/1.5 var(--font-sans, system-ui); color: var(--text-primary, #111827); }
-.obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px;
+.obs-topbar { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 24px;
   padding: 12px 0 20px; border-bottom: 1px solid var(--border, #e5e7eb); margin-bottom: 16px; }
 .obs-topbar-left { flex: 1; min-width: 0; }
 .obs-subtitle { margin: 0 0 10px; color: var(--text-secondary, #6b7280); font-size: 13px; max-width: 720px; }
@@ -69,10 +69,9 @@
 .obs-table-wrap { border: 1px solid var(--border, #e5e7eb); border-radius: 8px;
   overflow: hidden; background: var(--surface, #fff); }
 .obs-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.obs-table thead th { text-align: left; padding: 10px 12px; background: var(--border-light, #f3f4f6);
-  border-bottom: 1px solid var(--border, #e5e7eb); font-weight: 600;
-  color: var(--text-secondary, #6b7280); font-size: 11px;
-  text-transform: uppercase; letter-spacing: 0.4px; white-space: nowrap; }
+.obs-table thead th { text-align: left; padding: 10px 12px; background: var(--ds-surface);
+  border-bottom: 1px solid var(--border, #e5e7eb); font-weight: 500;
+  color: var(--text-secondary, #6b7280); font-size: 12px; white-space: nowrap; }
 .obs-table thead th button { background: none; border: 0; padding: 0; font: inherit; color: inherit;
   cursor: pointer; display: inline-flex; gap: 4px; text-transform: inherit; letter-spacing: inherit; }
 .obs-table thead th[aria-sort="ascending"] .obs-sort-arrow::before { content: "▲"; }
@@ -106,6 +105,11 @@
 .sx-annot-error { margin:0; font-size:12px; color:var(--ds-accent-danger-ink); }
 .sx-annot-actions { display:flex; gap:8px; align-items:center; }
 .sx-annot-spacer { flex:1; }
+.sx-src-chip { display:inline-block; padding:1px 6px; border-radius:4px; background:var(--ds-surface-dim);
+  color:var(--ds-text-secondary); font-size:11px; font-weight:500; white-space:nowrap; }
+.sx-src-chip.is-telemetry { background:var(--ds-accent-info-bg); color:var(--ds-accent-info-ink); }
+.sx-src-chip.is-claimed, .sx-src-chip.is-assigned, .sx-src-chip.is-unassigned {
+  background:var(--ds-accent-warn-bg); color:var(--ds-accent-warn-ink); }
 .sx-tagchip { display:inline-block; padding:1px 6px; margin:1px 2px 1px 0; border-radius:999px;
   font-size:11px; border:1px solid var(--ds-border); color:var(--ds-text-secondary); }
 .sx-review-btn { background:none; border:1px dashed var(--ds-border); border-radius:6px; cursor:pointer;
@@ -166,7 +170,7 @@ a.obs-outcome:hover { text-decoration: underline; }
 
   <header class="obs-topbar">
     <div class="obs-topbar-left">
-      <p class="obs-subtitle">All Claude Code and chat sessions across every user. Analysts can query their own via the <code>agnes_sessions</code> table (server-side, <code>agnes-usage</code> package). Click any row to read the full transcript; tick <b>Errors only</b> to surface sessions where tools failed.</p>
+      <p class="obs-subtitle">All coding-agent and chat sessions across every user. Analysts can query their own via the <code>agnes_sessions</code> table (server-side, <code>agnes-usage</code> package). Click any row to read the full transcript; tick <b>Errors only</b> to surface sessions where tools failed.</p>
       <div class="obs-narrative" id="sx-narrative">Loading…</div>
     </div>
     <div class="obs-topbar-right">
@@ -376,7 +380,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       <div class="sx-annot-actions">
         {{ ds.button('Remove annotation', variant='secondary', size='sm', type='button', id='sx-annot-remove') }}
         <span class="sx-annot-spacer"></span>
-        {{ ds.button('Cancel', variant='secondary', size='sm', type='button', id='sx-annot-cancel') }}
+        {{ ds.button('Cancel', variant='ghost', size='sm', type='button', id='sx-annot-cancel') }}
         {{ ds.button('Save', variant='primary', size='sm', type='button', id='sx-annot-save') }}
       </div>
     </form>
@@ -392,7 +396,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       <div class="sx-annot-actions">
         {{ ds.button('Delete this view', variant='secondary', size='sm', type='button', id='sx-view-delete') }}
         <span class="sx-annot-spacer"></span>
-        {{ ds.button('Cancel', variant='secondary', size='sm', type='button', id='sx-view-cancel') }}
+        {{ ds.button('Cancel', variant='ghost', size='sm', type='button', id='sx-view-cancel') }}
         {{ ds.button('Save', variant='primary', size='sm', type='button', id='sx-view-confirm') }}
       </div>
     </form>
@@ -403,7 +407,7 @@ remain in the table above either way.">Failing tools in this window</h3>
     <table class="obs-table" id="sx-table">
       <thead id="sx-thead"></thead>
       <tbody id="sx-rows">
-        <tr><td colspan="9" class="obs-empty">Loading…</td></tr>
+        <tr><td colspan="10" class="obs-empty">Loading…</td></tr>
       </tbody>
     </table>
     <div class="obs-table-footer">
@@ -439,7 +443,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       // else, and every loader below swallows its error — so one bad link
       // used to leave the page on "Loading…" for good. Same treatment the
       // anchor gets two lines down.
-      source:      ['chat', 'cli'].includes(p.get('source')) ? p.get('source') : '',
+      source:      ['chat', 'cli', 'upload', 'telemetry'].includes(p.get('source')) ? p.get('source') : '',
       outcome:     ['succeeded', 'failed', 'unknown'].includes(p.get('outcome')) ? p.get('outcome') : '',
       // Whitelisted for the same reason as `source` above: a link carrying
       // an unknown value must not turn the page into a 422 it swallows.
@@ -719,7 +723,22 @@ remain in the table above either way.">Failing tools in this window</h3>
   }
   //  The stored value is the file-shape discriminator; these are what an
   //  operator calls the two surfaces.
-  const SOURCE_LABELS = { chat: 'Web chat', cli: 'Claude Code' };
+  const SOURCE_LABELS = { chat: 'Web chat', cli: 'All coding clients', upload: 'Uploaded', telemetry: 'Telemetry', 'telemetry+upload': 'Uploaded + telemetry' };
+  const IDENTITY_LABELS = { claimed: 'Claimed', assigned: 'Assigned', unassigned: 'Unassigned' };
+  const IDENTITY_TITLES = {
+    claimed: 'Attributed on the client’s word (a shared token naming an e-mail), not the person’s own token.',
+    assigned: 'An admin assigned this client identity to the account.',
+    unassigned: 'No account yet. Assign the client identity; until then the session counts toward no user.',
+  };
+  function sourceCell(r) {
+    const label = (SOURCE_LABELS[r.source] || r.source || '—') + (r.client === 'codex' ? ' · Codex' : '');
+    const chip = '<span class="sx-src-chip' + (String(r.source || '').startsWith('telemetry') ? ' is-telemetry' : '') + '">'
+      + escapeHtml(label) + '</span>';
+    if (!r.identity || r.identity === 'verified') return chip;
+    return chip + ' <span class="sx-src-chip is-' + escapeHtml(r.identity) + '" title="'
+      + escapeHtml(IDENTITY_TITLES[r.identity] || '') + '">'
+      + escapeHtml(IDENTITY_LABELS[r.identity] || r.identity) + '</span>';
+  }
   //  Mirrors the endpoint's own `q` minimum (`min_length=2`). Below it the
   //  page must not call /search at all: the API answers 422 and the debounce
   //  fires on the first keystroke.
@@ -1125,6 +1144,7 @@ remain in the table above either way.">Failing tools in this window</h3>
       '<tr>' +
       '<th data-sort="started_at"><button type="button">When <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="username"><button type="button">User <span class="obs-sort-arrow"></span></button></th>' +
+      '<th>Source</th>' +
       '<th data-sort="active_seconds" class="obs-num"><button type="button">Active <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_calls" class="obs-num"><button type="button">Tool calls <span class="obs-sort-arrow"></span></button></th>' +
       '<th data-sort="tool_errors" class="obs-num"><button type="button">Errors <span class="obs-sort-arrow"></span></button></th>' +
@@ -1237,10 +1257,14 @@ remain in the table above either way.">Failing tools in this window</h3>
             fmtN(Number(r.output_tokens) || 0) + ' out',
             fmtN(Number(r.cache_read_tokens) || 0) + ' cache read',
             fmtN(Number(r.cache_creation_tokens) || 0) + ' cache write',
-          ].join(' · ') + '"';
+            r.subagent_tokens != null
+              ? fmtN(r.subagent_tokens) + ' by subagents'
+              : (r.source === 'upload' && r.client !== 'codex' ? 'does not include subagent calls' : null),
+          ].filter(Boolean).join(' · ') + '"';
       tr.innerHTML =
         '<td' + whenTitle + '>' + escapeHtml(fmtTime(r.started_at)) + idHint + '</td>' +
-        '<td>' + escapeHtml(r.username || '—') + '</td>' +
+        '<td>' + escapeHtml(r.username || (r.identity === 'unassigned' ? 'Unassigned' : '—')) + '</td>' +
+        '<td>' + sourceCell(r) + '</td>' +
         '<td class="obs-num">' + escapeHtml(fmtDuration(r.active_seconds)) + '</td>' +
         '<td class="obs-num" title="' + callsTitle + '">' + fmtN(callsTotal) + '</td>' +
         '<td class="obs-num">' + errCell + '</td>' +
@@ -1288,7 +1312,7 @@ remain in the table above either way.">Failing tools in this window</h3>
   // Each area owns its own failure. One shared handler had a successful KPI
   // load overwrite the table's error line with a confident summary sentence
   // while the table underneath said it had loaded nothing.
-  function colSpan() { return 9 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0); }
+  function colSpan() { return 10 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0); }
   function renderTableError() {
     tbody.innerHTML = '<tr><td colspan="' + colSpan() + '" class="obs-empty">'
       + 'Could not load these sessions. Check the filters in the URL, or reload.'

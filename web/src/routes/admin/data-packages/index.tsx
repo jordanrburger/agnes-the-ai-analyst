@@ -1,43 +1,110 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { sectionTabsFor } from '../../../bootstrap'
-import { IndexPage, IndexSection, Note, SectionTabs, type FacetSelection } from '../../../patterns'
+import {
+  GROUP_BY_KIND,
+  GROUP_BY_NONE,
+  IndexPage,
+  IndexSection,
+  Note,
+  SectionTabs,
+  flatList,
+  sharedSection,
+  type FacetSelection,
+} from '../../../patterns'
 import { overviewApi } from '../../../features/data-packages-index/api'
 import {
   DOMAIN_COLUMNS,
   DOMAIN_FACETS,
-  matchesDomain,
-  matchesPackage,
+  domainSearchText,
+  FLAT_COLUMNS,
+  FLAT_GROUPINGS,
+  FLAT_ORDERINGS,
+  flatDomain,
+  flatPackage,
+  flatRowActions,
+  type FlatEntry,
+  packageSearchText,
   PACKAGE_ACTIONS_COLUMN,
   PACKAGE_COLUMNS,
   PACKAGE_FACETS,
   packageRowActions,
 } from '../../../features/data-packages-index/columns'
 
-export const Route = createFileRoute('/admin/data-packages/')({ component: DataPackagesIndexRoute })
+const FACET_KEYS = ['shared', 'contents', 'tier', 'cat'] as const
+type FacetKey = (typeof FACET_KEYS)[number]
 
-/** The section head's readout, `.apg-sechead__count`: "{n} package(s)", as the
-    template pluralises it (`admin_data_packages.html` lines 128, 316). Unlike
-    the toolbar count it always reads the unfiltered total, and while loading
-    it reads "0 <noun>s" — the head renders before the list ever does. */
-function headCount(n: number, noun: string): string {
-  return `${n} ${noun}${n === 1 ? '' : 's'}`
+type DataPackagesSearch = { group?: string; order?: string; q?: string } & Partial<
+  Record<FacetKey, string>
+>
+
+const nonEmpty = (raw: unknown) => (typeof raw === 'string' && raw !== '' ? raw : undefined)
+
+const GROUPS = new Set([GROUP_BY_KIND, GROUP_BY_NONE, ...FLAT_GROUPINGS.map((g) => g.id)])
+const ORDERS = new Set(FLAT_ORDERINGS.map((o) => o.id))
+
+function validateSearch(raw: Record<string, unknown>): DataPackagesSearch {
+  const out: DataPackagesSearch = {}
+  for (const key of ['q', ...FACET_KEYS] as const) {
+    const value = nonEmpty(raw[key])
+    if (value !== undefined) out[key] = value
+  }
+  const group = nonEmpty(raw.group)
+  out.group = group !== undefined && GROUPS.has(group) ? group : undefined
+  const order = nonEmpty(raw.order)
+  out.order = order !== undefined && ORDERS.has(order) ? order : undefined
+  return out
 }
 
-// The React twin of admin_data_packages.html, which keeps serving at
-// /_legacy/admin/data-packages for comparison. One IndexPage in
-// `sections` mode: Data Packages and Memory Domains, each its own IndexSection,
-// with the "tables outside a package" strip above both, exactly as the Jinja
-// page's `.apg-strip--warn`.
+const joinValues = (values: readonly string[]) =>
+  values.length > 0
+    ? values.map((v) => v.replace(/\\/g, '\\\\').replace(/,/g, '\\,')).join(',')
+    : undefined
+
+function splitValues(raw: string): string[] {
+  const out: string[] = []
+  let current = ''
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (ch === '\\' && i + 1 < raw.length) current += raw[++i]
+    else if (ch === ',') {
+      out.push(current)
+      current = ''
+    } else current += ch
+  }
+  out.push(current)
+  return out.filter((v) => v !== '')
+}
+
+function selectionOf(search: DataPackagesSearch): FacetSelection {
+  const sel: Record<string, string[]> = {}
+  for (const key of FACET_KEYS) {
+    const raw = search[key]
+    if (raw) sel[key] = splitValues(raw)
+  }
+  return sel
+}
+
+export const Route = createFileRoute('/admin/data-packages/')({
+  validateSearch,
+  component: DataPackagesIndexRoute,
+})
+
 function DataPackagesIndexRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => overviewApi(api), [api])
   const q = useQuery({ queryKey: ['data-packages-overview'], queryFn: () => client.get() })
-  const [pkgTerm, setPkgTerm] = useState('')
-  const [pkgSel, setPkgSel] = useState<FacetSelection>({})
-  const [domTerm, setDomTerm] = useState('')
-  const [domSel, setDomSel] = useState<FacetSelection>({})
+  const navigate = Route.useNavigate()
+  const search = Route.useSearch()
+  const { group, order } = search
+  const setDisplay = (next: DataPackagesSearch) =>
+    void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true })
+  const term = search.q ?? ''
+  const setTerm = (q: string) => setDisplay({ q: q === '' ? undefined : q })
+  const selection = useMemo(() => selectionOf(search), [search])
+  const setSelection = (next: FacetSelection) =>
+    setDisplay(Object.fromEntries(FACET_KEYS.map((k) => [k, joinValues(next[k] ?? [])])))
 
   const packagesQuery = {
     data: q.data?.packages,
@@ -68,9 +135,8 @@ function DataPackagesIndexRoute() {
           <Note
             tone="warn"
             action={{
-              label: 'Assign these tables →',
+              label: 'Assign these tables',
               href: '/admin/tables?unpackaged=1',
-              variant: 'primary',
             }}
           >
             <strong>
@@ -82,57 +148,100 @@ function DataPackagesIndexRoute() {
         )
       }
       tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/data-packages')} />}
+      primaryAction={{
+        label: 'New',
+        menu: [
+          { label: 'New package', href: '/admin/data-packages/new?from=admin' },
+          {
+            label: 'New memory domain',
+            href: '/admin/corporate-memory',
+            hint: 'Opens Corporate memory, where memory domains are created',
+          },
+        ],
+      }}
+      secondaryAction={{
+        label: 'Suggest packages by bucket',
+        href: '/admin/tables?group_by_bucket=1',
+        hint: 'Create one package per distinct bucket and assign its tables',
+      }}
+      sharedToolbar={{
+        search: {
+          label: 'Search data packages and memory domains',
+          placeholder: 'Search packages and memory domains…',
+          value: term,
+          onChange: setTerm,
+        },
+        facets: {
+          label: 'Filter data packages and memory domains',
+          selection,
+          onChange: setSelection,
+        },
+        flat: flatList<FlatEntry>({
+          columns: FLAT_COLUMNS,
+          rowKey: (e) => e.id,
+          rowActions: flatRowActions,
+          pinnedActions: true,
+          actionsColumn: PACKAGE_ACTIONS_COLUMN,
+          tableExtraClassName: 'adp-table',
+          groupings: FLAT_GROUPINGS,
+          orderings: FLAT_ORDERINGS,
+          messages: {
+            loading: 'Loading data packages and memory domains…',
+            empty: 'No data packages or memory domains yet.',
+            nothingFound: 'Nothing matches your search or filters.',
+            failed,
+          },
+          grouping: group ?? 'kind',
+          onGroupingChange: (next) => setDisplay({ group: next === 'kind' ? undefined : next }),
+          ordering: order ?? FLAT_ORDERINGS[0]?.id,
+          onOrderingChange: (next) =>
+            setDisplay({ order: next === FLAT_ORDERINGS[0]?.id ? undefined : next }),
+        }),
+        sections: [
+          sharedSection({
+            id: 'packages',
+            name: 'Data packages',
+            noun: 'data package',
+            rows: q.data?.packages,
+            isPending: q.isPending,
+            isError: q.isError,
+            toFlat: flatPackage,
+            facets: PACKAGE_FACETS,
+            searchText: packageSearchText,
+          }),
+          sharedSection({
+            id: 'domains',
+            name: 'Memory domains',
+            noun: 'memory domain',
+            rows: q.data?.domains,
+            isPending: q.isPending,
+            isError: q.isError,
+            toFlat: flatDomain,
+            facets: DOMAIN_FACETS,
+            searchText: domainSearchText,
+          }),
+        ],
+      }}
       sections={
         <>
           <IndexSection
-            title="Data Packages"
-            meta={headCount(q.data?.packages.length ?? 0, 'package')}
-            actions={
-              <>
-                <a
-                  className="btn btn-secondary btn-sm"
-                  href="/admin/tables?group_by_bucket=1"
-                  title="Create one package per distinct bucket and assign its tables"
-                >
-                  Suggest packages by bucket
-                </a>
-                <a className="btn btn-primary btn-sm" href="/admin/data-packages/new?from=admin">
-                  + New package
-                </a>
-              </>
-            }
+            title="Data packages"
+            sectionId="packages"
             className="adp-section"
             query={packagesQuery}
-            toolbarLabel="Search and filter data packages"
-            search={{
-              label: 'Search data packages',
-              placeholder: 'Search packages…',
-              value: pkgTerm,
-              onChange: setPkgTerm,
-              matches: matchesPackage,
-            }}
-            facets={{
-              label: 'Filter data packages',
-              list: PACKAGE_FACETS,
-              selection: pkgSel,
-              onChange: setPkgSel,
-            }}
-            count={{ noun: 'package' }}
             empty={
               <div className="empty-state">
-                <h3>No Data Packages yet</h3>
+                <h3>No data packages yet</h3>
                 <p>
                   A package is the unit an analyst receives — group related tables, share the
                   package with a team, and it lands in their workspace.
                 </p>
-                <p>
-                  <a className="btn btn-primary btn-sm" href="/admin/data-packages/new?from=admin">
-                    Create the first one
-                  </a>
-                </p>
+                <p>Create one with New at the top of the page.</p>
               </div>
             }
-            nothingFound={<div className="adp-noresults">No packages match these filters.</div>}
+            nothingFound={
+              <div className="adp-noresults">No data packages match your search or filters.</div>
+            }
             body={{
               columns: PACKAGE_COLUMNS,
               rowKey: (r) => r.id,
@@ -144,35 +253,20 @@ function DataPackagesIndexRoute() {
             }}
           />
           <IndexSection
-            title="Memory Domains"
-            meta={headCount(q.data?.domains.length ?? 0, 'domain')}
+            title="Memory domains"
+            sectionId="domains"
             className="adp-section"
             query={domainsQuery}
-            toolbarLabel="Search and filter memory domains"
-            search={{
-              label: 'Search memory domains',
-              placeholder: 'Search memory domains…',
-              value: domTerm,
-              onChange: setDomTerm,
-              matches: matchesDomain,
-            }}
-            facets={{
-              label: 'Filter memory domains',
-              list: DOMAIN_FACETS,
-              selection: domSel,
-              onChange: setDomSel,
-            }}
-            count={{ noun: 'domain' }}
             empty={
               <div className="empty-state">
-                <h3>No Memory Domains yet</h3>
+                <h3>No memory domains yet</h3>
                 <p>
-                  Create one from <a href="/admin/corporate-memory">/admin/corporate-memory</a>.
+                  Create one in <a href="/admin/corporate-memory">Corporate memory</a>.
                 </p>
               </div>
             }
             nothingFound={
-              <div className="adp-noresults">No memory domains match these filters.</div>
+              <div className="adp-noresults">No memory domains match your search or filters.</div>
             }
             body={{
               columns: DOMAIN_COLUMNS,

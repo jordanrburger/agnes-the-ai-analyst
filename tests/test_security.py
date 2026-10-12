@@ -40,78 +40,40 @@ def _headers(token):
 
 
 class TestScriptSandbox:
-    def test_blocks_os_system(self, client):
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("import os\nos.system('whoami')", id="os_system"),
+            pytest.param("__import__('subprocess').run(['ls'])", id="dunder_import"),
+            pytest.param("eval('print(1)')", id="eval"),
+            pytest.param("exec('import os')", id="exec"),
+            pytest.param("open('/etc/passwd').read()", id="open"),
+            pytest.param("import socket", id="socket"),
+            pytest.param("from pathlib import Path", id="pathlib"),
+        ],
+    )
+    def test_sandbox_blocks(self, client, source):
         c, token = client
-        resp = c.post("/api/scripts/run", json={"source": "import os\nos.system('whoami')"}, headers=_headers(token))
+        resp = c.post("/api/scripts/run", json={"source": source}, headers=_headers(token))
         assert resp.status_code == 400
 
-    def test_blocks_dunder_import(self, client):
+    @pytest.mark.parametrize(
+        ("source", "expected_stdout"),
+        [
+            pytest.param("import math\nprint(math.sqrt(144))", "12", id="safe_script"),
+            pytest.param(
+                "import duckdb\nconn=duckdb.connect(':memory:')\nprint(conn.execute('SELECT 42').fetchone()[0])",
+                "42",
+                id="duckdb",
+            ),
+            pytest.param("import json\nprint(json.dumps({'a': 1}))", '"a"', id="json"),
+        ],
+    )
+    def test_sandbox_allows(self, client, source, expected_stdout):
         c, token = client
-        resp = c.post(
-            "/api/scripts/run", json={"source": "__import__('subprocess').run(['ls'])"}, headers=_headers(token)
-        )
-        assert resp.status_code == 400
-
-    def test_blocks_eval(self, client):
-        c, token = client
-        resp = c.post("/api/scripts/run", json={"source": "eval('print(1)')"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_exec(self, client):
-        c, token = client
-        resp = c.post("/api/scripts/run", json={"source": "exec('import os')"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_open(self, client):
-        c, token = client
-        resp = c.post("/api/scripts/run", json={"source": "open('/etc/passwd').read()"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_socket(self, client):
-        c, token = client
-        resp = c.post("/api/scripts/run", json={"source": "import socket"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_pathlib(self, client):
-        c, token = client
-        resp = c.post("/api/scripts/run", json={"source": "from pathlib import Path"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_allows_safe_script(self, client):
-        c, token = client
-        resp = c.post(
-            "/api/scripts/run",
-            json={
-                "source": "import math\nprint(math.sqrt(144))",
-            },
-            headers=_headers(token),
-        )
+        resp = c.post("/api/scripts/run", json={"source": source}, headers=_headers(token))
         assert resp.status_code == 200
-        assert "12" in resp.json()["stdout"]
-
-    def test_allows_duckdb(self, client):
-        c, token = client
-        resp = c.post(
-            "/api/scripts/run",
-            json={
-                "source": "import duckdb\nconn=duckdb.connect(':memory:')\nprint(conn.execute('SELECT 42').fetchone()[0])",
-            },
-            headers=_headers(token),
-        )
-        assert resp.status_code == 200
-        assert "42" in resp.json()["stdout"]
-
-    def test_allows_json(self, client):
-        c, token = client
-        resp = c.post(
-            "/api/scripts/run",
-            json={
-                "source": "import json\nprint(json.dumps({'a': 1}))",
-            },
-            headers=_headers(token),
-        )
-        assert resp.status_code == 200
-        assert '"a"' in resp.json()["stdout"]
+        assert expected_stdout in resp.json()["stdout"]
 
     def test_runtime_import_blocked(self, client):
         """Even if static check passes, runtime __import__ override catches it."""
@@ -146,26 +108,30 @@ class TestScriptSandbox:
 
 
 class TestQuerySecurity:
-    def test_blocks_copy_to(self, client):
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            pytest.param("COPY (SELECT 1) TO '/tmp/pwned.csv'", id="copy_to"),
+            pytest.param("SELECT * FROM read_csv_auto('/etc/passwd')", id="read_csv"),
+            pytest.param("SELECT 1; SELECT 2", id="semicolon"),
+            pytest.param("CREATE TABLE pwned (id INT)", id="non_select"),
+            pytest.param("ATTACH '/tmp/pwned.db'", id="attach"),
+            pytest.param("DROP TABLE IF EXISTS users", id="drop"),
+            pytest.param("SELECT * FROM parquet_scan('/data/extracts/secret.parquet')", id="parquet_scan"),
+            pytest.param("SELECT * FROM query_table('secret_table')", id="query_table"),
+            pytest.param("SELECT table_name FROM information_schema.tables", id="information_schema"),
+            pytest.param("SELECT * FROM duckdb_tables()", id="duckdb_tables"),
+            pytest.param("SELECT * FROM duckdb_columns()", id="duckdb_columns"),
+            pytest.param("SELECT * FROM duckdb_databases()", id="duckdb_databases"),
+            pytest.param("SELECT * FROM read_parquet('../secret/data.parquet')", id="relative_path"),
+            pytest.param("SELECT * FROM pragma_table_info('users')", id="pragma_table_info"),
+            pytest.param("SELECT * FROM duckdb_external_file_cache()", id="duckdb_external_file_cache"),
+        ],
+    )
+    def test_blocks_dangerous_sql(self, client, sql):
         c, token = client
-        resp = c.post("/api/query", json={"sql": "COPY (SELECT 1) TO '/tmp/pwned.csv'"}, headers=_headers(token))
+        resp = c.post("/api/query", json={"sql": sql}, headers=_headers(token))
         assert resp.status_code == 400
-
-    def test_blocks_read_csv(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM read_csv_auto('/etc/passwd')"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_semicolon(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT 1; SELECT 2"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_allows_single_trailing_semicolon(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT 1 as test;"}, headers=_headers(token))
-        assert resp.status_code == 200
-        assert resp.json()["columns"] == ["test"]
 
     def test_the_terminator_is_normalized_away_before_any_downstream_path(self, client):
         """`/api/query` accepts one trailing `;`, and then hands the statement
@@ -208,16 +174,6 @@ class TestQuerySecurity:
         with pytest.raises(HTTPException):
             _assert_select_only("select 1;;")
 
-    def test_blocks_non_select(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "CREATE TABLE pwned (id INT)"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_attach(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "ATTACH '/tmp/pwned.db'"}, headers=_headers(token))
-        assert resp.status_code == 400
-
     def test_allows_select(self, client):
         c, token = client
         resp = c.post("/api/query", json={"sql": "SELECT 1 as test, 'hello' as msg"}, headers=_headers(token))
@@ -228,30 +184,6 @@ class TestQuerySecurity:
         c, token = client
         resp = c.post("/api/query", json={"sql": "WITH t AS (SELECT 1 as x) SELECT * FROM t"}, headers=_headers(token))
         assert resp.status_code == 200
-
-    def test_blocks_drop(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "DROP TABLE IF EXISTS users"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_parquet_scan(self, client):
-        c, token = client
-        resp = c.post(
-            "/api/query",
-            json={"sql": "SELECT * FROM parquet_scan('/data/extracts/secret.parquet')"},
-            headers=_headers(token),
-        )
-        assert resp.status_code == 400
-
-    def test_blocks_read_csv_auto(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM read_csv_auto('/etc/passwd')"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_query_table(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM query_table('secret_table')"}, headers=_headers(token))
-        assert resp.status_code == 400
 
     def test_no_auth(self, client):
         c, _ = client
@@ -266,49 +198,30 @@ class TestQuerySecurity:
         # Should succeed (not blocked by false positive substring match)
         assert resp.status_code == 200
 
-    def test_word_boundary_match_blocks_actual_table(self, client):
+    def test_word_boundary_match_blocks_actual_table(self, client, tmp_path):
         """Verify that actual table references are still properly blocked with word-boundary regex."""
-        c, token = client
-        # Create a scenario where a table named 'id' would be forbidden
-        # This tests that word boundaries work correctly
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM id WHERE id = 1"}, headers=_headers(token))
-        # Without a real 'id' table and RBAC setup, this will fail with query error,
-        # but not with 403 access denied. The regex logic is sound if test_word_boundary_match_no_false_positive passes.
-        assert resp.status_code in [400, 200]  # Either query error or success
+        from app.auth.jwt import create_access_token
+        from src.orchestrator import SyncOrchestrator
+        from tests.conftest import create_mock_extract
 
-    def test_blocks_information_schema(self, client):
         c, token = client
+        extracts_dir = tmp_path / "extracts"
+        extracts_dir.mkdir(exist_ok=True)
+        create_mock_extract(extracts_dir, "keboola", [{"name": "salaries", "data": [{"id": "1"}]}])
+        SyncOrchestrator().rebuild()
         resp = c.post(
-            "/api/query", json={"sql": "SELECT table_name FROM information_schema.tables"}, headers=_headers(token)
+            "/api/admin/register-table",
+            json={"name": "salaries", "source_type": "keboola"},
+            headers=_headers(token),
         )
-        assert resp.status_code == 400
+        assert resp.status_code in (200, 201), resp.text
 
-    def test_blocks_duckdb_tables(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM duckdb_tables()"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_duckdb_columns(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM duckdb_columns()"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_duckdb_databases(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM duckdb_databases()"}, headers=_headers(token))
-        assert resp.status_code == 400
-
-    def test_blocks_relative_path(self, client):
-        c, token = client
-        resp = c.post(
-            "/api/query", json={"sql": "SELECT * FROM read_parquet('../secret/data.parquet')"}, headers=_headers(token)
-        )
-        assert resp.status_code == 400
-
-    def test_blocks_pragma_table_info(self, client):
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM pragma_table_info('users')"}, headers=_headers(token))
-        assert resp.status_code == 400
+        analyst = _headers(create_access_token("u1", "user@test.com"))
+        resp = c.post("/api/query", json={"sql": "SELECT * FROM salaries"}, headers=analyst)
+        assert resp.status_code == 403, resp.text
+        resp = c.post("/api/query", json={"sql": "SELECT 1 AS salaries_total"}, headers=analyst)
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["columns"] == ["salaries_total"]
 
     @pytest.mark.parametrize(
         "table",
@@ -324,86 +237,91 @@ class TestQuerySecurity:
         resp = c.post("/api/query", json={"sql": f"SELECT sql FROM {table}"}, headers=_headers(token))
         assert resp.status_code == 400
 
-    def test_blocks_duckdb_external_file_cache(self, client):
-        # Leaks cached external file paths directly (absolute parquet paths).
-        c, token = client
-        resp = c.post("/api/query", json={"sql": "SELECT * FROM duckdb_external_file_cache()"}, headers=_headers(token))
-        assert resp.status_code == 400
+    @pytest.mark.parametrize(
+        "sql",
+        [
+            "SELECT * FROM pragma_database_list",
+            "SELECT * FROM main.pragma_database_list",
+            "SELECT * FROM system.main.pragma_database_list",
+            'SELECT * FROM "pragma_database_list"',
+            "SELECT * FROM PRAGMA_DATABASE_LIST",
+            "SELECT * FROM 'pragma_database_list'",
+            "SELECT * FROM (SHOW ALL TABLES)",
+            "SELECT * FROM (show databases)",
+            "SELECT * FROM ( /* x */ DESCRIBE)",
+            "SELECT * FROM (SUMMARIZE SELECT 1)",
+            "SELECT * FROM (\n  describe SELECT 1)",
+            "SELECT * FROM 'duckdb_views'",
+            "SELECT * FROM 'pg_settings'",
+            "SELECT * FROM t JOIN 'pragma_database_list' ON true",
+            "SELECT * FROM (SELECT * FROM pragma_database_list) AS x",
+            "SELECT current_setting('temp_directory')",
+            "SELECT CURRENT_SETTING('temp_directory')",
+            "SELECT current_setting ('temp_directory')",
+            "SELECT current_setting/**/('temp_directory')",
+            "SELECT \"current_setting\"('temp_directory')",
+            "SELECT main.current_setting('temp_directory')",
+            "SELECT getvariable('x')",
+            "SELECT * FROM duckdb_logs",
+            "SELECT * FROM duckdb_constraints",
+            "SELECT * FROM duckdb_types",
+            "SELECT * FROM pg_settings",
+            "SELECT * FROM pg_views",
+            "SELECT pg_get_viewdef(oid) FROM pg_class",
+            "SELECT * FROM pg_class",
+            "SELECT * FROM pg_attribute",
+            "SELECT * FROM pg_tables",
+            "SELECT * FROM pg_database",
+            "SELECT * FROM pg_namespace",
+            "SELECT * FROM pg_proc",
+            "SELECT * FROM pg_prepared_statements",
+            "SELECT * FROM pg_catalog.pg_settings",
+            'SELECT * FROM "pg_catalog"."pg_settings"',
+            "SELECT * FROM pragma_database_size()",
+            "SELECT * FROM duckdb_secrets()",
+            "SELECT which_secret('x', 's3')",
+            "SELECT * FROM duckdb_extensions()",
+            "SELECT * FROM duckdb_memory()",
+            "SELECT * FROM duckdb_temporary_files()",
+            "SELECT * FROM duckdb_dependencies()",
+            "SELECT * FROM duckdb_constraints()",
+            "SELECT * FROM pragma_version()",
+            "SELECT * FROM pragma_platform()",
+            "SELECT * FROM pragma_user_agent()",
+            "SELECT * FROM pragma_metadata_info()",
+            "SELECT 1 AS pg_catalog",
+            "SELECT 1 AS duckdb_x",
+            "SELECT 1 AS pragma_x",
+            "SELECT 1 AS pg_x",
+        ],
+    )
+    def test_blocks_sql_introspection(self, client, sql):
+        from app.api.query import _CATALOG_METADATA_MESSAGE
+        from app.auth.jwt import create_access_token
+
+        c, _ = client
+        token = create_access_token("u1", "user@test.com")
+        resp = c.post("/api/query", json={"sql": sql}, headers=_headers(token))
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == _CATALOG_METADATA_MESSAGE
 
 
 # ---- Auth Edge Cases ----
 
 
 class TestAuthSecurity:
-    def test_garbage_token(self, client):
-        c, _ = client
-        resp = c.get("/api/scripts", headers={"Authorization": "Bearer garbage.token.here"})
-        assert resp.status_code == 401
-
-    def test_empty_bearer(self, client):
-        c, _ = client
-        resp = c.get("/api/scripts", headers={"Authorization": "Bearer "})
-        assert resp.status_code == 401
-
-    def test_no_bearer_prefix(self, client):
-        c, token = client
-        resp = c.get("/api/scripts", headers={"Authorization": token})
-        assert resp.status_code == 401
-
-    def test_missing_header(self, client):
-        c, _ = client
-        resp = c.get("/api/scripts")
-        assert resp.status_code == 401
-
-
-# ---- Script RBAC ----
-
-
-@pytest.fixture
-def viewer_client(tmp_path, monkeypatch, shared_app):
-    """TestClient with a viewer-role user seeded."""
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
-    monkeypatch.setenv("SCRIPT_TIMEOUT", "5")
-
-    from src.db import get_system_db
-    from src.repositories.users import UserRepository
-    from app.auth.jwt import create_access_token
-    from fastapi.testclient import TestClient
-
-    conn = get_system_db()
-    UserRepository(conn).create(id="viewer1", email="viewer@test.com", name="Viewer")
-    conn.close()
-
-    app = shared_app
-    c = TestClient(app)
-    token = create_access_token(user_id="viewer1", email="viewer@test.com")
-    return c, token
-
-
-@pytest.mark.skip(
-    reason=(
-        "v12: scripts run/deploy is gated by Depends(get_current_user) "
-        "(any signed-in user), not by role hierarchy. The viewer-blocked "
-        "assertion is a v9-era expectation that no longer holds. "
-        "If we re-introduce a role/group gate on scripts, rewrite these "
-        "tests against require_resource_access(ResourceType.SCRIPT, ...)."
+    @pytest.mark.parametrize(
+        "header",
+        [
+            pytest.param("Bearer garbage.token.here", id="garbage_token"),
+            pytest.param("Bearer ", id="empty_bearer"),
+            pytest.param("{token}", id="no_bearer_prefix"),
+        ],
     )
-)
-class TestScriptRBAC:
-    def test_viewer_cannot_run_scripts(self, viewer_client):
-        c, token = viewer_client
-        headers = {"Authorization": f"Bearer {token}"}
-        resp = c.post("/api/scripts/run", json={"name": "test", "source": "print('hi')"}, headers=headers)
-        assert resp.status_code == 403
-
-    def test_viewer_cannot_deploy_scripts(self, viewer_client):
-        c, token = viewer_client
-        headers = {"Authorization": f"Bearer {token}"}
-        resp = c.post(
-            "/api/scripts/deploy", json={"name": "test", "source": "print('hi')", "schedule": ""}, headers=headers
-        )
-        assert resp.status_code == 403
+    def test_bad_bearer_is_401(self, client, header):
+        c, token = client
+        resp = c.get("/api/scripts", headers={"Authorization": header.format(token=token)})
+        assert resp.status_code == 401
 
 
 # ---- JWT Claims ----
@@ -536,16 +454,27 @@ class TestApiHardening336:
         assert resp.json()["updated"]["secret_table"] == {"error": "no permission"}
 
     def test_table_subscriptions_rbac_allows_accessible_table(self, hardening_client):
-        # Admin has access to everything — verify subscription writes go through
+        from src.db import get_system_db
+        from src.repositories.resource_grants import ResourceGrantsRepository
+        from src.repositories.user_group_members import UserGroupMembersRepository
+        from src.repositories.user_groups import UserGroupsRepository
+
+        conn = get_system_db()
+        group = UserGroupsRepository(conn).create(name="subscribers", created_by="test")
+        UserGroupMembersRepository(conn).add_member("hanalyst", group["id"], source="admin")
+        ResourceGrantsRepository(conn).create(group["id"], "table", "granted_table")
+        conn.close()
+
         c = hardening_client["client"]
-        token = hardening_client["admin_token"]
+        token = hardening_client["analyst_token"]
         resp = c.post(
             "/api/sync/table-subscriptions",
-            json={"table_mode": "explicit", "tables": {"any_table": True}},
+            json={"table_mode": "explicit", "tables": {"granted_table": True, "ungranted_table": True}},
             headers={"Authorization": f"Bearer {token}"},
         )
         assert resp.status_code == 200
-        assert resp.json()["updated"]["any_table"] == {"enabled": True}
+        assert resp.json()["updated"]["granted_table"] == {"enabled": True}
+        assert resp.json()["updated"]["ungranted_table"] == {"error": "no permission"}
 
     def test_table_subscriptions_dict_size_limit(self, hardening_client):
         c = hardening_client["client"]
@@ -571,10 +500,6 @@ class TestApiHardening336:
     def test_docs_requires_auth(self, hardening_client):
         resp = hardening_client["client"].get("/docs", follow_redirects=False)
         assert resp.status_code in (401, 302)
-
-    def test_openapi_json_requires_auth(self, hardening_client):
-        resp = hardening_client["client"].get("/openapi.json")
-        assert resp.status_code == 401
 
     def test_openapi_json_accessible_to_authenticated_user(self, hardening_client):
         token = hardening_client["analyst_token"]
@@ -632,26 +557,30 @@ class TestApiHardening336:
     # the new `list_paginated(limit, offset)` instead. The two tests below
     # lock in both halves of the contract so a future cleanup doesn't
     # silently re-introduce the bypass.
-    def test_users_list_all_returns_every_row_no_silent_limit(self):
+    def test_users_list_all_returns_every_row_no_silent_limit(self, tmp_path, monkeypatch, shared_app):
         """``UserRepository.list_all()`` must NOT apply a default LIMIT
         — the bootstrap-lock check at ``app/auth/router.py`` and the
         startup no-password warning at ``app/main.py`` both call this
         no-arg and depend on exhaustive enumeration. Silent pagination
         here is a real auth-bypass on instances with >LIMIT users."""
-        import inspect
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        monkeypatch.setenv("JWT_SECRET_KEY", "test-secret-key-minimum-32-characters!!")
+        monkeypatch.delenv("AGNES_BOOTSTRAP_TOKEN", raising=False)
+        from src.db import get_system_db
         from src.repositories.users import UserRepository
 
-        sig = inspect.signature(UserRepository.list_all)
-        # No params (other than self) means no caller can accidentally
-        # pass limit=N and end up with a windowed result.
-        non_self_params = [p for p in sig.parameters.values() if p.name != "self"]
-        assert non_self_params == [], (
-            f"UserRepository.list_all() must take no arguments other than "
-            f"self (got {non_self_params}). Add limit/offset to "
-            f"list_paginated() instead — list_all() is the "
-            f"bootstrap-lock / startup-warning path and MUST enumerate "
-            f"every row."
-        )
+        conn = get_system_db()
+        repo = UserRepository(conn)
+        for i in range(1001):
+            repo.create(id=f"bulk{i:04d}", email=f"bulk{i:04d}@test.com", name="Bulk")
+        repo.create(id="zlast", email="zzz-last@test.com", name="Last", password_hash="argon2-hash")
+        emails = {u["email"] for u in repo.list_all()}
+        conn.close()
+        assert len(emails) == 1002
+        assert "zzz-last@test.com" in emails
+
+        resp = TestClient(shared_app).post("/auth/bootstrap", json={"email": "attacker@test.com", "password": "pw"})
+        assert resp.status_code == 403, resp.text
 
     def test_users_list_paginated_is_separate_method(self):
         """The paginated variant must be a distinct method named

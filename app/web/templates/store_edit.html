@@ -262,7 +262,7 @@
     <div class="actions">
       {{ ds.button('Save', variant='primary', type='submit', id='save-btn',
                    disabled=pending_sub) }}
-      {{ ds.button('Cancel', variant='secondary',
+      {{ ds.button('Cancel', variant='ghost',
                    href='/marketplace/flea/' ~ entity.id) }}
     </div>
   </form>
@@ -342,7 +342,13 @@ function humanizeError(detail) {
     if (code === 'type_locked') {
       return 'Cannot change the entity type. Upload a new entity if you need a different form factor.';
     }
-    if (code === 'conflict_owner_name') return 'You already have a plugin with that name.';
+    if (code === 'conflict_owner_name') {
+      return [
+        'You already have a plugin with that name.',
+        'Existing item: ' + String(detail.name || '') + ' (id ' + String(detail.entity_id || '') + ', status ' + String(detail.status || '') + ')',
+        String(detail.hint || '')
+      ].filter(Boolean).join('\n');
+    }
     if (code === 'conflict_global_suffix') return 'That name conflicts with another user\'s plugin slug.';
     if (code === 'invalid_name_format') return 'Name must be lowercase letters / digits / hyphens, starting with a letter.';
     if (code === 'title_required') return 'Title is required.';

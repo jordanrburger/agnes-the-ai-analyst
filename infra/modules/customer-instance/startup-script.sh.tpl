@@ -1783,11 +1783,7 @@ COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.extraction.yml"
 KAI_DIR="$APP_DIR/kai-agent"
 mkdir -p "$KAI_DIR"
 
-# Both fetches fail LOUDLY (same posture as the dispatcher's): an enabled
-# engine without the shared JWT secret cannot authenticate a single session,
-# and without the E2B key it cannot spawn a sandbox.
 KAI_HOST_JWT_SECRET=$(gcloud secrets versions access latest --secret=${kai_agent_jwt_secret})
-KAI_E2B_API_KEY=$(gcloud secrets versions access latest --secret=${kai_agent_e2b_key_secret})
 
 # Engine Postgres password — same durability dance as the dispatcher ledger's:
 # the data dir on the persistent DATA disk honors POSTGRES_PASSWORD on first
@@ -1961,6 +1957,9 @@ HOST_BROKER_LLM_URL=$SERVER_URL/api/broker/anthropic
 HOST_BROKER_GIT_URL=$SERVER_URL/api/broker/git
 HOST_BROKER_TICKET_URL=http://app:8000/api/kai/tickets
 HOST_WORKSPACE_URL=http://app:8000/api/kai/workspace
+LLM_MODEL_NAME=${kai_agent_model}
+TITLE_MODEL_NAME=${kai_agent_utility_model}
+SUGGESTIONS_MODEL_NAME=${kai_agent_utility_model}
 %{ if kai_agent_broker_mcp_enabled ~}
 HOST_BROKER_MCP_URL=$SERVER_URL/api/kai/mcp
 %{ endif ~}
@@ -1968,7 +1967,6 @@ HOST_BROKER_MCP_URL=$SERVER_URL/api/kai/mcp
 HOST_BROKER_OTLP_URL=$SERVER_URL/api/broker/otlp
 %{ endif ~}
 POSTGRES_URL=postgresql://kai:$KAI_AGENT_PG_PASSWORD@kai-agent-pg:5432/kai_agent
-E2B_API_KEY=$KAI_E2B_API_KEY
 %{ if kai_sandbox_gateway_enabled ~}
 SANDBOX_KEBOOLA_API_URL=http://apps-runner:8600/e2b
 SANDBOX_KEBOOLA_SANDBOX_URL=http://apps-runner:8600/e2b
@@ -2046,6 +2044,11 @@ services:
       timeout: 3s
       retries: 12
 KAIYAML
+
+if agnes_gcp_logging_active "$APP_DIR"; then
+    agnes_kai_overlay_adopt_gcp_logging "$APP_DIR" \
+        || echo "WARN: kai-agent engine logs stay on the local json-file driver this boot — could not add the Cloud Logging driver to docker-compose.kai-agent.yml" >&2
+fi
 
 COMPOSE_FILE_VALUE="$COMPOSE_FILE_VALUE:docker-compose.kai-agent.yml"
 
@@ -2464,8 +2467,18 @@ fi
 # repair.
 if [ "$KAI_AGENT_MATERIALIZE" = "1" ]; then
     export COMPOSE_FILE="$KAI_FULL_COMPOSE_FILE"
-    if ! docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg \
-        || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
+    AGNES_DIR="$APP_DIR" KAI_ENV_FILE="$KAI_DIR/.env" \
+        "$APP_DIR/scripts/ops/agnes-kai-e2b-key-sync.sh" boot $COMPOSE_PROFILES_ARG \
+        || { echo "WARN: could not write the kai-agent E2B key from the vault" >&2
+             printf '\n%s\n%s\n%s\n' "# BEGIN agnes-vault-e2b-key" "E2B_API_KEY=not-configured" "# END agnes-vault-e2b-key" >> "$KAI_DIR/.env"; }
+    KAI_AGENT_PULLED=1
+    docker compose $COMPOSE_PROFILES_ARG pull kai-agent kai-agent-migrate kai-agent-pg || KAI_AGENT_PULLED=0
+%{ if kai_sandbox_backend == "e2b" ~}
+    docker compose $COMPOSE_PROFILES_ARG run --rm --no-deps -T -w /app/apps/kai-agent kai-agent \
+        sh -c 'case "$E2B_API_KEY" in e2b_*) exec npm run e2b:build:prod ;; *) echo "WARN: the kai-agent E2B key is not an e2b_ key; skipping the sandbox template build" >&2 ;; esac' \
+        || echo "WARN: kai-agent could not build its E2B sandbox template; a sandbox turn answers 404 template not found until a boot builds it or an operator runs npm run e2b:build:prod in the engine container" >&2
+%{ endif ~}
+    if [ "$KAI_AGENT_PULLED" = "0" ] || ! docker compose $COMPOSE_PROFILES_ARG up -d kai-agent; then
         echo "WARN: kai-agent engine sidecar failed to pull or start; base stack is up — fix the engine image/migration and re-run docker compose up -d (or wait for the auto-upgrade tick)" >&2
     fi
 fi

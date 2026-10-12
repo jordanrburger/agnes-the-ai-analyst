@@ -577,7 +577,7 @@ def test_model_reads_the_extraction_config_knob(monkeypatch):
     from src.anonymization_ner import default_model
 
     def fake_get_value(*path, default=None):
-        if path == ("corporate_memory", "extraction", "model"):
+        if path == ("extraction", "model"):
             return "claude-haiku-4-5-20251001"
         return default
 

@@ -73,11 +73,13 @@ from app.auth.dependencies import _get_db, get_current_user
 from app.auth.jwt import verify_token
 from app.auth.pat_resolver import DATA_APP_PREVIEW_SCOPE_PREFIX, resolve_token_to_user
 from app.auth.rate_limit import limiter as _rate_limiter
+from app.auth.session_binding import request_chat_session_id
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from src.auth_error_literals import MISSING_AUTH_HEADER_DETAIL
 from src.data_apps.runner_client import RunnerClient, RunnerError, RunnerUnavailable
 from src.repositories import data_apps_repo
+from src.source_access.refusals import SourceAccessRefusal
 
 logger = logging.getLogger(__name__)
 
@@ -843,7 +845,9 @@ async def proxy_app(slug: str, path: str, request: Request, conn=Depends(_get_db
         # gate, and only for a request that is actually going to be served
         # from the container — a holding page carries no identity. Off the
         # event loop: the group lookup behind the assertion is a DB read.
-        viewer_headers = await run_in_threadpool(build_viewer_headers, row, user, viewer_via(user, via_preview))
+        viewer_headers = await run_in_threadpool(
+            build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(request, user)
+        )
         try:
             return await _proxy(request, slug, path, viewer_headers)
         except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -981,7 +985,13 @@ async def proxy_ws(websocket: WebSocket, slug: str, path: str):
 
     # Same placement rule as the HTTP handler: after every gate, only for a
     # handshake that is actually going upstream.
-    viewer_headers = await run_in_threadpool(build_viewer_headers, row, user, viewer_via(user, via_preview))
+    try:
+        viewer_headers = await run_in_threadpool(
+            build_viewer_headers, row, user, viewer_via(user, via_preview), request_chat_session_id(websocket, user)
+        )
+    except SourceAccessRefusal as refusal:
+        await websocket.close(code=4403, reason=refusal.reason)
+        return
 
     await websocket.accept()
 

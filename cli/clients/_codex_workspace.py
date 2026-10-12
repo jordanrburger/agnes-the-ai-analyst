@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
+import stat
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -21,6 +24,7 @@ WRITABLE_ROOTS = ["~/.config/agnes", "~/.agnes"]
 SANDBOX_TABLE = "sandbox_workspace_write"
 PROXY_TABLE = "features.network_proxy"
 _SKILL_LINK_PREFIX = "../../.claude/skills/"
+SKILL_COPY_MARKER = ".agnes-skill-copy"
 
 
 def _split_lines(text: str) -> tuple[list[str], list[str]]:
@@ -68,10 +72,10 @@ def owns_split(workspace: Path) -> bool:
     return (workspace / SPLIT_MARKER).is_file()
 
 
-def _mark_split(workspace: Path) -> None:
+def _mark_split(workspace: Path, original: str) -> None:
     marker = workspace / SPLIT_MARKER
     marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("", encoding="utf-8")
+    marker.write_text(original, encoding="utf-8")
 
 
 def _unmark_split(workspace: Path) -> None:
@@ -105,7 +109,7 @@ def _converge_instructions(workspace: Path) -> ArtifactState:
         body, stub = split_instructions(claude_text)
         _write(agents, body)
         _write(claude, stub)
-        _mark_split(workspace)
+        _mark_split(workspace, claude_text)
         return ArtifactState("codex", "instructions", "ok", "AGENTS.md written; CLAUDE.md now imports it")
     generated = generate_agents_md_from_template(claude_text)
     if agents_text != generated:
@@ -125,23 +129,48 @@ def regenerate_agents_md(workspace: Path) -> bool:
     return True
 
 
-def refresh_default_split(workspace: Path, content: str) -> str:
-    from cli.commands.update import _mask_volatile_dates
+def refresh_default_split(workspace: Path, content: str) -> tuple[str, str]:
+    from cli.commands.update import _mask_volatile_dates, _utc_stamp
+    from src.initial_workspace import _prune_backups, _unique_bak_path
 
     body, stub = split_instructions(content)
     agents, claude = workspace / "AGENTS.md", workspace / "CLAUDE.md"
     on_disk = _read(agents)
     if on_disk is not None and not owns_split(workspace):
-        return "unowned"
-    _mark_split(workspace)
+        return "unowned", ""
     changed = False
+    backup = ""
     if on_disk is None or (on_disk != body and _mask_volatile_dates(on_disk) != _mask_volatile_dates(body)):
+        if on_disk is not None:
+            bak = _unique_bak_path(agents.with_name(f"AGENTS.md.bak.{_utc_stamp()}"))
+            bak.write_text(on_disk, encoding="utf-8")
+            backup = bak.name
+            _prune_backups(agents)
+        _mark_split(workspace, content)
         _write(agents, body)
         changed = True
+    elif _read(claude) != stub:
+        _mark_split(workspace, _rejoin(content, on_disk) or "")
     if _read(claude) != stub:
         _write(claude, stub)
         changed = True
-    return "refreshed" if changed else "ok"
+    return ("refreshed" if changed else "ok"), backup
+
+
+def _rejoin(template: str, body: str) -> str | None:
+    lines = body.splitlines(keepends=True)
+    out: list[str] = []
+    for line in template.splitlines(keepends=True):
+        if line.startswith("@"):
+            out.append(line)
+        elif lines:
+            out.append(lines.pop(0))
+        else:
+            return None
+    if lines:
+        return None
+    joined = "".join(out)
+    return joined if split_instructions(joined)[0] == body else None
 
 
 def restore_claude_md(workspace: Path) -> list[str]:
@@ -150,8 +179,12 @@ def restore_claude_md(workspace: Path) -> list[str]:
     claude_text, agents_text = _read(claude), _read(agents)
     if claude_text is not None and is_split(claude_text) and agents_text is not None:
         if owns_split(workspace):
-            rest = claude_text.split("\n", 1)[1] if "\n" in claude_text else ""
-            _write(claude, agents_text + rest)
+            original = _read(workspace / SPLIT_MARKER)
+            if original and split_instructions(original) == (agents_text, claude_text):
+                _write(claude, original)
+            else:
+                rest = claude_text.split("\n", 1)[1] if "\n" in claude_text else ""
+                _write(claude, agents_text + rest)
             agents.unlink()
             changed += ["CLAUDE.md", "AGENTS.md"]
     elif agents_text is not None and is_generated(agents_text):
@@ -161,21 +194,97 @@ def restore_claude_md(workspace: Path) -> list[str]:
     return changed
 
 
+def _create_junction(target: str, link: str) -> None:
+    import _winapi
+
+    _winapi.CreateJunction(target, link)
+
+
+def _is_junction(path: Path) -> bool:
+    probe = getattr(os.path, "isjunction", None)
+    if probe is not None:
+        return bool(probe(path))
+    if sys.platform != "win32" or os.path.islink(path):
+        return False
+    try:
+        attributes = os.lstat(path).st_file_attributes
+    except (OSError, AttributeError):
+        return False
+    return bool(attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+
+def _junction_target(path: Path) -> str:
+    return os.readlink(path)
+
+
+def _is_skill_copy(path: Path) -> bool:
+    if path.is_symlink() or _is_junction(path):
+        return False
+    return path.is_dir() and (path / SKILL_COPY_MARKER).is_file()
+
+
+def _junction_points_at_skill(workspace: Path, entry: Path) -> bool:
+    target = _junction_target(entry).removeprefix("\\\\?\\")
+    expected = workspace / ".claude" / "skills" / entry.name
+    return os.path.normcase(os.path.normpath(target)) == os.path.normcase(os.path.normpath(expected))
+
+
+def _is_owned_skill_entry(workspace: Path, entry: Path) -> bool:
+    if entry.is_symlink():
+        return os.readlink(entry).startswith(_SKILL_LINK_PREFIX)
+    if _is_junction(entry):
+        return _junction_points_at_skill(workspace, entry)
+    return _is_skill_copy(entry)
+
+
+def _remove_skill_entry(entry: Path) -> None:
+    if entry.is_symlink():
+        entry.unlink()
+    elif _is_junction(entry):
+        os.rmdir(entry)
+    elif _is_skill_copy(entry):
+        shutil.rmtree(entry)
+
+
+def _create_skill_entry(skill: Path, link: Path) -> None:
+    if sys.platform != "win32":
+        os.symlink(_SKILL_LINK_PREFIX + skill.name, link)
+        return
+    try:
+        _create_junction(str(skill), str(link))
+        return
+    except OSError:
+        pass
+    shutil.copytree(skill, link)
+    (link / SKILL_COPY_MARKER).write_text("copied by agnes from .claude/skills\n", encoding="utf-8")
+
+
 def link_skills(workspace: Path) -> list[str]:
     target_dir = workspace / ".agents" / "skills"
     target_dir.mkdir(parents=True, exist_ok=True)
-    for entry in target_dir.iterdir():
-        if entry.is_symlink() and not entry.exists():
-            entry.unlink()
     source = workspace / ".claude" / "skills"
+    for entry in target_dir.iterdir():
+        dangling_link = entry.is_symlink() and not entry.exists()
+        dangling_junction = (
+            _is_junction(entry) and not entry.exists() and _junction_points_at_skill(workspace, entry)
+        )
+        dangling = dangling_link or dangling_junction
+        retired = _is_skill_copy(entry) and not (source / entry.name).is_dir()
+        if dangling or retired:
+            _remove_skill_entry(entry)
     names: list[str] = []
     if source.is_dir():
         for skill in sorted(p for p in source.iterdir() if p.is_dir()):
             link = target_dir / skill.name
-            if link.is_symlink() or not link.exists():
-                if link.is_symlink():
-                    link.unlink()
-                os.symlink(_SKILL_LINK_PREFIX + skill.name, link)
+            ours = (
+                link.is_symlink()
+                or (_is_junction(link) and _junction_points_at_skill(workspace, link))
+                or _is_skill_copy(link)
+            )
+            if ours or not link.exists():
+                if ours:
+                    _remove_skill_entry(link)
+                _create_skill_entry(skill, link)
                 names.append(skill.name)
     return names
 
@@ -185,8 +294,8 @@ def unlink_skills(workspace: Path) -> list[str]:
     removed: list[str] = []
     if target_dir.is_dir():
         for entry in target_dir.iterdir():
-            if entry.is_symlink() and os.readlink(entry).startswith(_SKILL_LINK_PREFIX):
-                entry.unlink()
+            if _is_owned_skill_entry(workspace, entry):
+                _remove_skill_entry(entry)
                 removed.append(entry.name)
     for directory in (target_dir, workspace / ".agents"):
         try:
@@ -313,8 +422,52 @@ def converge_cli_access(workspace: Path, server_url: str) -> ArtifactState:
     return ArtifactState("codex", "cli_access", "ok", f"{host} allowed in {config_path}")
 
 
+MARKER_RECORD = "agnes-root-marker.json"
+
+
+def _marker_record(user_config: Path) -> Path:
+    return user_config.parent / MARKER_RECORD
+
+
 def ensure_root_marker(user_config: Path) -> None:
-    _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
+    markers = _toml.read_toml(user_config).get("project_root_markers")
+    if markers is not None and not (isinstance(markers, list) and all(isinstance(m, str) for m in markers)):
+        raise _toml.TomlEditError(f"{user_config}: project_root_markers is not a list of strings")
+    if isinstance(markers, list) and ROOT_MARKER in markers:
+        return
+    record = _marker_record(user_config)
+    previous = _read(record)
+    record.parent.mkdir(parents=True, exist_ok=True)
+    _write(record, json.dumps({"created_key": markers is None}) + "\n")
+    try:
+        _toml.ensure_top_level_list_values(user_config, "project_root_markers", [ROOT_MARKER], default=[".git"])
+    except BaseException:
+        if previous is None:
+            record.unlink(missing_ok=True)
+        else:
+            _write(record, previous)
+        raise
+
+
+def remove_root_marker(user_config: Path) -> ArtifactState:
+    record = _marker_record(user_config)
+    try:
+        grant = json.loads(record.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ArtifactState("codex", "project-root-markers", "ok", "not added by Agnes")
+    except (OSError, ValueError):
+        grant = {}
+    created_key = isinstance(grant, dict) and grant.get("created_key") is True
+    try:
+        removed = _toml.remove_top_level_list_values(
+            user_config, "project_root_markers", [ROOT_MARKER], drop_if=[".git"] if created_key else None
+        )
+    except _toml.TomlEditError as exc:
+        return ArtifactState("codex", "project-root-markers", "error", f"{exc} — left untouched")
+    record.unlink(missing_ok=True)
+    if removed:
+        return ArtifactState("codex", "project-root-markers", "removed", f"{ROOT_MARKER} in {user_config}")
+    return ArtifactState("codex", "project-root-markers", "ok", "nothing set")
 
 
 def root_marker_state(user_config: Path) -> ArtifactState:

@@ -146,7 +146,7 @@ def _collect_retrieval() -> dict:
         "mode": mode,
         "detail": (
             "semantic scoring is INACTIVE — document/knowledge search is ranking "
-            "lexically only (#898). Install the embeddings extra (or restore the "
+            "lexically only. Install the embeddings extra (or restore the "
             "embedding backend) if hybrid retrieval is expected on this instance."
         ),
     }
@@ -400,13 +400,15 @@ def _collect_kai_sandboxes() -> dict:
         response = httpx.get(f"{SandboxRunnerClient().base_url}/e2b/readyz", timeout=3.0)
         sandboxes = response.json()["sandboxes"]
         running, paused, max_total = (int(sandboxes[k]) for k in ("running", "paused", "max_total"))
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        stopped = int(sandboxes.get("stopped", 0))
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         return {"status": "info", "detail": "the local sandbox gateway is not reachable from the app"}
-    at_cap = max_total > 0 and running + paused >= max_total
+    at_cap = max_total > 0 and running + paused + stopped >= max_total
     return {
         "status": "warning" if at_cap else "ok",
         "running": running,
         "paused": paused,
+        "stopped": stopped,
         "max_total": max_total,
     }
 

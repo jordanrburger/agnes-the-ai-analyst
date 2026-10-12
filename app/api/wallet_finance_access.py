@@ -116,7 +116,7 @@ def _finance_list(
 async def list_finance_access(
     status: AccessStatusFilter | None = Query(None, description="Only accesses in this status"),
     adapter: str | None = Query(None, max_length=64, description="Only this Access Adapter, e.g. apify"),
-    funding_user_id: str | None = Query(None, max_length=64, description="Only accesses of this Funding User"),
+    funding_user_id: str | None = Query(None, max_length=64, description="Only accesses this Funding User paid for in any generation"),
     limit: int = Query(100, ge=1, le=500, description="Most accesses returned, newest first"),
     offset: int = Query(0, ge=0, description="Accesses to skip; pass the previous page's next_offset"),
     caller: WalletCaller = Depends(resolve_wallet_caller),

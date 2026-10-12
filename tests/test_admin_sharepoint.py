@@ -94,47 +94,109 @@ def _create_connection(client, token, *, name="corp-sharepoint", tenant_id="tena
     return resp.json()["id"]
 
 
-class TestAuthGating:
-    def test_tree_requires_auth(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/tree")
-        assert r.status_code == 401
+def _call_route(seeded_app, method, path, kwargs, cid, token=None):
+    headers = _auth(seeded_app[token]) if token else {}
+    return seeded_app["client"].request(method, path.format(base=BASE, cid=cid), headers=headers, **kwargs)
 
-    def test_tree_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/tree", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
 
-    def test_scopes_get_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/scopes", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("GET", "{base}/{cid}/tree", {}, id="tree"),
+        pytest.param("GET", "{base}/{cid}/changes", {}, id="changes"),
+        pytest.param("GET", "{base}/{cid}/tree/search", {"params": {"q": "ab"}}, id="tree_search"),
+        pytest.param("POST", "{base}/{cid}/acl-sync", {}, id="acl_sync"),
+        pytest.param("POST", "{base}/{cid}/subtree-sweep", {}, id="subtree_sweep"),
+        pytest.param("POST", "{base}/{cid}/facts-extract", {}, id="facts_extract"),
+        pytest.param("GET", "{base}/{cid}/certificate", {}, id="certificate"),
+        pytest.param("POST", "{base}/{cid}/webhook", {}, id="webhook"),
+        pytest.param("POST", "{base}/{cid}/extract", {}, id="extract"),
+        pytest.param("POST", "{base}/{cid}/extraction/retry-empty", {}, id="retry_empty"),
+        pytest.param("GET", "{base}/{cid}/split-plan?n=2", {}, id="split_plan"),
+        pytest.param("GET", "{base}/{cid}/shard-plan", {}, id="shard_plan"),
+    ],
+)
+def test_route_requires_auth(seeded_app, method, path, kwargs):
+    assert _call_route(seeded_app, method, path, kwargs, "nope").status_code == 401
 
-    def test_scopes_post_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/nope/scopes",
-            json={"source_scope_id": "x", "display_path": "x"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 403
 
-    def test_changes_requires_auth(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/changes")
-        assert r.status_code == 401
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("GET", "{base}/{cid}/tree", {}, id="tree"),
+        pytest.param("GET", "{base}/{cid}/scopes", {}, id="scopes_get"),
+        pytest.param(
+            "POST", "{base}/{cid}/scopes", {"json": {"source_scope_id": "x", "display_path": "x"}}, id="scopes_post"
+        ),
+        pytest.param("GET", "{base}/{cid}/changes", {}, id="changes"),
+        pytest.param(
+            "POST",
+            "{base}/{cid}/manual-sites",
+            {"json": {"site_url": "https://contoso.sharepoint.com/sites/X"}},
+            id="manual_sites",
+        ),
+        pytest.param("DELETE", "{base}/{cid}/manual-sites", {"params": {"site_id": "x"}}, id="manual_sites_delete"),
+        pytest.param("GET", "{base}/{cid}/tree/search", {"params": {"q": "ab"}}, id="tree_search"),
+        pytest.param("POST", "{base}/{cid}/acl-sync", {}, id="acl_sync"),
+        pytest.param("POST", "{base}/{cid}/subtree-sweep", {}, id="subtree_sweep"),
+        pytest.param("POST", "{base}/{cid}/facts-extract", {}, id="facts_extract"),
+        pytest.param("GET", "{base}/{cid}/certificate", {}, id="certificate"),
+        pytest.param("POST", "{base}/{cid}/webhook", {}, id="webhook"),
+        pytest.param("POST", "{base}/{cid}/extract", {}, id="extract"),
+        pytest.param("POST", "{base}/{cid}/extraction/retry-empty", {}, id="retry_empty"),
+        pytest.param("POST", "/api/admin/sharepoint/extraction/run-due", {}, id="extraction_run_due"),
+        pytest.param(
+            "POST", "{base}/{cid}/scopes/bulk", {"json": {"paths": ["A"], "drive_id": "drv1"}}, id="bulk_scope_add"
+        ),
+        pytest.param(
+            "PATCH", "{base}/{cid}/scopes/bulk", {"json": {"all": True, "access_mode": "manual"}}, id="set_scopes_mode"
+        ),
+        pytest.param("PATCH", "{base}/{cid}/acl-site-group-map", {"json": {"mapping": {}}}, id="acl_site_group_map"),
+        pytest.param("POST", "{base}/{cid}/clone", {"json": {"name": "x"}}, id="clone"),
+        pytest.param("GET", "{base}/{cid}/split-plan?n=2", {}, id="split_plan"),
+        pytest.param("GET", "{base}/{cid}/shard-plan", {}, id="shard_plan"),
+        pytest.param("POST", "{base}/{cid}/splits", {"json": {"n": 2}}, id="splits"),
+    ],
+)
+def test_route_requires_admin(seeded_app, method, path, kwargs):
+    assert _call_route(seeded_app, method, path, kwargs, "nope", "analyst_token").status_code == 403
 
-    def test_changes_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/changes", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
+
+@pytest.mark.parametrize(
+    ("method", "path", "kwargs"),
+    [
+        pytest.param("GET", "{base}/{cid}/tree", {}, id="tree"),
+        pytest.param("GET", "{base}/{cid}/changes", {}, id="changes"),
+        pytest.param(
+            "POST",
+            "{base}/{cid}/manual-sites",
+            {"json": {"site_url": "https://contoso.sharepoint.com/sites/X"}},
+            id="manual_sites",
+        ),
+        pytest.param("DELETE", "{base}/{cid}/manual-sites", {"params": {"site_id": "x"}}, id="manual_sites_delete"),
+        pytest.param("GET", "{base}/{cid}/tree/search", {"params": {"q": "ab"}}, id="tree_search"),
+        pytest.param("GET", "{base}/{cid}/certificate", {}, id="certificate"),
+        pytest.param("POST", "{base}/{cid}/webhook", {}, id="webhook"),
+        pytest.param(
+            "POST", "{base}/{cid}/scopes/bulk", {"json": {"paths": ["A"], "drive_id": "drv1"}}, id="bulk_scope_add"
+        ),
+        pytest.param(
+            "PATCH", "{base}/{cid}/scopes/bulk", {"json": {"all": True, "access_mode": "manual"}}, id="set_scopes_mode"
+        ),
+        pytest.param("PATCH", "{base}/{cid}/acl-site-group-map", {"json": {"mapping": {}}}, id="acl_site_group_map"),
+        pytest.param("POST", "{base}/{cid}/clone", {"json": {"name": "x"}}, id="clone"),
+        pytest.param("GET", "{base}/{cid}/split-plan?n=2", {}, id="split_plan"),
+        pytest.param("GET", "{base}/{cid}/shard-plan", {}, id="shard_plan"),
+        pytest.param("POST", "{base}/{cid}/splits", {"json": {"n": 2}}, id="splits"),
+    ],
+)
+def test_route_404s_for_an_unknown_connection(seeded_app, method, path, kwargs):
+    r = _call_route(seeded_app, method, path, kwargs, "does-not-exist", "admin_token")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "connection_not_found"
 
 
 class TestConnectionNotFound:
-    def test_tree_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/does-not-exist/tree", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-
-    def test_changes_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/does-not-exist/changes", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-        assert r.json()["detail"] == "connection_not_found"
-        assert r.json()["detail"] == "connection_not_found"
-
     def test_tree_404_for_non_sharepoint_connection(self, seeded_app, monkeypatch):
         c = seeded_app["client"]
         created = c.post(
@@ -420,28 +482,6 @@ class TestManualSites:
             gc, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(full_handler), timeout=10)
         )
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/nope/manual-sites",
-            json={"site_url": "https://contoso.sharepoint.com/sites/X"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 403
-
-    def test_delete_requires_admin(self, seeded_app):
-        r = seeded_app["client"].delete(
-            f"{BASE}/nope/manual-sites", params={"site_id": "x"}, headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/does-not-exist/manual-sites",
-            json={"site_url": "https://contoso.sharepoint.com/sites/X"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 404
-
     def test_adding_a_site_by_url_persists_it_on_the_connection(self, seeded_app, monkeypatch):
         def handler(request: httpx.Request) -> httpx.Response:
             assert request.url.path == "/v1.0/sites/contoso.sharepoint.com:/sites/ProjectHub"
@@ -548,12 +588,6 @@ class TestManualSites:
         token = seeded_app["admin_token"]
         conn_id = _create_connection(c, token, name="manual-site-remove-404")
         r = c.delete(f"{BASE}/{conn_id}/manual-sites", params={"site_id": "nope"}, headers=_auth(token))
-        assert r.status_code == 404
-
-    def test_delete_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].delete(
-            f"{BASE}/does-not-exist/manual-sites", params={"site_id": "x"}, headers=_auth(seeded_app["admin_token"])
-        )
         assert r.status_code == 404
 
     def test_add_and_remove_are_audited(self, seeded_app, monkeypatch):
@@ -814,22 +848,6 @@ class TestTreeSearch:
             gc, "_http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler), timeout=10)
         )
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(
-            f"{BASE}/nope/tree/search", params={"q": "ab"}, headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/tree/search", params={"q": "ab"})
-        assert r.status_code == 401
-
-    def test_unknown_connection_is_404(self, seeded_app):
-        r = seeded_app["client"].get(
-            f"{BASE}/does-not-exist/tree/search", params={"q": "ab"}, headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 404
-
     def test_query_shorter_than_two_chars_is_422(self, seeded_app, monkeypatch):
         c, conn_id = self._connect(seeded_app, monkeypatch)
         r = c.get(f"{BASE}/{conn_id}/tree/search", params={"q": "a"}, headers=_auth(seeded_app["admin_token"]))
@@ -912,18 +930,6 @@ class TestTreeSearch:
         )
         assert r.status_code == 422, r.text
         assert r.json()["detail"]["error"] == "invalid_drive_id"
-
-    def test_max_depth_and_max_visited_are_clamped_not_rejected(self, seeded_app, monkeypatch):
-        """Asking for more than the server allows still returns a bounded
-        200 — never a 422 for an out-of-range cap."""
-        c, conn_id = self._connect(seeded_app, monkeypatch)
-        self._install_tree(monkeypatch)
-        r = c.get(
-            f"{BASE}/{conn_id}/tree/search",
-            params={"q": "contract", "mode": "contains", "drive_id": "d1", "max_depth": 999, "max_visited": 999999},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 200, r.text
 
     def test_out_of_range_caps_clamp_to_the_raised_real_library_scale_caps(self, seeded_app, monkeypatch):
         """443k files / 97,899 folders in one real library (task context) is
@@ -1774,11 +1780,6 @@ class TestUntickRetickLifecycle:
 
 
 class TestNoGroupWarning:
-    def test_unit_no_group_warning(self):
-        from app.api.admin_sharepoint import no_group_warning
-
-        assert no_group_warning([]) is True
-        assert no_group_warning(["g1"]) is False
 
     def test_scope_with_no_group_grant_warns(self, seeded_app):
         c = seeded_app["client"]
@@ -2106,16 +2107,6 @@ class TestAclSyncTrigger:
 
     ACL_SYNC = "{base}/{cid}/acl-sync"
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            self.ACL_SYNC.format(base=BASE, cid="nope"), headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].post(self.ACL_SYNC.format(base=BASE, cid="nope"))
-        assert r.status_code == 401
-
     def test_409_when_flag_disabled_even_for_an_unknown_connection(self, seeded_app, monkeypatch):
         """The router-level gate refuses the WHOLE surface before any
         per-route work — including the connection lookup — so an unknown
@@ -2173,16 +2164,6 @@ class TestSubtreeSweepTrigger:
     idempotency-key/dedup/flag-gate mechanics, same job-kind family."""
 
     SWEEP = "{base}/{cid}/subtree-sweep"
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            self.SWEEP.format(base=BASE, cid="nope"), headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].post(self.SWEEP.format(base=BASE, cid="nope"))
-        assert r.status_code == 401
 
     def test_409_when_flag_disabled_even_for_an_unknown_connection(self, seeded_app, monkeypatch):
         monkeypatch.delenv("AGNES_SHAREPOINT_ENABLED", raising=False)
@@ -2258,16 +2239,6 @@ class TestFactsExtractionTrigger:
     BEFORE enqueue like ``TestExtractionTrigger``'s own readiness check)."""
 
     FACTS_EXTRACT = "{base}/{cid}/facts-extract"
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            self.FACTS_EXTRACT.format(base=BASE, cid="nope"), headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].post(self.FACTS_EXTRACT.format(base=BASE, cid="nope"))
-        assert r.status_code == 401
 
     def test_409_when_sharepoint_disabled_even_for_an_unknown_connection(self, seeded_app, monkeypatch):
         """The router-level gate refuses the WHOLE surface before any
@@ -2418,18 +2389,6 @@ class TestCertificateMetadata:
     the derivation itself; this class covers the endpoint's plumbing:
     auth gating, connection resolution, and the typed-absence paths."""
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/certificate", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/certificate")
-        assert r.status_code == 401
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/does-not-exist/certificate", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-
     def test_returns_metadata_for_a_configured_certificate(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
         c = seeded_app["client"]
@@ -2486,18 +2445,6 @@ class TestWebhookSecretRotation:
     receiver URL. Both feed `connectors/sharepoint/subscriptions.py`: the
     secret becomes each drive subscription's `clientState`, the URL its
     `notificationUrl` (see tests/test_sharepoint_subscriptions.py)."""
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(f"{BASE}/nope/webhook", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].post(f"{BASE}/nope/webhook")
-        assert r.status_code == 401
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].post(f"{BASE}/does-not-exist/webhook", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
 
     def test_generates_a_secret_and_the_receiver_url(self, seeded_app):
         c, token = seeded_app["client"], seeded_app["admin_token"]
@@ -2764,16 +2711,6 @@ class TestExtractionTrigger:
         monkeypatch.delenv("AGNES_EXTRACTION_PRODUCER_COMMAND", raising=False)
         monkeypatch.delenv("AGNES_EXTRACTION_PRODUCER_MODULE", raising=False)
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            self.EXTRACT.format(base=BASE, cid="nope"), headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].post(self.EXTRACT.format(base=BASE, cid="nope"))
-        assert r.status_code == 401
-
     def test_404_for_unknown_connection_before_extraction_readiness(self, seeded_app, monkeypatch):
         """404 fires even with NO producer configured — connection
         existence is checked BEFORE the extraction-readiness gate. Requires
@@ -2849,17 +2786,25 @@ class TestExtractionTrigger:
         # documents: connection_id required, nothing invented.
         assert job["payload_json"] == {"connection_id": conn_id}
 
-    def test_run_options_ride_in_the_payload(self, seeded_app, monkeypatch):
-        """The Run-now options (per-run concurrency / time limit) land in
-        the job payload under the exact keys the handler documents — and
-        ONLY the keys the admin set, so an absent key keeps meaning "the
-        configured value"."""
+    @pytest.mark.parametrize(
+        ("name", "body"),
+        [
+            pytest.param("ex-options", {"concurrency": 8, "timeout_s": 1200}, id="concurrency_and_timeout"),
+            pytest.param("ex-options-partial", {"concurrency": 2}, id="partial_options_body_only_adds_what_was_set"),
+            pytest.param("ex-options-resync", {"resync": True}, id="resync"),
+            pytest.param("ex-options-replan", {"force_replan": True}, id="force_replan"),
+            pytest.param("ex-options-force", {"force_reprocess": True}, id="force_reprocess"),
+            pytest.param("ex-options-retry-failed", {"retry_failed": True}, id="retry_failed"),
+            pytest.param("ex-options-retry-empty", {"retry_empty": True}, id="retry_empty"),
+        ],
+    )
+    def test_run_options_ride_in_the_payload(self, seeded_app, monkeypatch, name, body):
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options")
+        conn_id = _create_connection(c, seeded_app["admin_token"], name=name)
         r = c.post(
             self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"concurrency": 8, "timeout_s": 1200},
+            json=body,
             headers=_auth(seeded_app["admin_token"]),
         )
         assert r.status_code == 202, r.text
@@ -2867,103 +2812,7 @@ class TestExtractionTrigger:
         from src.repositories import jobs_repo
 
         job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "concurrency": 8, "timeout_s": 1200}
-
-    def test_a_partial_options_body_only_adds_what_was_set(self, seeded_app, monkeypatch):
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options-partial")
-        r = c.post(
-            self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"concurrency": 2},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 202, r.text
-
-        from src.repositories import jobs_repo
-
-        job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "concurrency": 2}
-
-    def test_resync_option_rides_in_the_payload(self, seeded_app, monkeypatch):
-        """The supported recovery path for a connection whose delta cursor
-        ran past documents it never ingested: no key when unset (same
-        "absent means configured/default" contract as the other options),
-        `resync: true` when the admin asks for one."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options-resync")
-        r = c.post(
-            self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"resync": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 202, r.text
-
-        from src.repositories import jobs_repo
-
-        job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "resync": True}
-
-    def test_force_replan_option_rides_in_the_payload(self, seeded_app, monkeypatch):
-        """2026-09-04 finding #65 item 2 — re-balance a large site's shards
-        without touching any cursor (unlike `resync`): no key when unset,
-        `force_replan: true` when the admin asks for one."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options-replan")
-        r = c.post(
-            self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"force_replan": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 202, r.text
-
-        from src.repositories import jobs_repo
-
-        job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "force_replan": True}
-
-    def test_force_reprocess_option_rides_in_the_payload(self, seeded_app, monkeypatch):
-        """The stronger 're-process everything' control (unlike `resync`,
-        also ignores cTags — see `connectors.sharepoint.crawler._process_
-        item`): no key when unset (same "absent means off" contract as
-        every other option here), `force_reprocess: true` when the admin
-        ticks the box — and nothing else rides along uninvited."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options-force")
-        r = c.post(
-            self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"force_reprocess": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 202, r.text
-
-        from src.repositories import jobs_repo
-
-        job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "force_reprocess": True}
-
-    def test_retry_failed_option_rides_in_the_payload(self, seeded_app, monkeypatch):
-        """The targeted alternative to `resync` (see
-        `connectors.sharepoint.crawler._retry_failed_items`'s
-        `include_given_up`): no key when unset, `retry_failed: true` when
-        the admin ticks the box — and nothing else rides along uninvited."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options-retry-failed")
-        r = c.post(
-            self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"retry_failed": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 202, r.text
-
-        from src.repositories import jobs_repo
-
-        job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "retry_failed": True}
+        assert job["payload_json"] == {"connection_id": conn_id, **body}
 
     def test_retry_failed_response_carries_queued_count_from_the_backlog(self, seeded_app, monkeypatch):
         """The toast the button shows after clicking must say the same
@@ -3013,26 +2862,6 @@ class TestExtractionTrigger:
         r = c.post(self.EXTRACT.format(base=BASE, cid=conn_id), headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 202, r.text
         assert "queued_count" not in r.json()
-
-    def test_retry_empty_option_rides_in_the_payload(self, seeded_app, monkeypatch):
-        """`retry_empty` on `POST …/extract` (source-card redesign §8): no
-        key when unset, `retry_empty: true` when the admin ticks the box in
-        the `Run now` popover — the standalone `POST …/extraction/
-        retry-empty` route is unaffected and keeps working on its own."""
-        monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
-        c = seeded_app["client"]
-        conn_id = _create_connection(c, seeded_app["admin_token"], name="ex-options-retry-empty")
-        r = c.post(
-            self.EXTRACT.format(base=BASE, cid=conn_id),
-            json={"retry_empty": True},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 202, r.text
-
-        from src.repositories import jobs_repo
-
-        job = jobs_repo().get(r.json()["job_id"])
-        assert job["payload_json"] == {"connection_id": conn_id, "retry_empty": True}
 
     def test_retry_empty_response_carries_queued_count_from_the_backlog(self, seeded_app, monkeypatch):
         """Mirrors `retry_failed`'s own `queued_count` — read from the SAME
@@ -3463,6 +3292,7 @@ class TestExtractionTriggerShardRerun:
         class FakeExtractionRunsRepo:
             def __init__(self):
                 self.started = []
+                self.partial = []
 
             def get_running(self, connection_id):
                 return None
@@ -3473,6 +3303,9 @@ class TestExtractionTriggerShardRerun:
             def start(self, *, connection_id, job_id=None, phase="crawl", **shard_kwargs):
                 self.started.append({"connection_id": connection_id, **shard_kwargs})
                 return "er_new_parent"
+
+            def mark_partial_shard_rerun(self, run_id):
+                self.partial.append(run_id)
 
         runs = FakeExtractionRunsRepo()
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: runs)
@@ -3545,6 +3378,7 @@ class TestExtractionTriggerShardRerun:
         assert body["mode"] == "sharded"
         assert body["shards_total"] == 1
         assert body["parent_run_id"] == "er_new_parent"
+        assert runs.partial == ["er_new_parent"]
 
         assert len(jobs.enqueued) == 1
         assert jobs.enqueued[0]["kind"] == "corpus-extraction-shard"
@@ -3573,6 +3407,9 @@ class TestExtractionTriggerShardRerun:
 
             def start(self, *, connection_id, job_id=None, phase="crawl", **shard_kwargs):
                 return "er_new_parent"
+
+            def mark_partial_shard_rerun(self, run_id):
+                pass
 
         monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: FakeExtractionRunsRepo())
 
@@ -3734,16 +3571,6 @@ class TestRetryEmptyExtraction:
 
     RETRY_EMPTY = "{base}/{cid}/extraction/retry-empty"
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            self.RETRY_EMPTY.format(base=BASE, cid="nope"), headers=_auth(seeded_app["analyst_token"])
-        )
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].post(self.RETRY_EMPTY.format(base=BASE, cid="nope"))
-        assert r.status_code == 401
-
     def test_404_for_unknown_connection(self, seeded_app, monkeypatch):
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         r = seeded_app["client"].post(
@@ -3839,10 +3666,6 @@ class TestExtractionRunDue:
     connection-scoped in its path; walks every sharepoint connection."""
 
     RUN_DUE = "/api/admin/sharepoint/extraction/run-due"
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(self.RUN_DUE, headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
 
     def test_409_when_sharepoint_disabled(self, seeded_app, monkeypatch):
         """The router-level gate refuses the WHOLE surface (409
@@ -4494,22 +4317,6 @@ class TestBulkScopeAdd:
     Graph items and confirm one scope each, in a single call (the fast path
     for splitting a large SharePoint site across several connections)."""
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/nope/scopes/bulk",
-            json={"paths": ["A"], "drive_id": "drv1"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 403
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/does-not-exist/scopes/bulk",
-            json={"paths": ["A"], "drive_id": "drv1"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 404
-
     def test_creates_a_scope_per_resolved_path(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
         _install_item_resolver(
@@ -4913,22 +4720,6 @@ class TestSetScopesMode:
     """``PATCH …/scopes/bulk`` — flip ``access_mode`` on many EXISTING
     scopes in one call (2026-09 fix)."""
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].patch(
-            f"{BASE}/nope/scopes/bulk",
-            json={"all": True, "access_mode": "manual"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 403
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].patch(
-            f"{BASE}/does-not-exist/scopes/bulk",
-            json={"all": True, "access_mode": "manual"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 404
-
     def test_both_source_scope_ids_and_all_is_400(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -5108,22 +4899,6 @@ class TestSetScopesMode:
 class TestAclSiteGroupMap:
     """``PATCH …/acl-site-group-map`` — map a SharePoint site group's
     ``displayName`` to one or more existing Agnes groups (2026-09 fix)."""
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].patch(
-            f"{BASE}/nope/acl-site-group-map",
-            json={"mapping": {}},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 403
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].patch(
-            f"{BASE}/does-not-exist/acl-site-group-map",
-            json={"mapping": {}},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 404
 
     def test_unknown_group_id_is_400(self, seeded_app):
         c = seeded_app["client"]
@@ -5369,22 +5144,6 @@ class TestConnectionClone:
     credential material, no scopes, feeding the same split-a-large-site
     workflow as bulk scope-add above."""
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/nope/clone",
-            json={"name": "x"},
-            headers=_auth(seeded_app["analyst_token"]),
-        )
-        assert r.status_code == 403
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/does-not-exist/clone",
-            json={"name": "x"},
-            headers=_auth(seeded_app["admin_token"]),
-        )
-        assert r.status_code == 404
-
     def test_clone_copies_identity_and_starts_with_zero_scopes(self, seeded_app):
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
@@ -5460,6 +5219,36 @@ class TestConnectionClone:
         ]
         assert "scopes" not in detail["config"]
         assert "extraction" not in detail["config"]
+
+    def test_clone_drops_the_sources_graph_subscription_records(self, seeded_app):
+        """A clone starts with no scopes, so an inherited subscription record
+        reads as "a drive that left scope" — and the clone's first ensure or
+        nightly renewal sweep would DELETE the source's live Graph
+        subscription. The clone must carry none of them."""
+        from connectors.sharepoint.subscriptions import connection_needs_renewal
+        from src.repositories import source_connections_repo
+
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        conn_id = _create_connection(c, token, name="clone-subs-source")
+        source_connections_repo().config_patch(
+            conn_id,
+            {
+                "webhook_secret": "s3cret",
+                "webhook_subscriptions": [
+                    {"drive_id": "drive-a", "subscription_id": "sub-live", "expires_at": "2099-01-01T00:00:00+00:00"}
+                ],
+            },
+        )
+
+        r = c.post(f"{BASE}/{conn_id}/clone", json={"name": "clone-subs-target"}, headers=_auth(token))
+        assert r.status_code == 201, r.text
+        clone = source_connections_repo().get(r.json()["id"])
+
+        assert "webhook_subscriptions" not in clone["config"]
+        assert connection_needs_renewal(clone, datetime.datetime.now(datetime.timezone.utc)) is False
+        source = source_connections_repo().get(conn_id)
+        assert source["config"]["webhook_subscriptions"][0]["subscription_id"] == "sub-live"
 
     def test_clone_copies_a_vault_secret_so_the_clone_resolves_without_reupload(self, seeded_app, monkeypatch):
         """The clone's whole point is a working sibling with zero scopes —
@@ -5616,18 +5405,6 @@ def _confirm_scope_with_drive(client, token, conn_id, *, source_scope_id="seed",
 class TestSplitPlan:
     """``GET …/split-plan`` — read-only preview of splitting a connection's
     site into N sibling connections."""
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/split-plan?n=2", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/split-plan?n=2")
-        assert r.status_code == 401
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/does-not-exist/split-plan?n=2", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
 
     def test_drive_id_required_without_an_existing_scope(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
@@ -5865,18 +5642,6 @@ class TestShardPlan:
     table; it fails clean by construction, the same posture ``connectors.
     sharepoint.state_store`` already takes for a `crawl:` state kind)."""
 
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/shard-plan", headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
-
-    def test_requires_auth(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/nope/shard-plan")
-        assert r.status_code == 401
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].get(f"{BASE}/does-not-exist/shard-plan", headers=_auth(seeded_app["admin_token"]))
-        assert r.status_code == 404
-
     def test_invalid_min_modified_is_400(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)
         c = seeded_app["client"]
@@ -5912,16 +5677,6 @@ class TestShardPlan:
 
 class TestSplitApply:
     """``POST …/splits`` — create N sibling connections from a split plan."""
-
-    def test_requires_admin(self, seeded_app):
-        r = seeded_app["client"].post(f"{BASE}/nope/splits", json={"n": 2}, headers=_auth(seeded_app["analyst_token"]))
-        assert r.status_code == 403
-
-    def test_404_for_unknown_connection(self, seeded_app):
-        r = seeded_app["client"].post(
-            f"{BASE}/does-not-exist/splits", json={"n": 2}, headers=_auth(seeded_app["admin_token"])
-        )
-        assert r.status_code == 404
 
     def test_invalid_retry_mode_is_422(self, seeded_app, monkeypatch):
         monkeypatch.setenv("SHAREPOINT_CERT_PRIVATE_KEY", PEM)

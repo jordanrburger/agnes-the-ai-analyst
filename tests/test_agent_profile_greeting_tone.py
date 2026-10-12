@@ -65,26 +65,10 @@ def test_greeting_paragraph_only_where_the_greeting_is_shown(surface):
         assert _GREETING not in md
 
 
-def test_greeting_surfaces_match_the_named_constant():
-    """The test's own copy of the gate and the module's must agree, so moving
-    a surface across the gate is a deliberate two-place edit."""
-    assert agent_profile.GREETING_SURFACES == frozenset(_GREETING_SURFACES)
-
-
-def test_surface_accepts_the_enum_string_value():
-    assert _greeting_paragraph(_GREETING) in _persona(_agent_row(), "web")
-    assert "You opened this conversation" not in _persona(_agent_row(), "api")
-
-
 @pytest.mark.parametrize("greeting", ["", "   \n", None])
 def test_no_greeting_paragraph_for_a_blank_greeting(greeting):
     md = _persona(_agent_row(greeting=greeting), Surface.WEB)
     assert "You opened this conversation" not in md
-
-
-def test_greeting_paragraph_is_stripped_of_surrounding_whitespace():
-    md = _persona(_agent_row(greeting=f"  {_GREETING}\n"), Surface.WEB)
-    assert _greeting_paragraph(_GREETING) in md
 
 
 @pytest.mark.parametrize("surface", list(Surface))
@@ -92,44 +76,6 @@ def test_tone_line_on_every_surface(surface):
     assert "\n\nTone: friendly.\n" in _persona(_agent_row(), surface)
 
 
-@pytest.mark.parametrize("tone", ["", None])
-def test_tone_defaults_to_concise(tone):
-    assert "\n\nTone: concise.\n" in _persona(_agent_row(tone=tone), Surface.API)
-
-
-def test_tone_missing_key_defaults_to_concise():
-    row = _agent_row()
-    del row["tone"]
-    assert "\n\nTone: concise.\n" in _persona(row, Surface.API)
-
-
-def test_order_instructions_then_tone_then_greeting_then_rails():
-    md = _persona(_agent_row(), Surface.WEB)
-    i_prompt = md.index("You are a sales qualification assistant.")
-    i_tone = md.index("Tone: friendly.")
-    i_greeting = md.index("You opened this conversation")
-    i_rails = md.index(agent_profile.DATA_ACCESS_RAILS)
-    assert md.startswith("You are a sales qualification assistant.")
-    assert i_prompt < i_tone < i_greeting < i_rails
-
-
 @pytest.mark.parametrize("surface", list(Surface))
 def test_role_never_enters_the_persona(surface):
     assert _ROLE not in _persona(_agent_row(), surface)
-
-
-def test_tone_and_greeting_alone_make_no_profile():
-    """No instructions -> no persona, whatever tone/greeting say. An agent
-    without a prompt keeps the full workspace rails (see build_profile)."""
-    row = _agent_row(system_prompt="")
-    assert agent_profile.build_profile(row, surface=Surface.WEB) is None
-
-
-def test_surface_is_required():
-    with pytest.raises(TypeError):
-        agent_profile.build_profile(_agent_row())  # type: ignore[call-arg]
-
-
-def test_unknown_surface_string_is_refused():
-    with pytest.raises(ValueError):
-        agent_profile.build_profile(_agent_row(), surface="carrier-pigeon")

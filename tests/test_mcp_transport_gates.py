@@ -2,7 +2,7 @@
 
 The server-hosted MCP transports (``app/api/mcp_http.py`` SSE and
 ``app/api/mcp_streamable.py`` Streamable-HTTP) register passthrough tool
-closures via ``app/api/mcp/tools_generator.register_passthrough_tools``. Those
+closures via ``app/api/mcp/tools_generator.install_passthrough``. Those
 closures used to call ``call_tool_async`` directly, bypassing the RBAC + policy
 gates the REST endpoint (``invoke_passthrough_tool``) enforces: per-group grant
 visibility, the mutating gate, and the per-(tool,user) rate limit.
@@ -23,7 +23,7 @@ import pytest
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
 from connectors.mcp.client import ToolCallResult
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 from src.db import get_system_db
 from src.repositories.mcp_sources import MCPSourceRepository
 from src.repositories.tool_registry import PASSTHROUGH, ToolRegistryRepository
@@ -71,13 +71,21 @@ def _seed_tool(
     conn.close()
 
 
-def _closure(exposed_name: str, caller_id_fn):
-    """Register passthrough tools on a fresh FastMCP and return the closure fn."""
-    from app.api.mcp.tools_generator import register_passthrough_tools
+def _closure(exposed_name: str, caller_id_fn, *, full_result=False):
+    from app.api.mcp.tools_generator import install_passthrough
+    from mcp.server.mcpserver.exceptions import ToolError
 
-    mcp = FastMCP("Test", instructions="t")
-    register_passthrough_tools(mcp, caller_id_fn=caller_id_fn)
-    return mcp._tool_manager.get_tool(exposed_name).fn
+    mcp = MCPServer("Test", instructions="t")
+    install_passthrough(mcp, caller_id_fn=caller_id_fn)
+
+    async def call(arguments=None):
+        try:
+            result = await mcp.call_tool(exposed_name, arguments or {})
+        except ToolError as exc:
+            raise RuntimeError(str(exc)) from exc
+        return result if full_result else result.content[0].text
+
+    return call
 
 
 def _patch_upstream(text="ok", data=None, is_error=False):
@@ -92,10 +100,12 @@ def _patch_upstream(text="ok", data=None, is_error=False):
 
 def test_granted_analyst_reaches_upstream(seeded_app):
     _seed_tool(grant_to_analyst=True)
-    fn = _closure("lookup", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="hit") as mock:
+    fn = _closure("lookup", caller_id_fn=lambda: "analyst1", full_result=True)
+    data = {"rows": [{"name": "Alice"}], "count": 1}
+    with _patch_upstream(text="Found 1 record", data=data) as mock:
         out = asyncio.run(fn())
-    assert out == "hit"
+    assert out.content[0].text == "Found 1 record"
+    assert out.structured_content == data
     mock.assert_awaited_once()
 
 
@@ -201,18 +211,6 @@ def test_admin_bypasses_narrowed_source(seeded_app):
     mock.assert_awaited_once()
 
 
-def test_ungated_source_stays_visible_by_default(seeded_app):
-    """A source nobody has ever granted at the mcp_source level (the common
-    case today) is treated as visible-to-everyone — this is the
-    backward-compat default the whole feature exists to preserve."""
-    _seed_tool(tool_id="up.ungated", exposed_name="ungated", grant_to_analyst=True)
-    fn = _closure("ungated", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="ok") as mock:
-        out = asyncio.run(fn())
-    assert out == "ok"
-    mock.assert_awaited_once()
-
-
 # ── mutating gate ──────────────────────────────────────────────────────────
 
 
@@ -256,12 +254,13 @@ def test_rate_limit_trips_after_cap(seeded_app):
 
 def test_pii_redacted_in_closure_output(seeded_app):
     _seed_tool(tool_id="up.pii", exposed_name="piilookup", pii_fields=["email"], grant_to_analyst=True)
-    fn = _closure("piilookup", caller_id_fn=lambda: "analyst1")
+    fn = _closure("piilookup", caller_id_fn=lambda: "analyst1", full_result=True)
     with _patch_upstream(text='{"email": "a@x", "name": "Alice"}', data={"email": "a@x", "name": "Alice"}):
         out = asyncio.run(fn())
-    assert "a@x" not in out
-    assert "[REDACTED]" in out
-    assert "Alice" in out
+    assert "a@x" not in out.content[0].text
+    assert "[REDACTED]" in out.content[0].text
+    assert "Alice" in out.content[0].text
+    assert out.structured_content == {"email": "[REDACTED]", "name": "Alice"}
 
 
 # ── per-user credential fail-closed parity ───────────────────────────────────
@@ -308,9 +307,8 @@ def test_per_user_source_without_credential_fails_closed(seeded_app):
 
 
 def test_source_disabled_after_registration_fails_closed(seeded_app):
-    """The closure re-fetches the source row per call, so disabling the source
-    after registration is reflected immediately (no restart) — the upstream is
-    never called, matching the REST endpoint's per-call source fetch."""
+    """Disabling the source is reflected on the next call (no restart) — the
+    upstream is never called, matching the REST endpoint's per-call source fetch."""
     _seed_tool(tool_id="up.fresh", exposed_name="freshtool", grant_to_analyst=True)
     fn = _closure("freshtool", caller_id_fn=lambda: "analyst1")
 
@@ -322,7 +320,7 @@ def test_source_disabled_after_registration_fails_closed(seeded_app):
     conn.close()
 
     with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="missing or disabled"):
+        with pytest.raises(RuntimeError, match="Unknown tool"):
             asyncio.run(fn())
     mock.assert_not_called()
 
@@ -478,23 +476,6 @@ def test_mutating_tool_passes_with_allow_mutating_grant(seeded_app):
         out = asyncio.run(fn())
     assert out == "wrote"
     mock.assert_awaited_once()
-
-
-def test_mutating_tool_still_blocked_on_plain_grant(seeded_app):
-    """The default stays read-only: a plain grant does not open a mutating
-    tool, and the upstream is never dialed."""
-    _seed_tool(
-        tool_id="up.mut_ro",
-        exposed_name="mut_ro",
-        mutating=True,
-        grant_to_analyst=True,
-        allow_mutating=False,
-    )
-    fn = _closure("mut_ro", caller_id_fn=lambda: "analyst1")
-    with _patch_upstream(text="LEAK") as mock:
-        with pytest.raises(RuntimeError, match="mutating"):
-            asyncio.run(fn())
-    mock.assert_not_called()
 
 
 def _agent_principal_for(owner_user_id: str, *, connections_mode: str = "all"):

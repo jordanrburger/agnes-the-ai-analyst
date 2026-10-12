@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import Any
 
@@ -17,6 +18,12 @@ from services.slack_bot.binding import (
 )
 from services.slack_bot.sender import add_reaction, send_ephemeral_to_user, send_thread_reply
 from services.slack_bot.sink import SlackSinkBridge
+from src.voice.instructions import (
+    ACCESS_DENIED_MESSAGE,
+    UNAVAILABLE_MESSAGES,
+    InstructionAccessDenied,
+    InstructionsUnavailable,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,15 +81,11 @@ async def _run_logged(
                 logger.exception("best-effort Slack failure notice failed")
 
 
-#: enforce_sender_limits raises bare RuntimeError with these reason strings —
-#: on a routed thread the limits key on the AGENT OWNER, so a channel member
-#: who tripped nothing themselves needs to be told what happened (the in-band
-#: sink error frame covers only the locally-attached path; the cross-gateway
-#: forward and the api-replica producer have no local sink).
 _SENDER_LIMIT_MESSAGES = {
-    "daily_budget_exhausted": "The agent's daily spend cap is reached — try again tomorrow.",
+    "message_too_long": "This message is too long for Agnes. Upload longer documents as files.",
+    "daily_budget_exhausted": "Your daily spend cap is reached — try again tomorrow.",
     "max_session_tokens_exhausted": "This thread has reached its token budget — start a new thread to continue.",
-    "rate_limit_exceeded": "The agent is receiving too many messages right now — try again in a few minutes.",
+    "rate_limit_exceeded": "You are sending too many messages right now — try again in a few minutes.",
     # Unreachable from Slack by construction (a companion is web-only), listed
     # so the reason set and this map cannot drift.
     "companion_access_revoked": "This conversation is closed — open Ask Agnes again from the artifact.",
@@ -91,10 +94,68 @@ _SENDER_LIMIT_MESSAGES = {
 #: ConcurrencyCapHit refusal text, shared by both roles that can raise it on a
 #: mention — the gateway's own create_session and the api replica's producer
 #: forward through _send_or_explain_limit. One constant so the two can't drift.
-_AT_CAPACITY_MESSAGE = "The agent is at capacity right now — please try again in a few minutes."
+_AT_CAPACITY_MESSAGE = "You have too many conversations running right now — please try again in a few minutes."
 
 
-async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> None:
+def _instructions_refusal(exc: Exception) -> str:
+    if isinstance(exc, InstructionAccessDenied):
+        return ACCESS_DENIED_MESSAGE
+    return UNAVAILABLE_MESSAGES.get(getattr(exc, "code", ""), UNAVAILABLE_MESSAGES["instructions_unavailable"])
+
+
+def _agent_can_serve_channel(agent: dict, conn) -> bool:
+    from app.auth.access import can_access
+    from app.resource_types import ResourceType
+    from src.agent_scope_intersection import agent_is_passthrough
+    from src.repositories import users_repo
+
+    if agent_is_passthrough(agent):
+        return False
+    owner = users_repo().get_by_id(str(agent["owner_user_id"]))
+    if owner is None or not owner.get("email"):
+        return False
+    return can_access(owner["id"], ResourceType.CHAT.value, "chat", conn)
+
+
+def _slack_client_msg_id(event: dict[str, Any]) -> str:
+    return f"slack:{event['channel']}:{event['ts']}"
+
+
+_CLAIM_BUSY_ATTEMPTS = 3
+_CLAIM_BUSY_WAIT_SECONDS = 10.0
+_CLAIM_BUSY_DELAY_SECONDS = 0.5
+
+
+async def _claim_holder_let_go(app, busy) -> bool:
+    from app.chat.manager import is_user_message_claimed
+
+    deadline = time.monotonic() + _CLAIM_BUSY_WAIT_SECONDS
+    while True:
+        if app.state.chat_repo.get_message_by_client_msg_id(busy.chat_id, busy.client_msg_id) is not None:
+            return False
+        if not await is_user_message_claimed(busy.chat_id, busy.client_msg_id):
+            return True
+        if time.monotonic() >= deadline:
+            raise busy
+        await asyncio.sleep(_CLAIM_BUSY_DELAY_SECONDS)
+
+
+async def _send_retrying_claim_busy(app, make_send) -> None:
+    from app.chat.manager import UserMessageClaimBusy
+
+    last_busy = None
+    for _ in range(_CLAIM_BUSY_ATTEMPTS):
+        try:
+            await make_send()
+            return
+        except UserMessageClaimBusy as busy:
+            last_busy = busy
+            if not await _claim_holder_let_go(app, busy):
+                return
+    raise last_busy
+
+
+async def _send_or_explain_limit(app, make_send, channel: str, slack_user_id: str) -> None:
     """Run one send coroutine; answer a known sender-limit refusal with an
     ephemeral instead of letting it vanish into the background-task log.
 
@@ -103,16 +164,17 @@ async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> 
     api-replica producer path reaches ``resolve_or_create_slack_session``
     through here — an uncaught one unwinds into ``_run_logged``, which logs
     and swallows, leaving the mentioner with the 👀 ack and then silence.
-    Routed threads pool on the AGENT OWNER's cap, so hitting it is routine.
     Wording is kept identical to the gateway branch's own cap refusal in
     ``_handle_mention`` — the same refusal must read the same on both roles.
     """
     from app.chat.manager import ConcurrencyCapHit
 
     try:
-        await mgr_send
+        await _send_retrying_claim_busy(app, make_send)
     except ConcurrencyCapHit:
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)
+    except (InstructionAccessDenied, InstructionsUnavailable) as exc:
+        await send_ephemeral_to_user(channel, slack_user_id, _instructions_refusal(exc))
     except RuntimeError as exc:
         msg = _SENDER_LIMIT_MESSAGES.get(str(exc))
         if msg is None:
@@ -120,12 +182,37 @@ async def _send_or_explain_limit(mgr_send, channel: str, slack_user_id: str) -> 
         await send_ephemeral_to_user(channel, slack_user_id, msg)
 
 
+_inflight_message_ids: dict[str, asyncio.Event] = {}
+_bind_prompted_message_ids: dict[str, float] = {}
+_BIND_PROMPT_TTL_SECONDS = 300.0
+
+
+def _bind_prompt_already_sent(message_id: str) -> bool:
+    now = time.monotonic()
+    for stale in [k for k, t in _bind_prompted_message_ids.items() if now - t > _BIND_PROMPT_TTL_SECONDS]:
+        del _bind_prompted_message_ids[stale]
+    return message_id in _bind_prompted_message_ids
+
+
 async def dispatch_event(app, event: dict[str, Any]) -> None:
     etype = event.get("type")
-    if etype == "message":
-        await _handle_dm(app, event)
-    elif etype == "app_mention":
-        await _handle_mention(app, event)
+    if etype not in ("message", "app_mention"):
+        return
+    message_id = _slack_client_msg_id(event) if event.get("channel") and event.get("ts") else None
+    done = None
+    if message_id is not None:
+        while message_id in _inflight_message_ids:
+            await _inflight_message_ids[message_id].wait()
+        done = _inflight_message_ids[message_id] = asyncio.Event()
+    try:
+        if etype == "message":
+            await _handle_dm(app, event)
+        else:
+            await _handle_mention(app, event)
+    finally:
+        if message_id is not None:
+            del _inflight_message_ids[message_id]
+            done.set()
 
 
 def _strip_bot_mention(text: str, bot_user_id: str | None) -> str:
@@ -142,41 +229,12 @@ def _strip_bot_mention(text: str, bot_user_id: str | None) -> str:
     return text.strip()
 
 
-async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict, owner: dict) -> None:
-    """Channel-visible, one-time notice (design doc §12) that a freshly
-    routed thread's agent holds an access-policied table in its scope.
-
-    A routed thread runs entirely AS THE OWNER (see the module's own
-    routing comment above): every mention here answers with the OWNER's
-    row slice through that policy, never the mentioner's — unlike this same
-    agent's API/chat/delegated-turn callers, which are filtered by their
-    OWN identity instead (``src/access_policy.py::_resolve_identity``).
-    That asymmetry is invisible from inside the channel unless someone says
-    so, so this does.
-
-    Best-effort and silent on failure, mirroring ``add_reaction``: a lookup
-    or post failure here must never block or fail the turn it decorates.
-    """
+async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict) -> None:
     try:
         from app.resource_types import ResourceType
         from src.agent_scope_intersection import resolve_agent_authority
         from src.repositories import table_registry_repo
 
-        # WHAT THE RUNTIME ENFORCES, read the way the runtime reads it. The
-        # broker fences a routed thread with `resolve_agent_authority(agent)`,
-        # and its TABLE set already encodes every rule this notice would
-        # otherwise have to re-derive: `tables_mode: selected` expands the
-        # `agent_scope` rows (declared packages to their member tables, bare
-        # `--table` rows as themselves) against each row's granter;
-        # `tables_mode: all` is the owner's EXPLICIT grants — no admin
-        # short-circuit (SR-1), so an admin's passthrough agent with no
-        # grants reaches nothing and is told nothing. The builder's `knowledge`
-        # JSON column is never consulted: `PUT /scope` replaces the rows
-        # without touching it, so it is stale exactly when it matters, and it
-        # was empty for every governance-created agent — which is how this
-        # notice went missing for the agents an administrator set up
-        # deliberately.
-        #
         # NAMES ONLY, and off the event loop. The sentence names the policied
         # tables; it does not need the per-table row-count diagnosis the
         # builder page shows (`table_policy_diagnosis` is a COUNT(*) through
@@ -204,7 +262,7 @@ async def _notify_policied_scope(channel: str, thread_ts: str, bound_agent: dict
             channel,
             thread_ts,
             f"Note: this agent's data includes an access policy on {', '.join(names)} — "
-            "answers here use the agent owner's data access, not yours.",
+            "each answer uses the data access of the person who asked, and everyone in this channel can read it.",
         )
     except Exception:
         logger.exception("slack: could not post the policied-scope notice for channel %s", channel)
@@ -237,7 +295,15 @@ def _has_slack_sink(mgr, chat_id: str, channel: str) -> bool:
 
 
 async def _produce_slack_message(
-    app, *, user_email: str, surface, channel: str, thread_ts: str, text: str, agent_id: str | None = None
+    app,
+    *,
+    user_email: str,
+    surface,
+    channel: str,
+    thread_ts: str,
+    text: str,
+    agent_id: str | None = None,
+    client_msg_id: str | None = None,
 ) -> None:
     """Thin-producer forward for a Slack message handled on a process with
     NO ChatManager — i.e. an api-role replica, where ``app.state.
@@ -281,6 +347,7 @@ async def _produce_slack_message(
         session.id,
         text,
         slack_origin={"channel": channel, "thread_ts": thread_ts},
+        client_msg_id=client_msg_id,
     )
 
 
@@ -340,9 +407,13 @@ async def _handle_dm(app, event: dict) -> None:
         # First DM from an unbound user: mint a 6-digit code and reply with
         # a one-click /slack/bind?code= magic link (bind_prompt). Opening it
         # while signed in to Agnes redeems the code — no copy-paste.
+        message_id = _slack_client_msg_id(event)
+        if _bind_prompt_already_sent(message_id):
+            return
         code = issue_verification_code(repo._conn, slack_user_id=slack_user_id)
         public_url = getattr(app.state, "public_url", "")
         await send_thread_reply(channel, thread_ts, bind_prompt(public_url, code))
+        _bind_prompted_message_ids[message_id] = time.monotonic()
         return
     # Cloud chat is an RBAC resource (default-deny). A bound Slack user still
     # needs the grant on their group, same as the web surface — check before
@@ -372,6 +443,11 @@ async def _handle_dm(app, event: dict) -> None:
         params={"surface": "dm"},
         client_kind="slack",
     )
+    from app.instance_config import chat_message_max_chars
+
+    if len(text) > chat_message_max_chars():
+        await send_thread_reply(channel, thread_ts, _SENDER_LIMIT_MESSAGES["message_too_long"])
+        return
     mgr = app.state.chat_manager
     from app.chat.types import Surface
 
@@ -379,13 +455,17 @@ async def _handle_dm(app, event: dict) -> None:
         # api-role replica (no ChatManager in this process): thin-producer
         # forward — never attach/spawn here, an api replica is never an
         # owner. See _produce_slack_message.
-        await _produce_slack_message(
+        await _send_retrying_claim_busy(
             app,
-            user_email=user_email,
-            surface=Surface.SLACK_DM,
-            channel=channel,
-            thread_ts=thread_ts,
-            text=text,
+            lambda: _produce_slack_message(
+                app,
+                user_email=user_email,
+                surface=Surface.SLACK_DM,
+                channel=channel,
+                thread_ts=thread_ts,
+                text=text,
+                client_msg_id=_slack_client_msg_id(event),
+            ),
         )
         return
     session = await mgr.create_session(
@@ -402,10 +482,14 @@ async def _handle_dm(app, event: dict) -> None:
     # _owned_by_other_gateway's docstring. slack_origin rides the forwarded
     # envelope so the OWNER's consumer can (re-)establish the Slack sink.
     if await _owned_by_other_gateway(session.id):
-        await mgr.send_user_message(
-            session.id,
-            text,
-            slack_origin={"channel": channel, "thread_ts": thread_ts},
+        await _send_retrying_claim_busy(
+            app,
+            lambda: mgr.send_user_message(
+                session.id,
+                text,
+                slack_origin={"channel": channel, "thread_ts": thread_ts},
+                client_msg_id=_slack_client_msg_id(event),
+            ),
         )
         return
     # Attach a SlackSinkBridge if no pump is running for this session yet.
@@ -447,7 +531,9 @@ async def _handle_dm(app, event: dict) -> None:
             is_dm=True,
         )
         _schedule(mgr.attach(session.id, sink))
-    await mgr.send_user_message(session.id, text)
+    await _send_retrying_claim_busy(
+        app, lambda: mgr.send_user_message(session.id, text, client_msg_id=_slack_client_msg_id(event))
+    )
 
 
 async def _handle_mention(app, event: dict) -> None:
@@ -516,119 +602,53 @@ async def _handle_mention(app, event: dict) -> None:
     from src.repositories import agents_repo
 
     bound_agent = None
-    routed_session_user: str | None = None
     try:
         bound_agent = agents_repo().agent_for_scope_item("slack_channel", channel)
     except Exception:
         logger.exception("slack_channel binding lookup failed for %s — continuing unrouted", channel)
-    if bound_agent is not None:
-        # A routed session runs AS THE AGENT'S OWNER end to end — session
-        # row, sandbox workspace, rails, personal override, and brokered
-        # authority all resolve from one identity, exactly like the agent's
-        # API/scheduled runs. The mentioner's identity gates participation
-        # (allowlist + binding + CHAT above) and rides along as sender
-        # attribution; it must NOT shape the workspace, or the same bound
-        # agent would present different rails per invoker and pick up an
-        # arbitrary channel member's personal CLAUDE.local.md as standing
-        # instructions.
-        from src.agent_scope_intersection import agent_is_passthrough
+    if bound_agent is not None and not _agent_can_serve_channel(bound_agent, conn):
+        logger.warning(
+            "slack_channel binding for %s skipped: agent %s is all-'all', has no resolvable owner, "
+            "or its owner no longer holds the CHAT grant",
+            channel,
+            bound_agent.get("id"),
+        )
+        bound_agent = None
 
-        if agent_is_passthrough(bound_agent):
-            # Defense in depth for rows predating the API-side guard: an
-            # all-'all' agent's routed turns would ride the owner's PLAIN
-            # identity via the broker's passthrough optimization — never
-            # route to one.
-            logger.warning(
-                "slack_channel binding for %s skipped: agent %s has every scope mode 'all'",
-                channel,
-                bound_agent.get("id"),
-            )
-            bound_agent = None
-        owner_row = None if bound_agent is None else users_repo().get_by_id(str(bound_agent["owner_user_id"]))
-        if bound_agent is None:
-            pass
-        elif owner_row is None or not owner_row.get("email"):
-            logger.warning(
-                "slack_channel binding for %s points at agent %s with no resolvable owner — continuing unrouted",
-                channel,
-                bound_agent.get("id"),
-            )
-            bound_agent = None
-        elif not can_access(owner_row["id"], ResourceType.CHAT.value, "chat", conn):
-            # The routed session runs AS the owner, so the owner's CHAT grant
-            # is the authority that matters here — revoking a user's chat
-            # access must also stop their agent's channel turns, or the
-            # binding would keep spawning sessions under a revoked identity.
-            logger.warning(
-                "slack_channel binding for %s skipped: agent %s's owner no longer holds the CHAT grant",
-                channel,
-                bound_agent.get("id"),
-            )
-            bound_agent = None
-        else:
-            routed_session_user = owner_row["email"]
-
-    # 6. Thread session: reuse or create. The dedupe is per (channel,
-    # thread_ts) regardless of user, so which identity a mention runs as is
-    # decided by the EXISTING row first and the binding second — a binding
-    # governs NEW threads only:
-    #   - existing SERVICE thread (agent_id set — only routing creates these
-    #     on the Slack surface): shared; any gated member continues it, even
-    #     after the channel is unbound (the session keeps its stored agent).
-    #   - existing HUMAN thread (no agent_id — e.g. started before the
-    #     channel was bound): belongs to its starter, exactly as pre-binding;
-    #     the mention runs unrouted so the starter's thread keeps working.
-    #   - no existing thread: the binding routes it (owner-owned session).
     mgr = app.state.chat_manager
     from app.chat.types import Surface
 
-    existing = repo.get_slack_thread_session(channel, thread_ts)
-    existing_agent_id = getattr(existing, "agent_id", None) if existing is not None else None
-    service_thread = existing_agent_id is not None
-    if existing is not None and bound_agent is not None and existing_agent_id != bound_agent["id"]:
-        # Pre-binding human thread, or a thread routed to a previously-bound
-        # agent: this mention does not run the currently-bound agent.
-        bound_agent = None
-        routed_session_user = None
+    mine = repo.get_slack_thread_session(channel, thread_ts, user_email)
+    first = repo.get_slack_thread_session(channel, thread_ts)
+    anchor = mine if mine is not None else first
 
-    if service_thread and bound_agent is None:
-        # The stored agent_id outlives its binding, so an unbound (or
-        # re-bound) channel reaches here with service_thread True and none
-        # of the 5b checks run — they all sit under `if bound_agent is not
-        # None`. Re-assert them against the STORED agent, because the turn
-        # is still delivered into an agent-carrying, owner-owned session:
-        # without this an agent widened to all-'all' after unbinding takes
-        # the broker's passthrough optimization (session user == owner, so
-        # `_mint_identity_jwt` never diverts to mint_agent_session_jwt) and
-        # runs on the owner's PLAIN identity JWT, admin short-circuit and
-        # all. A missing/deleted agent is refused here too — the broker
-        # already fails closed on it (401 ticket_agent_not_found), so
-        # delivering would buy an opaque failure instead of a plain answer.
-        from src.agent_scope_intersection import agent_is_passthrough
+    if first is not None and getattr(first, "agent_id", None) is None and first.user_email != user_email:
+        owner_row = users_repo().get_by_email(first.user_email)
+        owner_slack_id = owner_row.get("slack_user_id") if owner_row else None
+        owner_ref = f"<@{owner_slack_id}>" if owner_slack_id else "another user"
+        await send_ephemeral_to_user(channel, slack_user_id, f"This thread belongs to {owner_ref}.")
+        return
 
-        stored_agent = None
+    thread_agent_id = getattr(anchor, "agent_id", None) if anchor is not None else None
+    if anchor is None:
+        agent = bound_agent
+    elif thread_agent_id is None:
+        agent = None
+    elif bound_agent is not None and thread_agent_id == bound_agent["id"]:
+        agent = bound_agent
+    else:
+        agent = None
         try:
-            stored_agent = agents_repo().get_by_id(str(existing_agent_id))
+            agent = agents_repo().get_by_id(str(thread_agent_id))
         except Exception:
-            logger.exception("stored agent lookup failed for service thread %s", existing_agent_id)
-        stored_owner = (
-            None
-            if stored_agent is None or stored_agent.get("deleted_at") is not None
-            else users_repo().get_by_id(str(stored_agent["owner_user_id"]))
-        )
-        if (
-            stored_agent is None
-            or stored_agent.get("deleted_at") is not None
-            or agent_is_passthrough(stored_agent)
-            or stored_owner is None
-            or not stored_owner.get("email")
-            or not can_access(stored_owner["id"], ResourceType.CHAT.value, "chat", conn)
-        ):
+            logger.exception("stored agent lookup failed for thread agent %s", thread_agent_id)
+        if agent is None or agent.get("deleted_at") is not None or not _agent_can_serve_channel(agent, conn):
             logger.warning(
-                "service thread %s refused: stored agent %s is missing, deleted, all-'all', "
+                "slack thread %s/%s refused: its agent %s is missing, deleted, all-'all', "
                 "or its owner no longer holds the CHAT grant",
-                getattr(existing, "id", None),
-                existing_agent_id,
+                channel,
+                thread_ts,
+                thread_agent_id,
             )
             await send_ephemeral_to_user(
                 channel,
@@ -637,22 +657,7 @@ async def _handle_mention(app, event: dict) -> None:
             )
             return
 
-    # The identity the session row (and everything keyed off it) belongs to.
-    # (routed_session_user is non-None exactly when bound_agent survived all
-    # the routing checks above — the two are set and cleared together.)
-    session_user = routed_session_user if routed_session_user is not None else user_email
-
-    if existing is not None and not service_thread and existing.user_email != user_email:
-        # Human thread owned by someone else. Resolved through the factory
-        # (not a raw query on the DuckDB-typed conn) so the owner's
-        # slack_user_id is read from whichever backend is active.
-        owner_row = users_repo().get_by_email(existing.user_email)
-        owner_slack_id = owner_row.get("slack_user_id") if owner_row else None
-        owner_ref = f"<@{owner_slack_id}>" if owner_slack_id else "another user"
-        await send_ephemeral_to_user(channel, slack_user_id, f"This thread belongs to {owner_ref}.")
-        return
-
-    if bound_agent is not None or service_thread:
+    if agent is not None:
         # Instant acknowledgement on the mentioning message, before the
         # (seconds-long) session spawn — but AFTER every gate that can still
         # refuse the mention (allowlist, identity, CHAT grant, thread
@@ -661,21 +666,9 @@ async def _handle_mention(app, event: dict) -> None:
         # its own failures.
         _schedule(add_reaction(channel, event["ts"], "eyes"))
 
-    # 6b. Design doc §12 — a channel-visible, one-time notice when a FRESH
-    # routing binds this thread to an agent whose scope holds an
-    # access-policied table: every mention here runs as the OWNER
-    # (`owner_row`, resolved above), so it answers with the owner's row
-    # slice, never the mentioner's — unlike this same agent's API/chat/
-    # delegated-turn callers, who are filtered by their OWN identity
-    # instead. Same "no message ever delivered" gate as the context header
-    # below, for the same reason (a timed-out retry on a zero-message
-    # session still counts as the first real turn). `service_thread`-only
-    # continuations (a re-bound or unbound channel resuming a stored
-    # session) are deliberately out of scope here — `bound_agent` is None on
-    # that path, and the notice already fired on the thread's actual first
-    # turn.
-    if bound_agent is not None and (existing is None or (existing.message_count or 0) == 0):
-        _schedule(_notify_policied_scope(channel, thread_ts, bound_agent, owner_row))
+    thread_is_fresh = first is None or (mine is not None and first.id == mine.id and (first.message_count or 0) == 0)
+    if agent is not None and agent is bound_agent and thread_is_fresh:
+        _schedule(_notify_policied_scope(channel, thread_ts, agent))
 
     # 7. Strip our own mention token. (Before session creation so the
     # api-role thin-producer branch below can forward the cleaned text.)
@@ -689,29 +682,26 @@ async def _handle_mention(app, event: dict) -> None:
     # times out on startup leaves a zero-message session behind and the
     # retry must still carry the header. A pre-binding session with real
     # messages gets none (dedupe wins over the binding).
-    if (bound_agent is not None or service_thread) and (existing is None or (existing.message_count or 0) == 0):
+    if agent is not None and (mine is None or (mine.message_count or 0) == 0):
         clean = (
             f"[slack context: channel={channel} thread_ts={thread_ts} "
             f"message_ts={event['ts']} sender=<@{slack_user_id}>]\n{clean}"
         )
-    elif bound_agent is not None or service_thread:
-        # Follow-up turn on a shared routed thread: the session belongs to
-        # the agent's owner, so without attribution the agent cannot tell
-        # WHO is asking (the reviewer requesting a revision vs. the author).
-        clean = f"[slack sender=<@{slack_user_id}>]\n{clean}"
 
     if mgr is None:
         # api-role replica (no ChatManager in this process): thin-producer
         # forward — see _handle_dm's twin branch and _produce_slack_message.
         await _send_or_explain_limit(
-            _produce_slack_message(
+            app,
+            lambda: _produce_slack_message(
                 app,
-                user_email=session_user,
+                user_email=user_email,
                 surface=Surface.SLACK_THREAD,
                 channel=channel,
                 thread_ts=thread_ts,
                 text=clean,
-                agent_id=bound_agent["id"] if bound_agent else None,
+                agent_id=agent["id"] if agent else None,
+                client_msg_id=_slack_client_msg_id(event),
             ),
             channel,
             slack_user_id,
@@ -721,18 +711,17 @@ async def _handle_mention(app, event: dict) -> None:
 
     try:
         session = await mgr.create_session(
-            user_email=session_user,
+            user_email=user_email,
             surface=Surface.SLACK_THREAD,
             slack_channel_id=channel,
             slack_thread_ts=thread_ts,
-            agent_id=bound_agent["id"] if bound_agent else None,
+            agent_id=agent["id"] if agent else None,
         )
     except ConcurrencyCapHit:
-        # Routed sessions pool on the AGENT OWNER's concurrency cap, so a
-        # busy bound channel can hit it through no fault of the mentioner —
-        # a silent drop (background log only) reads as the bot ignoring
-        # people. Say so instead.
         await send_ephemeral_to_user(channel, slack_user_id, _AT_CAPACITY_MESSAGE)
+        return
+    except (InstructionAccessDenied, InstructionsUnavailable) as exc:
+        await send_ephemeral_to_user(channel, slack_user_id, _instructions_refusal(exc))
         return
 
     # 8. Attach (NOT awaited — keep the 3s ack budget). wave-2F task 7: skip
@@ -742,10 +731,12 @@ async def _handle_mention(app, event: dict) -> None:
     # rides the forwarded envelope so the OWNER re-establishes the sink.
     if await _owned_by_other_gateway(session.id):
         await _send_or_explain_limit(
-            mgr.send_user_message(
+            app,
+            lambda: mgr.send_user_message(
                 session.id,
                 clean,
                 slack_origin={"channel": channel, "thread_ts": thread_ts},
+                client_msg_id=_slack_client_msg_id(event),
             ),
             channel,
             slack_user_id,
@@ -785,7 +776,9 @@ async def _handle_mention(app, event: dict) -> None:
 
     # 9. Inject the user turn. send_user_message(chat_id, text) — no sender_email
     #    (per-sender attribution arrives with Phase 5a's multi-sink refactor).
-    #    A sender-limit refusal (keyed on the session owner — the AGENT owner
-    #    for routed threads) is answered with an ephemeral; the attached sink
-    #    also posts the in-band error frame to the thread.
-    await _send_or_explain_limit(mgr.send_user_message(session.id, clean), channel, slack_user_id)
+    await _send_or_explain_limit(
+        app,
+        lambda: mgr.send_user_message(session.id, clean, client_msg_id=_slack_client_msg_id(event)),
+        channel,
+        slack_user_id,
+    )

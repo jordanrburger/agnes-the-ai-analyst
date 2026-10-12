@@ -9,10 +9,6 @@
    panel inside /admin/server-config; it now owns this standalone page. The
    .cfg-* / .section-* / .iw-form-field rules and the modal chrome are lifted
    so the relocated markup + JS render identically. #}
-<!-- The Auto-sync frequency control pairs a native <select> with the
-     `.ds-dropdown` paper-theme replacement (#1055) — same pattern as
-     admin_package_detail.html's sort control. Neither stylesheet is part of
-     the admin-page base bundle, so it must be pulled in explicitly here. -->
 <link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
 <link rel="stylesheet" href="{{ static_url('css/ds_dropdown.css') }}">
 <style>
@@ -20,7 +16,7 @@
   .iw-card {
     background: var(--surface, #fff);
     border: 1px solid var(--border, #e5e7eb);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     margin-bottom: 16px;
     overflow: hidden;
   }
@@ -29,7 +25,7 @@
     background: var(--border-light, #f9fafb);
     border-bottom: 1px solid var(--border, #e5e7eb);
     display: flex; align-items: center; justify-content: space-between;
-    gap: 12px;
+    flex-wrap: wrap; gap: 12px;
   }
   .iw-card h3 { margin: 0; font-size: 15px; font-weight: 600; }
   .iw-card .section-help {
@@ -120,7 +116,7 @@
   }
   .modal-backdrop.is-open { display: flex; }
   .modal-card {
-    background: var(--surface, #fff); border-radius: 12px;
+    background: var(--surface, #fff); border-radius: var(--ds-radius-2xl);
     padding: 24px; width: 100%; max-width: 480px;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
     max-height: 90vh; overflow-y: auto;

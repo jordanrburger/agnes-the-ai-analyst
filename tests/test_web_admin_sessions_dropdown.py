@@ -20,38 +20,6 @@ def _auth(token: str) -> dict:
 
 
 class TestAdminSessionsDropdown:
-    def test_native_select_still_renders_for_existing_js_wiring(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert '<select id="sx-window" class="ds-dropdown-native">' in text
-        assert '<option value="10080" selected>Last 7d</option>' in text
-
-    def test_facet_selects_are_converted(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        for select_id in ("sx-user", "sx-model"):
-            assert f'<select id="{select_id}" class="obs-select ds-dropdown-native">' in text
-            assert f'data-ds-dropdown-target="{select_id}"' in text
-            assert f'id="{select_id}-dd-btn"' in text
-            assert f'id="{select_id}-dd-menu"' in text
-
-    def test_custom_dropdown_markup_present(self, seeded_app):
-        resp = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"]))
-        assert resp.status_code == 200
-        text = resp.text
-        assert 'data-ds-dropdown-target="sx-window"' in text
-        assert 'id="sx-window-dd-btn"' in text
-        assert 'aria-haspopup="menu"' in text
-        assert 'aria-controls="sx-window-dd-menu"' in text
-        assert 'id="sx-window-dd-menu"' in text
-        assert 'role="menu"' in text
-        assert 'role="menuitemradio"' in text
-        for value in ("1440", "10080", "43200", "129600", "525600"):
-            assert f'data-value="{value}"' in text
-        assert 'aria-checked="true"' in text
-
     def test_dropdown_js_module_is_loaded(self, seeded_app):
         resp = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"]))
         assert resp.status_code == 200

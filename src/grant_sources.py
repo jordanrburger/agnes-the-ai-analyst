@@ -137,10 +137,10 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
     "share_request": GrantSource(
         key="share_request",
         label="Approved share request",
-        surface="Submissions",
-        href="/admin/store-submissions",
+        surface="Agents",
+        href="/admin/agents",
         revocable=True,
-        reason="Created when an admin approved a share request. Revoking here is final.",
+        reason="Created when an admin approved the owner's request to share this agent. Revoking here is final.",
     ),
     "library_share": GrantSource(
         key="library_share",
@@ -166,6 +166,14 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         revocable=True,
         reason="A default written when the source was registered — an admin is expected to narrow it.",
     ),
+    "mcp_member_access": GrantSource(
+        key="mcp_member_access",
+        label="Member access",
+        surface="MCP sources",
+        href="/admin/mcp-sources",
+        revocable=True,
+        reason="Written when an admin enabled the source for these groups; revoking it here removes the group's access.",
+    ),
     "skill_contribution": GrantSource(
         key="skill_contribution",
         label="Published skill",
@@ -181,6 +189,18 @@ GRANT_SOURCES: Dict[str, GrantSource] = {
         href="",
         revocable=True,
         reason="A one-time default so Everyone can use chat. Change it here.",
+    ),
+}
+
+
+_SOURCE_BY_RESOURCE_TYPE: Dict[tuple[str, str], GrantSource] = {
+    ("library_share", "agent"): GrantSource(
+        key="library_share",
+        label="Shared by its owner",
+        surface="Agents",
+        href="/admin/agents",
+        revocable=True,
+        reason="The agent's owner shared it from Agents. Revoking here overrides that.",
     ),
 }
 
@@ -248,7 +268,7 @@ def section_for(source: Optional[str]) -> str:
     return SECTION_CHANGE_HERE
 
 
-def describe(source: Optional[str]) -> Optional[dict]:
+def describe(source: Optional[str], resource_type: Optional[str] = None) -> Optional[dict]:
     """The row's provenance as the API sends it, or ``None``.
 
     ``None`` for a grant with no source (every row written before the column
@@ -262,7 +282,7 @@ def describe(source: Optional[str]) -> Optional[dict]:
     """
     if not source or source == ACCESS_PAGE:
         return None
-    spec = GRANT_SOURCES.get(source)
+    spec = _SOURCE_BY_RESOURCE_TYPE.get((source, resource_type or "")) or GRANT_SOURCES.get(source)
     if spec is None:
         return None
     return {

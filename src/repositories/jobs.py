@@ -98,6 +98,7 @@ import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
+from collections.abc import Callable
 from typing import Any, Dict, List, Optional, Sequence
 
 import duckdb
@@ -139,6 +140,8 @@ class JobsRepository:
     HEAVY_LANE = "heavy"
     LIGHT_LANE = "light"
     EXTRACTION_LANE = "extraction"
+    AGENT_LANE = "agent"
+    DURABLE_AGENT_JOB_KIND = "agent_run"
 
     def __init__(self, conn: duckdb.DuckDBPyConnection) -> None:
         self.conn = conn
@@ -293,6 +296,30 @@ class JobsRepository:
         params.append(limit)
         rows = self.conn.execute(sql, params).fetchall()
         return self._rows_to_dicts(rows)
+
+    def latest_clean_folder_job_start(self, kind: str, collection_id: str, folder: str) -> Optional[datetime]:
+        row = self.conn.execute(
+            "SELECT started_at FROM jobs "
+            "WHERE kind = ? AND status = 'done' "
+            "AND json_extract_string(payload_json, '$.collection_id') = ? "
+            "AND (LOWER(?) = LOWER(json_extract_string(payload_json, '$.rel_path')) "
+            "  OR starts_with(LOWER(?), LOWER(json_extract_string(payload_json, '$.rel_path')) || '/')) "
+            "AND COALESCE(TRY_CAST(json_extract_string(payload_json, '$.result.files_failed') AS INTEGER), 0) = 0 "
+            "ORDER BY started_at DESC LIMIT 1",
+            [kind, collection_id, folder, folder],
+        ).fetchone()
+        return row[0] if row else None
+
+    def active_folder_job_id(self, kind: str, collection_id: str, folder: str) -> Optional[str]:
+        row = self.conn.execute(
+            "SELECT id FROM jobs "
+            "WHERE kind = ? AND status IN ('queued', 'running') "
+            "AND json_extract_string(payload_json, '$.collection_id') = ? "
+            "AND LOWER(?) = LOWER(json_extract_string(payload_json, '$.rel_path')) "
+            "ORDER BY created_at DESC LIMIT 1",
+            [kind, collection_id, folder],
+        ).fetchone()
+        return row[0] if row else None
 
     @staticmethod
     def _escape_like(value: str) -> str:
@@ -587,6 +614,18 @@ class JobsRepository:
             ).fetchall()
             return bool(mutated)
 
+    def defer(self, job_id: str, lease_token: str, run_after: datetime) -> bool:
+        with _JOBS_LOCK:
+            mutated = self.conn.execute(
+                """UPDATE jobs
+                   SET status = 'queued', run_after = ?, attempts = GREATEST(attempts - 1, 0),
+                       lease_expires_at = NULL, leased_by = NULL, lease_token = NULL
+                   WHERE id = ? AND lease_token = ? AND status = 'running'
+                   RETURNING id""",
+                [run_after, job_id, lease_token],
+            ).fetchall()
+            return bool(mutated)
+
     def cancel(self, job_id: str, *, error: str = "cancelled_by_admin") -> bool:
         """Force-finalize a ``queued``/``running`` job to ``'failed'`` —
         an ADMIN-initiated override, unlike :meth:`fail`, which requires the
@@ -631,7 +670,11 @@ class JobsRepository:
             ).fetchall()
             return bool(mutated)
 
-    def reap_exhausted(self, now: Optional[datetime] = None) -> List[Dict[str, Any]]:
+    def reap_exhausted(
+        self,
+        now: Optional[datetime] = None,
+        on_reaped: Optional[Callable[[Any, List[Dict[str, Any]]], None]] = None,
+    ) -> List[Dict[str, Any]]:
         """Finalize stuck ``'running'`` jobs whose lease has expired AND
         which have already exhausted their attempts.
 
@@ -669,7 +712,8 @@ class JobsRepository:
                    WHERE status = 'running'
                      AND lease_expires_at < ?
                      AND attempts >= max_attempts
+                     AND kind <> ?
                    RETURNING *""",
-                [now, now],
+                [now, now, self.DURABLE_AGENT_JOB_KIND],
             ).fetchall()
             return self._rows_to_dicts(rows)

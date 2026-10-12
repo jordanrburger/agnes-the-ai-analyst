@@ -1,5 +1,8 @@
+allowBuilds:
+  esbuild: false
 minimumReleaseAgeExclude:
   - prettier@3.9.9
+  - '@keboola/design@13.1.0'
 overrides:
   dompurify: '>=3.4.16'
   source-map-js: '>=1.2.2'

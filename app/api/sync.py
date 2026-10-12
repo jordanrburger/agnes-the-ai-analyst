@@ -148,6 +148,7 @@ def _materialize_table(
     output_dir: str,
     max_bytes: int | None,
     fetch_timeout_s: float | None = None,
+    lineage: Any = None,
 ) -> dict:
     """Thin wrapper around `connectors.bigquery.extractor.materialize_query`
     so the trigger pass can be unit-tested by patching this seam without
@@ -161,6 +162,7 @@ def _materialize_table(
         output_dir=output_dir,
         max_bytes=max_bytes,
         fetch_timeout_s=fetch_timeout_s,
+        lineage=lineage,
     )
 
 
@@ -299,6 +301,26 @@ def _row_token_from_env(conn_id: str, token_env: str) -> str:
         )
         return ""
     return os.environ.get(token_env, "")
+
+
+def _skip_bigquery_materialize_in_passthrough(
+    ref_name: str, row: dict, sync_key: str, sync_kind: str | None, state, summary: dict
+) -> None:
+    from src import audit_helpers
+
+    logger.warning(
+        "materialize: skipping BigQuery table %s — BigQuery reads as each person (passthrough), "
+        "so no service-account copy is written; re-register it with query_mode='remote'",
+        ref_name,
+    )
+    summary["skipped"].append({"table": ref_name, "reason": "bigquery_passthrough"})
+    state.set_skipped(sync_key, "bigquery_passthrough", key_kind=sync_kind)
+    audit_helpers.log_safe(
+        user_id=None,
+        action="source_access.materialize_skipped",
+        resource=f"table:{row.get('id') or ref_name}"[:256],
+        params={"table": ref_name, "connection": "bigquery", "reason": "passthrough"},
+    )
 
 
 def _run_materialized_pass(
@@ -505,6 +527,10 @@ def _run_materialized_pass(
     # name) gets the same result. `None` means "no filter — process all
     # due materialized rows".
     target_set: set | None = set(tables) if tables is not None else None
+    from src.source_access.modes import ModeResolver
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    mode_resolver: ModeResolver | None = None
 
     for row in registry.list_all():
         if row.get("query_mode") != "materialized":
@@ -589,11 +615,25 @@ def _run_materialized_pass(
             summary["skipped"].append({"table": ref_name, "reason": "due_check"})
             continue
 
+        if row_source_type == "bigquery":
+            try:
+                mode_resolver = mode_resolver or ModeResolver()
+                reads_as_person = mode_resolver.is_passthrough(row)
+            except EnforcementUnresolvable:
+                logger.exception("materialize %s: enforcement mode unresolvable; not run", ref_name)
+                summary["skipped"].append({"table": ref_name, "reason": "enforcement_unresolvable"})
+                continue
+            if reads_as_person:
+                _skip_bigquery_materialize_in_passthrough(ref_name, row, sync_key, sync_kind, state, summary)
+                continue
+
         # Dispatch by source_type. BQ rows keep using `_materialize_table`
         # (the existing test seam); Keboola rows use the new Keboola
         # materialize_query via a lazily-initialized KeboolaAccess.
         try:
             if row_source_type == "bigquery":
+                from src.source_access import stored_results
+
                 stats = _materialize_table(
                     table_id=ref_name,
                     sql=row["source_query"],
@@ -601,6 +641,7 @@ def _run_materialized_pass(
                     output_dir=bq_output_dir,
                     max_bytes=bq_max_bytes,
                     fetch_timeout_s=bq_fetch_timeout_s,
+                    lineage=stored_results.MaterializedLineage(str(row["id"])),
                 )
             elif row_source_type == "keboola":
                 conn_id = row.get("connection_id")
@@ -2501,7 +2542,7 @@ def _compute_manifest_policy_fingerprint(reg: dict, principal) -> "str | None":
         return None
 
 
-def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
+def _table_manifest_entry(state: dict, reg: dict, *, principal=None, mode_resolver=None) -> dict:
     """Shape one ``sync_state`` row + registry metadata into the per-table
     manifest object used in ``data_packages[].tables`` and ``direct_tables``.
 
@@ -2527,6 +2568,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
     name from).
     """
     name = reg.get("name") or state.get("table_id") or reg.get("id") or ""
+    passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
     entry = {
         "id": reg.get("id") or name,
         "name": name,
@@ -2537,7 +2579,7 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
         "query_mode": reg.get("query_mode") or "local",
         # #607 — distribution flag. Listed in the manifest (catalog + RBAC)
         # but `agnes pull` skips its parquet download when true.
-        "server_only": bool(reg.get("server_only")),
+        "server_only": bool(reg.get("server_only")) or (passthrough and withheld),
         # Task 11 (§10 item 4) — disclosure marker, not an enforcement gate:
         # `agnes pull` reads this to name policied tables in a
         # `.claude/rules/` entry BEFORE an agent writes a query, the only
@@ -2556,10 +2598,30 @@ def _table_manifest_entry(state: dict, reg: dict, *, principal=None) -> dict:
     # cheap "changed?" compare + object-store mirror keep working.
     if state.get("parts") is not None:
         entry["parts"] = state.get("parts")
+    if passthrough:
+        entry["source_passthrough"] = True
+    elif withheld:
+        entry["stored_withheld"] = True
     return entry
 
 
-def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_table_id: dict) -> tuple[list, set, set]:
+def _bigquery_passthrough_marks(reg: dict, mode_resolver=None) -> tuple[bool, bool]:
+    if (reg.get("source_type") or "") != "bigquery":
+        return False, False
+    from src.source_access import modes
+    from src.source_access.refusals import is_materialized_bigquery
+    from src.source_access.stored_results import MATERIALIZED_FROM_PASSTHROUGH, materialized_verdict
+
+    resolver = mode_resolver or modes.ModeResolver()
+    if resolver.is_passthrough(reg):
+        return True, is_materialized_bigquery(reg)
+    verdict = materialized_verdict(reg, resolver=resolver)
+    return verdict == MATERIALIZED_FROM_PASSTHROUGH, verdict is not None
+
+
+def _build_data_packages_section(
+    conn, user, registry_by_name: dict, states_by_table_id: dict, mode_resolver=None
+) -> tuple[list, set, set]:
     """Build the ``data_packages`` array per Section 5.1 of the design.
 
     Returns ``(data_packages, packaged_table_ids, non_download_table_names)``:
@@ -2624,7 +2686,9 @@ def _build_data_packages_section(conn, user, registry_by_name: dict, states_by_t
             # table's row whose NAME happens to equal this table's id (#2606).
             reg = registry_by_name.get(t["name"]) or {}
             state = sync_state_row_for_registry_row(t, states_by_table_id) or {}
-            entry_obj = _table_manifest_entry(state, reg or {"id": t["id"]}, principal=user)
+            entry_obj = _table_manifest_entry(
+                state, reg or {"id": t["id"]}, principal=user, mode_resolver=mode_resolver
+            )
             if not entry.materialized:
                 # Auto-membership: authorized + listed, but not downloaded
                 # until the user subscribes (mirrors server_only semantics).
@@ -2746,81 +2810,19 @@ def _digest_entries(user) -> list:
     return sorted(out, key=lambda e: e["slug"])
 
 
-def _build_memory_domains_section(conn, user) -> list:
-    """Build the ``memory_domains`` array per Section 5.1.
+def _memory_items_domains_section(dom_entries, user) -> list:
+    from src.corporate_memory.delivery import audience_for, delivery_enabled, domain_bundle_from, domain_bundle_md5
+    from src.repositories import memory_items_repo
 
-    Each entry carries a per-domain ``md5`` derived from the concatenated
-    item content/titles inside the domain — when the bundle changes the
-    md5 flips so the CLI knows to re-fetch.
-
-    TODO(phase-7): ``bundle_url`` points at a yet-to-implement per-domain
-    bundle endpoint (``/api/memory/bundle?domain=<slug>``). The CLI in
-    Phase 7 will need it; for now we emit the URL the future endpoint
-    will live at so older clients keep parsing the manifest cleanly.
-    """
-    from app.api.memory import (
-        _caller_upvoted_item_ids,
-        resolve_distribution_mode,
-        select_distributable_items,
-    )
-    from app.auth.session_principal import PRINCIPAL_TYPES
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
-    from src.repositories import knowledge_repo
-
-    resolver = StackResolver(conn)
-    stack_subject = user if isinstance(user, PRINCIPAL_TYPES) else user["id"]
-    dom_entries = resolver.stack(stack_subject, ResourceType.MEMORY_DOMAIN)
-    if not dom_entries:
-        return []
+    audience = audience_for(user)
     repo = memory_domains_repo()
-    # #1573: same predicate the JSON bundle and per-domain markdown apply —
-    # computed once per request, not per domain, since it doesn't vary by
-    # domain (the caller's votes and the configured mode are global).
-    distribution_mode = resolve_distribution_mode()
-    upvoted_ids = _caller_upvoted_item_ids(user, knowledge_repo()) if distribution_mode == "hybrid" else set()
+    active = memory_items_repo().list_active_for_delivery() if delivery_enabled() else []
     out: list = []
     for entry in dom_entries:
         dom = repo.get(entry.id)
         if not dom:
             continue
-        items = repo.list_items_of_domain(entry.id, limit=10000)
-        # Per-domain md5 — concatenate sorted item tuples so the hash
-        # is stable under list ordering and flips on any content
-        # mutation. MUST include ``is_required`` and ``content``
-        # because the bundle rendered by ``_build_per_domain_markdown``
-        # routes items between "## Required" and "## Approved" by
-        # ``is_required`` and embeds the full ``content`` body; without
-        # these in the hash, an admin edit of either dimension leaves
-        # the manifest md5 unchanged → ``agnes pull`` skips the
-        # re-fetch → analyst keeps a stale bundle.md.
-        #
-        # Filter through the SAME function the renderer calls
-        # (``select_distributable_items``, #1573) — any ``is_required``
-        # item unconditionally, plus whichever approved items
-        # ``distribution_mode`` grants THIS caller — so edits to
-        # pending/rejected/not-yet-opted-in items don't flip the md5
-        # against an identical-bytes bundle, and a distribution_mode
-        # change or a vote flips it exactly when the rendered bytes
-        # would change (the original Devin review flagged this asymmetry
-        # for BUG-0001; this predicate is the one place both surfaces
-        # must keep calling, not re-deriving).
-        h = hashlib.md5()
-        renderable = select_distributable_items(items, distribution_mode, upvoted_ids)
-        for it in sorted(renderable, key=lambda r: r["id"]):
-            h.update(
-                f"{it['id']}|{it.get('title', '')}|{it.get('status', '')}|"
-                f"{it.get('is_required', False)}|{it.get('content', '')}|".encode()
-            )
-        # Counted over the SAME set the md5 covers and the bundle renders
-        # (`renderable`), not over the raw domain rows with a second,
-        # independently-written status test. The two answers had already
-        # drifted: `select_distributable_items` delivers a required item in any
-        # status but `revoked`/`rejected`, so a `pending` or `expired` required
-        # rule shipped to every analyst while the manifest reported
-        # `required_count: 0` for its domain. A count that disagrees with the
-        # bundle it describes is worse than no count. (Devin Review on #2552.)
-        required_count = sum(1 for it in renderable if it.get("is_required"))
+        body, items = domain_bundle_from(audience, dom, active)
         out.append(
             {
                 "id": dom["id"],
@@ -2831,12 +2833,31 @@ def _build_memory_domains_section(conn, user) -> list:
                 "description": dom.get("description"),
                 "requirement": entry.requirement,
                 "bundle_url": f"/api/memory/bundle?domain={dom['slug']}",
-                "md5": h.hexdigest(),
+                "md5": domain_bundle_md5(body),
                 "items_count": len(items),
-                "required_count": required_count,
+                "required_count": 0,
             }
         )
     return out
+
+
+def _build_memory_domains_section(conn, user) -> list:
+    """Build the ``memory_domains`` array per Section 5.1.
+
+    One entry per domain in the caller's stack. Each carries ``md5`` — the md5
+    of the exact markdown ``GET /api/memory/bundle?domain=<slug>`` serves this
+    caller — so ``agnes pull`` re-fetches exactly when the bundle changes.
+    """
+    from app.auth.session_principal import PRINCIPAL_TYPES
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+
+    resolver = StackResolver(conn)
+    stack_subject = user if isinstance(user, PRINCIPAL_TYPES) else user["id"]
+    dom_entries = resolver.stack(stack_subject, ResourceType.MEMORY_DOMAIN)
+    if not dom_entries:
+        return []
+    return _memory_items_domains_section(dom_entries, user)
 
 
 def _build_direct_tables_section(
@@ -2992,16 +3013,23 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
     # the already-filtered `all_states`) rather than in its historical spot
     # after the flat loop, purely to make that OR possible in one pass.
     states_by_table_id = {s["table_id"]: s for s in all_states}
+    from src.source_access.modes import ModeResolver
+    from src.source_access.refusals import EnforcementUnresolvable
+
+    mode_resolver = ModeResolver()
     try:
         data_packages, packaged_ids, non_download_table_names = _build_data_packages_section(
             conn,
             user,
             registry_by_name,
             states_by_table_id,
+            mode_resolver,
         )
+    except EnforcementUnresolvable:
+        raise
     except Exception:
         logger.exception("manifest data_packages section build failed")
-        data_packages, packaged_ids, non_download_table_names = [], set(), set()
+        raise _manifest_unavailable() from None
 
     # WF-2 (signed-URL distribution) — resolved ONCE per manifest build, not
     # per-table. See `_resolve_signed_url_context`'s docstring for the
@@ -3027,7 +3055,8 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # auto-membership flag: authorized+listed but not downloaded until
         # the user subscribes to a local copy of the owning data package.
         registry_server_only = bool(reg.get("server_only"))
-        server_only = registry_server_only or table_id in non_download_table_names
+        passthrough, withheld = _bigquery_passthrough_marks(reg, mode_resolver)
+        server_only = registry_server_only or table_id in non_download_table_names or (passthrough and withheld)
         entry = {
             "hash": state.get("hash", ""),
             "updated": state.get("last_sync").isoformat() if state.get("last_sync") else None,
@@ -3059,11 +3088,15 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # stay byte-identical for old CLIs / manifest-parity tests.
         if state.get("parts") is not None:
             entry["parts"] = state.get("parts")
+        if passthrough:
+            entry["source_passthrough"] = True
+        elif withheld:
+            entry["stored_withheld"] = True
         _apply_signed_url(
             entry,
             table_id,
             query_mode=query_mode,
-            server_only=server_only,
+            server_only=server_only or withheld,
             store=_signed_url_store,
             mirror_index=_mirror_index,
         )
@@ -3096,7 +3129,7 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         memory_domains = _build_memory_domains_section(conn, user)
     except Exception:
         logger.exception("manifest memory_domains section build failed")
-        memory_domains = []
+        raise _manifest_unavailable() from None
     try:
         direct_tables = _build_direct_tables_section(
             conn,
@@ -3107,14 +3140,14 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         )
     except Exception:
         logger.exception("manifest direct_tables section build failed")
-        direct_tables = []
+        raise _manifest_unavailable() from None
     try:
         knowledge_artifacts = _build_knowledge_artifacts_section(user)
     except Exception:
         logger.exception("manifest knowledge_artifacts section build failed")
-        knowledge_artifacts = []
+        raise _manifest_unavailable() from None
 
-    return {
+    manifest = {
         "tables": tables,
         "assets": assets,
         "server_time": datetime.now(UTC).isoformat(),
@@ -3132,6 +3165,47 @@ def _build_manifest_for_user(conn, user: dict) -> dict:
         # no scan attempted); a pre-this-feature CLI simply ignores the key.
         "access_policy_auto_snapshot_max_bytes": _resolve_access_policy_auto_snapshot_max_bytes(),
     }
+    passthrough_tables, withheld_stored = _bigquery_stored_marks(all_tables, _allowed, mode_resolver)
+    if passthrough_tables:
+        manifest["source_passthrough"] = {"bigquery": passthrough_tables}
+    if withheld_stored:
+        manifest["withheld_stored"] = withheld_stored
+    return manifest
+
+
+MANIFEST_RETRY_AFTER_SECONDS = 5
+
+
+def _manifest_unavailable() -> HTTPException:
+    return HTTPException(
+        status_code=503,
+        detail={
+            "error": "manifest_unavailable",
+            "message": "The server could not build the full manifest right now. Nothing was changed; retry shortly.",
+        },
+        headers={"Retry-After": str(MANIFEST_RETRY_AFTER_SECONDS)},
+    )
+
+
+def _bigquery_stored_marks(
+    all_tables: list[dict], allowed: set | None, mode_resolver=None
+) -> tuple[list[str], list[str]]:
+    from src.source_access import modes
+
+    resolver = mode_resolver or modes.ModeResolver()
+    passthrough: set[str] = set()
+    withheld: set[str] = set()
+    for row in all_tables:
+        if (row.get("source_type") or "") != "bigquery":
+            continue
+        is_passthrough, is_withheld = _bigquery_passthrough_marks(row, resolver)
+        if not (is_passthrough or is_withheld):
+            continue
+        if allowed is not None and row.get("id") not in allowed:
+            continue
+        keys = {str(k) for k in (row.get("id"), row.get("name")) if k}
+        (passthrough if is_passthrough else withheld).update(keys)
+    return sorted(passthrough), sorted(withheld)
 
 
 def _resolve_access_policy_auto_snapshot_max_bytes() -> int:

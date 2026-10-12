@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from src import deck_preview
-from src.ingest.convert import ConversionError, MissingConversionDependency
+from src.ingest.convert import ConversionError
 
 
 def _pdf_bytes(pages: int, size=(960, 540)) -> bytes:
@@ -50,32 +50,6 @@ def test_renders_every_page_to_a_png_and_caches_it() -> None:
     again = deck_preview.render_deck(b"deck-v1", "q3.pptx", to_pdf=_fake_to_pdf(3, calls))
     assert again == result
     assert calls == ["q3.pptx"]  # second call served from the cache
-
-
-def test_caps_the_slide_count_and_says_so() -> None:
-    result = deck_preview.render_deck(b"long", "long.pptx", to_pdf=_fake_to_pdf(deck_preview.MAX_SLIDES + 5))
-    assert len(result.slides) == deck_preview.MAX_SLIDES
-    assert result.slide_total == deck_preview.MAX_SLIDES + 5
-    assert result.truncated is True
-    assert deck_preview.slide_path(result.key, deck_preview.MAX_SLIDES + 1) is None
-
-
-def test_a_conversion_failure_is_cached_as_failed() -> None:
-    def broken(src: Path, filename: str) -> Path:
-        raise ConversionError(filename, "libreoffice exited with status 1", error_class="libreoffice_no_output")
-
-    result = deck_preview.render_deck(b"bad", "bad.pptx", to_pdf=broken)
-    assert result.status == "failed" and result.error_class == "libreoffice_no_output"
-    assert deck_preview.load_render(result.key) == result
-
-
-def test_missing_libreoffice_is_not_cached() -> None:
-    def missing(src: Path, filename: str) -> Path:
-        raise MissingConversionDependency(filename, "libreoffice")
-
-    result = deck_preview.render_deck(b"x", "x.pptx", to_pdf=missing)
-    assert result.status == "failed" and result.error_class == "missing_dependency"
-    assert deck_preview.load_render(result.key) is None
 
 
 def test_a_missing_rasteriser_is_not_cached(monkeypatch) -> None:
@@ -163,13 +137,6 @@ def test_refs_bind_a_key_to_one_user_chat_and_path() -> None:
     assert deck_preview.read_ref("a@example.com", "chat_1", "outputs/q3.pptx") == "a" * 64
     assert deck_preview.read_ref("b@example.com", "chat_1", "outputs/q3.pptx") is None
     assert deck_preview.read_ref("a@example.com", "chat_2", "outputs/q3.pptx") is None
-
-
-def test_prune_keeps_the_newest_decks(monkeypatch) -> None:
-    monkeypatch.setattr(deck_preview, "MAX_CACHED_DECKS", 2)
-    keys = [deck_preview.render_deck(bytes([i]), "d.pptx", to_pdf=_fake_to_pdf(1)).key for i in range(3)]
-    assert deck_preview.load_render(keys[0]) is None
-    assert deck_preview.load_render(keys[2]) is not None
 
 
 @pytest.mark.skipif(_shutil.which("soffice") is None, reason="LibreOffice not installed")

@@ -11,16 +11,15 @@ distinction — and a targeted repair — is issue #2086's other half; see
 ``RENUMBERED_REVISION_REPAIRS`` and ``tests/db_pg/test_startup_revision_
 check.py``).
 
-This file is the durable "test for next time": ``migrations/shipped_
-revision_ids.txt`` is a checked-in, append-only manifest of every revision id
-that has ever shipped, and these tests enforce it from both directions so it
-never silently rots:
+This file is the durable "test for next time": ``migrations/shipped/`` holds
+one empty, append-only marker file per revision id that has ever shipped, and
+these tests enforce it from both directions so it never silently rots:
 
-  (a) every id in the manifest must still resolve in the live migration
-      chain — a renumber or delete fails this;
-  (b) every id in the live migration chain must be listed in the manifest —
-      a new migration that forgets to append its id fails this until the
-      line is added, which is what keeps the manifest self-maintaining;
+  (a) every marker must still resolve in the live migration chain — a
+      renumber or delete fails this;
+  (b) every id in the live migration chain must have a marker — a new
+      migration that forgets to add its marker fails this until the file is
+      created, which is what keeps the markers self-maintaining;
   (c) the chain must be linear with a single head.
 
 These need no Postgres — pure ``ScriptDirectory`` introspection over the
@@ -32,7 +31,8 @@ from __future__ import annotations
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-MANIFEST_PATH = REPO_ROOT / "migrations" / "shipped_revision_ids.txt"
+MANIFEST_PATH = REPO_ROOT / "migrations" / "shipped"
+MANIFEST_README = "README"
 
 
 def _script_directory():
@@ -44,19 +44,8 @@ def _script_directory():
     return ScriptDirectory.from_config(cfg)
 
 
-def _parse_manifest(text: str) -> list[str]:
-    """Parse the manifest into an ordered list of revision ids.
-
-    Blank lines and ``#``-prefixed comment lines are ignored; everything
-    else is one revision id per line.
-    """
-    ids = []
-    for line in text.splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        ids.append(stripped)
-    return ids
+def _manifest_ids() -> list[str]:
+    return sorted(p.name for p in MANIFEST_PATH.iterdir() if p.name != MANIFEST_README)
 
 
 def _chain_ids(script) -> set[str]:
@@ -98,7 +87,7 @@ def _resolves(script, revision_id: str) -> bool:
 def test_every_manifest_id_still_resolves_in_the_live_chain():
     """A renumbered or deleted shipped id must fail loudly, not silently."""
     script = _script_directory()
-    manifest_ids = _parse_manifest(MANIFEST_PATH.read_text())
+    manifest_ids = _manifest_ids()
 
     unresolvable = _unresolvable_manifest_ids(script, manifest_ids)
 
@@ -115,14 +104,14 @@ def test_every_chain_id_is_recorded_in_the_manifest():
     """A new migration must append its id to the manifest before this
     passes — the message says exactly what to add."""
     script = _script_directory()
-    manifest_ids = _parse_manifest(MANIFEST_PATH.read_text())
+    manifest_ids = _manifest_ids()
 
     missing = _chain_ids_missing_from_manifest(script, manifest_ids)
 
     assert not missing, (
         "new Alembic revision(s) are missing from the append-only ratchet "
-        f"manifest. Append the following line(s) to "
-        f"{MANIFEST_PATH.relative_to(REPO_ROOT)} (never renumber or reuse "
+        f"manifest. Create an empty marker file "
+        f"for each of the following in {MANIFEST_PATH.relative_to(REPO_ROOT)}/ (never renumber or reuse "
         f"an id that already shipped elsewhere):\n" + "\n".join(missing)
     )
 
@@ -143,9 +132,15 @@ def test_migration_chain_is_linear_with_a_single_head():
 
     assert len(heads) == 1, (
         f"expected exactly one Alembic head, found {len(heads)}: {heads} — "
-        "reconcile the branches with a merge revision (see "
-        "migrations/versions/0091_merge_semantic_facts.py or "
-        "0093_merge_train23_semantic.py for the pattern)"
+        "run `python3 scripts/dev/renumber_migration.py` to re-parent this branch's own "
+        "revisions onto main's head; only a revision a branch image already ran against a "
+        "database needs a merge revision instead (see migrations/versions/0091_merge_semantic_facts.py)"
+    )
+    recorded = (REPO_ROOT / "migrations" / "HEAD").read_text(encoding="utf-8").strip()
+    assert recorded == heads[0], (
+        f"migrations/HEAD names {recorded!r} but the chain's head is {heads[0]!r}. Every migration PR "
+        "rewrites that one line, so two PRs on the same parent conflict in git instead of in the merge "
+        "queue. Run `python3 scripts/dev/renumber_migration.py` to re-parent, renumber and record it."
     )
 
 
@@ -174,7 +169,7 @@ def test_ratchet_catches_a_chain_id_missing_from_the_manifest():
     """Dropping one real id from an otherwise-complete manifest must be
     flagged by name."""
     script = _script_directory()
-    real_manifest_ids = _parse_manifest(MANIFEST_PATH.read_text())
+    real_manifest_ids = _manifest_ids()
     incomplete_manifest = [rev_id for rev_id in real_manifest_ids if rev_id != "0095_memory_detection_runs"]
 
     missing = _chain_ids_missing_from_manifest(script, incomplete_manifest)
@@ -182,15 +177,16 @@ def test_ratchet_catches_a_chain_id_missing_from_the_manifest():
     assert missing == ["0095_memory_detection_runs"]
 
 
-def test_ratchet_manifest_ids_are_unique():
-    """The manifest is a set as far as the tests are concerned (comment
-    header says so); a duplicate line would silently hide a missing id
-    from ``_chain_ids_missing_from_manifest``'s set-difference check."""
-    manifest_ids = _parse_manifest(MANIFEST_PATH.read_text())
+def test_every_migration_file_declares_a_distinct_revision_id():
+    """Alembic only warns when two files declare the same id and keeps one,
+    which would silently hide the other from the chain and the markers."""
+    script = _script_directory()
+    revision_files = [p for p in (REPO_ROOT / "migrations" / "versions").glob("*.py") if p.name != "__init__.py"]
 
-    duplicates = sorted({rev_id for rev_id in manifest_ids if manifest_ids.count(rev_id) > 1})
-
-    assert not duplicates, f"duplicate id(s) in {MANIFEST_PATH.relative_to(REPO_ROOT)}: {duplicates}"
+    assert len(revision_files) == len(_chain_ids(script)), (
+        "migrations/versions holds more revision files than distinct revision ids in the chain; "
+        "two files declare the same revision id"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +217,7 @@ def test_a_repair_key_is_a_revision_the_chain_no_longer_has():
         f"ensure_pg_at_head() would run their DDL against a healthy schema: {resolvable}"
     )
     for key in RENUMBERED_REVISION_REPAIRS:
-        assert key not in _parse_manifest(MANIFEST_PATH.read_text()), (
+        assert key not in _manifest_ids(), (
             f"{key!r} is a stranded id and cannot resolve, so listing it in the "
             "manifest would fail the resolve ratchet; it belongs only in the repair map"
         )

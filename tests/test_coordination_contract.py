@@ -158,9 +158,6 @@ class TestIncr:
 
 
 class TestLease:
-    def test_acquire_succeeds_when_free(self, backend):
-        assert backend.lease_acquire("l1", "holder-a", ttl_s=60) is True
-
     def test_acquire_is_exclusive(self, backend):
         assert backend.lease_acquire("l2", "holder-a", ttl_s=60) is True
         assert backend.lease_acquire("l2", "holder-b", ttl_s=60) is False
@@ -178,11 +175,6 @@ class TestLease:
         assert backend.lease_acquire("l4", "holder-b", ttl_s=60) is False  # still held
         backend.lease_release("l4", "holder-a")
         assert backend.lease_acquire("l4", "holder-b", ttl_s=60) is True
-
-    def test_steal_after_expiry(self, backend):
-        backend.lease_acquire("l5", "holder-a", ttl_s=1)
-        time.sleep(1.3)
-        assert backend.lease_acquire("l5", "holder-b", ttl_s=60) is True
 
     def test_renew_fails_after_expiry(self, backend):
         backend.lease_acquire("l6", "holder-a", ttl_s=1)

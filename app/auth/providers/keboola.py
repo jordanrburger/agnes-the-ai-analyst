@@ -133,9 +133,13 @@ async def keboola_callback(request: Request):
         # Offload — _validate_url_not_private resolves the host (blocking DNS),
         # which must not run on the single event loop (Tier-1 convention).
         await run_in_threadpool(_validate_url_not_private, kv.oauth_host(), "auth.keboola.oauth_host")
-        token = await _oauth_client().authorize_access_token(request)
+        try:
+            token = await _oauth_client().authorize_access_token(request)
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Keboola OAuth token exchange failed: %s", type(exc).__name__)
+            return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
     except Exception:
-        logger.exception("Keboola OAuth token exchange failed")
+        logger.exception("Keboola OAuth setup failed")
         return RedirectResponse(url="/login?error=keboola_oauth_failed", status_code=302)
     access_token = str(token.get("access_token") or "")
     # Backstop: any unexpected failure in the post-exchange flow (verify →
@@ -218,6 +222,9 @@ async def keboola_callback(request: Request):
 
         audit_login_success(user["id"], provider="keboola", request=request)
         target = safe_next_path(request.session.pop("login_next", None), user_id=user["id"])
+        from app.api.source_credentials import sign_in_landing
+
+        target = await sign_in_landing(request, user["id"], target, provider="keboola")
 
         from app.auth.public_url import cookie_secure
         from app.instance_config import session_cookie_domain

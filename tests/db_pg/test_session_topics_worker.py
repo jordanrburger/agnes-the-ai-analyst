@@ -143,11 +143,6 @@ def fake_kmeans(monkeypatch):
     `agnes[embeddings]` extra, which CI deliberately does not install (it
     pulls torch), so the suite silently skipped in CI while passing locally.
 
-    The real adapter keeps its own coverage in
-    `tests/test_session_analysis_fit.py`, which IS skipif-guarded on sklearn
-    being importable — that is the right place to assert that KMeans recovers
-    known blobs deterministically.
-
     This fake assigns by the first vector component so a caller that seeds
     distinguishable vectors gets distinguishable clusters, and returns the
     exact `KMeansResult` shape the handler consumes.

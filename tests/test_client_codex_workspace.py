@@ -12,6 +12,7 @@ from tests._cli import CliRunner
 @pytest.fixture(autouse=True)
 def _isolated_codex_home(tmp_path, monkeypatch):
     monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex-home"))
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "agnes-config"))
 
 
 def test_split_instructions_keeps_imports_in_claude_md():
@@ -93,6 +94,115 @@ def test_root_marker_created_above_existing_tables(tmp_path):
     d = tomllib.loads(p.read_text())
     assert d["project_root_markers"] == [".git", ".agnes/workspace.json"] and d["mcp_servers"]["x"]["command"] == "/x"
     assert p.read_text().endswith('[mcp_servers.x]\ncommand = "/x"\n')
+
+
+def test_removing_the_root_marker_restores_the_config_byte_for_byte(tmp_path):
+    p = tmp_path / "config.toml"
+    original = 'model = "mine"\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    assert W.remove_root_marker(p).state == "removed"
+    assert p.read_text() == original
+    assert W.remove_root_marker(p).state == "ok"
+
+
+def test_removing_the_root_marker_keeps_markers_the_user_added(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git", ".hg"]\n\n[other]\nk = 1\n')
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == 'project_root_markers = [".git", ".hg"]\n\n[other]\nk = 1\n'
+
+
+def test_removing_the_root_marker_above_tables_restores_the_config(tmp_path):
+    p = tmp_path / "config.toml"
+    original = '# mine\n[mcp_servers.x]\ncommand = "/x"\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == original
+
+
+def test_a_malformed_config_is_left_alone_when_removing_the_root_marker(tmp_path):
+    p = tmp_path / "config.toml"
+    W.ensure_root_marker(p)
+    p.write_text("[broken\n")
+    assert W.remove_root_marker(p).state == "error"
+    assert p.read_text() == "[broken\n"
+
+
+def test_a_root_marker_the_user_already_had_survives_removal(tmp_path):
+    p = tmp_path / "config.toml"
+    original = 'project_root_markers = [".git", ".agnes/workspace.json", ".hg"]\n'
+    p.write_text(original)
+    W.ensure_root_marker(p)
+    assert W.remove_root_marker(p).state == "ok"
+    assert p.read_text() == original
+
+
+def test_the_marker_record_lives_beside_the_codex_config_not_in_a_cli_profile(tmp_path, monkeypatch):
+    p = tmp_path / "codex-home" / "config.toml"
+    W.ensure_root_marker(p)
+    assert (p.parent / W.MARKER_RECORD).is_file()
+    monkeypatch.setenv("AGNES_CONFIG_DIR", str(tmp_path / "another-profile"))
+    assert W.remove_root_marker(p).state == "removed"
+    assert not (p.parent / W.MARKER_RECORD).exists()
+
+
+def test_a_failed_marker_write_leaves_no_record(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text("project_root_markers = 3\n")
+    with pytest.raises(W._toml.TomlEditError):
+        W.ensure_root_marker(p)
+    assert not (tmp_path / W.MARKER_RECORD).exists()
+
+
+def test_a_failed_update_keeps_an_earlier_ownership_record(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git"]\n')
+    W.ensure_root_marker(p)
+    good = p.read_text()
+    record = (tmp_path / W.MARKER_RECORD).read_text()
+    p.write_text("project_root_markers = 3\n")
+    with pytest.raises(W._toml.TomlEditError):
+        W.ensure_root_marker(p)
+    assert (tmp_path / W.MARKER_RECORD).read_text() == record
+    p.write_text(good)
+    assert W.remove_root_marker(p).state == "removed"
+    assert p.read_text() == 'project_root_markers = [".git"]\n'
+
+
+def test_a_mixed_marker_list_is_reported_not_crashed_on(tmp_path):
+    p = tmp_path / "config.toml"
+    W.ensure_root_marker(p)
+    p.write_text('project_root_markers = [".git", ".agnes/workspace.json", 3]\n')
+    assert W.remove_root_marker(p).state == "error"
+    assert "3]" in p.read_text()
+
+
+def test_a_user_who_spelled_out_the_git_default_keeps_it(tmp_path):
+    p = tmp_path / "config.toml"
+    p.write_text('project_root_markers = [".git"]\n')
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert p.read_text() == 'project_root_markers = [".git"]\n'
+
+
+def test_a_workspace_update_puts_the_marker_back_after_a_global_disable(tmp_path, monkeypatch):
+    from cli.commands.update import _step_codex_workspace
+
+    p = tmp_path / "config.toml"
+    monkeypatch.setattr("cli.clients.codex._config_path", lambda: p)
+    W.ensure_root_marker(p)
+    W.remove_root_marker(p)
+    assert "project_root_markers" not in tomllib.loads(p.read_text())
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    report: list[dict] = []
+    _step_codex_workspace(ws, report=report)
+    assert report[-1]["status"] == "ok", report
+    assert W.ROOT_MARKER in tomllib.loads(p.read_text())["project_root_markers"]
+    assert W.remove_root_marker(p).state == "removed"
 
 
 def test_marker_hazard_finds_home_marker(tmp_path, monkeypatch):
@@ -230,6 +340,55 @@ def test_update_leaves_a_user_owned_agents_md_alone(tmp_path):
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
 
 
+@pytest.mark.parametrize(
+    "original",
+    [
+        "@.claude/CLAUDE.local.md\n# A\n\nbody\n",
+        "# A\n@one.md\nmiddle\n@two.md\ntail",
+        "# A\n\nno trailing newline",
+    ],
+)
+def test_restore_returns_claude_md_byte_for_byte_whatever_the_import_order(tmp_path, original):
+    (tmp_path / "CLAUDE.md").write_text(original)
+    W._converge_instructions(tmp_path)
+    assert W.is_split((tmp_path / "CLAUDE.md").read_text())
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == original
+    assert not (tmp_path / "AGENTS.md").exists() and not (tmp_path / ".agnes").exists()
+
+
+def test_restore_keeps_edits_made_to_agents_md_after_the_split(tmp_path):
+    (tmp_path / "CLAUDE.md").write_text("@.claude/CLAUDE.local.md\n# A\n")
+    W._converge_instructions(tmp_path)
+    (tmp_path / "AGENTS.md").write_text("# A\nedited\n")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "# A\nedited\n@.claude/CLAUDE.local.md\n"
+
+
+def test_restore_after_a_date_only_refresh_returns_the_files_on_disk(tmp_path):
+    W.refresh_default_split(tmp_path, "@local.md\n# Notes 2026-10-06\n")
+    assert W.refresh_default_split(tmp_path, "@local.md\n# Notes 2026-10-07\n") == ("ok", "")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "@local.md\n# Notes 2026-10-06\n"
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [("# Body\n@old.md\n", "@new.md\n# Body\n"), ("# A\n@old.md\nmiddle\n", "# A\n@new.md\nmiddle\n")],
+)
+def test_restore_after_an_import_only_refresh_returns_the_refreshed_template(tmp_path, first, second):
+    W.refresh_default_split(tmp_path, first)
+    W.refresh_default_split(tmp_path, second)
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == second
+
+
+def test_restore_after_a_template_refresh_returns_the_refreshed_template(tmp_path):
+    W.refresh_default_split(tmp_path, "@i.md\n# New\n")
+    W.restore_claude_md(tmp_path)
+    assert (tmp_path / "CLAUDE.md").read_text() == "@i.md\n# New\n"
+
+
 def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
     (tmp_path / "AGENTS.md").write_text("# my project guidance\n")
     (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n\nextra for Claude\n")
@@ -243,16 +402,31 @@ def test_a_split_the_user_made_is_left_alone_on_removal(tmp_path):
 def test_default_refresh_does_not_overwrite_an_agents_md_agnes_did_not_write(tmp_path):
     (tmp_path / "AGENTS.md").write_text("mine\n")
     (tmp_path / "CLAUDE.md").write_text("@AGENTS.md\n")
-    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "unowned"
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("unowned", "")
     assert (tmp_path / "AGENTS.md").read_text() == "mine\n"
     assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n"
 
 
 def test_default_refresh_keeps_the_split(tmp_path):
-    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "refreshed"
-    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == "ok"
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("refreshed", "")
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("ok", "")
     assert (tmp_path / "CLAUDE.md").read_text() == "@AGENTS.md\n@i.md\n"
     assert (tmp_path / "AGENTS.md").read_text() == "# A\n"
+
+
+def test_default_refresh_keeps_a_personal_edit_to_agents_md_in_a_backup(tmp_path):
+    W.refresh_default_split(tmp_path, "# A\n@i.md\n")
+    (tmp_path / "AGENTS.md").write_text("# A\nmy own note\n")
+    outcome, backup = W.refresh_default_split(tmp_path, "# B\n@i.md\n")
+    assert outcome == "refreshed" and backup.startswith("AGENTS.md.bak.")
+    assert (tmp_path / backup).read_text() == "# A\nmy own note\n"
+    assert (tmp_path / "AGENTS.md").read_text() == "# B\n"
+
+
+def test_default_refresh_makes_no_backup_when_nothing_changes(tmp_path):
+    W.refresh_default_split(tmp_path, "# A\n@i.md\n")
+    assert W.refresh_default_split(tmp_path, "# A\n@i.md\n") == ("ok", "")
+    assert not list(tmp_path.glob("AGENTS.md.bak.*"))
 
 
 def test_status_reports_hazard_and_budget(tmp_path, monkeypatch):
@@ -640,3 +814,168 @@ def test_update_does_not_report_an_error_for_a_limit_the_user_owns(tmp_path, mon
     report: list[dict] = []
     _step_codex_workspace(ws, report=report)
     assert report[0]["status"] == "ok"
+
+
+def _windows(monkeypatch):
+    monkeypatch.setattr(W.sys, "platform", "win32")
+
+    def no_privilege(*a, **k):
+        raise OSError(1314, "A required privilege is not held by the client")
+
+    monkeypatch.setattr(W.os, "symlink", no_privilege)
+
+
+def test_link_skills_on_windows_uses_junctions_never_symlinks(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills/one").mkdir(parents=True)
+    _windows(monkeypatch)
+    made = []
+
+    def junction(target, link):
+        made.append((target, link))
+        os.mkdir(link)
+
+    monkeypatch.setattr(W, "_create_junction", junction)
+    assert W.link_skills(tmp_path) == ["one"]
+    assert made == [(str(tmp_path / ".claude/skills/one"), str(tmp_path / ".agents/skills/one"))]
+
+
+def test_link_skills_on_windows_copies_when_a_junction_is_refused(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("body")
+    _windows(monkeypatch)
+
+    def refused(target, link):
+        raise OSError("junction refused")
+
+    monkeypatch.setattr(W, "_create_junction", refused)
+    assert W.link_skills(tmp_path) == ["one"]
+    copied = tmp_path / ".agents/skills/one"
+    assert (copied / "SKILL.md").read_text() == "body"
+    assert (copied / W.SKILL_COPY_MARKER).exists()
+
+
+def test_link_skills_refreshes_an_owned_copy_and_keeps_a_foreign_dir(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("v1")
+    (tmp_path / ".claude/skills/two").mkdir()
+    foreign = tmp_path / ".agents/skills/two"
+    foreign.mkdir(parents=True)
+    (foreign / "mine.md").write_text("keep")
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: (_ for _ in ()).throw(OSError("no")))
+    W.link_skills(tmp_path)
+    (skill / "SKILL.md").write_text("v2")
+    W.link_skills(tmp_path)
+    assert (tmp_path / ".agents/skills/one/SKILL.md").read_text() == "v2"
+    assert (foreign / "mine.md").read_text() == "keep"
+
+
+def test_unlink_skills_on_windows_removes_owned_copies_only(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills/one").mkdir(parents=True)
+    foreign = tmp_path / ".agents/skills/two"
+    foreign.mkdir(parents=True)
+    (foreign / "mine.md").write_text("keep")
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: (_ for _ in ()).throw(OSError("no")))
+    W.link_skills(tmp_path)
+    assert W.unlink_skills(tmp_path) == ["one"]
+    assert not (tmp_path / ".agents/skills/one").exists()
+    assert (foreign / "mine.md").exists()
+
+
+def test_unlink_skills_on_windows_removes_a_junction_without_touching_its_target(tmp_path, monkeypatch):
+    target = tmp_path / ".claude/skills/one"
+    target.mkdir(parents=True)
+    (target / "SKILL.md").write_text("body")
+    link = tmp_path / ".agents/skills/one"
+    link.parent.mkdir(parents=True)
+    link.mkdir()
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(target))
+    removed_dirs = []
+    real_rmdir = os.rmdir
+
+    def recording_rmdir(p, *a, **k):
+        removed_dirs.append(Path(p))
+        return real_rmdir(p, *a, **k)
+
+    monkeypatch.setattr(W.os, "rmdir", recording_rmdir)
+    assert W.unlink_skills(tmp_path) == ["one"]
+    assert link in removed_dirs
+    assert (target / "SKILL.md").read_text() == "body"
+
+
+def _os_without_isjunction(lstat=None):
+    import types
+
+    path = types.SimpleNamespace(**{k: v for k, v in vars(os.path).items() if k != "isjunction"})
+    return types.SimpleNamespace(path=path, lstat=lstat or os.lstat)
+
+
+def test_is_junction_falls_back_to_reparse_attribute_without_isjunction(tmp_path, monkeypatch):
+    import stat
+    import types
+
+    reparse = tmp_path / "reparse"
+    plain = tmp_path / "plain"
+
+    def lstat(path):
+        return types.SimpleNamespace(st_file_attributes=0x400 if str(path) == str(reparse) else 0)
+
+    monkeypatch.setattr(W, "os", _os_without_isjunction(lstat))
+    monkeypatch.setattr(W.sys, "platform", "win32")
+    monkeypatch.setattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, raising=False)
+    assert W._is_junction(reparse) is True
+    assert W._is_junction(plain) is False
+
+
+def test_is_junction_fallback_is_false_off_windows(tmp_path, monkeypatch):
+    monkeypatch.setattr(W, "os", _os_without_isjunction())
+    monkeypatch.setattr(W.sys, "platform", "linux")
+    assert W._is_junction(tmp_path) is False
+
+
+def test_skill_copy_check_never_accepts_a_junction_or_symlink(tmp_path, monkeypatch):
+    real = tmp_path / "real"
+    real.mkdir()
+    (real / W.SKILL_COPY_MARKER).write_text("x")
+    assert W._is_skill_copy(real) is True
+    monkeypatch.setattr(W, "_is_junction", lambda p: True)
+    assert W._is_skill_copy(real) is False
+
+
+def test_a_foreign_junction_is_left_alone_by_link_and_unlink(tmp_path, monkeypatch):
+    skill = tmp_path / ".claude/skills/one"
+    skill.mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    link = tmp_path / ".agents/skills/one"
+    link.mkdir(parents=True)
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(elsewhere))
+    created = []
+    monkeypatch.setattr(W, "_create_junction", lambda t, l: created.append(l))
+    removed = []
+    monkeypatch.setattr(W.os, "rmdir", lambda p, *a, **k: removed.append(p))
+    assert W.link_skills(tmp_path) == []
+    assert W.unlink_skills(tmp_path) == []
+    assert created == [] and link not in [Path(r) for r in removed]
+    assert link.exists()
+
+
+def test_a_dangling_foreign_junction_is_not_pruned(tmp_path, monkeypatch):
+    (tmp_path / ".claude/skills").mkdir(parents=True)
+    link = tmp_path / ".agents/skills/gone"
+    link.mkdir(parents=True)
+    _windows(monkeypatch)
+    monkeypatch.setattr(W, "_is_junction", lambda p: p == link)
+    monkeypatch.setattr(W, "_junction_target", lambda p: str(tmp_path / "elsewhere"))
+    monkeypatch.setattr(Path, "exists", lambda self: False if self == link else os.path.exists(self))
+    removed = []
+    monkeypatch.setattr(W, "_remove_skill_entry", lambda e: removed.append(e))
+    W.link_skills(tmp_path)
+    assert removed == []

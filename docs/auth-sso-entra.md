@@ -1,23 +1,33 @@
-# External SSO sign-in (runtime-configured Entra ID OIDC) — setup + trust model
+# External SSO sign-in (runtime-configured OIDC) — the `entra` preset: setup + trust model
 
 The `sso` provider (`app/auth/providers/sso.py`) is an **optional, additional
-login door backed by an external organization's Microsoft Entra ID tenant** —
-typically a customer whose users work in an instance the operator hosts.
-Unlike the env-var [`microsoft` provider](auth-microsoft-oauth.md) (the
-*operator's own* tenant, configured at deploy time), everything here is
-configured by an admin **at runtime** — web UI (`/admin/server-config` →
-*External SSO sign-in*) or CLI (`agnes admin sso …`) — and read live from the
-database: enable, secret rotation and tenant re-pointing take effect on the
-next login attempt, no restart.
+login door backed by an OpenID Connect identity provider the customer owns**
+— typically a customer whose users work in an instance the operator hosts.
+Which provider it talks to is a **preset** on the config: `entra` (Microsoft
+Entra ID, located by tenant ID — this page), `okta` (an Okta org, located by
+its issuer URL — [`auth-sso-okta.md`](auth-sso-okta.md)) or `generic` (any
+other OIDC issuer; same code path as `okta`). An existing config saved before
+presets existed reads as `entra` and behaves exactly as before. Unlike the
+env-var [`microsoft` provider](auth-microsoft-oauth.md) (the *operator's own*
+tenant, configured at deploy time), everything here is configured by an admin
+**at runtime** — web UI (`/admin/server-config` → *External SSO sign-in*) or
+CLI (`agnes admin sso …`) — and read live from the database: enable, secret
+rotation, tenant re-pointing and a preset change take effect on the next
+login attempt, no restart.
 
-On every external sign-in Agnes captures the validated token's **`oid`**
-(directory object ID — the same ID Microsoft Graph reports) and **`tid`**
-(tenant GUID) and stores them bound to the Agnes user, so the rest of the
-application can resolve "which external principal is this logged-in user"
-(`GET /api/me/external-identity`, the `agnes whoami` *Linked identity* line,
-and the server-side repo lookup). Exactly **one** external integration per
-instance; the `provider_type` discriminator (`entra_oidc`) leaves room for a
-future SAML option without a redesign.
+On every external sign-in through the `entra` preset Agnes captures the
+validated token's **`oid`** (directory object ID — the same ID Microsoft
+Graph reports) and **`tid`** (tenant GUID) and stores them bound to the Agnes
+user, so the rest of the application can resolve "which external principal is
+this logged-in user" (`GET /api/me/external-identity`, the `agnes whoami`
+*Linked identity* line, and the server-side repo lookup). Exactly **one**
+external integration per instance; the `provider_type` discriminator
+(`entra_oidc` here, `okta_oidc` / `generic_oidc` for the other presets) tells
+the bindings apart.
+
+The rest of this page is written for the `entra` preset. The trust model,
+the lifecycle rules and the lockout protection hold for every preset; the
+Okta page says where its claims differ.
 
 **Requires the Postgres app-state backend.** On a DuckDB-backed instance the
 admin API answers a typed `501 requires_postgres_backend` and the provider
@@ -33,6 +43,8 @@ App registration for Agnes single sign-on
 Platform:      Web
 Redirect URI:  https://<agnes-host>/auth/sso/callback
 Scopes:        openid email profile   (delegated, Microsoft Graph defaults)
+               + GroupMember.Read.All (delegated, admin consent) only if
+               this instance mirrors Entra groups — see "Entra group sync"
 Claims:        no custom claim mapping needed — `oid` and `tid` arrive by
                default; make sure users have a usable email (email claim or
                mail-shaped UPN)
@@ -78,8 +90,9 @@ Consent:       grant admin consent once for the organization (Enterprise
 
 ## Configure, prove, enable
 
-1. **Save the config** (disabled): tenant ID, client ID, button label
-   (rendered as *Sign in with {label}*), allowed email domains.
+1. **Save the config** (disabled): tenant ID, client ID, provider name
+   (the name only — the login page renders it as *Sign in with {name}*),
+   allowed email domains.
    ```bash
    agnes admin sso set --tenant-id <guid> --client-id <guid> \
        --display-name "Fabrikam" --domains "fabrikam.com"
@@ -130,6 +143,59 @@ it prints exactly which keys would be nulled.
 `agnes admin sso status` shows the live state (config, secret presence, vault
 key) at any point. An enabled config is announced in the boot log, naming the
 trusted tenant and the permitted domains.
+
+## Entra group sync (off by default)
+
+With the `entra` preset, Agnes can mirror the signed-in user's Entra group
+memberships into Agnes groups on every SSO sign-in, the same sync the
+`microsoft` provider runs
+([`auth-microsoft-oauth.md` → Entra group sync](auth-microsoft-oauth.md#entra-group-sync-off-by-default)):
+a `GET /me/transitiveMemberOf/microsoft.graph.group` call (transitive, so
+nested groups count) with the delegated access token from the sign-in, each
+group kept as `entra:<object id>` (the key SharePoint ACL mirroring uses for
+the same group), memberships written under `source='microsoft_sync'`. Admins
+then grant resources to those groups instead of rebuilding every audience by
+hand in `/admin/access`. The `okta` and `generic` presets never call Graph.
+
+Turn it on:
+
+1. **The customer's Entra admin** adds the delegated Microsoft Graph
+   permission `GroupMember.Read.All` to the app registration (API
+   permissions → Add a permission → Microsoft Graph → Delegated) and grants
+   admin consent for the organization. Do this first: once Agnes asks for
+   the permission, Entra refuses the sign-in of any user it has not been
+   consented for.
+2. **An Agnes admin** sets `auth.sso.group_sync_enabled: true` in
+   `/admin/server-config`. It applies from the next sign-in, no restart:
+   `/auth/sso/login` reads the switch per request and adds
+   `GroupMember.Read.All` to the requested scope only while it is on.
+
+This switch is separate from the `microsoft` provider's
+`auth.microsoft.group_sync_enabled` on purpose. An instance that offers
+both sign-ins usually points them at two organizations, and turning group
+sync on for the operator's own tenant must not start asking the customer's
+users for a permission their admin never granted.
+`AGNES_MICROSOFT_GROUP_PREFIX` does not apply here, so this path never
+refuses a sign-in over group membership; the domain allowlist and the
+Enterprise Application's assignment stay the gates.
+
+**Fail-soft.** A Graph error (permission missing, token without the scope,
+outage) or an empty result leaves the user's existing `microsoft_sync`
+memberships untouched and the sign-in proceeds. The admin test sign-in
+(`?mode=test`) never requests the permission and never writes memberships.
+The same rule means a user removed from every group in Entra, or a tenant
+that revokes the consent, keeps the memberships Agnes last mirrored until an
+admin removes them or group sync is turned off and the groups are cleaned up
+in `/admin/access`.
+
+A group this path sees is always kept under its own `entra:<object id>` key.
+Unlike the `microsoft` provider, it never adopts a pre-2026-09
+name-keyed group (`finance`, say) that the old Microsoft sync created: a
+customer tenant controls its group names, and adopting the row would hand it
+that group's grants.
+
+Groups refresh at sign-in only. A change in Entra reaches Agnes at the
+user's next SSO sign-in.
 
 ## Trust model — the domain allowlist is the boundary
 
@@ -257,6 +323,15 @@ is the detective control.
   silently reused) an account outside the permitted domains — the account
   picker is forced, so re-try and pick the right one; or the allowlist is
   missing the customer domain.
+- **Every sign-in fails right after turning on Entra group sync** → the
+  customer tenant has not granted admin consent for `GroupMember.Read.All`
+  (Entra answers the authorize request with a consent error, surfaced as
+  `sso_oauth_failed`). Turn `auth.sso.group_sync_enabled` off to restore
+  sign-in at once, then ask the customer's admin to grant consent.
+- **Groups from Entra never appear** → group sync is off, the preset is not
+  `entra`, or Graph refused the token (the server log carries
+  `Microsoft Graph group fetch failed`); existing memberships stay as they
+  were.
 - **`sso_oauth_failed` right after it worked yesterday** → the customer's
   client secret expired; ask for a new value and `agnes admin sso set-secret`.
 - **Unassigned customer users can start a sign-in** → the customer forgot

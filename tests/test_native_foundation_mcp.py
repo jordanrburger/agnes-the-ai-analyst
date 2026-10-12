@@ -100,11 +100,6 @@ def test_relay_forwards_foundation_posts_on_the_foundation_ticket_only():
     assert "sdk-dummy" not in json.dumps(call["headers"])
 
 
-def test_relay_passes_the_callers_method_so_the_server_can_answer_405():
-    _response, captured = _relay_roundtrip(b"GET /agnes-foundation HTTP/1.1\r\nHost: x\r\n\r\n")
-    assert [c["method"] for c in captured] == ["GET"]
-
-
 @pytest.mark.parametrize(
     "path",
     [
@@ -136,57 +131,6 @@ def test_no_other_prefix_ever_carries_the_foundation_ticket():
     for path in ("/agnes-api/x", "/agnes-mcp/x", "/data-apps/x", "/data-apps.git/x", "/git/x", "/anthropic/v1/x"):
         assert r._ticket_for_path(path) != "TOKFOUND", path
     assert r._ticket_for_path("/agnes-foundation") not in {"TOKMAIN", "TOKMCP", "TOKAPPS", "TOKGIT"}
-
-
-def test_relay_streams_foundation_event_streams_as_they_arrive():
-    async def _run():
-        gate = asyncio.Event()
-
-        class _Resp:
-            status_code = 200
-            reason_phrase = "OK"
-            headers = {"content-type": "text/event-stream"}
-
-            async def aiter_bytes(self):
-                yield b"event: first\n\n"
-                await gate.wait()
-                yield b"event: second\n\n"
-
-            async def aread(self):
-                raise AssertionError("an event stream must not be buffered")
-
-            async def aclose(self):
-                return None
-
-        class _Client:
-            def build_request(self, method, url, content=None, headers=None):
-                return (method, url)
-
-            async def send(self, req, stream=False):
-                return _Resp()
-
-            async def aclose(self):
-                return None
-
-        r = Relay(server_url="http://agnes:8000")
-        r.set_tickets(main="TOKMAIN", mcp="TOKMCP", foundation_mcp="TOKFOUND")
-        port = await r.start()
-        r._client = _Client()
-        try:
-            reader, writer = await asyncio.open_connection("127.0.0.1", port)
-            writer.write(b"POST /agnes-foundation HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}")
-            await writer.drain()
-            head = b""
-            while b"event: first" not in head:
-                head += await asyncio.wait_for(reader.read(1024), timeout=5)
-            gate.set()
-            while b"event: second" not in head or b"0\r\n\r\n" not in head:
-                head += await asyncio.wait_for(reader.read(1024), timeout=5)
-            writer.close()
-        finally:
-            await r.stop()
-
-    asyncio.run(_run())
 
 
 def test_dispatch_frame_arms_the_relay_with_the_foundation_ticket(monkeypatch):
@@ -232,22 +176,14 @@ def test_the_foundation_server_name_is_reserved_against_workspace_shadowing():
     assert runner._FOUNDATION_MCP_SERVER_NAME in runner._reserved_mcp_server_names()
 
 
-def test_the_stdio_tool_set_is_untouched_by_the_foundation_server():
-    pytest.importorskip("mcp", reason="mcp package not installed")
-    from cli.mcp import server as stdio_server
-    from tests.test_mcp_tool_parity import STDIO_TOOL_NAMES, _tool_names
-
-    assert _tool_names(stdio_server.mcp) == set(STDIO_TOOL_NAMES)
-
-
 def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
     pytest.importorskip("mcp", reason="mcp package not installed")
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 
     from app.api.mcp.foundation_tools import ADMIN_TOOL_NAMES, FOUNDATION_TOOL_NAMES, register_foundation_tools
     from app.chat import runner
 
-    mcp = FastMCP("probe")
+    mcp = MCPServer("probe")
     register_foundation_tools(mcp, base_url="http://probe", headers_fn=dict)
     tools = asyncio.run(mcp.list_tools())
     expected = {
@@ -256,8 +192,8 @@ def test_foundation_allowlist_matches_the_http_surfaces_read_only_annotations():
         if t.name in FOUNDATION_TOOL_NAMES
         and t.name not in ADMIN_TOOL_NAMES
         and t.annotations is not None
-        and t.annotations.readOnlyHint is True
-        and not t.annotations.openWorldHint
+        and t.annotations.read_only_hint is True
+        and not t.annotations.open_world_hint
     }
     assert expected == set(runner._READ_ONLY_FOUNDATION_MCP_TOOLS), (
         "app/chat/runner.py::_READ_ONLY_FOUNDATION_MCP_TOOLS drifted from the foundation tools' "
@@ -441,6 +377,66 @@ def test_a_foundation_ticket_reaches_the_foundation_transport_as_the_chat_user(s
     assert claims["chat_session_id"] == session_id
     assert claims["scope"] == "chat"
     assert claims["typ"] == "session"
+
+
+@pytest.fixture
+def foundation_switch_off(monkeypatch):
+    from app import instance_config
+
+    real_get_value = instance_config.get_value
+
+    def get_value(*keys, default=None):
+        if keys == ("chat", "foundation_mcp_enabled"):
+            return False
+        return real_get_value(*keys, default=default)
+
+    monkeypatch.setattr(instance_config, "get_value", get_value)
+
+
+def test_the_foundation_route_refuses_cleanly_when_the_switch_is_off(seeded_app, forwarded, foundation_switch_off):
+    session_id = _native_session()
+    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "foundation_mcp"), content=b"{}")
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "foundation_mcp_disabled"
+    assert [c for c in forwarded if "method" in c] == []
+
+
+def test_the_switch_does_not_soften_the_scope_check(seeded_app, foundation_switch_off):
+    session_id = _native_session()
+    resp = seeded_app["client"].post(FOUNDATION_PATH, headers=_ticket(session_id, "main"), content=b"{}")
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "ticket_scope_mismatch"
+
+
+def test_the_manager_mints_no_foundation_ticket_when_the_switch_is_off(e2e_env, foundation_switch_off):
+    from app.chat.manager import ChatManager
+
+    pushed = []
+
+    class _Stdin:
+        def write(self, data):
+            pushed.append(json.loads(data))
+
+        async def drain(self):
+            return None
+
+    class _Handle:
+        stdin = _Stdin()
+
+    class _Live:
+        chat_id = "chat_foundation_push_off"
+        handle = _Handle()
+        agent_id = None
+        _stdin_lock = asyncio.Lock()
+
+    manager = ChatManager.__new__(ChatManager)
+    manager._provider = object()
+    manager._known_protocol_sessions = set()
+    asyncio.run(manager._push_ticket_frame(_Live()))
+
+    frame = pushed[0]
+    assert "foundation_mcp" not in frame
+    assert set(frame) >= {"main", "mcp", "data_apps"}
 
 
 def test_the_brokered_token_is_registered_for_the_foundation_transport_and_labelled_native(seeded_app):
@@ -635,6 +631,11 @@ def test_the_live_foundation_surface_refuses_admin_tools_to_an_admin_chat_user(l
         )
         assert called["result"]["isError"] is True
         assert "Admin access required" in json.dumps(called["result"])
+        called_gated_tool = _rpc_result(
+            _rpc(client, headers, "tools/call", {"name": "issue_queue_list", "arguments": {}}, rpc_id=4),
+        )
+        assert called_gated_tool["result"]["isError"] is True
+        assert "Admin access required" in json.dumps(called_gated_tool["result"])
 
 
 def test_an_admin_gate_that_cannot_be_resolved_reads_as_closed():

@@ -1,0 +1,112 @@
+from __future__ import annotations
+
+from datetime import datetime
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    PrimaryKeyConstraint,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.db_pg import Base
+
+
+class MemoryItem(Base):
+    __tablename__ = "memory_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    status: Mapped[str] = mapped_column(String, nullable=False, server_default="active")
+    current_revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    provenance: Mapped[str] = mapped_column(String, nullable=False)
+    verification: Mapped[str] = mapped_column(String, nullable=False, server_default="unverified")
+    legacy_required: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+    retired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (Index("idx_memory_items_status", "status"),)
+
+
+class MemoryItemRevision(Base):
+    __tablename__ = "memory_item_revisions"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    title: Mapped[str] = mapped_column(String, nullable=False)
+    statement: Mapped[str] = mapped_column(Text, nullable=False)
+    entities: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    audience: Mapped[str] = mapped_column(String, nullable=False, server_default="all")
+    domain_ids: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    proposal_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (UniqueConstraint("item_id", "revision", name="uq_memory_item_revisions_item_revision"),)
+
+
+class MemoryItemDomain(Base):
+    __tablename__ = "memory_item_domains"
+
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
+    domain_id: Mapped[str] = mapped_column(String, ForeignKey("memory_domains.id", ondelete="CASCADE"), nullable=False)
+    added_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("item_id", "domain_id", name="pk_memory_item_domains"),
+        Index("idx_memory_item_domains_domain", "domain_id"),
+    )
+
+
+class MemoryItemUsage(Base):
+    __tablename__ = "memory_item_usage"
+
+    source: Mapped[str] = mapped_column(String, nullable=False)
+    thread_id: Mapped[str] = mapped_column(String, nullable=False)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String, nullable=False)
+    user_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("source", "thread_id", "item_id", "revision", "kind", name="pk_memory_item_usage"),
+        CheckConstraint("kind IN ('delivered', 'retrieved')", name="ck_memory_item_usage_kind"),
+        Index("idx_memory_item_usage_item_seen", "item_id", "first_seen_at"),
+    )
+
+
+class MemoryItemDismissal(Base):
+    __tablename__ = "memory_item_dismissals"
+
+    user_id: Mapped[str] = mapped_column(String, nullable=False)
+    item_id: Mapped[str] = mapped_column(String, ForeignKey("memory_items.id", ondelete="CASCADE"), nullable=False)
+    dismissed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), nullable=False
+    )
+
+    __table_args__ = (
+        PrimaryKeyConstraint("user_id", "item_id", name="pk_memory_item_dismissals"),
+        Index("idx_memory_item_dismissals_item", "item_id"),
+    )

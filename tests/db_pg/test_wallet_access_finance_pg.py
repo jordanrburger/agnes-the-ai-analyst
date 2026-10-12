@@ -6,7 +6,7 @@ import io
 from dataclasses import replace
 from datetime import timedelta
 
-import httpx
+import httpx2
 import pytest
 
 from tests.db_pg.test_wallet_access_api import (
@@ -28,7 +28,7 @@ _FIN = "/api/v1/wallet/finance/access"
 
 
 def _apify(monkeypatch, fake) -> None:
-    monkeypatch.setattr("src.wallet.access_network._default_inner", lambda: httpx.ASGITransport(app=fake))
+    monkeypatch.setattr("src.wallet.access_network._default_inner", lambda: httpx2.ASGITransport(app=fake))
 
 
 def _call(env, headers, access_id=None, keywords="maps"):
@@ -276,7 +276,7 @@ def test_paid_generation_that_lost_activation_is_labelled(env, monkeypatch):
     repo = wallet_access_repo()
     gen1 = repo.credentials(access_id)[0]
     token = repo.claim_operation(gen1["id"], from_statuses={"failed"})
-    inner = httpx.ASGITransport(app=ScriptedApify(token=TOKEN))
+    inner = httpx2.ASGITransport(app=ScriptedApify(token=TOKEN))
     asyncio.run(provision(gen1["id"], token, inner=inner))
     entry = _entry(env["client"].get(_FIN, headers=env["admin"]), access_id)
     gens = {g["generation"]: g for g in entry["generations"]}
@@ -293,7 +293,7 @@ def test_failed_unpaid_access_shows_failed_status(env):
     cred, _ = repo.open_operation(
         adapter="apify",
         buying_agent_id="ag_x",
-        funding_user_id="ua",
+        manager_user_id="ua",
         idempotency_key="k-unpaid",
         fingerprint="f",
         amount_atomic=1_000_000,
@@ -444,7 +444,7 @@ def _finance_caller(user_id: str = "admin1", kind: str = "admin_test"):
     return WalletCaller(
         user_id=user_id,
         agent_id=None,
-        funding_user_id=user_id,
+        spender_user_id=user_id,
         human=True,
         session_id=None,
         turn_id=None,

@@ -2,10 +2,7 @@
 
 Owner-scoped CRUD over agent profiles (v96, `docs/superpowers/specs/
 2026-07-21-agent-profiles-and-agent-api-design.md` §2), per-agent scope
-grants, and agent PAT issuance. Every route requires an interactive session —
-`require_session_token` already rejects every PAT flavor (plain PAT and
-agent PAT alike), matching the spec's "Management endpoints require
-interactive owner auth" rule.
+grants, and agent PAT issuance.
 
 Ownership (normative, per the spec's auth matrix):
   - non-owner, non-admin -> 404 on every `{id}` route (existence is not
@@ -26,27 +23,32 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, model_serializer
 from sqlalchemy import exc as sa_exc
 
-from app.agents_model import build_agent_card, may_manage_agent
+from app.agents_model import build_agent_card, may_manage_agent, shared_via_by_agent, sharing_summaries
 from app.auth.access import is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, require_session_or_user_pat, require_session_token
 from app.auth.jwt import create_access_token
 from app.auth_context import AuthContext, build_auth_context
 from app.chat.agent_display import initials as agent_initials
 from app.resource_types import ResourceType
+from app.services.agent_attention_notify import resolve_schedule_attention
 from app.services.journey import mark_journey
+from app.services.library_sharing import withdraw_pending_shares
+from src.agent_tool_preflight import run_start_toolset, tools_unavailable_to_caller
+from src.corporate_memory.explicit_capture import SuggestRefused, suggest_memory_note
 from src.memory_note_flags import note_flags
 from src.object_store import object_store
 from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
+    agent_connection_sign_ins_repo,
     agent_credentials_repo,
     agent_execution_profiles_repo,
     agent_memories_repo,
@@ -57,6 +59,7 @@ from src.repositories import (
     agents_repo,
     audit_repo,
     resource_grants_repo,
+    use_pg,
     users_repo,
 )
 
@@ -154,6 +157,7 @@ class CreateAgentRequest(BaseModel):
     #: `/agents` builder router used (behaviour only, see
     #: `app.api.agents_builder_shared._template_prefill`).
     template_entity_id: str | None = None
+    sign_in_modes: dict[str, str] | None = None
 
 
 class UpdateAgentRequest(BaseModel):
@@ -170,6 +174,7 @@ class UpdateAgentRequest(BaseModel):
     tables_mode: str | None = None
     memory_mode: str | None = None
     memory_write_mode: str | None = None
+    sign_in_modes: dict[str, str] | None = None
     # --- Builder-shape projections (Task C1.1), see CreateAgentRequest.
     instructions: str | None = None
     role: str | None = None
@@ -263,6 +268,46 @@ def _all_prompt_bindings() -> dict[str, str]:
     return {r["agent_id"]: r["git_path"] for r in rows}
 
 
+def _all_artifact_bindings() -> dict[str, str]:
+    from src.repositories import RequiresPostgresBackend, agent_prompt_bindings_repo
+
+    try:
+        return agent_prompt_bindings_repo().list_artifact_bound()
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _voice_enabled_agent_ids() -> set[str]:
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+
+    try:
+        return agent_voice_settings_repo().enabled_agent_ids()
+    except RequiresPostgresBackend:
+        return set()
+    except Exception:
+        logger.warning("agents: could not read which agents take calls", exc_info=True)
+        return set()
+
+
+def _voice_enabled(agent_id: str) -> bool:
+    from src.repositories import RequiresPostgresBackend, agent_voice_settings_repo
+
+    try:
+        return bool(agent_voice_settings_repo().get(agent_id).get("enabled"))
+    except RequiresPostgresBackend:
+        return False
+    except Exception:
+        logger.warning("agents: could not read voice settings for %s", agent_id, exc_info=True)
+        return False
+
+
+def _instructions_artifact(row: dict[str, Any], uid: str) -> dict[str, Any]:
+    from src.voice.instructions import instruction_artifact_status
+
+    status = instruction_artifact_status(row, {"id": uid, "is_admin": is_user_admin(uid)})
+    return {key: status[key] for key in ("artifact_id", "title", "editors", "warning")}
+
+
 def _prompt_binding_git_path(agent_id: str) -> str | None:
     """Repo path this agent's prompt is bound to, or None when unbound.
 
@@ -338,10 +383,15 @@ def _serialize(
     *,
     scope_rows: list[dict[str, Any]] | None = None,
     prompt_bindings: dict[str, str] | None = None,
+    artifact_bindings: dict[str, str] | None = None,
     uid: str | None = None,
     owner_names: dict[str, dict[str, Any]] | None = None,
     auth: AuthContext | None = None,
     schedule_counts: dict[str, int] | None = None,
+    sign_in_modes: dict[str, dict[str, str]] | None = None,
+    shared_via: dict[str, dict[str, Any]] | None = None,
+    voice_enabled_ids: set[str] | None = None,
+    with_toolset: bool = True,
 ) -> dict[str, Any]:
     """Wire shape for one agent row.
 
@@ -361,13 +411,10 @@ def _serialize(
     `list_agents`'s own `scope_by_agent` pattern.
 
     `uid`, when given, adds `mine` (Task C1.2) — the caller's OWN builder
-    field name for "did I create this row", used by the web chat agent
-    picker (`app/web/static/js/chat.js::_refreshAgents`, pinned by
-    `tests/test_chat_session_as_agent.py::test_the_picker_offers_only_
-    agents_the_caller_owns`) to filter out agents merely SHARED with them —
-    `_resolve_agent_id` in `app/api/chat.py` only ever resolves a slug
-    against the caller's OWN rows, so a shared agent in that menu would 404
-    on click. Every route below passes its caller's id, matching the
+    field name for "did I create this row". The web chat agent picker
+    (`app/web/static/js/chat.js::_refreshAgents`) uses it to group agents
+    shared with the caller under "Shared with you", and /agents to render
+    them read-only. Every route below passes its caller's id, matching the
     builder's own `_agent_out`, which computed `mine` unconditionally.
     """
     from app.api.agents_builder_shared import _decode, _hydrate_builder_axes
@@ -377,6 +424,12 @@ def _serialize(
         if out.get(key) is not None:
             out[key] = str(out[key])
     out["instructions"] = out.get("system_prompt") or ""
+    if voice_enabled_ids is not None:
+        out["voice_enabled"] = str(out.get("id") or "") in voice_enabled_ids
+    else:
+        out["voice_enabled"] = _voice_enabled(str(out.get("id") or ""))
+    modes_by_agent = sign_in_modes if sign_in_modes is not None else _sign_in_modes_by_agent([out["id"]])
+    out["sign_in_modes"] = modes_by_agent.get(out["id"], {})
     # The card's "· N schedules". The list endpoint hands in one batched
     # count for the whole page (`schedule_counts`); a single-row read counts
     # its one agent, so a card re-rendered from `GET /agents/{id}` after a
@@ -430,9 +483,23 @@ def _serialize(
     policied = _policied_tables_disclosure(knowledge, owner_id_for_disclosure) if disclose else []
     out["policied_tables"] = policied
     out["policied_tables_in_scope"] = [t["table_id"] for t in policied]
+    out["instructions_artifact"] = None
+    if disclose and uid is not None:
+        if artifact_bindings is None:
+            from src.voice.instructions import bound_artifact_id
+
+            bound_artifact = bound_artifact_id(row)
+        else:
+            bound_artifact = artifact_bindings.get(agent_key)
+        if bound_artifact is not None:
+            out["instructions_artifact"] = _instructions_artifact(row, uid)
     if uid is not None:
         mine = row.get("owner_user_id") == uid
         out["mine"] = mine
+        if with_toolset:
+            out.update(run_start_toolset(row, uid) or {})
+        else:
+            out["tools_unavailable"] = [] if mine else tools_unavailable_to_caller(row, uid)
         # A row the caller does NOT own says whose it is, so the /agents page
         # can label a shared card ("Owned by …") instead of rendering it
         # indistinguishable from the caller's own — with a Delete button that
@@ -446,6 +513,7 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+                out["owner_active"] = info.get("active") is not False
             # TEAG-220: `(owner_user_id, slug)` is the only unique key on
             # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
             # slug is meaningless outside its owner's namespace — a grantee
@@ -462,6 +530,7 @@ def _serialize(
             # benefit, since this row is never resolved through
             # `get_runnable_by_slug` in the first place.
             if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+                out["owner_slug"] = row.get("slug")
                 out["slug"] = out["id"]
     if uid is not None and auth is not None:
         # Additive projection (spec §5.7) — one function computes what the
@@ -471,7 +540,35 @@ def _serialize(
         # Built from `out` (post-hydration), never the raw `row`, so a
         # governance-scoped agent's `knowledge`/`plugins` counts and its
         # `owner_name` above are exactly what a caller reading `out` sees.
-        out["card"] = build_agent_card(out, auth)
+        shared = None
+        if out.get("mine") is False:
+            if shared_via is None:
+                shared_via = shared_via_by_agent(uid)
+            shared = shared_via.get(str(out["id"]))
+        out["card"] = build_agent_card(out, auth, shared)
+    if uid is not None and not (uid == row.get("owner_user_id") or is_user_admin(uid)):
+        # A recipient reads what the agent does through `/reach`, which names
+        # only what they could see themselves. The raw attachment ids would
+        # tell them what exists on the instance, so they are not sent. The
+        # card's counts (numbers only) were derived above and stay;
+        # `attachments_withheld` tells a script reading both why they differ.
+        out["knowledge"] = []
+        out["plugins"] = []
+        out["connections"] = []
+        out["attachments_withheld"] = True
+        # Sign-in modes say whose login a connection uses — the one thing a
+        # recipient must not be misled about — so keep the modes for the
+        # connections they can see and drop only the ones they can't.
+        modes = out.get("sign_in_modes") or {}
+        if modes:
+            from app.api.mcp_policy import visible_mcp_source_ids
+
+            try:
+                visible = visible_mcp_source_ids(uid, list(modes))
+            except Exception:
+                logger.warning("agents: sign-in mode visibility check failed for %s", out.get("id"), exc_info=True)
+                visible = frozenset()
+            out["sign_in_modes"] = {k: v for k, v in modes.items() if k in visible}
     return out
 
 
@@ -516,6 +613,11 @@ def _validate_mode_values(updates: dict[str, Any]) -> None:
         )
 
 
+def _validate_status(value: str | None) -> None:
+    if value not in {"draft", "ready"}:
+        raise _err(400, "invalid_status", f"status must be one of ['draft', 'ready'], got '{value}'")
+
+
 def _is_token_live(token: dict[str, Any]) -> bool:
     """A token is live if it isn't revoked and (has no expiry, or hasn't
     expired yet). Mirrors the expiry-comparison hardening in
@@ -531,6 +633,40 @@ def _is_token_live(token: dict[str, Any]) -> bool:
     if expires_at.tzinfo is None:
         expires_at = expires_at.replace(tzinfo=UTC)
     return datetime.now(UTC) <= expires_at
+
+
+def _sign_in_modes_by_agent(agent_ids: list[str]) -> dict[str, dict[str, str]]:
+    try:
+        return agent_connection_sign_ins_repo().modes_for_agents(agent_ids)
+    except RequiresPostgresBackend:
+        return {}
+
+
+def _validated_sign_in_modes(requested: dict[str, str] | None) -> dict[str, str] | None:
+    if requested is None:
+        return None
+    from src.repositories.agent_connection_sign_ins_pg import EACH_PERSON, SIGN_IN_MODES
+
+    bad_modes = sorted({m for m in requested.values() if m not in SIGN_IN_MODES})
+    if bad_modes:
+        raise _err(400, "invalid_sign_in_mode", f"sign-in mode must be one of {sorted(SIGN_IN_MODES)}: {bad_modes}")
+    modes = {sid: mode for sid, mode in sorted(requested.items()) if mode != EACH_PERSON}
+    if not use_pg():
+        if modes:
+            raise RequiresPostgresBackend("per-connection sign-in modes")
+        return None
+    from app.api.mcp_policy import uses_personal_login
+    from src.repositories import mcp_sources_repo
+
+    sources = {s["id"]: s for s in mcp_sources_repo().list_all()}
+    bad = [sid for sid in modes if sid not in sources or not uses_personal_login(sources[sid])]
+    if bad:
+        raise _err(
+            400,
+            "not_a_personal_sign_in",
+            f"only a connection that signs in with each person's own login has a sign-in mode: {bad}",
+        )
+    return modes
 
 
 def _load_agent(
@@ -636,6 +772,7 @@ async def create_agent(
     # frozen exactly as before. See `_v114_to_v115` (src/db.py) for the
     # one-time backfill the original builder-address bug required.
     status = (payload.status or "").strip() or "ready"
+    _validate_status(status)
 
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
@@ -643,6 +780,7 @@ async def create_agent(
     from app.api.agents_builder_shared import _validated_connections
 
     _validated_connections(payload.connections, user["id"])
+    sign_in_modes = _validated_sign_in_modes(payload.sign_in_modes)
 
     agent_id = str(uuid.uuid4())
     try:
@@ -692,8 +830,16 @@ async def create_agent(
         agent_id, payload.knowledge or [], payload.plugins or [], user["id"], connections=payload.connections
     )
 
+    if sign_in_modes:
+        agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+
     row = repo.get_by_id(agent_id)
-    _audit(user["id"], "agent.create", agent_id, {"slug": slug})
+    _audit(
+        user["id"],
+        "agent.create",
+        agent_id,
+        {"slug": slug, "sign_in_modes": sign_in_modes or {}},
+    )
     # Same "Create your first agent" onboarding step the retired /agents
     # builder router marked (Task C1.2) — v1 create had never marked it, so
     # an agent built through the (now sole) v1 path counts toward it too.
@@ -750,6 +896,8 @@ async def list_agents(
     # Same reason, one line down: ONE binding read for the whole listing
     # rather than one per row (2026-09-21 git-bound-agent-prompts design).
     bindings_by_agent = _all_prompt_bindings() if rows else {}
+    artifact_bindings_by_agent = _all_artifact_bindings() if rows else {}
+    voice_enabled_ids = _voice_enabled_agent_ids() if rows else set()
     # ONE schedule count for the whole page, same reason.
     schedules_by_agent = _schedule_counts(uid) if rows else {}
     # ONE owner-name read for every shared row (`_serialize` would otherwise
@@ -764,22 +912,48 @@ async def list_agents(
     # block, so a PAT caller's cards agree with each other on why they can't
     # manage an agent from here.
     auth = build_auth_context(user)
+    modes_by_agent = _sign_in_modes_by_agent([r["id"] for r in rows])
+    # ONE grant resolution for every shared card's "via <group>" line.
+    shared_via = shared_via_by_agent(uid) if any(r.get("owner_user_id") != uid for r in rows) else {}
+    data = [
+        _serialize(
+            r,
+            scope_rows=scope_by_agent.get(r["id"], []),
+            prompt_bindings=bindings_by_agent,
+            artifact_bindings=artifact_bindings_by_agent,
+            uid=uid,
+            owner_names=owner_names,
+            auth=auth,
+            schedule_counts=schedules_by_agent,
+            sign_in_modes=modes_by_agent,
+            shared_via=shared_via,
+            voice_enabled_ids=voice_enabled_ids,
+            with_toolset=False,
+        )
+        for r in rows
+    ]
+    sharing = sharing_summaries(
+        [d["id"] for d in data if d.get("mine") and isinstance(d.get("card"), dict)],
+        actor_is_admin=auth.is_admin,
+        owner_id=uid,
+    )
+    for d in data:
+        if d["id"] in sharing:
+            d["card"]["sharing"] = sharing[d["id"]]
     return {
-        "data": [
-            _serialize(
-                r,
-                scope_rows=scope_by_agent.get(r["id"], []),
-                prompt_bindings=bindings_by_agent,
-                uid=uid,
-                owner_names=owner_names,
-                auth=auth,
-                schedule_counts=schedules_by_agent,
-            )
-            for r in rows
-        ],
+        "data": data,
         "has_more": False,
         "next_cursor": None,
     }
+
+
+def _attach_sharing(out: dict[str, Any], user: dict, auth: Any) -> None:
+    """Give the owner's own single-agent card the same ``sharing`` summary the
+    list carries, so a re-rendered card (after a save) keeps its Share state."""
+    if out.get("mine") and isinstance(out.get("card"), dict):
+        summary = sharing_summaries([out["id"]], actor_is_admin=auth.is_admin, owner_id=user["id"])
+        if out["id"] in summary:
+            out["card"]["sharing"] = summary[out["id"]]
 
 
 @router.get("/{agent_id}")
@@ -792,19 +966,66 @@ async def get_agent(
     # One scope read, reused both for the builder-shape hydration in
     # `_serialize` and for the raw `scope` list below.
     scope_rows = agents_repo().get_scope(agent_id)
-    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=build_auth_context(user, conn=conn))
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(row, scope_rows=scope_rows, uid=user["id"], auth=auth)
+    _attach_sharing(out, user, auth)
     # Detail view carries the scope items so callers (the CLI's replace-not-
     # merge warning, the wiring runbooks) can see what a scope PUT would drop
     # without a second bespoke endpoint. List view stays lean.
-    out["scope"] = scope_rows
+    # Owner and admin only: scope rows carry the attached item ids.
+    if user["id"] == row.get("owner_user_id") or is_user_admin(user["id"], conn):
+        out["scope"] = scope_rows
     return out
+
+
+class ReachItem(BaseModel):
+    type: str
+    name: str
+
+
+class ReachArea(BaseModel):
+    area: str
+    open_ended: bool
+    items: list[ReachItem] = []
+    hidden_count: int = 0
+    hidden_label: str | None = None
+    unresolved: bool | None = None
+
+
+class ReachActor(BaseModel):
+    name: str
+
+
+class AgentReachResponse(BaseModel):
+    agent_id: str
+    owner_name: str | None = None
+    areas: list[ReachArea] = []
+    acts_as_owner: list[ReachActor] = []
+    acts_as_owner_hidden: int = 0
+    unavailable: bool | None = None
+
+
+@router.get("/{agent_id}/reach", response_model=AgentReachResponse, response_model_exclude_unset=True)
+async def get_agent_reach(
+    agent_id: str,
+    user: dict = Depends(require_session_or_user_pat(allow_stack_surface=True)),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """What this agent can reach, as the caller sees it: named items the caller
+    could see themselves, a count (never names) for the rest, and the
+    connections that run with the owner's login. Owner, grantee or admin;
+    anyone else gets the same 404 as every other agent read."""
+    from app.services.agent_recipient_reach import build_recipient_reach
+
+    row = _load_agent(agent_id, user, conn, require_owner=False)
+    return build_recipient_reach(row, caller_id=user["id"], caller_is_admin=is_user_admin(user["id"], conn))
 
 
 @router.put("/{agent_id}")
 async def update_agent(
     agent_id: str,
     payload: UpdateAgentRequest,
-    user: dict = Depends(require_session_token),
+    user: Annotated[dict, Depends(require_session_or_user_pat())],
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
 ):
     before = _load_agent(agent_id, user, conn, require_owner=True)
@@ -872,11 +1093,16 @@ async def update_agent(
     # other fields. Keeps this guard live so a future field added to the
     # request model without a matching _UPDATABLE_FIELDS entry fails loudly
     # instead of silently reaching `agents_repo().update()`.
+    sign_in_modes = _validated_sign_in_modes(updates.pop("sign_in_modes", None))
     bad = set(updates) - _UPDATABLE_FIELDS
     if bad:
         raise _err(400, "invalid_field", f"cannot update field(s): {sorted(bad)}")
 
     _validate_mode_values(updates)
+    if "status" in updates:
+        _validate_status(updates["status"])
+        if before.get("is_default") and updates["status"] != "ready":
+            raise _err(400, "invalid_status", "the default agent is always 'ready'")
 
     # Widen-to-'all' guard (spec §2): agent PATs are issuable only while all
     # four scope modes are 'selected', but that's an issuance-time check —
@@ -929,6 +1155,10 @@ async def update_agent(
 
         _validated_connections(supplied["connections"], user["id"])
 
+    if sign_in_modes is not None and sign_in_modes != _sign_in_modes_by_agent([agent_id]).get(agent_id, {}):
+        agent_connection_sign_ins_repo().replace(agent_id, sign_in_modes, user["id"])
+        _audit(user["id"], "agent.update", agent_id, {"fields": ["sign_in_modes"], "sign_in_modes": sign_in_modes})
+
     if updates:
         agents_repo().update(agent_id, **updates)
         _audit(user["id"], "agent.update", agent_id, {"fields": sorted(updates)})
@@ -977,7 +1207,10 @@ async def update_agent(
             connections=supplied.get("connections"),
         )
 
-    return _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=build_auth_context(user, conn=conn))  # type: ignore[arg-type]
+    auth = build_auth_context(user, conn=conn)
+    out = _serialize(agents_repo().get_by_id(agent_id), uid=user["id"], auth=auth)  # type: ignore[arg-type]
+    _attach_sharing(out, user, auth)
+    return out
 
 
 @router.delete("/{agent_id}", status_code=204)
@@ -991,6 +1224,9 @@ async def delete_agent(
         raise _err(400, "default_agent_undeletable", "the default agent cannot be deleted")
 
     agents_repo().soft_delete(agent_id)
+    from app.services.agent_share_notify import sync_owner_declines
+
+    sync_owner_declines(agent_id)
     # Revoke every PAT minted for this agent — a deleted agent must not
     # leave live credentials behind. Belt-and-suspenders, not the sole
     # guard: `soft_delete` and `revoke_for_agent` are two separate
@@ -1089,6 +1325,7 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     this route.
     """
     _unbind_agent_prompt(agent_id)
+    withdraw_pending_shares(ResourceType.AGENT.value, agent_id)
     webhook_count = len(agent_webhooks_repo().list_for_agent(agent_id))
     if webhook_count:
         agent_webhooks_repo().delete_for_agent(agent_id)
@@ -1116,6 +1353,8 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
     # Schedules die with the agent (agent-schedules design, v119) — without
     # this the rows sit orphaned forever, invisibly: the run-due sweep skips
     # soft-deleted agents, so nothing ever surfaces the leak.
+    for schedule in agent_schedules_repo().list_for_agent(agent_id):
+        resolve_schedule_attention(schedule.get("id"), "Agent deleted")
     agent_schedules_repo().delete_for_agent(agent_id)
 
     # Runs die with the agent too (agent-operations-surface wave 1). Wrapped
@@ -1180,6 +1419,11 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
             "agent.delete cascade: agent_credentials is Postgres-only; nothing to delete for agent %s",
             agent_id,
         )
+
+    try:
+        agent_connection_sign_ins_repo().delete_for_agent(agent_id)
+    except RequiresPostgresBackend:
+        pass
 
 
 @router.put("/{agent_id}/scope")
@@ -1389,12 +1633,64 @@ async def create_agent_token(
 # Memory management — inspect/approve/archive/delete (agent-api V1c Task 5)
 # ---------------------------------------------------------------------------
 
-_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert"})
+_MEMORY_ACTIONS = frozenset({"approve", "archive", "revert", "edit", "restore", "suggest", "share", "unshare"})
+
+_SUGGEST_REFUSALS = {
+    "memory_not_pending": "Only a note waiting for your decision can be suggested for everyone",
+    "organization_scope_unavailable": "Suggesting a fact for everyone is not turned on on this instance",
+    "memory_rate_limited": "Too many suggestions in the last hour; try again later",
+    "invalid_organization_note": "Only a fact you stated yourself, not one that replaces another note, can be suggested for everyone",
+}
 
 
 class MemoryActionRequest(BaseModel):
     action: str
     content: str | None = None
+
+
+class MemoryCreateRequest(BaseModel):
+    content: str
+
+
+class MemoryRow(BaseModel):
+    id: str
+    agent_id: str
+    content: str
+    status: str
+    source_session_id: str | None = None
+    created_at: str | None = None
+    activated_at: str | None = None
+    archived_at: str | None = None
+    origin: str | None = None
+    reason: str | None = None
+    replaces_id: str | None = None
+    written_by_user_id: str | None = None
+    shared_at: str | None = None
+    flags: list[dict[str, Any]] = []
+    in_budget: bool | None = None
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_in_budget(self, handler):
+        data = handler(self)
+        if data.get("in_budget") is None:
+            data.pop("in_budget", None)
+        return data
+
+
+class MemoryListResponse(BaseModel):
+    data: list[MemoryRow]
+    has_more: bool = False
+    next_cursor: str | None = None
+
+
+def _refuse_note_text(content: str) -> None:
+    from app.api.agent_memory import current_memory_config, validate_note_content
+
+    refusal = validate_note_content(content, current_memory_config())
+    if refusal == "empty_content":
+        raise _err(400, refusal, "The note text cannot be empty")
+    if refusal == "memory_too_large":
+        raise _err(413, refusal, "The note text is too long")
 
 
 def _in_budget_ids(agent_id: str) -> set:
@@ -1424,6 +1720,8 @@ def _serialize_memory(row: dict[str, Any], in_budget_ids: set) -> dict[str, Any]
         "origin": row.get("origin"),
         "reason": row.get("reason"),
         "replaces_id": row.get("replaces_id"),
+        "written_by_user_id": row.get("written_by_user_id"),
+        "shared_at": str(row["shared_at"]) if row.get("shared_at") is not None else None,
         "flags": note_flags(row["content"]),
     }
     # Only meaningful for active rows — pending/archived memories never
@@ -1441,7 +1739,7 @@ def _load_agent_memory(agent_id: str, memory_id: str) -> dict[str, Any]:
     return row
 
 
-@router.get("/{agent_id}/memories")
+@router.get("/{agent_id}/memories", response_model=MemoryListResponse)
 async def list_agent_memories(
     agent_id: str,
     status: str | None = None,
@@ -1465,7 +1763,33 @@ async def list_agent_memories(
     }
 
 
-@router.patch("/{agent_id}/memories/{memory_id}")
+@router.post("/{agent_id}/memories", status_code=201, response_model=MemoryRow)
+async def create_agent_memory(
+    agent_id: str,
+    payload: MemoryCreateRequest,
+    user: dict = Depends(require_session_token),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Add a note to an agent's notebook as its owner. It is active at once."""
+    agent = _load_agent(agent_id, user, conn, require_owner=True)
+    _refuse_note_text(payload.content)
+    memory_id = str(uuid.uuid4())
+    agent_memories_repo().create(
+        id=memory_id,
+        agent_id=agent_id,
+        owner_user_id=agent["owner_user_id"],
+        content=payload.content,
+        source_session_id=None,
+        status="active",
+        origin="stated",
+        written_by_user_id=user["id"],
+    )
+    _audit(user["id"], "agent.memory.create", memory_id, {"agent_id": agent_id, "content_length": len(payload.content)})
+    row = agent_memories_repo().get(memory_id)
+    return _serialize_memory(row, _in_budget_ids(agent_id))
+
+
+@router.patch("/{agent_id}/memories/{memory_id}", response_model=MemoryRow)
 async def update_agent_memory(
     agent_id: str,
     memory_id: str,
@@ -1482,19 +1806,27 @@ async def update_agent_memory(
             "invalid_action",
             f"action must be one of {sorted(_MEMORY_ACTIONS)}, got '{payload.action}'",
         )
+    if target["status"] == "suggested":
+        raise _err(
+            409, "memory_suggested", "This note was suggested for everyone; it is no longer in your notebook"
+        )
 
-    if payload.content is not None and payload.action != "approve":
-        raise _err(400, "content_not_allowed", "content can only be sent with the approve action")
-    if payload.content is not None and target["status"] != "pending":
+    if payload.content is not None and payload.action not in ("approve", "edit", "suggest"):
+        raise _err(
+            400, "content_not_allowed", "content can only be sent with the approve, edit or suggest action"
+        )
+    if payload.action == "edit" and payload.content is None:
+        raise _err(400, "content_required", "The edit action needs the new text")
+    if payload.action == "approve" and payload.content is not None and target["status"] != "pending":
         raise _err(409, "memory_not_pending", "Only a pending note can be approved with edited text")
+    if payload.action == "edit" and target["status"] != "active":
+        raise _err(409, "memory_not_active", "Only an active note can be edited")
+    if payload.action == "restore" and target["status"] != "archived":
+        raise _err(409, "memory_not_archived", "Only a removed note can be restored")
     if payload.content is not None:
-        from app.api.agent_memory import current_memory_config, validate_note_content
-
-        refusal = validate_note_content(payload.content, current_memory_config())
-        if refusal == "empty_content":
-            raise _err(400, refusal, "The note text cannot be empty")
-        if refusal == "memory_too_large":
-            raise _err(413, refusal, "The note text is too long")
+        _refuse_note_text(payload.content)
+    if payload.action in ("share", "unshare") and not use_pg():
+        raise RequiresPostgresBackend("sharing an agent memory")
 
     if payload.action == "revert" and target["status"] != "active":
         raise _err(409, "memory_not_active", "Only an active note can be returned to a proposal")
@@ -1512,6 +1844,28 @@ async def update_agent_memory(
             audit_params["content_length"] = len(payload.content)
         if target.get("replaces_id"):
             audit_params["replaces_id"] = target["replaces_id"]
+    elif payload.action == "edit":
+        if not repo.update_content(memory_id, payload.content):
+            raise _err(409, "memory_not_active", "Only an active note can be edited")
+        audit_params["content_length"] = len(payload.content)
+    elif payload.action == "restore":
+        if not repo.restore(memory_id):
+            raise _err(409, "memory_superseded", "A newer note replaced this one; edit that note instead")
+    elif payload.action in ("share", "unshare"):
+        repo.set_shared(memory_id, payload.action == "share")
+    elif payload.action == "suggest":
+        from app.api.agent_memory import current_memory_config
+
+        try:
+            signal = suggest_memory_note(
+                note=target, user_id=user["id"], content=payload.content, cfg=current_memory_config()
+            )
+        except SuggestRefused as exc:
+            raise _err(exc.status_code, exc.code, _SUGGEST_REFUSALS[exc.code]) from exc
+        audit_params["signal_id"] = signal["id"]
+        if payload.content is not None:
+            audit_params["edited"] = True
+            audit_params["content_length"] = len(payload.content)
     else:
         repo.archive(memory_id)
     _audit(user["id"], f"agent.memory.{payload.action}", memory_id, audit_params)

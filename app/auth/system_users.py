@@ -24,10 +24,7 @@ projection reads, unreviewed.
 sandbox and runs no chat turn. It exists purely so the ``memory-curator``
 agent profile (issue #1971 — corporate-memory detection as an editable,
 observable "agent") has an OWNER, because ``agents.owner_user_id`` is
-NOT NULL and the profile is config/identity for the EXISTING direct LLM
-calls the verification detector already makes, never a spawned agent
-runtime. See ``app/services/memory_curator_profile.py`` for the profile
-itself and the policy-text accessor.
+NOT NULL.
 """
 
 from __future__ import annotations
@@ -73,12 +70,6 @@ def ensure_semantic_drafter_user(conn: Optional[object] = None) -> dict:
     return user
 
 
-# Identity of the synthetic user that owns the seeded ``memory-curator``
-# agent profile (see ``app/services/memory_curator_profile.py``). Never
-# added to the Admin group — it needs no authority of its own, since nothing
-# ever authenticates AS it; ``agents.owner_user_id`` is simply NOT NULL and
-# this row is what satisfies that constraint for a profile nobody personally
-# owns.
 MEMORY_CURATOR_USER_EMAIL = "memory-curator@system.local"
 
 
@@ -108,5 +99,33 @@ def ensure_memory_curator_user(conn: Optional[object] = None) -> dict:
         users.mark_system_identity(user_id)
         user = users.get_by_email(MEMORY_CURATOR_USER_EMAIL)
         logger.info("Seeded memory-curator service user: %s", MEMORY_CURATOR_USER_EMAIL)
+
+    return user
+
+
+MEMORY_CHECK_RUNNER_USER_EMAIL = "memory-check-runner@system.local"
+MEMORY_CHECK_RUNNER_USER_NAME = "Memory Check Runner"
+
+
+def is_check_runner(email: Optional[str]) -> bool:
+    return (email or "").strip().lower() == MEMORY_CHECK_RUNNER_USER_EMAIL
+
+
+def ensure_memory_check_runner_user(conn: Optional[object] = None) -> dict:
+    from src.repositories import users_repo
+
+    users = users_repo()
+    user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+    if not user:
+        user_id = str(uuid.uuid4())
+        users.create(
+            id=user_id,
+            email=MEMORY_CHECK_RUNNER_USER_EMAIL,
+            name=MEMORY_CHECK_RUNNER_USER_NAME,
+            password_hash=None,
+        )
+        users.mark_system_identity(user_id)
+        user = users.get_by_email(MEMORY_CHECK_RUNNER_USER_EMAIL)
+        logger.info("Seeded memory-check-runner service user: %s", MEMORY_CHECK_RUNNER_USER_EMAIL)
 
     return user

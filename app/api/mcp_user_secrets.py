@@ -63,9 +63,7 @@ class HasSecretResponse(BaseModel):
 
 
 def _require_source_grant(source_id: str, user: dict) -> None:
-    """403 unless the caller is granted at least one tool on ``source_id``.
-
-    Uses the same ``_visible_passthrough_tools`` intersection as the connect
+    """Uses the same ``_visible_passthrough_tools`` intersection as the connect
     page and the ``/test`` endpoint (admin short-circuits to all sources), so a
     user can only read or manage their own credential for a source they're
     actually entitled to use — an ungranted caller can't probe an arbitrary
@@ -84,7 +82,12 @@ def _require_source_grant(source_id: str, user: dict) -> None:
     if caller_authority(user).is_admin:
         return
     granted_source_ids = {t["source_id"] for t in _visible_passthrough_tools(user)}
-    if source_id not in granted_source_ids:
+    if source_id in granted_source_ids:
+        return
+    from app.services.mcp_member_access import caller_has_member_access
+
+    authority = caller_authority(user)
+    if authority.restricted or not caller_has_member_access(source_id, authority.user_id):
         raise HTTPException(status_code=403, detail="not_granted")
 
 
@@ -119,6 +122,9 @@ async def set_my_secret(
         action="mcp_user_secret.set",
         resource=f"mcp_source:{source_id}",
     )
+    from app.services.mcp_member_access import discover_after_connect
+
+    await discover_after_connect(source_id, user["id"])
 
 
 @router.delete("/{source_id}/my-secret", status_code=204)
@@ -235,9 +241,10 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
         PerUserCredentialMissing,
         RateLimited,
         check_rate_limit,
+        credential_read_refusal,
         enforce_per_user_credential,
     )
-    from connectors.mcp.client import list_tools_async
+    from connectors.mcp.client import PerUserCredentialUnavailable, list_tools_async
 
     deny_principal(user)
     source = mcp_sources_repo().get(source_id)
@@ -258,6 +265,8 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
         enforce_per_user_credential(source, user["id"])
     except PerUserCredentialMissing as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
 
     # This dials the upstream with the CALLER'S OWN credential, so it takes the
     # same two gates the runtime forwards and the admin probes take: a disabled
@@ -285,10 +294,6 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
     from app.api.admin_mcp import _source_url_verdict
 
     if not source.get("enabled", True):
-        # Human copy, not a machine slug: `me_connections.html` renders
-        # `body.detail` straight into the card's status line, so a bare
-        # `mcp_source_disabled` would reach the analyst as literal snake_case.
-        # Same shape as the url-policy 400 below (Devin on #1204).
         raise HTTPException(
             status_code=409,
             detail=(f"{source.get('name') or source_id} is currently turned off by an admin, so it cannot be tested."),
@@ -305,17 +310,20 @@ async def test_my_secret(source_id: str, user: dict = Depends(get_current_user))
             detail=f"{source.get('name') or source_id} is not configured correctly. Ask an admin to check it.",
         )
 
-    if (source.get("auth_method") or "").lower() == "oauth":
-        # OAuth sources have no ``mcp_user_secrets`` row at all — the value
-        # to redact out of a failure message is the stored access token.
-        from src.repositories import mcp_user_oauth_tokens_repo
+    try:
+        if (source.get("auth_method") or "").lower() == "oauth":
+            from src.repositories import mcp_user_oauth_tokens_repo
 
-        oauth_row = mcp_user_oauth_tokens_repo().get(source_id, user["id"])
-        token = (oauth_row or {}).get("access_token") or ""
-    else:
-        token = per_user_secrets_repo().get(source_id, user["id"]) or ""
+            oauth_row = mcp_user_oauth_tokens_repo().get(source_id, user["id"])
+            token = (oauth_row or {}).get("access_token") or ""
+        else:
+            token = per_user_secrets_repo().get(source_id, user["id"]) or ""
+    except Exception as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     try:
         tools = await list_tools_async(source, caller_user_id=user["id"])
+    except PerUserCredentialUnavailable as exc:
+        raise HTTPException(status_code=403, detail=credential_read_refusal(source)) from exc
     except Exception as exc:  # upstream unreachable / bad token
         # Log the sanitized cause for operators; show the user a friendly,
         # actionable line rather than a raw SDK/TaskGroup exception string

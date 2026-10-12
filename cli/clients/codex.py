@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 import os
-import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
+from cli.lib.launcher_quote import quote_launcher
 from cli.lib.marketplace import clone_dir, marketplace_name
 from src.clients import CODEX
+from src.process_group import kill_group, popen_group_kwargs
 
 from . import _codex_workspace, _toml
 from ._codex_hooks_plugin import (
@@ -34,6 +36,9 @@ LOCAL_TOOLS = (
     "disk_info",
     "skills_show",
     "server_info",
+    "catalog",
+    "schema",
+    "describe",
 )
 _LOGIN_HINT = "agnes auth login"
 RAILS_BEGIN = "<!-- agnes:begin -->"
@@ -51,9 +56,21 @@ def _config_path() -> Path:
     return CODEX_HOME() / "config.toml"
 
 
+def _app_bundled_codex() -> list[Path]:
+    if sys.platform != "darwin":
+        return []
+    bundle = Path("ChatGPT.app") / "Contents" / "Resources" / "codex"
+    return [Path("/Applications") / bundle, Path.home() / "Applications" / bundle]
+
+
 def _codex_cmd() -> list[str] | None:
     found = shutil.which("codex")
-    return [found] if found else None
+    if found:
+        return [found]
+    for candidate in _app_bundled_codex():
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return [str(candidate)]
+    return None
 
 
 def _run(args: list[str], *, timeout: float = _PLUGIN_TIMEOUT_S) -> subprocess.CompletedProcess | None:
@@ -141,7 +158,6 @@ _APP_SERVER_TIMEOUT_S = 10.0
 
 def _app_server_hooks(cwd: Path) -> list[dict] | None:
     import queue
-    import signal
     import threading
     import time
 
@@ -159,7 +175,7 @@ def _app_server_hooks(cwd: Path) -> list[dict] | None:
             text=True,
             encoding="utf-8",
             errors="replace",
-            start_new_session=True,
+            **popen_group_kwargs(),
         )
     except OSError:
         return None
@@ -208,10 +224,7 @@ def _app_server_hooks(cwd: Path) -> list[dict] | None:
     except (OSError, ValueError):
         return None
     finally:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except (OSError, ProcessLookupError):
-            pass
+        kill_group(proc)
         try:
             proc.wait(timeout=2)
         except subprocess.TimeoutExpired:
@@ -389,7 +402,7 @@ def _server_url() -> str | None:
 
 
 def _headers_helper() -> str:
-    return f"{shlex.quote(_launcher())} {HEADERS_SUBCOMMAND}"
+    return f"{quote_launcher(_launcher())} {HEADERS_SUBCOMMAND}"
 
 
 def _server_body(url: str) -> str:
@@ -399,6 +412,10 @@ def _server_body(url: str) -> str:
 def _server_is_ours(entry: dict) -> bool:
     helper = entry.get("http_headers_helper")
     return isinstance(helper, str) and helper.endswith(f" {HEADERS_SUBCOMMAND}")
+
+
+def _is_plain_connector(entry: dict, url: str) -> bool:
+    return set(entry) == {"url"} and entry.get("url") == url
 
 
 def _write_mcp_table(required: bool) -> None:
@@ -499,7 +516,7 @@ def _converge_mcp_server(*, force: bool) -> ArtifactState:
         entry = _toml.table(path, MCP_SERVER_TABLE)
     except _toml.TomlEditError as exc:
         return ArtifactState("codex", "mcp_server", "unknown", f"cannot parse {path}: {exc} — left untouched")
-    if entry is not None and not _server_is_ours(entry) and not force:
+    if entry is not None and not _server_is_ours(entry) and not _is_plain_connector(entry, url) and not force:
         return ArtifactState(
             "codex",
             "mcp_server",
@@ -555,7 +572,7 @@ class Codex:
 
     @staticmethod
     def _not_detected() -> ArtifactState:
-        return ArtifactState("codex", "client", "missing", "codex not detected on PATH")
+        return ArtifactState("codex", "client", "missing", "codex not found on PATH or in the ChatGPT app")
 
     def _manifest(self) -> dict[str, str] | None:
         from cli.commands import refresh_marketplace
@@ -658,6 +675,11 @@ class Codex:
             rows.append(access)
             if access.state == "error":
                 errors.append(f"cli_access: {access.detail}")
+
+        marker = _codex_workspace.remove_root_marker(_config_path())
+        rows.append(marker)
+        if marker.state == "error":
+            errors.append(f"project-root-markers: {marker.detail}")
 
         rows.extend(self._remove_plugins(errors))
         return Report(rows=rows, errors=errors)

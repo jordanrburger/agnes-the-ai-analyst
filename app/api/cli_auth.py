@@ -10,8 +10,7 @@ Flow
 3. The authenticated user sees a confirmation page naming the machine/port
    requesting access and clicks **Authorize** (``POST /cli/auth/start``).
 4. The server mints a single-use code (sha256 stored in ``cli_auth_codes``,
-   bound to the user) and 302-redirects the browser to
-   ``http://127.0.0.1:<port>/callback?code=<code>&state=<state>``.
+   bound to the user).
 5. The CLI's loopback handler captures the code, verifies ``state``, and
    POSTs the code to ``/cli/auth/exchange`` over HTTPS. The server consumes
    the code and returns a real Personal Access Token.
@@ -29,17 +28,17 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from urllib.parse import quote, urlencode
+from urllib.parse import urlencode
 
 import duckdb
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from app.auth.access import require_admin
-from app.auth.dependencies import _get_db, get_optional_user, require_person_credential, require_session_token
+from app.auth.dependencies import _get_db, require_person_credential, require_session_token
 from app.auth.jwt import create_access_token
 from app.coordination.factory import coordination, resolve_backend_name
+from src.audit_helpers import log_safe
 from src.repositories import access_token_repo, audit_repo
 from src.repositories.cli_auth_codes import CliAuthCodeRepository
 
@@ -165,61 +164,35 @@ def _validate_loopback(port: int, state: str) -> None:
         raise HTTPException(status_code=400, detail="invalid state")
 
 
-@router.get("/start", response_class=HTMLResponse)
-async def start(
-    request: Request,
-    port: int = Query(...),
-    state: str = Query(...),
-    user: dict | None = Depends(get_optional_user),
-):
-    """Render the authorize-CLI confirmation page (or bounce through login)."""
-    _validate_loopback(port, state)
-
-    if not user:
-        # Preserve the full start URL (incl. query) through sign-in. safe_next_path
-        # accepts `/path?query`, so the loopback params survive the OAuth round-trip.
-        nxt = "/cli/auth/start?" + urlencode({"port": port, "state": state})
-        return RedirectResponse(url="/login?next=" + quote(nxt, safe=""), status_code=302)
-
-    from app.web.router import _build_context, templates
-
-    ctx = _build_context(
-        request,
-        user=user,
-        cli_port=port,
-        cli_state=state,
-    )
-    return templates.TemplateResponse(request, "cli_auth_confirm.html", ctx)
+class AuthorizeLoopbackRequest(BaseModel):
+    port: int
+    state: str
 
 
-@router.post("/start", response_class=HTMLResponse)
-async def confirm(
-    request: Request,
-    port: int = Form(...),
-    state: str = Form(...),
+class AuthorizeLoopbackResponse(BaseModel):
+    redirect_url: str
+
+
+@router.post("/start", response_model=AuthorizeLoopbackResponse)
+def confirm(
+    payload: AuthorizeLoopbackRequest,
     user: dict = Depends(require_session_token),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """Mint a single-use code and redirect it to the CLI loopback listener."""
-    _validate_loopback(port, state)
+) -> AuthorizeLoopbackResponse:
+    """Mint a single-use code and return the CLI loopback URL that carries it."""
+    _validate_loopback(payload.port, payload.state)
 
     raw_code = secrets.token_urlsafe(32)
     code_hash = hashlib.sha256(raw_code.encode()).hexdigest()
     _create_cli_auth_code(conn, code_hash, user["id"], user["email"])
-    try:
-        audit_repo().log(
-            user_id=user["id"],
-            action="cli_auth.code_issued",
-            resource="cli_auth",
-            params={"port": port},
-        )
-    except Exception:
-        pass
-
-    target = f"http://127.0.0.1:{port}/callback?" + urlencode({"code": raw_code, "state": state})
-    # 303 so the browser issues a GET to the loopback regardless of this being
-    # a POST handler.
-    return RedirectResponse(url=target, status_code=303)
+    log_safe(
+        user_id=user["id"],
+        action="cli_auth.code_issued",
+        resource="cli_auth",
+        params={"port": payload.port},
+    )
+    query = urlencode({"code": raw_code, "state": payload.state})
+    return AuthorizeLoopbackResponse(redirect_url=f"http://127.0.0.1:{payload.port}/callback?{query}")
 
 
 class ExchangeRequest(BaseModel):

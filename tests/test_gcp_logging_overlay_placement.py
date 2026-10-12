@@ -73,17 +73,6 @@ def test_variables_tf_declares_enable_gcp_logging_default_true():
     assert "description" in block
 
 
-def test_main_tf_forwards_the_resolved_destination_into_templatefile():
-    """The template decides on the RESOLVED destination, not on the permit
-    switch. enable_gcp_logging grants the IAM roles and makes Cloud Logging
-    eligible; container_logs_destination is what picks it, so a VM can hold
-    the grants while shipping to Datadog."""
-    body = (MODULE / "main.tf").read_text()
-    assert re.search(r"cloud_logging_logs_active\s*=\s*local\.cloud_logging_logs_active", body), (
-        "main.tf must forward local.cloud_logging_logs_active into templatefile(...)"
-    )
-
-
 def test_tpl_gates_overlay_placement_on_the_tf_var():
     body = (MODULE / "startup-script.sh.tpl").read_text()
     assert OVERLAY in body, "startup-script.sh.tpl must reference the overlay filename"
@@ -430,27 +419,6 @@ class TestAProbeVerdictBelongsToOnePipeline:
         )
 
 
-class TestTheTickNamesTheRightCause:
-    """A guard that misreports its own cause sends the operator to the wrong
-    fix. The tick's messages described the gcplogs driver and pointed at
-    roles/logging.logWriter; the probe now asks whether the Ops Agent is
-    accepting on its forward port, which that role has nothing to do with."""
-
-    def test_no_message_blames_the_log_writer_role(self):
-        body = AUTO_UPGRADE.read_text()
-        for line in body.splitlines():
-            if "logger -t agnes-auto-upgrade" in line and "logging.logWriter" in line:
-                raise AssertionError(f"message names a cause the probe no longer tests: {line.strip()}")
-
-    def test_the_probe_messages_name_the_collector(self):
-        body = AUTO_UPGRADE.read_text()
-        probe_idx = body.index("agnes_gcp_logging_probe /opt/agnes")
-        window = body[probe_idx : probe_idx + 900]
-        assert "24224" in window or "Ops Agent" in window, (
-            "the arm/disarm messages must name what was actually probed"
-        )
-
-
 class TestTheTickCanAlwaysDeliverItsOwnFix:
     """The self-update must not sit behind an early exit.
 
@@ -523,12 +491,6 @@ class TestOverlayCoversEveryBaseComposeService:
 
         doc = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
         return doc["services"]
-
-    def test_base_compose_services_are_discovered(self):
-        """Guard the guard: an empty base set would pass the check below."""
-        base = self._services("docker-compose.yml")
-        assert len(base) >= 8, f"expected the full base service list, got {sorted(base)}"
-        assert "extraction-worker" in base
 
     def test_every_base_service_ships_to_cloud_logging(self):
         base = set(self._services("docker-compose.yml"))

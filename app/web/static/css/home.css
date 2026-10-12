@@ -170,7 +170,7 @@
 }
 .home-mock .home-card-close:hover,
 .home-mock .home-card-close:focus-visible {
-    background: var(--ds-border-light);
+    background: var(--ds-state-hover);
     color: var(--ds-text-primary);
     outline: none;
 }
@@ -209,7 +209,7 @@
    scrolled past. */
 .home-mock a.home-usage-item:hover {
     border-color: var(--ds-primary);
-    background: var(--ds-primary-light);
+    background: var(--ds-state-hover);
 }
 .home-mock .home-usage-item .ico { font-size: 20px; }
 .home-mock .home-usage-item strong { font-weight: 600; }
@@ -415,7 +415,7 @@
 .home-mock .card {
     background: white;
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     padding: 22px;
 }
 .home-mock .card h3 { font-size: 14px; font-weight: 600; margin-bottom: 6px; }
@@ -466,7 +466,7 @@
 }
 .home-mock .explore-item:hover {
     border-color: var(--ds-primary);
-    background: var(--ds-primary-light);
+    background: var(--ds-state-hover);
 }
 .home-mock .explore-item .ico {
     font-size: 22px;
@@ -509,7 +509,7 @@
     transition: background 0.15s ease, border-color 0.15s ease;
 }
 .home-mock .advanced-pointer:hover {
-    background: var(--ds-primary-light);
+    background: var(--ds-state-hover);
     border-color: var(--ds-primary);
 }
 .home-mock .advanced-pointer .ico {
@@ -847,7 +847,7 @@
    whole component keeps it internally consistent. */
 .cta-modal {
     background: var(--ds-surface);
-    border-radius: 14px;
+    border-radius: var(--ds-radius-2xl);
     padding: 28px 32px;
     max-width: 520px;
     width: 100%;
@@ -1489,7 +1489,7 @@
 .home-mock .surface-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 14px;
+    border-radius: var(--ds-radius-card);
     padding: 28px;
     box-shadow: var(--ds-shadow-sm);
     display: flex;
@@ -1752,12 +1752,6 @@
     vertical-align: middle;
 }
 
-/* Surfaces wrapper is now bare (no white card). Padding lives on the
-   inner header + grid, not on .home-usage itself. The global
-   `header { display: flex; justify-content: space-between; ... }`
-   rule absorbed from style.css makes our section header lay out
-   the eyebrow/h2/lede side-by-side; force block + no padding/border
-   so the title sits on the LEFT under the eyebrow as the design has. */
 .home-mock .home-usage { padding: 0; text-align: left; }
 .home-mock .home-usage > header,
 .home-mock .first-session > header,
@@ -1814,7 +1808,7 @@
 .home-mock .browse-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     padding: 22px 20px;
     text-decoration: none;
     color: var(--ds-text-primary);
@@ -2368,13 +2362,6 @@
 }
 .home-mock .btn-setup-warn[disabled] { opacity: 0.7; cursor: wait; }
 
-/* ── Universal setup prompt — /home "which agent are you using?" ─────────
-   Own header block (deliberately NOT `.setup-section-header` — that class
-   is asserted ABSENT from the onboarded page by
-   tests/test_web_home_page.py::test_setup_section_renders_for_not_onboarded,
-   and this panel also renders, collapsed, for onboarded users). Card sits
-   on the normal page surface (--ds-surface), not the dark .install-hero
-   gradient — it's the new primary flow, not a peer of the old wizard. */
 .home-mock .agent-setup-header { margin-bottom: 14px; }
 .home-mock .agent-setup-header .eyebrow {
     font-size: 11px;
@@ -2401,7 +2388,7 @@
 .home-mock .agent-setup-card {
     background: var(--ds-surface);
     border: 1px solid var(--ds-border);
-    border-radius: 12px;
+    border-radius: var(--ds-radius-card);
     padding: 22px 24px;
     margin-bottom: 22px;
 }

@@ -56,7 +56,8 @@ logger = logging.getLogger(__name__)
 #: that one turn cannot be made arbitrarily expensive by a client that keeps
 #: appending to ``history``.
 MAX_HISTORY = 40
-MAX_MESSAGE_CHARS = 4000
+MAX_MESSAGE_CHARS = 20000
+MAX_HISTORY_TOTAL_CHARS = 80000
 
 
 class BuilderMessage(BaseModel):
@@ -412,30 +413,22 @@ def panel_prompt_section(
 
 
 def history_prompt_section(history: Sequence[BuilderMessage]) -> list[str]:
-    """Prompt lines replaying the transcript, capped at ``MAX_HISTORY``."""
     if not history:
         return []
+    kept: list[BuilderMessage] = []
+    remaining = MAX_HISTORY_TOTAL_CHARS
+    for m in reversed(history[-MAX_HISTORY:]):
+        if len(m.text) > remaining:
+            break
+        remaining -= len(m.text)
+        kept.append(m)
     lines = ["", "The conversation so far:"]
-    for m in history[-MAX_HISTORY:]:
+    for m in reversed(kept):
         who = "Author" if m.role == "user" else "You"
         lines.append(f"{who}: {m.text}")
     return lines
 
 
-#: Markdown markers a suggestion CHIP must not carry. A chip is a plain
-#: button, so ``**Just** sales`` would show its asterisks. The reply is NOT
-#: stripped: every builder page renders it through ``AgnesMarkdown.render``
-#: (the one sanitizer — see
-#: ``tests/test_every_builder_behaves_the_same.py::test_replies_render_as_markdown_and_the_authors_words_do_not``),
-#: and stripping it there only flattened its lists, bold and headings.
-#:
-#: The markers are found with a plain regex and paired in code, not with the
-#: pattern this used to be, `(\*\*|__)(?=\S)(.+?)(?<=\S)\1` under DOTALL. Its lazy
-#: body rescanned to the end of the text for every opener whose closer the
-#: lookbehind refuses, so text made of them (`**a **a **a ...`, where every
-#: closer follows a space) was quadratic: 16,000 of them, 64 KB, took 4.6 s. The
-#: text is the model's, steered by whoever writes the prompt, and `re` holds
-#: the GIL for a whole match (security playbook, section 5).
 _EMPHASIS_OPEN_RE = re.compile(r"\*\*|__")
 _LEADING_MARKUP_RE = re.compile(r"^\s{0,3}(#{1,6}\s+|[-*+]\s+|\d+\.\s+)", re.MULTILINE)
 

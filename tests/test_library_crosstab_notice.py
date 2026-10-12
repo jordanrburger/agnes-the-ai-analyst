@@ -104,15 +104,19 @@ console.log(JSON.stringify({{ hidden: crosstab.hidden, text: crosstab._text.text
     return json.loads(proc.stdout)
 
 
-def test_whitespace_alone_is_not_a_search():
-    """The defect: a leftover space after deleting a query used to count."""
-    out = _run(search="   ", menu_checked=False, stack_pressed=False)
-    assert out["hidden"] is True
-
-
-def test_an_empty_box_with_no_filters_stays_quiet():
-    out = _run(search="", menu_checked=False, stack_pressed=False)
-    assert out["hidden"] is True
+@pytest.mark.parametrize(
+    ("search", "menu_checked", "stack_pressed", "hidden"),
+    [
+        pytest.param("   ", False, False, True, id="whitespace"),
+        pytest.param("", False, False, True, id="empty"),
+        pytest.param("", True, False, False, id="menu-facet"),
+        pytest.param("", False, True, False, id="bar-toggle"),
+        pytest.param("  revenue  ", False, False, False, id="padded-query"),
+    ],
+)
+def test_notice_visibility(search, menu_checked, stack_pressed, hidden):
+    out = _run(search=search, menu_checked=menu_checked, stack_pressed=stack_pressed)
+    assert out["hidden"] is hidden
 
 
 def test_a_real_query_speaks():
@@ -121,21 +125,3 @@ def test_a_real_query_speaks():
     out = _run(search="revenue", menu_checked=False, stack_pressed=False)
     assert out["hidden"] is False
     assert out["text"] == "3 more in Capabilities"
-
-
-def test_a_menu_facet_alone_speaks():
-    out = _run(search="", menu_checked=True, stack_pressed=False)
-    assert out["hidden"] is False
-
-
-def test_the_bar_toggle_alone_speaks():
-    """The second defect. `#lib-stack-toggle` is a `control` facet, so its state
-    lives in `aria-pressed` and the menu query never sees it."""
-    out = _run(search="", menu_checked=False, stack_pressed=True)
-    assert out["hidden"] is False
-
-
-def test_a_padded_query_is_still_a_query():
-    """Trimming decides whether it counts; it must not discard a real one."""
-    out = _run(search="  revenue  ", menu_checked=False, stack_pressed=False)
-    assert out["hidden"] is False

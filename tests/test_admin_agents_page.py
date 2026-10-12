@@ -70,13 +70,13 @@ def world(seeded_app_fresh):
 
 
 def test_a_non_admin_cannot_open_the_inventory(world):
-    resp = world["client"].get("/admin/agents", headers=_auth(world["analyst_token"], html=True))
+    resp = world["client"].get("/_legacy/admin/agents", headers=_auth(world["analyst_token"], html=True))
     assert resp.status_code != 200
     assert "Ticket reviewer" not in resp.text
 
 
 def test_an_admin_sees_every_agent_whoever_owns_it(world):
-    resp = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True))
+    resp = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True))
     assert resp.status_code == 200, resp.text
     body = resp.text
     for name in ("Revenue analyst", "Ticket reviewer"):
@@ -90,25 +90,6 @@ def test_an_admin_sees_every_agent_whoever_owns_it(world):
     assert "<h1" in body and ">Agents<" in body and 'href="/admin/agents"' in body
 
 
-def test_a_leavers_agents_are_flagged_and_counted(world):
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
-    # The strip says how many, and how many live tokens still authenticate.
-    assert "1 agent belongs to people who have left" in body
-    assert "2 agent tokens minted for them are still live" in body
-    row = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
-    assert 'data-owner="Left"' in row
-    assert ">Left<" in row
-    assert 'data-tokens="Has live tokens"' in body
-    assert 'data-adm-ag-revoke="bo-reviewer"' in body
-
-
-def test_the_seeded_default_is_marked_and_not_offered_for_deletion(world):
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
-    row = body.split(f'data-agent-id="{world["default_id"]}"', 1)[1].split("</tr>", 1)[0]
-    assert "stays with the account" in row
-    assert f'data-adm-ag-delete="{world["default_id"]}"' not in body
-
-
 def test_a_platform_agent_is_named_and_cannot_be_deleted_even_by_an_admin(world):
     """The memory curator runs as an agent owned by a synthetic system account.
     It is part of the platform, not a person's leftover — the row says so and
@@ -117,7 +98,7 @@ def test_a_platform_agent_is_named_and_cannot_be_deleted_even_by_an_admin(world)
 
     users_repo().create(id="sys-curator", email="memory-curator@system.local", name="Memory Curator")
     agents_repo().create(id="ag-curator", owner_user_id="sys-curator", name="Memory Curator", slug="memory-curator")
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     row = body.split('data-agent-id="ag-curator"', 1)[1].split("</tr>", 1)[0]
     assert 'data-owner="System"' in row and ">System<" in row
     assert "Part of the platform" in row and 'data-adm-ag-delete="ag-curator"' not in row
@@ -133,7 +114,7 @@ def test_a_share_on_a_leavers_agent_is_shown_as_paused(world):
     from src.repositories import resource_grants_repo
 
     resource_grants_repo().create(world["everyone_id"], "agent", "bo-reviewer", assigned_by="bo")
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     row = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
     assert "paused while the owner is deactivated" in row
     ada = body.split('data-agent-id="ada-analyst"', 1)[1].split("</tr>", 1)[0]
@@ -148,28 +129,10 @@ def test_a_leavers_default_agent_is_not_counted_as_a_leftover(world):
     from src.repositories import agents_repo
 
     default = agents_repo().get_or_create_default("bo")
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     row = body.split(f'data-agent-id="{default["id"]}"', 1)[1].split("</tr>", 1)[0]
     assert 'data-owner="Left"' in row and "stays with the account" in row
     assert "1 agent belongs to people who have left" in body  # still only Ticket triage
-
-
-def test_the_row_says_who_can_use_it_and_how_far_it_reaches(world):
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
-    shared = body.split('data-agent-id="ada-analyst"', 1)[1].split("</tr>", 1)[0]
-    assert ">Everyone<" in shared
-    assert "Everything the owner has" in shared  # open modes: passthrough, whatever is attached
-    assert 'data-shared="Shared with a group"' in body
-    solo = body.split('data-agent-id="bo-reviewer"', 1)[1].split("</tr>", 1)[0]
-    assert "Owner only" in solo
-    # Nothing attached and every mode open: the agent reaches what its owner does — never more.
-    assert "Everything the owner has" in solo
-
-
-def test_the_owners_people_page_links_each_agent_into_the_inventory(world):
-    resp = world["client"].get("/admin/users/ada", headers=_auth(world["admin_token"], html=True))
-    assert resp.status_code == 200
-    assert 'href="/admin/agents#agent-ada-analyst"' in resp.text
 
 
 # ─── the actions ─────────────────────────────────────────────────────────────
@@ -233,7 +196,7 @@ def test_when_the_users_read_fails_owners_read_as_unknown_not_gone(world, monkey
         return real()
 
     monkeypatch.setattr(inv, "build_inventory", _broken_users)
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     assert 'data-agent-id="bo-reviewer"' in body
     assert "Owner unknown" in body and 'data-owner="Unknown"' in body
     assert 'data-owner="Account gone"' not in body  # the facet OPTION may exist; no row may carry it
@@ -253,7 +216,7 @@ def test_deleting_removes_the_agent_its_tokens_and_its_grants(world):
     rows, _ = audit_repo().query(action_in=["agent.admin_delete"])
     assert rows and rows[0]["resource"] == "agent:ada-analyst"
     # Gone from the inventory too.
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     assert 'data-agent-id="ada-analyst"' not in body
 
 
@@ -306,6 +269,10 @@ def test_reach_is_decided_by_the_scope_modes_not_by_attachments():
         "kind": "narrowed",
         "knowledge": 1,
         "plugins": 0,
+        "tables_mode": "selected",
+        "plugins_mode": "all",
+        "connections_mode": "all",
+        "memory_mode": "all",
     }
 
 
@@ -317,7 +284,18 @@ def test_reach_counts_connections_as_tools():
         "kind": "narrowed",
         "knowledge": 0,
         "plugins": 2,
+        "tables_mode": "selected",
+        "plugins_mode": "selected",
+        "connections_mode": "selected",
+        "memory_mode": "selected",
     }
+
+
+def test_reach_modes_default_to_selected_when_unset():
+    from app.services.admin_agents_inventory import reach_of
+
+    reach = reach_of({})
+    assert {reach[k] for k in ("tables_mode", "plugins_mode", "connections_mode", "memory_mode")} == {"selected"}
 
 
 def test_the_default_agent_cannot_be_deleted_even_by_an_admin(world):
@@ -335,17 +313,6 @@ def test_an_unknown_or_deleted_agent_is_a_404(world):
 # ─── edges ───────────────────────────────────────────────────────────────────
 
 
-def test_an_instance_with_no_agents_says_so_instead_of_an_empty_table(seeded_app_fresh):
-    """Default agents are seeded lazily on a person's first web chat, so a young
-    instance legitimately has none — the page must explain that rather than
-    render a header over nothing."""
-    resp = seeded_app_fresh["client"].get("/admin/agents", headers=_auth(seeded_app_fresh["admin_token"], html=True))
-    assert resp.status_code == 200, resp.text
-    assert "No agents yet" in resp.text
-    assert "first web chat seeds their default agent" in resp.text
-    assert 'id="adm-ag-rows"' not in resp.text
-
-
 def test_an_agent_whose_owner_account_is_gone_is_shown_apart_from_a_leaver(world):
     """A hard-deleted account leaves its agents behind with an owner id that
     resolves to nobody. That is a different state from a deactivated owner
@@ -354,7 +321,7 @@ def test_an_agent_whose_owner_account_is_gone_is_shown_apart_from_a_leaver(world
     from src.repositories import agents_repo
 
     agents_repo().create(id="orphan", owner_user_id="ghost-user", name="Orphaned helper", slug="orphaned-helper")
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
     row = body.split('data-agent-id="orphan"', 1)[1].split("</tr>", 1)[0]
     assert 'data-owner="Account gone"' in row
     assert ">Account gone<" in row
@@ -373,7 +340,7 @@ def test_show_only_these_filters_on_the_same_verdict_the_strip_counted(world):
     from src.repositories import agents_repo
 
     default = agents_repo().get_or_create_default("bo")
-    body = world["client"].get("/admin/agents", headers=_auth(world["admin_token"], html=True)).text
+    body = world["client"].get("/_legacy/admin/agents", headers=_auth(world["admin_token"], html=True)).text
 
     def row_for(agent_id: str) -> str:
         return body.split(f'data-agent-id="{agent_id}"', 1)[1].split("</tr>", 1)[0]
@@ -400,3 +367,9 @@ def test_show_only_these_filters_on_the_same_verdict_the_strip_counted(world):
 
     # And the number the strip states is still only the actionable one.
     assert "1 agent belongs to people who have left" in body
+
+
+def test_the_spa_shell_is_refused_to_a_non_admin(world):
+    resp = world["client"].get("/admin/agents", headers=_auth(world["analyst_token"], html=True))
+    assert resp.status_code != 200
+    assert "Ticket reviewer" not in resp.text

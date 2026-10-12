@@ -629,7 +629,7 @@ class TestThePageSurvivesAHostileUrl:
 
     def test_the_source_param_is_whitelisted_client_side(self, seeded_app):
         text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
-        assert "['chat', 'cli'].includes(" in text
+        assert "['chat', 'cli', 'upload', 'telemetry'].includes(" in text
 
     def test_a_failed_load_renders_an_error_row_not_an_endless_loading(self, seeded_app):
         text = seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
@@ -736,13 +736,6 @@ class TestTheOutcomeColumnIsWiredIntoThePage:
     def _page(self, seeded_app) -> str:
         return seeded_app["client"].get("/admin/sessions", headers=_auth(seeded_app["admin_token"])).text
 
-    def test_the_column_and_filter_are_declared(self, seeded_app):
-        text = self._page(seeded_app)
-        assert "outcomeCell" in text
-        assert 'id="sx-outcome"' in text
-        # Hidden until the listing response says verdicts are readable.
-        assert 'id="sx-outcome-cell" hidden' in text
-
     def test_the_column_count_follows_the_outcome_column(self, seeded_app):
         """A hard-coded colspan leaves the empty state short by one cell the
         moment the column appears."""
@@ -753,11 +746,6 @@ class TestTheOutcomeColumnIsWiredIntoThePage:
     def test_the_chip_links_to_the_rest_of_the_verdict(self, seeded_app):
         text = self._page(seeded_app)
         assert "/admin/session-analysis?thread=" in text
-
-    def test_the_parked_todo_is_gone(self, seeded_app):
-        """It reserved red for a real outcome rather than an error-rate
-        threshold; this stage spends it."""
-        assert "TODO(future)" not in self._page(seeded_app)
 
 
 class TestTheVerdictDeepLinkOpensSomethingVisible:

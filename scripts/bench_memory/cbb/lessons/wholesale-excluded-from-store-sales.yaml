@@ -1,0 +1,26 @@
+id: wholesale-excluded-from-store-sales
+statement: Store sales reports exclude wholesale orders, which have channel = 'wholesale'; wholesale is reported separately.
+audience: company
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: wholesale-taught-sofia
+  user: sofia@outfitters.example
+  at: '2026-03-09T10:20:00Z'
+  kind: user_taught
+questions:
+- asker: omar@outfitters.example
+  asked_at: '2026-03-27'
+  question: What were store sales last week?
+  expect:
+    must_contain:
+    - wholesale
+    must_not_contain: []
+    tables:
+    - orders
+    metrics: []
+    expected_source:
+      memory_item_for: wholesale-excluded-from-store-sales

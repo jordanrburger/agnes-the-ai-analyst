@@ -60,6 +60,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPExcepti
 from pydantic import BaseModel
 
 from app.auth.access import require_chat_access
+from app.chat.pdf_conversion import conversion_statuses
 from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, has_text_sidecar_extension
 from app.chat.workdir import (
     UPLOAD_STORAGE_BY_ID,
@@ -90,6 +91,7 @@ from src.ingest.spreadsheet import (
     is_legacy_xls,
     open_xlsx,
 )
+from src.repository_errors import RequiresPostgresBackend
 from src.sql_ident import quote_ident
 
 logger = logging.getLogger(__name__)
@@ -117,7 +119,7 @@ _MID_CONVERSATION_CEILING_KB = MAX_TURN_UPLOAD_BYTES // 1024
 # (app/chat/agent_profile.py) all read.
 
 # Extensions that qualify as data files for table registration.
-_DATA_EXTENSIONS: frozenset[str] = frozenset({".csv", ".parquet", ".xlsx", ".xls"})
+_DATA_EXTENSIONS: frozenset[str] = frozenset({".csv", ".parquet", ".xlsx"})
 
 # Safe filename: alphanumeric, dot, dash, underscore.  No path separators,
 # no leading dots (hidden files), no double-dots (traversal).
@@ -313,7 +315,7 @@ async def _stream_to_temp(file: UploadFile) -> tuple[Path, int]:
             tmp.flush()
         except HTTPException:
             raise
-        except Exception:
+        except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
     return tmp_path, total
@@ -373,7 +375,9 @@ def _register_workspace_table(
     suffix = file_path.suffix.lower()
     if is_legacy_xls(suffix):
         raise UnreadableUpload(LEGACY_XLS_REFUSAL)
-    reader = _UPLOAD_TABLE_READERS.get(suffix, "read_csv_auto")
+    if suffix not in _DATA_EXTENSIONS:
+        raise HTTPException(status_code=422, detail="Table registration requires a .csv, .xlsx or .parquet file.")
+    reader = _UPLOAD_TABLE_READERS[suffix]
     extract_db_path = uploads_dir / "extract.duckdb"
     # Route through _open_duckdb so the session timezone is pinned to UTC
     # (enforced by tests/test_duckdb_session_tz.py — no bare duckdb.connect).
@@ -522,7 +526,8 @@ async def _mid_conversation_delivery_warning(
     if has_text_sidecar_extension(filename):
         return (
             f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB, so this conversation's running sandbox "
-            "will receive its extracted text instead, if the document has any. Images and charts are not included."
+            "will receive its extracted text instead, in parts over several automatic turns up to a limit, "
+            "if the document has any. Images and charts are not included."
         )
     return (
         f"This file is larger than {_MID_CONVERSATION_CEILING_KB} KB and can't reach "
@@ -637,6 +642,8 @@ async def chat_upload(
 
     if register_as_table and extension_of(safe_name) == "xls":
         raise HTTPException(status_code=422, detail=LEGACY_XLS_REFUSAL)
+    if register_as_table and Path(safe_name).suffix.lower() not in _DATA_EXTENSIONS:
+        raise HTTPException(status_code=422, detail="Table registration requires a .csv, .xlsx or .parquet file.")
 
     # --- stream file to temp ------------------------------------------------
     tmp_path, size_bytes = await _stream_to_temp(file)
@@ -706,6 +713,16 @@ async def chat_upload(
         if recorded and superseded:
             with contextlib.suppress(OSError):
                 remove_upload_storage(email, superseded)
+            try:
+                from src.repositories import chat_upload_conversions_repo
+
+                chat_upload_conversions_repo().delete(str(superseded["id"]))
+            except RequiresPostgresBackend:
+                pass
+            except Exception:
+                logger.warning(
+                    "chat upload: could not delete the conversion record of a superseded upload", exc_info=True
+                )
 
         # --- optional table registration ------------------------------------
         resolved_table_name: str | None = None
@@ -851,6 +868,7 @@ class ChatUploadListItem(BaseModel):
     owner_chat_id: str | None
     visible_chat_ids: list[str]
     created_at: str | None = None
+    conversion: str | None = None
 
 
 class AttachUploadRequest(BaseModel):
@@ -960,6 +978,7 @@ async def list_chat_uploads(
     # list here — the picker should say the feature is unavailable, not
     # silently claim the caller has never uploaded anything.
     rows = chat_uploads_repo().list_for_user(user["email"])
+    conversions = conversion_statuses(user["email"], [str(row["id"]) for row in rows])
     return [
         ChatUploadListItem(
             id=row["id"],
@@ -967,6 +986,7 @@ async def list_chat_uploads(
             owner_chat_id=row.get("owner_chat_id"),
             visible_chat_ids=list(row.get("visible_chat_ids") or []),
             created_at=str(row["created_at"]) if row.get("created_at") else None,
+            conversion=conversions.get(str(row["id"])),
         )
         for row in rows
         # The metadata row can outlive the physical file (workspace cleanup,

@@ -25,6 +25,7 @@ origin: docs/brainstorms/home-page-requirements.md §2 + §6.
 from __future__ import annotations
 
 import hashlib
+import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -36,6 +37,8 @@ from pydantic import BaseModel, Field
 from app.api._display_name import DISPLAY_NAME_MAX_LEN, normalize_display_name
 from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from src.repositories import audit_repo, usage_repo, users_repo
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/me", tags=["me"])
 
@@ -126,7 +129,31 @@ async def get_me(
             "total_steps": len(JOURNEY_STEP_KEYS),
         },
         "external_identity": _external_identity_for(auth.account_id),
+        "conversations": _conversation_slots(request, auth.email),
     }
+
+
+def _conversation_slots(request: Request, user_email: str) -> dict | None:
+    from app.chat.config import ChatConfig, concurrency_cap
+
+    state = request.app.state
+    manager = getattr(state, "chat_manager", None)
+    try:
+        if manager is not None:
+            return {
+                "running": manager.active_count_for_user(user_email),
+                "limit": concurrency_cap(manager.config),
+            }
+        repo = getattr(state, "chat_repo", None)
+        config = getattr(state, "chat_config", None) or ChatConfig()
+        if repo is None or not config.enabled:
+            return None
+        from app.chat.manager import count_foreign_lease_sessions
+
+        return {"running": count_foreign_lease_sessions(repo, user_email), "limit": concurrency_cap(config)}
+    except Exception:
+        logger.warning("conversation slot count failed for %s", user_email, exc_info=True)
+        return None
 
 
 def _web_url(request: Request) -> str:
@@ -467,3 +494,82 @@ async def get_external_identity(user: dict = Depends(get_current_user)):
         "linked_at": row["linked_at"],
         "last_login_at": row["last_login_at"],
     }
+
+
+class MyConnectionSource(BaseModel):
+    id: str
+    name: str
+    transport: str | None = None
+    connect_hint: str = ""
+    auth_kind: Literal["oauth", "secret"]
+    has_secret: bool
+    stored: bool
+    has_tools: bool
+    source_has_tools: bool
+    can_act: bool
+    updated_at: str | None = None
+    expires_at: str | None = None
+
+
+class MyConnectBanner(BaseModel):
+    connected_source: str
+    connected_name: str
+    connect_error: str
+    connect_error_admin_fix_source: str
+    retry_source: str
+
+
+class MySourceCredential(BaseModel):
+    connection: str
+    label: str
+    status: str
+    connected: bool
+    stored: bool
+    required: bool
+    display_key: str | None = None
+    updated_at: str | None = None
+
+
+class MyConnectionsResponse(BaseModel):
+    is_admin: bool
+    sources: list[MyConnectionSource]
+    source_credentials: list[MySourceCredential]
+    banner: MyConnectBanner
+
+
+@router.get("/connections", response_model=MyConnectionsResponse)
+async def get_my_connections(
+    connected: str = "",
+    connect_error: str = "",
+    retry: str = "",
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> MyConnectionsResponse:
+    """The caller's per-user MCP sources with their connection state, and the
+    banner a finished OAuth connect redirect carries (``connected``,
+    ``connect_error``, ``retry``). ``connect_error`` is a short code mapped to
+    fixed text; ``connected`` is honoured only when the caller holds an OAuth
+    connection for that source. ``source_credentials`` lists the caller's own
+    data-source accounts (BigQuery) with their connection state."""
+    from app.api.source_credentials import apply_source_banner, connection_cards
+    from app.auth.access import is_user_admin
+    from app.services.per_user_connections import connect_banner, connection_statuses
+
+    caller_is_admin = is_user_admin(user["id"], conn)
+    sources = connection_statuses(user, is_admin=caller_is_admin)
+    source_cards = connection_cards(user)
+    banner = connect_banner(
+        user,
+        sources,
+        is_admin=caller_is_admin,
+        connected=connected,
+        connect_error=connect_error,
+        retry=retry,
+    )
+    apply_source_banner(banner, source_cards, connected=connected, connect_error=connect_error)
+    return MyConnectionsResponse(
+        is_admin=caller_is_admin,
+        sources=[MyConnectionSource.model_validate(s) for s in sources],
+        source_credentials=[MySourceCredential.model_validate(c) for c in source_cards],
+        banner=MyConnectBanner(**banner),
+    )

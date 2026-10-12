@@ -24,8 +24,6 @@ Postgres schema carries here, because PG has no such limitations:
     uniqueness that ``ChatRepository.get_slack_dm_session`` /
     ``get_slack_thread_session`` enforce in application code on DuckDB:
       * one DM session per ``slack_channel_id`` WHERE ``surface='slack_dm'``
-      * one thread session per ``(slack_channel_id, slack_thread_ts)``
-        WHERE ``surface='slack_thread'``
 
   - ``last_message_at`` / ``message_count`` can be UPDATEd directly on PG
     (the DuckDB 1.5.3 FK+index false-violation bug does not apply), so the
@@ -112,6 +110,9 @@ class ChatSession(Base):
     # prompt, no grant, no cached decision). NULL for every other session.
     # Un-indexed like its 0145 siblings: only ever read by session id.
     profile_context: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    origin: Mapped[str | None] = mapped_column(String, nullable=True)
+    private_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    delegated_from: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (
         Index("idx_chat_sessions_user", "user_email", "last_message_at"),
@@ -127,6 +128,7 @@ class ChatSession(Base):
             "uq_chat_sessions_slack_thread",
             "slack_channel_id",
             "slack_thread_ts",
+            "user_email",
             unique=True,
             postgresql_where=text("surface = 'slack_thread'"),
         ),

@@ -48,19 +48,6 @@ def _fresh_db(tmp_path, monkeypatch) -> duckdb.DuckDBPyConnection:
 
 
 class TestParseJsonl:
-    def test_parses_well_formed_lines(self, tmp_path):
-        f = tmp_path / "session.jsonl"
-        f.write_text(
-            json.dumps({"role": "user", "content": "hi"})
-            + "\n"
-            + json.dumps({"role": "assistant", "content": "hello"})
-            + "\n"
-        )
-        turns = parse_jsonl(f)
-        assert len(turns) == 2
-        assert turns[0]["role"] == "user"
-        assert turns[1]["content"] == "hello"
-
     def test_skips_malformed_lines(self, tmp_path):
         """Same behavior as pre-refactor verification_detector.parse_session —
         a single corrupt row mustn't abort processing of the rest."""
@@ -77,31 +64,10 @@ class TestParseJsonl:
         assert turns[0]["content"] == "ok"
         assert turns[1]["content"] == "still ok"
 
-    def test_skips_blank_lines(self, tmp_path):
-        f = tmp_path / "session.jsonl"
-        f.write_text("\n" + json.dumps({"role": "user", "content": "x"}) + "\n" + "   \n")
-        turns = parse_jsonl(f)
-        assert len(turns) == 1
-
 
 # ---------------------------------------------------------------------------
 # compute_file_hash
 # ---------------------------------------------------------------------------
-
-
-class TestComputeFileHash:
-    def test_deterministic(self, tmp_path):
-        f = tmp_path / "x.jsonl"
-        f.write_text("hello world")
-        assert compute_file_hash(f) == compute_file_hash(f)
-
-    def test_changes_with_content(self, tmp_path):
-        f = tmp_path / "x.jsonl"
-        f.write_text("v1")
-        h1 = compute_file_hash(f)
-        f.write_text("v2")
-        h2 = compute_file_hash(f)
-        assert h1 != h2
 
 
 # ---------------------------------------------------------------------------

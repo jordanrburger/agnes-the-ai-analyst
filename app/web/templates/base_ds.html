@@ -3,7 +3,7 @@
 
   Pages opt in with `{% extends 'base_ds.html' %}`. Until then, pages
   continue extending `base.html`, which carries the production global
-  JS (undo toast, modal Esc handler, command palette, admin keyboard
+  JS (undo toast, modal Esc handler, admin keyboard
   shortcuts). Migration prerequisite: factor that inline JS out of
   base.html into `_app_scripts.html` so both base layouts can include
   it. Do that before migrating any page that relies on those features.
@@ -35,8 +35,9 @@
     extra_scripts     deferred module scripts (e.g. chip-input)
     scripts           inline page scripts (last in <body>)
 #}
+{% set embed = embedded_view(request) %}
 <!DOCTYPE html>
-<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail">
+<html lang="en" data-theme="{{ instance_theme | default('blue') }}" data-ui-layout="rail"{% if embed %} data-embedded="pane"{% endif %}>
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -108,6 +109,7 @@
        data-theme=paper — and it must load BEFORE head_extra, because each
        detail page's own detail.styles() block is what it overrides. #}
     <link rel="stylesheet" href="{{ static_url('css/detail-page.css') }}">
+    <link rel="stylesheet" href="{{ static_url('css/detail_menu.css') }}">
     <!-- v113: one trust vocabulary (Organization / Verified / Community) for the
          Library table + grid, catalog cards and every detail hero. Replaced four
          separate spellings, two of which read from different data. -->
@@ -115,18 +117,7 @@
     {# Coach-mark tour engine — inert until a .tour-overlay is injected.
        Loads after design-tokens.css so --ds-* tokens resolve in tour.css. #}
     <link rel="stylesheet" href="{{ static_url('css/tour.css') }}">
-    {# Conversation row menu (Pin/Rename/Delete) — inert until
-       js/components/chat_row_menu.js injects a .chat-rowmenu. Global, not
-       per-host: the panel is appended to <body>, so neither rail.css's
-       rail-scoped selectors nor chat.css (which only /chat loads) can reach
-       it. Same inert-until-used pattern as tour.css above. #}
-    <link rel="stylesheet" href="{{ static_url('css/chat_row_menu.css') }}">
-
-    {# The agent mark on a conversation row (js/components/agent_mark.js, and
-       Jinja on /chats). Global for the same reason as chat_row_menu.css above:
-       all three conversation-list renderers draw it, and two of them live on
-       pages that load neither chat.css nor chats.css. #}
-    <link rel="stylesheet" href="{{ static_url('css/agent_mark.css') }}">
+    {% include "_conversation_list_styles.html" %}
 
     {# Read-only view-as banner (_view_as_banner.html, included at the top of
        <body> below). Loaded unconditionally like dev_preview.css above: the
@@ -152,6 +143,7 @@
        loaded there cannot be guaranteed to exist when an inline page
        script calls it. See _shared_globals.html. #}
     {% include "_shared_globals.html" %}
+    {% if embed %}{% include "_embedded_pane.html" %}{% endif %}
     {% block head_extra %}{% endblock %}
     {% include '_theme.html' ignore missing %}
     {# Operator-injected scripts (placement=head_end, the default) —
@@ -162,13 +154,14 @@
     {% endfor %}
 </head>
 <body {% block body_attrs %}{% endblock %}>
-    {% include '_skip_link.html' %}
+    {% if not embed %}{% include '_skip_link.html' %}{% endif %}
 
     {# Read-only view-as banner — FIRST in <body>, before the rail and any
        page chrome, so the mode is the first thing on the page in the source
        order a screen reader follows too. Self-guarded: renders nothing unless
        this request is actually in a view-as session. #}
     {% include '_view_as_banner.html' %}
+    {% include '_identity_watch.html' %}
 
     {# Auto-import component macros for child templates. Children call
        directly: {{ ds.button(...) }}, {% call ds.panel(...) %}…{% endcall %} #}
@@ -177,12 +170,12 @@
     {# Production nav — the fixed left sidebar. The topnav chrome
        (`_app_header.html`) was retired in Wave 0 (2026-08); rail is the
        only layout now. #}
-    {% include '_app_rail.html' %}
+    {% if not embed %}{% include '_app_rail.html' %}{% endif %}
 
     {# "Report a problem" dialog — hidden by default, opened by
        #rail-report-issue / #rail-report-issue-menu (issue_report.js). Same
        gate as the rail entries and the <head> stylesheets above. #}
-    {% if can_report_issue %}
+    {% if can_report_issue and not embed %}
     {% include '_issue_dialog.html' %}
     {% endif %}
 
@@ -227,7 +220,7 @@
            block drags the column up over its last stretch (see
            `page_footer` in base_admin.html). Chromes that relocate it
            override this block to empty and include the partial themselves. #}
-        {% block page_footer %}{% include '_footer.html' %}{% endblock %}
+        {% block page_footer %}{% if not embed %}{% include '_footer.html' %}{% endif %}{% endblock %}
     </div>
     {% endblock %}
 
@@ -235,10 +228,6 @@
        don't load on every page. #}
     {% block extra_scripts %}{% endblock %}
 
-    {# Global app helpers (undo toast, modal Esc, command palette, admin
-       keyboard shortcuts). Same partial that `base.html` includes — so
-       pages migrated from base.html → base_ds.html keep parity with
-       zero behaviour drift. #}
     {% include "_app_scripts.html" %}
     {# Tour engine boot — lazy: only import tour.js when a pending tour resume
        is possible for the current page (a cross-page hop always leaves a
@@ -254,6 +243,7 @@
        which is the signal to offer nothing at all (an unconfigured instance
        would otherwise send people to "@your-bot"). `default('', true)` keeps
        pages whose context builder skips `config` from raising in `tojson`. #}
+    {% if not embed %}
     <script type="module">
       (function () {
         const tourUrl = "{{ static_url('js/tour.js') }}";
@@ -270,6 +260,7 @@
           .catch(() => { /* tour is additive — never block the page */ });
       })();
     </script>
+    {% endif %}
     {% block scripts %}{% endblock %}
     {# Operator-injected scripts (placement=body_end) — for vendors that
        explicitly want bottom placement. Admin-only, see
@@ -282,7 +273,9 @@
        BASE so it is on every screen — it was previously inline on /chat, and
        following a link off that page silently dropped the preview. Renders
        nothing unless LOCAL_DEV_MODE is on. #}
+    {% if not embed %}
     {% include "_dev_preview.html" %}
     <script src="{{ static_url('js/components/dev_preview.js') }}" defer></script>
+    {% endif %}
 </body>
 </html>

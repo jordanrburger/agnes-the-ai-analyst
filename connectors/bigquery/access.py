@@ -359,6 +359,39 @@ def run_bq_query_to_arrow(
     return table, job_info
 
 
+def dry_run_query_job(
+    bq: BqAccess,
+    sql: str,
+    *,
+    labels: dict[str, str] | None = None,
+    query_parameters: list | None = None,
+):
+    from google.cloud import bigquery
+
+    client = bq.client()
+    try:
+        return client.query(
+            sql,
+            job_config=bigquery.QueryJobConfig(
+                dry_run=True,
+                use_query_cache=False,
+                labels=labels or {},
+                query_parameters=query_parameters or [],
+            ),
+        )
+    except Exception as e:  # noqa: BLE001
+        raise translate_bq_error(e, bq.projects, bad_request_status="client_error")
+
+
+def bq_object_type(bq: BqAccess, project: str, dataset: str, table: str) -> str | None:
+    try:
+        found = bq.client().get_table(f"{project}.{dataset}.{table}").table_type
+    except Exception as e:  # noqa: BLE001
+        logger.info("BigQuery object type of %s.%s.%s unavailable: %s", project, dataset, table, type(e).__name__)
+        return None
+    return str(found) if found else None
+
+
 def _is_storage_read_denied(exc: BaseException) -> bool:
     return "readsessions" in str(exc) or "PERMISSION_DENIED" in str(exc)
 
@@ -1036,6 +1069,18 @@ def _resolve_bq_projects() -> BqProjects | None:
     return bq_projects_for_default_connection(resolve_source_connection("bigquery"))
 
 
+def bigquery_project_inputs() -> tuple[str, str, str]:
+    import os
+
+    from app.instance_config import get_value
+
+    return (
+        os.environ.get("BIGQUERY_PROJECT", "").strip(),
+        str(get_value("data_source", "bigquery", "project", default="") or "").strip(),
+        str(get_value("data_source", "bigquery", "billing_project", default="") or "").strip(),
+    )
+
+
 def bigquery_projects() -> BqProjects | None:
     return _resolve_bq_projects()
 
@@ -1241,8 +1286,7 @@ def validate_bigquery_startup_config() -> list[str]:
             f"cache will fall back to per-table REST dataset.get() and may "
             f"silently return 'provider returned no data' for some IAM "
             f"shapes. Set data_source.bigquery.location (e.g. 'us-central1' "
-            f"or 'EU') to the region where the dataset lives — see issue "
-            f"#343."
+            f"or 'EU') to the region where the dataset lives."
         )
     if not billing and project:
         # Heuristic detection of the common cross-project mistake: data
@@ -1259,6 +1303,6 @@ def validate_bigquery_startup_config() -> list[str]:
                 f"doesn't have serviceusage.services.use on {project!r}, "
                 f"every query will fail with 403. Set "
                 f"data_source.bigquery.billing_project to the SA's home "
-                f"project — see issue #343."
+                f"project."
             )
     return warnings

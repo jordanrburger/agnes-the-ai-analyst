@@ -508,7 +508,7 @@ def _wrap_admin_sql_for_jobs_api(billing_project: str, inner_sql: str) -> str:
             f"billing_project {billing_project!r} is not a valid GCP project_id "
             "(grammar: ^[a-z][a-z0-9-]{4,28}[a-z0-9]$)"
         )
-    return f"SELECT * FROM bigquery_query('{billing_project}', '{_escape_sql_string_literal(inner_sql)}')"
+    return f"SELECT * FROM bigquery_query('{_escape_sql_string_literal(billing_project)}', '{_escape_sql_string_literal(inner_sql)}')"
 
 
 def _create_meta_table(conn: duckdb.DuckDBPyConnection) -> None:
@@ -866,7 +866,7 @@ def _init_extract_locked(
                     # has BQ Data Viewer on ``fqn_project``.
                     view_sql = (
                         f"CREATE OR REPLACE VIEW {quote_ident(table_name)} AS "
-                        f"SELECT * FROM bigquery_query('{billing_project}', '{bq_inner_escaped}')"
+                        f"SELECT * FROM bigquery_query('{_escape_sql_string_literal(billing_project)}', '{bq_inner_escaped}')"
                     )
                     conn.execute(view_sql)
                 else:
@@ -944,6 +944,7 @@ def materialize_query(
     output_dir: str,
     max_bytes: Optional[int] = None,
     fetch_timeout_s: Optional[float] = None,
+    lineage: Any = None,
 ) -> Dict[str, Any]:
     """Run `sql` through the DuckDB BigQuery extension and write the result
     to `<output_dir>/data/<table_id>.parquet` atomically.
@@ -1044,25 +1045,30 @@ def materialize_query(
             billing_project = bq.projects.billing
             wrapped_sql = _wrap_admin_sql_for_jobs_api(billing_project, sql)
 
-            if max_bytes is not None and max_bytes > 0:
-                try:
-                    from app.api.v2_scan import _bq_dry_run_bytes  # reuse main's impl
+            from src.source_access import bq_references
 
-                    estimated = _bq_dry_run_bytes(bq, sql)  # NB: pass inner SQL (BQ-native)
-                except Exception as e:
-                    logger.warning(
-                        "BQ dry-run failed for materialize cost guardrail (fail-open): %s. "
-                        "Proceeding with COPY against `bigquery_query()` wrapping.",
-                        e,
-                    )
-                    estimated = 0
-                if estimated > max_bytes:
-                    raise MaterializeBudgetError(
-                        f"dry-run estimate {estimated:,} bytes exceeds cap {max_bytes:,} for table {table_id!r}",
-                        table_id=table_id,
-                        current=estimated,
-                        limit=max_bytes,
-                    )
+            with bq_references.statement_scope(), bq_references.collect_source_bases() as source_bases:
+                if max_bytes is not None and max_bytes > 0:
+                    try:
+                        from app.api.v2_scan import _bq_dry_run_bytes
+
+                        estimated = _bq_dry_run_bytes(bq, sql)
+                    except Exception as e:
+                        logger.warning(
+                            "BQ dry-run failed for materialize cost guardrail (fail-open): %s. "
+                            "Proceeding with COPY against `bigquery_query()` wrapping.",
+                            e,
+                        )
+                        estimated = 0
+                    if estimated > max_bytes:
+                        raise MaterializeBudgetError(
+                            f"dry-run estimate {estimated:,} bytes exceeds cap {max_bytes:,} for table {table_id!r}",
+                            table_id=table_id,
+                            current=estimated,
+                            limit=max_bytes,
+                        )
+
+                bq_references.assert_service_statement(None, bq, sql, refuse_information_schema=True)
 
             # COPY through a BqAccess-managed session. The session has the BQ
             # extension loaded with a SECRET token; bigquery_query() reuses that
@@ -1131,7 +1137,15 @@ def materialize_query(
             parquet_hash = h.hexdigest()
 
             size_bytes = tmp_path.stat().st_size
+            if lineage is not None:
+                try:
+                    lineage.before_publish(source_bases.record())
+                except Exception:
+                    tmp_path.unlink(missing_ok=True)
+                    raise
             atomic_publish_finalize(tmp_path, parquet_path)
+            if lineage is not None:
+                lineage.after_publish(source_bases.record())
 
             rows = int(rows)
 
@@ -1167,6 +1181,7 @@ def materialize_query(
                 "size_bytes": size_bytes,
                 "query_mode": "materialized",
                 "hash": parquet_hash,
+                "source_bases": source_bases.record(),
             }
         finally:
             try:

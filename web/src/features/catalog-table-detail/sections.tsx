@@ -1,6 +1,21 @@
 import { Badge } from '@keboola/design'
-import { FactList, IndexBody, type Column, type DetailSection, type Fact } from '../../patterns'
-import { dateOnly, formatBytes, formatRows } from './format'
+import {
+  CollapsibleList,
+  FactList,
+  IndexBody,
+  ListSearch,
+  LongList,
+  Note,
+  PromptList,
+  RelatedList,
+  type Column,
+  type DetailSection,
+  type PageHeaderFact,
+} from '../../patterns'
+import { ProseBlock } from '../../patterns/ProseView'
+import { StateView } from '../../patterns/StateView'
+import { shapeFacts } from '../catalog-common/shape'
+import { exactDate, formatBytes, formatRows, relativeDay } from './format'
 import type { CatalogTableDetail, TableColumn } from './types'
 
 const COLUMN_COLUMNS: Column<TableColumn>[] = [
@@ -11,7 +26,7 @@ const COLUMN_COLUMNS: Column<TableColumn>[] = [
       <>
         <code>{c.name}</code>
         {c.masked && (
-          <Badge color="gray" title="masked by an access policy">
+          <Badge color="gray-inverse" title="masked by an access policy">
             masked
           </Badge>
         )}
@@ -22,108 +37,160 @@ const COLUMN_COLUMNS: Column<TableColumn>[] = [
   { id: 'nullable', header: 'Nullable', cell: (c) => (c.nullable ? 'nullable' : 'not null') },
 ]
 
-function RelatedLinks({ items }: { items: { href: string; label: string; kind: string }[] }) {
+export function KeyGotchas({ table }: { table: CatalogTableDetail }) {
+  const keys = table.gotchas.filter((g) => g.key)
+  if (keys.length === 0) return null
   return (
-    <ul>
-      {items.map((item) => (
-        <li key={item.href}>
-          <a href={item.href}>
-            <span>{item.label}</span> <span>{item.kind}</span>
-          </a>
-        </li>
-      ))}
-    </ul>
+    <Note tone="warn" heading={keys.length === 1 ? 'Key gotcha' : `${keys.length} key gotchas`}>
+      {keys.length === 1 ? (
+        keys[0]?.body
+      ) : (
+        <CollapsibleList
+          label="Key gotchas"
+          initialCount={3}
+          wrap
+          items={keys.map((g, i) => ({ id: String(i), summary: g.body }))}
+        />
+      )}
+    </Note>
   )
 }
 
-function SampleQuestions({ questions, canChat }: { questions: string[]; canChat: boolean }) {
-  return (
-    <ul>
-      {questions.map((q, i) => (
-        <li key={i}>
-          {canChat ? (
-            <a href={`/chat?q=${encodeURIComponent(q)}`}>
-              <span>{q}</span>
-              <span aria-hidden="true">Start</span>
-            </a>
-          ) : (
-            <span>
-              <span>{q}</span>
-            </span>
-          )}
-        </li>
-      ))}
-    </ul>
-  )
-}
+const COLUMNS_NOUN = { one: 'column', other: 'columns' }
 
-export function mainSections(table: CatalogTableDetail, canChat: boolean): DetailSection[] {
+export function mainSections(
+  table: CatalogTableDetail,
+  canChat: boolean,
+  search: { term: string; setTerm: (term: string) => void },
+): DetailSection[] {
   const sections: DetailSection[] = []
+  const shape = shapeFacts(table)
+  const otherGotchas = table.gotchas.filter((g) => !g.key)
+
+  if (shape.length > 0) {
+    sections.push({
+      id: 'td-shape',
+      frame: false,
+      title: 'Shape of the data',
+      body: <FactList facts={shape} layout="grid" />,
+    })
+  }
 
   if (table.columns.length > 0) {
     sections.push({
       id: 'td-columns',
       title: 'Columns',
+      meta: `${table.columns.length.toLocaleString('en-US')} columns`,
+      actions:
+        table.columns.length > 10 ? (
+          <ListSearch
+            count={table.columns.length}
+            noun={COLUMNS_NOUN}
+            value={search.term}
+            onChange={search.setTerm}
+          />
+        ) : undefined,
       body: (
-        <IndexBody<TableColumn>
-          columns={COLUMN_COLUMNS}
+        <LongList
           rows={table.columns}
-          rowKey={(c) => c.name ?? ''}
-          state="ready"
-          tableClassName="ds-table"
-          messages={{ loading: null, empty: null }}
+          term={search.term}
+          noun={COLUMNS_NOUN}
+          matches={(c, term) => (c.name ?? '').toLowerCase().includes(term.toLowerCase())}
+        >
+          {(visible, state) => (
+            <IndexBody<TableColumn>
+              columns={COLUMN_COLUMNS}
+              rows={visible}
+              rowKey={(c) => `${table.columns.indexOf(c)}:${c.name ?? ''}`}
+              state={state}
+              tableClassName="ds-table"
+              messages={{ loading: null, empty: null, nothingFound: 'No columns match.' }}
+            />
+          )}
+        </LongList>
+      ),
+    })
+  } else {
+    sections.push({
+      id: 'td-columns',
+      frame: false,
+      title: 'Columns',
+      body: (
+        <StateView
+          state="empty"
+          message="No column details yet. They appear once the table has been profiled after a sync."
         />
       ),
     })
   }
 
-  if (table.things_to_know) {
+  if (table.things_to_know || otherGotchas.length > 0) {
     sections.push({
       id: 'td-things-to-know',
+      frame: false,
       title: 'Good to know',
-      body: <p style={{ whiteSpace: 'pre-wrap' }}>{table.things_to_know}</p>,
+      body: (
+        <div className="tw:flex tw:flex-col tw:gap-3">
+          {table.things_to_know && <ProseBlock source={table.things_to_know} />}
+          {otherGotchas.length > 0 && (
+            <ul>
+              {otherGotchas.map((g, i) => (
+                <li key={i}>{g.body}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ),
     })
   }
 
   if (table.sample_questions.length > 0) {
     sections.push({
       id: 'td-sample-questions',
+      frame: false,
       title: 'Example questions you can ask',
-      body: <SampleQuestions questions={table.sample_questions} canChat={canChat} />,
+      body: <PromptList prompts={table.sample_questions} canChat={canChat} />,
     })
   }
 
   return sections
 }
 
-function glanceFacts(table: CatalogTableDetail): Fact[] {
+export function headerFacts(table: CatalogTableDetail): PageHeaderFact[] {
   const rows = formatRows(table.rows)
   const size = formatBytes(table.size_bytes)
-  const lastSync = dateOnly(table.last_sync)
   return [
-    { label: 'Identifier', value: <code>{table.id}</code> },
-    { label: 'Query mode', value: table.query_mode },
     ...(rows ? [{ label: 'Rows', value: rows }] : []),
     ...(size ? [{ label: 'Size', value: size }] : []),
-    ...(lastSync ? [{ label: 'Last sync', value: lastSync }] : []),
+    ...(table.last_sync
+      ? [
+          {
+            label: 'Updated',
+            value: relativeDay(table.last_sync) ?? '',
+            hint: exactDate(table.last_sync) ?? undefined,
+          },
+        ]
+      : []),
+    { label: 'Query mode', value: table.query_mode },
   ]
 }
 
 export function asideSections(table: CatalogTableDetail): DetailSection[] {
-  const sections: DetailSection[] = [
-    { id: 'td-glance', title: 'At a glance', body: <FactList facts={glanceFacts(table)} /> },
-  ]
+  const sections: DetailSection[] = []
 
   if (table.parent_packages.length > 0) {
     sections.push({
       id: 'td-belongs-to',
+      frame: false,
       title: 'Belongs to',
       body: (
-        <RelatedLinks
+        <RelatedList
+          label="Belongs to"
           items={table.parent_packages.map((p) => ({
             href: `/catalog/p/${encodeURIComponent(p.slug)}`,
             label: p.name,
-            kind: 'Data package',
+            kind: 'data',
+            meta: 'Data package',
           }))}
         />
       ),
@@ -133,18 +200,32 @@ export function asideSections(table: CatalogTableDetail): DetailSection[] {
   if (table.pairs_well_with.length > 0) {
     sections.push({
       id: 'td-pairs-well-with',
+      frame: false,
       title: 'Pairs well with',
       body: (
-        <RelatedLinks
+        <RelatedList
+          label="Pairs well with"
           items={table.pairs_well_with.map((p) => ({
             href: `/catalog/t/${encodeURIComponent(p.id)}`,
             label: p.name,
-            kind: 'Table',
+            kind: 'table',
+            meta: 'Table',
           }))}
         />
       ),
     })
   }
 
+  const reference = [
+    ...(headerFacts(table).length < 2 ? [{ label: 'Query mode', value: table.query_mode }] : []),
+    ...(table.id !== table.name ? [{ label: 'Identifier', value: <code>{table.id}</code> }] : []),
+  ]
+  if (reference.length > 0)
+    sections.push({
+      id: 'td-reference',
+      frame: false,
+      title: 'Reference',
+      body: <FactList facts={reference} />,
+    })
   return sections
 }

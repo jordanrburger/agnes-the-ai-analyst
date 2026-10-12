@@ -100,6 +100,7 @@ def _reachable_passthrough_tools(agent: dict[str, Any]) -> list[dict[str, Any]]:
             owner_user_id=owner_id,
             owner_email="",
             intersection={},
+            caller_user_id=owner_id,
         )
     return _visible_passthrough_tools(caller)
 

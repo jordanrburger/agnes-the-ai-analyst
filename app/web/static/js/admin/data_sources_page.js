@@ -76,7 +76,7 @@ function _masterTokenFactHtml(row) {
   <div class="ds-rotate-row" id="ds-master-row-${id}">
     <input type="password" id="ds-master-input-${id}" placeholder="paste master (owner) token" autocomplete="off">
     <button type="button" class="btn btn-primary" onclick="saveMasterToken('${id}')">Save token</button>
-    <button type="button" class="btn btn-secondary" onclick="toggleMasterToken('${id}')">Cancel</button>
+    <button type="button" class="btn btn-ghost" onclick="toggleMasterToken('${id}')">Cancel</button>
   </div>
   <div class="ds-token-mismatch" id="ds-mismatch-${id}" hidden></div>`;
 }
@@ -305,7 +305,7 @@ function _spRunNowPopoverHtml(row) {
     </details>
     <div class="ds-conn-test-result" id="sp-runnow-result-${id}"></div>
     <div class="sp-popover-foot">
-      <button type="button" class="btn btn-secondary" onclick="toggleSpRunNowPopover('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleSpRunNowPopover('${id}')">Cancel</button>
       <button type="button" class="btn btn-primary" onclick="runSpExtraction('${id}')">Start</button>
     </div>
   </div>`;
@@ -604,7 +604,11 @@ function _sourceSubtitle(row) {
     bits.push(_sharepointIdentityLine(config));
   } else {
     const stackUrl = (config.stack_url || "").replace(/^https?:\/\//, "").replace(/\/$/, "");
-    bits.push(stackUrl ? `<code>${_esc(stackUrl)}</code>` : "(no connection URL)");
+    if (row.source_type === "bigquery") {
+      bits.push(config.project ? `project <code>${_esc(String(config.project))}</code>` : "(no project)");
+    } else {
+      bits.push(stackUrl ? `<code>${_esc(stackUrl)}</code>` : "(no connection URL)");
+    }
     if (config.project_id != null) {
       bits.push(`${_esc(config.project_name || "unnamed")} · project ${_esc(String(config.project_id))}`);
     }
@@ -1080,7 +1084,7 @@ function _spScopeTableRowHtml(connId, s, uniform, opts) {
           List this folder again now
         </label>
         <button type="button" class="btn btn-sm btn-primary" onclick="saveSpScopeSince('${_esc(connId)}', '${_esc(id)}')">Save</button>
-        <button type="button" class="btn btn-sm btn-secondary" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
+        <button type="button" class="btn btn-sm btn-ghost" onclick="toggleSpScopeSinceEdit('${_esc(connId)}', '${_esc(id)}')">Cancel</button>
       </span>
     </td>`;
   return `
@@ -1410,7 +1414,7 @@ async function toggleSpMapGroupsForm(connId) {
       <button type="button" class="btn btn-secondary" onclick="_spMapGroupsAddRow('${connId}')">+ Add row</button>
     </div>
     <div class="sp-popover-foot">
-      <button type="button" class="btn btn-secondary" onclick="toggleSpMapGroupsForm('${connId}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleSpMapGroupsForm('${connId}')">Cancel</button>
       <button type="button" class="btn btn-primary" onclick="saveSpMapGroups('${connId}')">Save</button>
     </div>`;
 }
@@ -1528,7 +1532,7 @@ function _spSettingsPanelHtml(row) {
     <div class="ds-rotate-row" id="rename-row-${id}">
       <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
       <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleRenameRow('${id}')">Cancel</button>
     </div>
     <div class="ds-src__fact">
       <span class="ds-src__fact-k">${isSecretAuth ? "Client secret" : "Credential"}</span>
@@ -1542,7 +1546,7 @@ function _spSettingsPanelHtml(row) {
       <div class="field-hint" id="ds-sp-cert-file-status-${id}" style="display:none;"></div>
       <button type="button" class="btn btn-secondary" onclick="document.getElementById('ds-sp-cert-file-${id}').click()">Upload PEM file&hellip;</button>`}
       <button type="button" class="btn btn-primary" onclick="saveSpCertificate('${id}')">${isSecretAuth ? "Save secret" : "Save certificate"}</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleSpCertRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleSpCertRow('${id}')">Cancel</button>
     </div>
     ${_extRenderCrawlFilter(row)}
     ${_extRenderFactsPolicy(row)}
@@ -1559,7 +1563,7 @@ function _spSettingsPanelHtml(row) {
         <label class="field-hint" for="ds-sp-shardplan-min-modified-${id}">Only count documents modified on/after (optional)</label>
         <input type="date" id="ds-sp-shardplan-min-modified-${id}" style="max-width:11rem;">
         <button type="button" class="btn btn-primary" onclick="previewShardPlan('${id}')">Preview shards</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpShardPlanRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpShardPlanRow('${id}')">Cancel</button>
         <div class="ds-sp-shardplan-result" id="ds-sp-shardplan-result-${id}"></div>
         <p class="field-hint" style="flex-basis:100%;">
           <a href="#" onclick="toggleSpSplitRow('${id}'); return false;">Split into N connections (deprecated)&hellip;</a>
@@ -1592,7 +1596,7 @@ function _spSettingsPanelHtml(row) {
           One collection per folder instead (old default) — forks the site across as many collections as there are folders
         </label>
         <button type="button" class="btn btn-primary" onclick="previewSpSplit('${id}')">Preview split</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpSplitRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpSplitRow('${id}')">Cancel</button>
         <div class="ds-sp-split-result" id="ds-sp-split-result-${id}"></div>
       </div>
       <div class="ds-src__fact">
@@ -1610,7 +1614,7 @@ function _spSettingsPanelHtml(row) {
           Also fold every OTHER connection from the same site split into this target
         </label>
         <button type="button" class="btn btn-primary" onclick="previewSpConsolidate('${id}')">Preview</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpConsolidateRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpConsolidateRow('${id}')">Cancel</button>
         <div class="ds-sp-consolidate-result" id="ds-sp-consolidate-result-${id}"></div>
       </div>
       <div class="ds-src__fact">
@@ -1622,7 +1626,7 @@ function _spSettingsPanelHtml(row) {
         <label class="field-hint" for="ds-sp-merge-name-${id}">Target collection name (a new one is created)</label>
         <input type="text" id="ds-sp-merge-name-${id}" placeholder="e.g. Contracts Site" style="max-width:16rem;">
         <button type="button" class="btn btn-primary" onclick="previewSpMerge('${id}')">Preview</button>
-        <button type="button" class="btn btn-secondary" onclick="toggleSpMergeRow('${id}')">Cancel</button>
+        <button type="button" class="btn btn-ghost" onclick="toggleSpMergeRow('${id}')">Cancel</button>
         <div class="ds-sp-merge-result" id="ds-sp-merge-result-${id}"></div>
       </div>
     </details>
@@ -1699,6 +1703,92 @@ async function saveRename(id) {
       showToast(detailMessage(body, "failed to rename the connection"), false);
     }
   } catch (e) {
+    showToast("Request failed.", false);
+  }
+}
+
+const ENFORCEMENT_PREREQUISITES =
+  "Passthrough needs three things: every user connects their Google account (on their profile, or by signing in with Google); " +
+  "every user holds roles/bigquery.jobUser on the billing project plus read access to the data in BigQuery; " +
+  "and no materialized (saved-query) BigQuery tables on this connection.";
+
+function _enforcementMode(row) {
+  return row && row.enforcement_mode === "passthrough" ? "passthrough" : "service";
+}
+
+function _enforcementMeaning(mode) {
+  return mode === "passthrough"
+    ? "Passthrough: every query runs as the person asking, with their own BigQuery permissions."
+    : "Service: every query runs as the service account; Agnes grants decide who sees which table.";
+}
+
+function _enforcementTagHtml(row) {
+  const mode = _enforcementMode(row);
+  return `<span class="ds-src__tag" data-enforcement="${mode}" title="${_esc(_enforcementMeaning(mode))}">${_esc(enforcementModeLabel(mode))}</span>`;
+}
+
+function _enforcementFactHtml(row) {
+  const id = row.id;
+  const mode = _enforcementMode(row);
+  if (row.derived) {
+    return `
+    <div class="ds-src__fact">
+      <span class="ds-src__fact-k">Enforcement</span>
+      <span class="ds-src__fact-v">${_esc(_enforcementMeaning(mode))} Store a BigQuery connection to change it.</span>
+      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="openWizard('bigquery')">Set up&hellip;</button></span>
+    </div>`;
+  }
+  return `
+    <div class="ds-src__fact">
+      <span class="ds-src__fact-k">Enforcement</span>
+      <span class="ds-src__fact-v">${_esc(_enforcementMeaning(mode))}</span>
+      <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleEnforcementRow('${id}')">Change</button></span>
+    </div>
+    <div class="ds-rotate-row" id="ds-enforce-row-${id}">
+      <label class="field-hint" for="ds-enforce-select-${id}">Enforcement mode</label>
+      <select id="ds-enforce-select-${id}" aria-describedby="ds-enforce-hint-${id}">
+        <option value="service"${mode === "service" ? " selected" : ""}>Service</option>
+        <option value="passthrough"${mode === "passthrough" ? " selected" : ""}>Passthrough</option>
+      </select>
+      <button type="button" class="btn btn-primary" onclick="saveEnforcementMode('${id}')">Save</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleEnforcementRow('${id}')">Cancel</button>
+      <p class="field-hint ds-rotate-row__note" id="ds-enforce-hint-${id}">${_esc(ENFORCEMENT_PREREQUISITES)}</p>
+    </div>`;
+}
+
+function toggleEnforcementRow(id) {
+  const rowEl = document.getElementById(`ds-enforce-row-${id}`);
+  if (!rowEl) return;
+  setSourceOpen(id, true);
+  rowEl.classList.toggle("show");
+  if (rowEl.classList.contains("show")) {
+    const select = document.getElementById(`ds-enforce-select-${id}`);
+    if (select) select.focus();
+  }
+}
+
+function _enforcementFailure(body, fallback) {
+  const detail = body && body.detail;
+  return enforcementRefusalText(detail) || detailMessage(body, fallback);
+}
+
+async function saveEnforcementMode(id) {
+  const select = document.getElementById(`ds-enforce-select-${id}`);
+  if (!select) return;
+  try {
+    const res = await sendWithWidenConfirm(`${API_CONNECTIONS}/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      payload: { enforcement_mode: select.value },
+    });
+    if (res.cancelled) return;
+    if (res.ok) {
+      showToast(`BigQuery now reads as: ${enforcementModeLabel(res.data.enforcement_mode || select.value)}.`, true);
+      await refreshSourcePipelines();
+      await loadConnections();
+    } else {
+      showToast(_enforcementFailure(res.data, "failed to change the enforcement mode"), false);
+    }
+  } catch (_) {
     showToast("Request failed.", false);
   }
 }
@@ -2039,7 +2129,8 @@ function _connectionCardHtml(row) {
       <span class="ds-src__fact-k">Tables</span>
       <span class="ds-src__fact-v">Registered against this connector, not against a stored connection.</span>
       <span class="ds-src__fact-a"><a class="btn btn-secondary" href="/admin/tables">View tables</a></span>
-    </div>`
+    </div>
+    ${row.source_type === "bigquery" ? _enforcementFactHtml(row) : ""}`
     : row.source_type === "sharepoint"
     ? _sharepointFactsHtml(row)
     : `
@@ -2051,9 +2142,10 @@ function _connectionCardHtml(row) {
     <div class="ds-rotate-row" id="rename-row-${id}">
       <input type="text" id="rename-input-${id}" value="${_esc(row.name || "")}">
       <button type="button" class="btn btn-primary" onclick="saveRename('${id}')">Save</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleRenameRow('${id}')">Cancel</button>
+      <button type="button" class="btn btn-ghost" onclick="toggleRenameRow('${id}')">Cancel</button>
     </div>
-    <div class="ds-src__fact">
+    ${row.source_type === "bigquery" ? _enforcementFactHtml(row) : ""}
+    ${row.source_type === "bigquery" ? "" : `<div class="ds-src__fact">
       <span class="ds-src__fact-k" title="Where Agnes reads this project's storage token from.">Storage token</span>
       <span class="ds-src__fact-v">${_secretBadgeHtml(row)}</span>
       <span class="ds-src__fact-a"><button type="button" class="btn btn-secondary" onclick="toggleRotate('${id}')">Rotate</button></span>
@@ -2061,8 +2153,8 @@ function _connectionCardHtml(row) {
     <div class="ds-rotate-row" id="ds-rotate-${id}">
       <input type="password" id="ds-rotate-input-${id}" placeholder="paste new token" autocomplete="off">
       <button type="button" class="btn btn-primary" onclick="saveRotatedToken('${id}')">Save token</button>
-      <button type="button" class="btn btn-secondary" onclick="toggleRotate('${id}')">Cancel</button>
-    </div>
+      <button type="button" class="btn btn-ghost" onclick="toggleRotate('${id}')">Cancel</button>
+    </div>`}
     ${_masterTokenFactHtml(row)}
     ${_chatToolsFactHtml(row)}
     ${config.project_id != null ? `
@@ -2081,6 +2173,7 @@ function _connectionCardHtml(row) {
       <div class="ds-src__name">
         <span>${name}</span>
         ${isDefault ? `<span class="ds-src__tag" title="The project the CLI and the sync use when nobody names one">default</span>` : ""}
+        ${row.source_type === "bigquery" ? _enforcementTagHtml(row) : ""}
       </div>
       <div class="ds-src__sub">${_sourceSubtitle(row)}</div>
     </div>
@@ -3367,8 +3460,9 @@ async function deleteConn(id) {
     danger: true,
   })) return;
   try {
-    const r = await fetch(`${API_CONNECTIONS}/${id}`, { method: "DELETE", credentials: "include" });
-    if (r.ok || r.status === 204) {
+    const res = await sendWithWidenConfirm(`${API_CONNECTIONS}/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.cancelled) return;
+    if (res.ok || res.status === 204) {
       showToast(`"${name}" deleted.`, true);
       _connections = _connections.filter(c => c.id !== id);
       // Not only about the card that just went away: with one connection of a
@@ -3376,8 +3470,7 @@ async function deleteConn(id) {
       await refreshSourcePipelines();
       renderConnList();
     } else {
-      const body = await r.json().catch(() => ({}));
-      showToast("Delete failed: " + detailMessage(body, "unknown error"), false);
+      showToast("Delete failed: " + _enforcementFailure(res.data, "unknown error"), false);
     }
   } catch (_) {
     showToast("Request failed.", false);
@@ -3386,18 +3479,17 @@ async function deleteConn(id) {
 
 async function setDefaultConn(id) {
   try {
-    const r = await fetch(`${API_CONNECTIONS}/${id}`, {
-      method: "PUT", credentials: "include",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ is_default: true }),
+    const res = await sendWithWidenConfirm(`${API_CONNECTIONS}/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      payload: { is_default: true },
     });
-    if (r.ok) {
+    if (res.cancelled) return;
+    if (res.ok) {
       showToast("Default project updated.", true);
       await refreshSourcePipelines();
       await loadConnections();
     } else {
-      const body = await r.json().catch(() => ({}));
-      showToast("Failed: " + detailMessage(body, "unknown error"), false);
+      showToast("Failed: " + _enforcementFailure(res.data, "unknown error"), false);
     }
   } catch (_) {
     showToast("Request failed.", false);
@@ -4082,7 +4174,7 @@ async function registerSelected(connId, errElId) {
           source_table: cb.dataset.tableBare || cb.dataset.tableName,
           query_mode: modeSel ? modeSel.value : "materialized",
           connection_id: connId,
-          description: `Added via the Data sources wizard (#755)`,
+          description: `Added via the Data sources wizard`,
         }),
       });
       if (r.ok || r.status === 201) {
@@ -4156,6 +4248,8 @@ let _wizardMaxStep = 1;       // furthest step reached — what the strip lets y
 let _wizardDone = false;      // the receipt is up; the flow is no longer navigable
 let _wizardSource = "keboola"; // 'keboola' | 'bigquery' | 'snowflake' | 'csv' | 'jira'
 let _bqCredStatus = null;      // cached /api/admin/datasource-secrets read
+let _bqConnId = null;
+let _bqConnMode = null;
 let _sfCredStatus = null;      // cached Snowflake credential status {password, key}
 let _sfConfigLoaded = false;   // cached Snowflake config read for this wizard open
 let _dbxCredStatus = null;     // cached Databricks credential status
@@ -4236,6 +4330,7 @@ function _setWizSource(src) {
     connectBtn.style.display = _wizardStep === 1 ? "" : "none";
     connectBtn.textContent = "Continue";
     _loadBqCredStatus();
+    _loadBqConnection();
   } else if (src === "snowflake") {
     connectBtn.style.display = _wizardStep === 1 ? "" : "none";
     connectBtn.textContent = "Save & continue";
@@ -4283,6 +4378,72 @@ async function _loadBqCredStatus() {
     : `<span class="ds-badge badge-unset">not set</span>
        <span style="font-size:12px; color:var(--ds-accent-warn-ink);">Set <code>BIGQUERY_SERVICE_ACCOUNT_JSON</code> in
        <a href="/admin/datasource-credentials">Instance secrets</a> first — registering works, but nothing can query until it's there.</span>`;
+}
+
+async function _loadBqConnection() {
+  const select = document.getElementById("ds-bq-enforcement");
+  const projectField = document.getElementById("ds-bq-project-field");
+  if (!select || !projectField) return;
+  let rows = [];
+  try {
+    const r = await fetch(`${API_CONNECTIONS}?source_type=bigquery`, { credentials: "include" });
+    rows = r.ok ? await r.json() : [];
+  } catch (_) {
+    rows = [];
+  }
+  const row = (rows || []).find((c) => c.is_default === true || c.is_default === 1) || null;
+  _bqConnId = row ? row.id : null;
+  _bqConnMode = row ? _enforcementMode(row) : null;
+  select.value = _bqConnMode || "service";
+  projectField.hidden = !!row;
+  _syncDropdownFromSelect(select);
+}
+
+async function _saveBigQueryAndContinue() {
+  const err = document.getElementById("ds-wizard-error");
+  err.style.display = "none";
+  const mode = document.getElementById("ds-bq-enforcement").value;
+  let res = null;
+  try {
+    if (_bqConnId) {
+      if (mode !== _bqConnMode) {
+        res = await sendWithWidenConfirm(`${API_CONNECTIONS}/${encodeURIComponent(_bqConnId)}`, {
+          method: "PUT",
+          payload: { enforcement_mode: mode },
+        });
+      }
+    } else {
+      const project = document.getElementById("ds-bq-project").value.trim();
+      if (mode === "passthrough" && !project) {
+        err.textContent = "Enter the GCP project: passthrough is stored on a BigQuery connection, and this instance has none yet.";
+        err.style.display = "block";
+        return;
+      }
+      if (project) {
+        res = await sendWithWidenConfirm(API_CONNECTIONS, {
+          method: "POST",
+          payload: { name: "BigQuery", source_type: "bigquery", config: { project, enforcement_mode: mode }, is_default: true },
+        });
+      }
+    }
+  } catch (_) {
+    err.textContent = "Request failed.";
+    err.style.display = "block";
+    return;
+  }
+  if (res && res.cancelled) return;
+  if (res && !res.ok) {
+    err.textContent = _enforcementFailure(res.data, "Saving the BigQuery connection failed.");
+    err.style.display = "block";
+    return;
+  }
+  if (res) {
+    _bqConnId = (res.data && res.data.id) || _bqConnId;
+    _bqConnMode = (res.data && res.data.enforcement_mode) || mode;
+    document.getElementById("ds-bq-project-field").hidden = true;
+  }
+  _setWizStep(2);
+  _renderBqRowsEditor();
 }
 
 function _updateSfAuthUI() {
@@ -5129,6 +5290,8 @@ function openWizard(connector) {
   _wizardExistPkgs = null;
   _wizardExistingAdds = [];
   _bqCredStatus = null;
+  _bqConnId = null;
+  _bqConnMode = null;
   _sfCredStatus = null;
   _sfConnId = null;
   _sfStoredAuthType = null;
@@ -6602,8 +6765,7 @@ document.querySelectorAll("[data-wsrc]").forEach((opt) => {
 // Step 1 primary: what "continue" means depends on the connector.
 document.getElementById("ds-wizard-connect-btn").addEventListener("click", () => {
   if (_wizardSource === "bigquery") {
-    _setWizStep(2);
-    _renderBqRowsEditor();
+    _saveBigQueryAndContinue();
     return;
   }
   if (_wizardSource === "snowflake") {

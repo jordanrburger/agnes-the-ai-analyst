@@ -46,5 +46,7 @@ def header_line(row: dict[str, Any]) -> str:
         if optional:
             parts.append(str(optional))
     parts.append(str(row.get("status")))
+    if row.get("external_replies_closed"):
+        parts.append("replies closed")
     who = row.get("created_by_email") or row.get("created_by")
     return " · ".join(parts) + f" · filed {row.get('created_at')} by {who}"

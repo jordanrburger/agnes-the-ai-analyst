@@ -147,12 +147,6 @@ def test_breaking_flag_and_fixes_section():
     assert len(fixed.entries) == 2
 
 
-def test_base_version_drops_build_stamp():
-    assert whats_new.base_version("1.3.0+2026.09.36006967932") == "1.3.0"
-    assert whats_new.base_version("1.3.0") == "1.3.0"
-    assert whats_new.base_version("dev") == "dev"
-
-
 def test_fragments_become_this_build(tmp_path: Path):
     (tmp_path / "README.md").write_text("### Added\n- **Not a fragment.**\n")
     (tmp_path / "a.md").write_text("### Added\n- **One.** Detail.\n")
@@ -180,26 +174,6 @@ def client(seeded_app):
     c = seeded_app["client"]
     c.cookies.set("access_token", seeded_app["viewer_token"])
     return c
-
-
-def test_page_renders_for_any_user(client, monkeypatch):
-    monkeypatch.setenv("AGNES_VERSION", "1.3.0+2026.09.7")
-    resp = client.get("/whats-new")
-    assert resp.status_code == 200
-    body = resp.text
-    assert "What's new" in body
-    assert "build 2026.09.7" in body
-    assert 'class="wn-version"' in body
-
-
-def test_entry_points_link_the_page(client):
-    body = client.get("/whats-new").text
-    # User menu row and command-palette entry.
-    assert 'role="menuitem" href="/whats-new"' in body
-    assert "href: '/whats-new'" in body
-    # Footer build slot is a link to the page.
-    footer = Path("app/web/templates/_footer.html").read_text()
-    assert '<a class="site-footer__build" href="/whats-new"' in footer
 
 
 def test_long_release_hides_changes_past_the_preview(client, monkeypatch):

@@ -42,7 +42,7 @@ env:
   RC_SEMAPHORE_RESERVE_MINUTES: "15"
   RC_MIN_TEST_MINUTES: "10"
   RC_MAX_LEAD_HOURS: "12"
-  RC_PYTEST_MARKERS: remote
+  RC_PYTEST_MARKERS: remote and not codex
   RC_LLM: "1"
   RC_UI_BROWSERS: chromium,firefox,webkit
   RC_VERSION_ATTEMPTS: "5"

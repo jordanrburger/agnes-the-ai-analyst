@@ -52,6 +52,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 
+import httpx
 import typer
 
 from cli.client import api_get, api_post
@@ -128,6 +129,20 @@ def _server_accepts_gzip() -> bool:
         return False
     caps = resp.headers.get("X-Agnes-Accepts", "")
     return _GZIP_CAPABILITY in [t.strip() for t in caps.split(",")]
+
+
+def _server_local_md_max_bytes() -> int:
+    try:
+        response = api_get("/api/health", timeout=10.0)
+        response.raise_for_status()
+        limit = int(response.json().get("upload_limits", {}).get("local_md_max_bytes", 1_048_576))
+        return limit if limit > 0 else 1_048_576
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError, OverflowError):
+        return 1_048_576
+
+
+def _local_md_limit_warning(limit: int) -> None:
+    typer.echo(f"warn: CLAUDE.local.md skipped: exceeds the server limit of {limit} bytes", err=True)
 
 
 def _upload_one(transcript: Path, use_gzip: bool = False, name: str | None = None) -> tuple[bool, dict]:
@@ -320,12 +335,20 @@ def push(
         "--transcript",
         help="Upload just this session file (used by the SessionEnd hook).",
     ),
+    workspace_dir: Path = typer.Option(
+        None,
+        "--workspace",
+        help="Upload for the workspace containing this folder (used by the SessionEnd hook). "
+        "Default: the workspace `agnes init` set up last.",
+    ),
 ):
     """Upload new/grown session jsonls + CLAUDE.local.md from this workspace."""
     if not isinstance(client, list):
         client = None
     if not isinstance(transcript, Path):
         transcript = None
+    if not isinstance(workspace_dir, Path):
+        workspace_dir = None
     server_url = get_server_url()
     if not server_url:
         typer.echo(
@@ -363,6 +386,12 @@ def push(
     # is a clean no-op (exit 0). `agnes init` writes it; `agnes self-upgrade`
     # back-fills it on the next SessionStart for older clients.
     workspace_root = get_workspace_root()
+    if workspace_dir is not None:
+        from cli.lib.workspace_resolve import workspace_containing
+
+        found = workspace_containing(workspace_dir)
+        if found is not None:
+            workspace_root = str(found)
     if not workspace_root:
         if as_json:
             typer.echo(
@@ -405,6 +434,14 @@ def push(
     # ---- DRY RUN ----------------------------------------------------------
     # Read-only planning; safe to compute outside the push lock.
     if dry_run:
+        local_md_skip = None
+        if has_local_md:
+            local_md_limit = _server_local_md_max_bytes()
+            try:
+                if local_md.stat().st_size > local_md_limit:
+                    local_md_skip = {"reason": "local_md_too_large", "max_bytes": local_md_limit}
+            except OSError:
+                local_md_skip = {"reason": "local_md_unreadable"}
         if export_on:
             to_upload, private_hits, skipped_unchanged, skipped_failed = _partition(workspace, clients, transcript)
         else:
@@ -414,9 +451,10 @@ def push(
             "content_export": {"enabled": export_on, "source": export_policy.source},
             "would_upload": {
                 "sessions": [str(p) for _sid, p, _sz in to_upload],
-                "local_md": str(local_md) if has_local_md else None,
+                "local_md": str(local_md) if has_local_md and local_md_skip is None else None,
             },
             "would_skip_private": [{"session_id": sid, "path": str(p)} for sid, p in private_hits],
+            "would_skip_local_md": local_md_skip,
             "summary": {
                 "sessions_count": len(to_upload),
                 "private_skipped_count": len(private_hits),
@@ -440,7 +478,12 @@ def push(
             typer.echo(f"Would skip {len(private_hits)} private session(s):")
             for sid, p in private_hits:
                 typer.echo(f"  [{sid}] {p}")
-        if has_local_md:
+        if local_md_skip is not None:
+            if local_md_skip["reason"] == "local_md_too_large":
+                _local_md_limit_warning(local_md_limit)
+            else:
+                typer.echo("warn: CLAUDE.local.md skipped: file is unavailable", err=True)
+        elif has_local_md:
             typer.echo(f"Would upload CLAUDE.local.md  ({local_md})")
         else:
             typer.echo("No CLAUDE.local.md to upload")
@@ -519,12 +562,27 @@ def push(
         # tokens/credentials into it while documenting local setup.
         if has_local_md:
             try:
-                content = redact_text(local_md.read_text(encoding="utf-8"))
-                resp = api_post("/api/upload/local-md", json={"content": content})
-                if resp.status_code == 200:
-                    results["local_md"] = True
+                limit = _server_local_md_max_bytes()
+                with local_md.open("rb") as handle:
+                    raw = handle.read(limit + 1)
+                if len(raw) > limit:
+                    _local_md_limit_warning(limit)
                 else:
-                    results["errors"].append({"file": "CLAUDE.local.md", "status": resp.status_code})
+                    content = redact_text(raw.decode("utf-8"))
+                    if len(content.encode("utf-8")) > limit:
+                        _local_md_limit_warning(limit)
+                    else:
+                        resp = api_post("/api/upload/local-md", json={"content": content})
+                        if resp.status_code == 200:
+                            results["local_md"] = True
+                        elif (
+                            resp.status_code == 422
+                            and isinstance(resp.json().get("detail"), dict)
+                            and resp.json()["detail"].get("error") == "local_md_too_large"
+                        ):
+                            _local_md_limit_warning(resp.json()["detail"]["max_bytes"])
+                        else:
+                            results["errors"].append({"file": "CLAUDE.local.md", "status": resp.status_code})
             except Exception as exc:
                 results["errors"].append({"file": "CLAUDE.local.md", "error": str(exc)})
 

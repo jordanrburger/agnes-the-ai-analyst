@@ -8,37 +8,25 @@ Cover:
   given FastMCP instance with the correct exposed name + description,
   and the synthesized callable posts to the right ``/call`` endpoint.
 """
+
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
 pytest.importorskip("mcp", reason="mcp SDK not installed")
 
+from mcp.server.mcpserver import MCPServer
+
 from cli.mcp._dynamic_passthrough import register_passthrough_tools
-from cli.v2_client import V2ClientError
-from mcp.server.fastmcp import FastMCP
 
 
-def _fresh_mcp() -> FastMCP:
-    return FastMCP("AgnesTest", instructions="test")
+def _fresh_mcp() -> MCPServer:
+    return MCPServer("AgnesTest", instructions="test")
 
 
 # ── helper: GET failure paths ─────────────────────────────────────────────
-
-
-def test_register_silent_on_v2_client_error():
-    mcp_inst = _fresh_mcp()
-    with patch(
-        "cli.mcp._dynamic_passthrough.api_get_json",
-        side_effect=V2ClientError(status_code=404, body="not found"),
-    ):
-        registered = register_passthrough_tools(mcp_inst)
-    assert registered == []
-    # No tools registered means tool list is the empty set (FastMCP exposes
-    # `_tool_manager` — using only its public size invariant here).
-    assert mcp_inst._tool_manager.list_tools() == []
 
 
 def test_register_silent_on_unexpected_exception():
@@ -87,24 +75,13 @@ def _sample_tool_list():
     ]
 
 
-def test_register_registers_each_tool_with_namespaced_name():
-    mcp_inst = _fresh_mcp()
-    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
-        registered = register_passthrough_tools(mcp_inst)
-    assert registered == ["test-upstream.lookup", "test-upstream.weird"]
-
-    # The two tools should both be discoverable on the FastMCP instance.
-    names = {t.name for t in mcp_inst._tool_manager.list_tools()}
-    assert names == {"test-upstream.lookup", "test-upstream.weird"}
-
-
 def test_registered_callable_posts_to_invoke_endpoint():
     mcp_inst = _fresh_mcp()
     posted = []
 
     def _fake_post(path, payload):
         posted.append((path, payload))
-        return {"is_error": False, "text": "ok"}
+        return {"is_error": False, "text": "Found 1 record", "data": {"rows": [{"name": "Alice"}]}}
 
     with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
         with patch("cli.mcp._dynamic_passthrough.api_post_json", side_effect=_fake_post):
@@ -117,7 +94,8 @@ def test_registered_callable_posts_to_invoke_endpoint():
             # parameter validation — sufficient for routing assertion.
             result = tool.fn(query="Alice", limit=5)
 
-    assert result == "ok"
+    assert result.content[0].text == "Found 1 record"
+    assert result.structured_content == {"rows": [{"name": "Alice"}]}
     assert posted == [
         (
             "/api/mcp/passthrough/tools/test-upstream.lookup/call",
@@ -204,8 +182,8 @@ def test_registered_tools_carry_read_only_hint_from_the_mutating_flag():
         register_passthrough_tools(mcp_inst)
     lookup = mcp_inst._tool_manager.get_tool("test-upstream.lookup")
     weird = mcp_inst._tool_manager.get_tool("test-upstream.weird")
-    assert lookup.annotations.readOnlyHint is True and lookup.annotations.destructiveHint is False
-    assert weird.annotations.readOnlyHint is False and weird.annotations.destructiveHint is True
+    assert lookup.annotations.read_only_hint is True and lookup.annotations.destructive_hint is False
+    assert weird.annotations.read_only_hint is False and weird.annotations.destructive_hint is True
 
 
 def test_a_listing_without_the_mutating_field_yields_tools_that_ask():
@@ -215,7 +193,7 @@ def test_a_listing_without_the_mutating_field_yields_tools_that_ask():
     with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=_sample_tool_list()):
         register_passthrough_tools(mcp_inst)
     lookup = mcp_inst._tool_manager.get_tool("test-upstream.lookup")
-    assert lookup.annotations.readOnlyHint is False
+    assert lookup.annotations.read_only_hint is False
 
 
 def test_the_two_annotation_helpers_agree():
@@ -227,3 +205,41 @@ def test_the_two_annotation_helpers_agree():
 
     for mutating in (True, False, None, 1, 0):
         assert server_side(mutating) == cli_side(mutating)
+
+
+def _tool(name, schema):
+    return {
+        "tool_id": f"src.{name}",
+        "source_id": "src",
+        "source_name": "src",
+        "exposed_name": name,
+        "description": name,
+        "input_schema": schema,
+        "mutating": False,
+    }
+
+
+def test_a_malformed_required_skips_only_that_tool(capsys):
+    mcp_inst = _fresh_mcp()
+    tools = [
+        _tool("first", {"type": "object", "properties": {"a": {"type": "string"}}, "required": ["a"]}),
+        _tool("middle", {"type": "object", "properties": {"b": {"type": "string"}}, "required": 7}),
+        _tool("third", {"type": "object", "properties": {"c": {"type": "string"}}}),
+    ]
+    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=tools):
+        registered = register_passthrough_tools(mcp_inst)
+    assert registered == ["src.first", "src.third"]
+    assert "src.middle" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        {"type": "object", "properties": {"q": {"type": "string"}}, "required": 0},
+        {"type": "object", "properties": [], "required": []},
+    ],
+)
+def test_falsy_malformed_schema_is_skipped(schema):
+    mcp_inst = _fresh_mcp()
+    with patch("cli.mcp._dynamic_passthrough.api_get_json", return_value=[_tool("bad", schema)]):
+        assert register_passthrough_tools(mcp_inst) == []

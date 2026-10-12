@@ -279,20 +279,14 @@ def test_the_server_rendered_default_gives_true_chart_guidance_on_a_laptop():
     _assert_laptop_chart_guidance(_collapse_ws(_rendered_server_default_claude_md(is_sandbox=False)))
 
 
-def test_the_say_where_it_came_from_section_does_not_drift():
-    """The bundled ``CLAUDE.md`` and ``config/claude_md_template.txt`` are two
-    independent files with no shared source for this prose — copy-pasted
-    rather than factored out, because one is a static file and the other a
-    Jinja2 template with a very different overall shape (see CONTRIBUTING.md's
-    sync-map row for this pair). That makes them free to drift silently: an
-    edit to one rule's wording in one file, forgotten in the other, would
-    leave the sandbox and the laptop CLI disagreeing about the rules with no
-    test failure anywhere — exactly how the section went missing from this
-    file the first time. This section never varies by surface, so pin it
-    equal verbatim — a future edit is forced to touch both or explain why
-    not. (The 'Charts' section is the sibling case that DOES vary by
-    surface — see test_the_charts_sandbox_wording_does_not_drift below.)"""
-    heading = "Say where every number came from"
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param("Say where every number came from", id="say-where"),
+        pytest.param("Numbers that come from a dashboard or an app", id="dashboard-figure"),
+    ],
+)
+def test_raw_template_section_does_not_drift(heading):
     bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
     server_default = _section(_read(SERVER_DEFAULT_TEMPLATE), heading)
     assert bundled == server_default, (
@@ -395,41 +389,19 @@ def test_the_persona_rail_teaches_the_documentary_case_too():
         assert "AIVB" not in ref and "Cuesta" not in ref, "use invented filenames, not the observed corpus"
 
 
-def test_the_dashboard_figure_section_does_not_drift():
-    """Same pairing and same reason as
-    ``test_the_say_where_it_came_from_section_does_not_drift``: the bundled
-    file is only the chat sandbox's fallback, and ``WorkdirManager.run_init``
-    overwrites it with this template's render on the common path — so a rule
-    that lives in the bundled file alone never reaches the agent at all. This
-    section carries no sandbox-specific claim (both surfaces reach the same
-    ``agnes app`` / ``agnes catalog`` CLI), so pin it equal verbatim against
-    the template's raw source rather than a render."""
-    heading = "Numbers that come from a dashboard or an app"
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param("Charts", id="charts"),
+        pytest.param("Files you produce", id="files-you-produce"),
+        pytest.param("Slides", id="slides"),
+    ],
+)
+def test_sandbox_render_section_does_not_drift(heading):
     bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
-    server_default = _section(_read(SERVER_DEFAULT_TEMPLATE), heading)
+    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
     assert bundled == server_default, (
-        f"the {heading!r} section text differs between {WORKSPACE_CLAUDE_MD} and "
-        f"{SERVER_DEFAULT_TEMPLATE} — keep them byte-identical or this guard will always fail"
-    )
-
-
-def test_the_charts_sandbox_wording_does_not_drift():
-    """The bundled ``CLAUDE.md`` is chat-sandbox-only (never written to a
-    laptop workspace), so its 'Charts' section is no longer meant to be
-    byte-identical to ``config/claude_md_template.txt``'s raw *source* — that
-    template also renders for a laptop workspace, where the sandbox-specific
-    claims are false, so it now branches on ``is_sandbox`` (see the docstring
-    at the top of that file). What is still genuinely shared between the two
-    files is the sandbox's wording in full: comparing the bundled file
-    against the template's ``is_sandbox=True`` *rendered* output (rather than
-    its raw source) still pins that shared text equal verbatim, so an edit to
-    the sandbox branch in one file, forgotten in the other, still fails this
-    test — same guarantee as before, applied to the render instead of the
-    source. See CONTRIBUTING.md's sync-map row for this pair."""
-    bundled = _section(_read(WORKSPACE_CLAUDE_MD), "Charts")
-    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), "Charts")
-    assert bundled == server_default, (
-        f"the sandbox-facing 'Charts' wording differs between {WORKSPACE_CLAUDE_MD} and "
+        f"the sandbox-facing {heading!r} wording differs between {WORKSPACE_CLAUDE_MD} and "
         f"{SERVER_DEFAULT_TEMPLATE}'s is_sandbox=True branch — keep them identical or this "
         "guard will always fail"
     )
@@ -493,21 +465,6 @@ def test_a_laptop_workspace_is_not_told_to_write_into_outputs():
     assert "outputs/" not in laptop, (
         "assert on the directory too, not just the heading: a rename of the section would "
         "otherwise let the sandbox-only rule leak into the laptop render unnoticed"
-    )
-
-
-def test_the_file_handover_wording_does_not_drift():
-    """Same pairing as ``test_the_charts_sandbox_wording_does_not_drift``: two
-    independent files carry this sandbox prose with no shared source, so pin
-    the bundled file equal to the template's ``is_sandbox=True`` render or an
-    edit to one will silently leave the other behind."""
-    heading = "Files you produce"
-    bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
-    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
-    assert bundled == server_default, (
-        f"the sandbox-facing {heading!r} wording differs between {WORKSPACE_CLAUDE_MD} and "
-        f"{SERVER_DEFAULT_TEMPLATE}'s is_sandbox=True branch — keep them identical or this "
-        "guard will always fail"
     )
 
 
@@ -701,21 +658,6 @@ def test_the_slide_workflow_clears_the_preview_directory_first():
             "before every soffice conversion, or a shorter re-render can leave stale slide "
             "PNGs from a longer previous deck for the agent to mistakenly review"
         )
-
-
-def test_the_slide_wording_does_not_drift():
-    """Same pairing as the Charts / Files-you-produce drift guards: two
-    independent files carry this sandbox prose with no shared source, so pin
-    the bundled file equal to the template's `is_sandbox=True` render or an
-    edit to one will silently leave the other behind."""
-    heading = "Slides"
-    bundled = _section(_read(WORKSPACE_CLAUDE_MD), heading)
-    server_default = _section(_rendered_server_default_claude_md(is_sandbox=True), heading)
-    assert bundled == server_default, (
-        f"the sandbox-facing {heading!r} wording differs between {WORKSPACE_CLAUDE_MD} and "
-        f"{SERVER_DEFAULT_TEMPLATE}'s is_sandbox=True branch — keep them identical or this "
-        "guard will always fail"
-    )
 
 
 def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():
@@ -1146,6 +1088,9 @@ def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined(
     # tests/test_chat_tool_rendering_ui.py) — ship its registry block too so
     # the shipped function runs unmodified.
     labels = chat[chat.index("const _TOOL_LABELS") : chat.index("function renderApprovalRequest")]
+    masking = chat[
+        chat.index("const _HEADER_CONTAINER_RE") : chat.index("/** A labeled, syntax-highlighted JSON block")
+    ]
     cases = [
         {"tool": "agnes_query", "args": {"sql": "SELECT 1"}},
         {"cancelled": True},
@@ -1154,6 +1099,8 @@ def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined(
     ]
     script = (
         labels
+        + "\n"
+        + masking
         + "\n"
         + decl.group(0)
         + "\n"
@@ -1504,18 +1451,9 @@ def _pyproject_pins() -> dict[str, str]:
 
 
 def test_the_sandbox_image_pins_mcp_exactly_like_pyproject():
-    """`agnes mcp` (cli/mcp/server.py) imports `mcp.server.fastmcp`, which the
-    2.x SDK removed — that is why pyproject caps `mcp<2`. The sandbox image
-    installs `claude-agent-sdk`, whose own requirement on `mcp` is a floor
-    only, so an image with no `mcp` pin of its own resolves 2.x and the
-    runner's `agnes` stdio MCP server dies at import. Claude Code drops a
-    failed server silently: the agent keeps its built-in tools and loses
-    every Agnes foundation tool and every Universal-MCP passthrough tool,
-    with nothing in the sandbox log (live on a docker-provider instance,
-    2026-09-08)."""
     pins = _sandbox_pip_pins()
     assert "mcp" in pins, (
-        f"{DOCKER_SANDBOX} must pin mcp itself — claude-agent-sdk's floor-only requirement resolves to 2.x"
+        f"{DOCKER_SANDBOX} must pin mcp itself — the `agnes mcp` stdio server is written against one SDK major"
     )
     assert pins["mcp"] == _pyproject_pins()["mcp"], (
         f"{DOCKER_SANDBOX} pins mcp{pins['mcp']} but pyproject says mcp{_pyproject_pins()['mcp']} — copy it verbatim"

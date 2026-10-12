@@ -52,7 +52,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import sqlalchemy as sa
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import ArtifactOut
@@ -453,7 +453,7 @@ def _truncated_note(cap: int | None, source: str | None) -> str:
 
 @router.get("/search")
 async def search_collections(
-    q: str,
+    q: str = Query(..., max_length=2000, description="Search query, at most 2,000 characters"),
     k: int = 10,
     corpus_id: str | None = None,
     path_prefix: str | None = None,
@@ -2885,9 +2885,8 @@ async def raw_file(
     Same access check as the preview: an unreadable file, or a tiered
     collection's text for a caller below its top class, is a 404.
     """
-    from fastapi.responses import FileResponse
-
     from app.api.chat_session_files import _attachment_headers, _download_media_type
+    from app.file_response import DisconnectAwareFileResponse
 
     row = _readable_file_or_404(collection_id, file_id, user)
     if not _document_text_visible(user, collection_id):
@@ -2897,7 +2896,7 @@ async def raw_file(
     display_name = row.get("filename") or "file"
     inline_media = _PREVIEW_INLINE_MEDIA.get(ext)
     if inline_media and not download:
-        return FileResponse(
+        return DisconnectAwareFileResponse(
             path=str(path),
             media_type=inline_media,
             headers={
@@ -2908,7 +2907,7 @@ async def raw_file(
                 "Content-Security-Policy": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'",
             },
         )
-    return FileResponse(
+    return DisconnectAwareFileResponse(
         path=str(path),
         media_type=inline_media or _download_media_type(display_name),
         headers=_attachment_headers(display_name),

@@ -30,6 +30,57 @@ off goes further: Agnes stops re-sending signed authorizations to the
 merchant as well, and only the chain decides whether one already delivered
 settles.
 
+A person may also **edit** their own active mandate - its task, amount,
+per-purchase cap and expiry, widening or narrowing - through the same gate as
+creating one (`PATCH /api/v1/wallet/mandates/{id}`: an interactive session or
+the person's own full-surface token, never an agent, stack-surface, sandbox or
+MCP caller). The funding person, agent, session, wallet and period never
+change. Because the intent check and the reservation are separate steps, an
+edit is fenced by a monotonic `revision` on the mandate: the editor must name
+the revision they read, the edit is refused while any purchase on the mandate
+is `reserved`, locks follow the reservation order (wallet, allowance, mandate),
+and a reservation carries the revision its intent check used and is refused
+(`mandate_changed`) when the mandate has moved since, so an authorization
+judged against the old task or cap can never be signed under the new one.
+Signed purchases are unaffected. The new amount may not fall below what the
+mandate already settled (its lifetime, or the current month for a monthly
+mandate) plus every unresolved purchase, and any widening edit re-checks the
+funding person's allowance exactly as creation does. The edit is audited with
+before and after limits and the revision, never the task text.
+
+**Amended 2026-10: allowed spenders.** The agent owner may list people and
+groups on their own standing mandate for that agent; each listed person's runs
+of the agent can then be paid from it. The funding user (the payer) stays the
+mandate's owner, so the owner's allowance, mandate total and merchant windows
+count every spender's purchases, while each purchase also records who spent it.
+Order of funding is fixed by one resolver used by every caller: the caller's own
+mandate always wins and an exhausted own mandate never falls back to the shared
+one; only when the caller has no active own mandate (none ever, or it expired or
+was revoked) does the owner's list apply, and a caller whose own mandate lapsed
+is told that the purchase was paid from the owner's budget. A person not on the
+list gets the same generic refusal whether or not the owner has a mandate. A
+spender sees their own purchases and no balance; the owner gets the usual
+threshold notices only. Purchased access belongs to the spender who bought it,
+with the payer recorded per generation. Idempotency and duplicate-intent
+suppression are per spender. Only the agent owner can edit the list, in the same
+transaction, revision bump and audit record as any term change; removing
+spenders alone is allowed while a purchase is being reserved, and the reserved
+purchase is then refused before it is signed.
+
+Authority is checked again at reservation and at signing. At `mark_signed`, in
+the signing transaction, the mandate row is locked `FOR UPDATE` (which orders
+every list edit), the spender's membership rows, then the payer and spender user rows, are locked
+`FOR SHARE` (the order of `users_pg.delete`: memberships, then the user) and the users must be
+active, the payer must still own the agent, and a group entry needs a
+`user_group_members` row for the spender read `FOR SHARE`; every membership
+writer is a `DELETE`, which conflicts with that lock, so a removal committed
+before the read refuses the signature and one that starts after waits until it
+commits. The agent grant and the CHAT grant (`can_run_agent`, exactly the
+mandate-creation test) are a check-time read taken after all RPC work and
+immediately before `mark_signed`; they are not atomic with grant revocation and
+lock no RBAC rows, so a grant revoked after that read is treated as revoked after
+the signature.
+
 ## Considered Options
 
 - **Merchant allowlist with first-payment approval.** Rejected: it removes

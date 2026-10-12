@@ -1,0 +1,38 @@
+import { Link } from '@keboola/design'
+import { CodeBlock, FactList, type Fact } from '../../patterns'
+import { metricPath } from '../metrics/url'
+import { declarationsOf, describeDeclaration, fmtTime } from './state'
+import type { CertifiedQueryDetail } from './types'
+
+export function DefinitionSection({ row }: { row: CertifiedQueryDetail }) {
+  const params = declarationsOf(row.parameters)
+  const facts: Fact[] = [
+    { label: 'Question', value: row.question },
+    {
+      label: 'Metric',
+      value: row.metric_id ? <Link href={metricPath(row.metric_id)}>{row.metric_id}</Link> : '',
+    },
+    { label: 'Owner', value: row.owner?.email ?? row.owner?.user_id ?? 'No owner' },
+    { label: 'Created by', value: row.created_by_email ?? row.created_by },
+    { label: 'Updated', value: fmtTime(row.updated_at) },
+  ].filter((fact) => fact.value !== '')
+  return (
+    <div className="tw:flex tw:flex-col tw:gap-3">
+      <FactList facts={facts} />
+      <h4>SQL</h4>
+      <CodeBlock code={row.sql} label="SQL of the certified query" />
+      <h4>Parameters</h4>
+      {params.length === 0 ? (
+        <p>This query takes no parameters.</p>
+      ) : (
+        <FactList
+          facts={params.map((spec) => ({
+            label: spec.name,
+            value: describeDeclaration(spec),
+            key: spec.name,
+          }))}
+        />
+      )}
+    </div>
+  )
+}

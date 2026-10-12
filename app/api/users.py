@@ -81,6 +81,18 @@ class GroupBrief(BaseModel):
     # (Admin yellow, Everyone gray, google_sync green, custom purple) and
     # needs the origin to pick the right swatch.
     origin: str = "custom"
+    display_name: str
+
+
+class UsersSummaryResponse(BaseModel):
+    total: int
+    allowed_domains: list[str]
+    google_synced_group_count: int
+
+
+class ResetPasswordResponse(BaseModel):
+    reset_url: str
+    email_sent: bool
 
 
 class UserResponse(BaseModel):
@@ -134,20 +146,22 @@ def _user_groups(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) ->
     ``conn`` is ignored — kept only for backward-compat signature
     stability. Pulls through the repo factory.
     """
-    from app.api.access import _derive_origin
+    from app.api.access import _derive_origin, google_group_display_name
 
     rows = user_group_members_repo().list_groups_with_meta_for_user(user_id)
-    return [
-        GroupBrief(
-            id=r["group_id"],
-            name=r["name"],
-            is_system=bool(r["is_system"]),
-            origin=_derive_origin(
-                {"is_system": bool(r["is_system"]), "name": r["name"], "created_by": r["created_by"]}
-            ),
+    briefs = []
+    for r in rows:
+        origin = _derive_origin({"is_system": bool(r["is_system"]), "name": r["name"], "created_by": r["created_by"]})
+        briefs.append(
+            GroupBrief(
+                id=r["group_id"],
+                name=r["name"],
+                is_system=bool(r["is_system"]),
+                origin=origin,
+                display_name=google_group_display_name(r["name"], origin),
+            )
         )
-        for r in rows
-    ]
+    return briefs
 
 
 def _is_sso_user(user_id: str, conn: duckdb.DuckDBPyConnection | None = None) -> bool:
@@ -280,6 +294,7 @@ async def list_users(
     search: str | None = Query(default=None, description="Filter by email or name (case-insensitive)"),
     group_id: str | None = Query(default=None, description="Filter to members of this group"),
     limit: int = Query(default=1000, ge=1, le=10000),
+    active: bool | None = Query(default=None, description="Only active (true) or only deactivated (false) accounts"),
     user: dict = Depends(require_admin),
 ):
     """The most recently registered users (``created_at`` DESC), bounded by
@@ -290,10 +305,27 @@ async def list_users(
     ``limit`` defaults to 1000 so list-everything callers (the ``agnes admin
     list-users`` CLI, the setup health check) keep their prior reach; only
     the ordering changed (recency-first instead of email-sorted)."""
-    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id)
+    rows = users_repo().search_recent(limit=limit, search=search, group_id=group_id, active=active)
     # One grant read for the whole page — see `_data_package_grants_by_group`.
     pkg_grants = _data_package_grants_by_group()
     return [_to_response(u, pkg_grants=pkg_grants) for u in rows]
+
+
+@router.get("/summary", response_model=UsersSummaryResponse)
+async def users_summary(user: dict = Depends(require_admin)):
+    """Headline numbers for the /admin/users page: total accounts, the
+    sign-in domains the instance allows, and how many groups the Google
+    Workspace sync owns."""
+    from app.instance_config import get_allowed_domains
+
+    groups = user_groups_repo().list_all()
+    return UsersSummaryResponse(
+        total=users_repo().count_all(),
+        allowed_domains=list(get_allowed_domains()),
+        google_synced_group_count=sum(
+            1 for g in groups if str(g.get("created_by") or "").startswith("system:google-sync")
+        ),
+    )
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -435,7 +467,28 @@ async def update_user(
     if updates:
         repo.update(id=user_id, **updates)
         _audit(conn, user["id"], "user.update", user_id, {k: v for k, v in updates.items() if k != "deactivated_at"})
+        if updates.get("active") is False:
+            _reconcile_requester_notices(user_id)
+        if "active" in updates:
+            _sync_owned_agent_declines(user_id)
     return _to_response(repo.get_by_id(user_id), conn)
+
+
+def _sync_owned_agent_declines(user_id: str) -> None:
+    try:
+        from app.services.agent_share_notify import sync_owner_declines
+        from src.repositories import agents_repo
+
+        for agent in agents_repo().list_for_user(user_id) or []:
+            sync_owner_declines(str(agent["id"]))
+    except Exception:
+        logger.warning("users: could not sync agent decline notices for %s", user_id, exc_info=True)
+
+
+def _reconcile_requester_notices(user_id: str) -> None:
+    from src.artifacts.access_requests import reconcile_open_notices
+
+    reconcile_open_notices(requester_user_id=user_id)
 
 
 _SSO_LOCKED_DETAIL = (
@@ -544,6 +597,71 @@ def _reject_if_sso(target_id: str, conn: duckdb.DuckDBPyConnection | None = None
         raise HTTPException(status_code=409, detail=_SSO_LOCKED_DETAIL)
 
 
+USER_DELETED_REASON = "the person was deleted"
+
+
+def _disarm_wallet(user_id: str, actor_id: str) -> None:
+    from src.repositories import RequiresPostgresBackend, wallet_repo
+    from src.wallet.control_audit import ControlAudit
+
+    try:
+        repo = wallet_repo()
+        for mandate in repo.list_mandates(funding_user_id=user_id, status="active"):
+            repo.revoke_mandate(
+                mandate["id"],
+                actor_id,
+                USER_DELETED_REASON,
+                audit=ControlAudit(actor_id, "wallet.mandate.revoke", "mandate", USER_DELETED_REASON),
+            )
+        repo.set_allowance_frozen(
+            user_id,
+            True,
+            actor_id,
+            reason=USER_DELETED_REASON,
+            audit=ControlAudit(
+                actor_id, "wallet.allowance.freeze", "allowance", USER_DELETED_REASON, resource=f"user:{user_id}"
+            ),
+        )
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.exception("GDPR purge: could not revoke the wallet authority of %s", user_id)
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "wallet_disarm_unavailable",
+                "message": "this person's spending could not be stopped, so nothing was deleted; retry",
+            },
+        ) from None
+
+
+async def _stop_before_purge(
+    request, conn: duckdb.DuckDBPyConnection, user_id: str, user_email: str, *, actor_id: str
+) -> None:
+    import asyncio
+
+    from app.api.chat import fence_runs_before_teardown, tear_down_for_purge
+    from app.chat.persistence import ChatRepository
+
+    chat_ids = [
+        s.id for s in ChatRepository(conn).list_sessions(user_email, include_archived=True, include_profiled=True)
+    ]
+    await asyncio.to_thread(fence_runs_before_teardown, chat_ids, user_id=user_id)
+    await asyncio.to_thread(_disarm_wallet, user_id, actor_id)
+    for chat_id in chat_ids:
+        torn_down, why = await tear_down_for_purge(request, chat_id)
+        if not torn_down:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "code": "session_teardown_failed",
+                    "message": "a conversation of this user could not be stopped, so nothing was deleted; retry",
+                    "session_id": chat_id,
+                    "reason": why,
+                },
+            )
+
+
 @router.delete("/{user_id}", status_code=204)
 async def delete_user(
     user_id: str,
@@ -562,6 +680,8 @@ async def delete_user(
     if is_user_admin(target["id"], conn) and repo.count_admins(active_only=True) <= 1:
         raise HTTPException(status_code=409, detail="Cannot delete the last active admin")
     target_email = target["email"]
+    if hard:
+        await _stop_before_purge(request, conn, target["id"], target_email, actor_id=user["id"])
     repo.delete(user_id)
     _audit(conn, user["id"], "user.delete", user_id, {"email": target_email})
 
@@ -571,7 +691,7 @@ async def delete_user(
         _purge_user_chat_data(conn, request, target_email, actor_id=user["id"], target_user_id=target["id"])
 
 
-@router.post("/{user_id}/reset-password")
+@router.post("/{user_id}/reset-password", response_model=ResetPasswordResponse)
 async def reset_password(
     user_id: str,
     request: Request,
@@ -600,10 +720,7 @@ async def reset_password(
 
     reset_url = build_reset_url(request, target["email"], token)
     email_sent = send_reset_email(request, target["email"], token)
-    return {
-        "reset_url": reset_url,
-        "email_sent": email_sent,
-    }
+    return ResetPasswordResponse(reset_url=reset_url, email_sent=email_sent)
 
 
 @router.post("/{user_id}/set-password", status_code=204)

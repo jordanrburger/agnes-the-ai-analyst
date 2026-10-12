@@ -21,10 +21,23 @@ API below, so the builder, the CLI and a script can never disagree. The code is
 | **Execution** | Sandbox template (from the admin's allowlist), extra egress hosts (kai engine only; each must match an allowed pattern, which the section lists), max turns, tool timeout and per-run USD budget — each labelled with its ceiling. The tool timeout bounds each tool call on the kai engine; the native runner cannot time one tool call, so there it is a per-turn wall-clock allowance (the timeout × the turn's tool-call budget). When an admin has lowered a ceiling since you saved, the section says what a run actually gets. **Reset to defaults** deletes the profile. | `GET/PUT /api/v1/agents/{id}/execution-profile` |
 | **Runs** | The last 20 runs, whatever started them: status, trigger kind, start, duration, cost, a "needs you" marker, a **Transcript** link (`/chat?session=<id>`) when the run reached a conversation, and **Details** with the prompt and any reported external outcome (e.g. the PR it opened was merged). Reading runs needs web-chat access, like running the agent. | `GET /api/v1/agents/{slug}/runs*` |
 
-Writes need an interactive login, exactly like the API: the routes refuse
-every personal access token. On an instance still running the DuckDB
+Writes in these sections need an interactive login, exactly like the API:
+their routes refuse every personal access token. The one agent write that also
+accepts your own full-surface token is the settings update behind
+`agnes agent update` (see [CLI settings](#cli-settings)). On an instance still running the DuckDB
 app-state backend every section answers with one notice — it needs the
 Postgres backend — instead of an error.
+
+## CLI settings
+
+`agnes agent update <slug>` changes settings such as the name, prompt, model,
+budget, role, tone, greeting and draft/ready status. It accepts an interactive
+session or your own full-surface personal token loaded with
+`agnes auth import-token`; a stack-surface token is refused. Other write routes
+still require an interactive session. `agnes agent create` can derive the slug
+and start from `--template`; `agnes agent show` includes the prompt and warns
+when a template repo owns it. See the [API contract](api-reference.md#apiv1agents--agent-management-owner-scoped-crud-scope-agent-pats)
+for the options and status validation.
 
 ## Inbound triggers
 
@@ -115,6 +128,43 @@ An entry matches exactly (`issue_comment.created`), or — when it contains no
 `.` — every action of that type (`Comment` matches `Comment.create` and
 `Comment.update`). A delivery that does not match is answered
 `202 {"status": "ignored"}` and starts nothing.
+
+### Payload filter
+
+`payload_filter` narrows a trigger by what the delivery says, not only by its
+event type: a list of at most 10 conditions, all of which must hold. Linear
+sends `Issue.update` for every edit of an issue, so an event filter alone
+starts a run per edit; a condition such as "the `bot` label is on the issue"
+is what separates the edit you care about.
+
+Each condition is `{"path", "op", "value"}`; the API and CLI also accept the
+text form `<path> <op> [value]`, one condition per string, and always return
+the object form.
+
+| `op` | Holds when |
+|---|---|
+| `eq` / `ne` | the value at `path` equals / differs from `value` |
+| `in` | the value at `path` (or any element, for a list) is one of the listed values |
+| `contains` | the list at `path` has `value` as a member, or the string at `path` contains `value` |
+| `not_contains` | the opposite of `contains`, but false when `path` is missing, so an absent field is never a silent match |
+| `exists` / `missing` | `path` resolves to a usable value / it does not. Null and an empty list are not usable; a list is usable when at least one of its elements is neither null nor an empty list |
+
+`path` is dot-separated keys (`data.assignee.email`). A key ending in `[]`
+looks through every element of a list and collects the results
+(`data.labels[].name` is the list of label names). A key that is absent, or a
+step through something that is not an object, is "missing". The value is
+parsed as JSON when it is valid JSON (`3`, `true`, `"x y"`), otherwise it is
+the plain text; for `in`, plain text is split on commas. A delivery that fails
+a condition is answered `202 {"status": "ignored"}`, starts no run and does
+not count toward the rate limit; the event filter is checked first.
+
+```bash
+agnes agent trigger create coder --name ticket-bot --verifier linear \
+    --event Issue.update --prompt-file ./ticket-prompt.j2 \
+    --when 'data.labelIds contains <bot-label-id>' \
+    --when 'updatedFrom.labelIds not_contains <bot-label-id>'
+agnes agent trigger update coder ticket-bot --clear-when
+```
 
 ### Verifiers
 

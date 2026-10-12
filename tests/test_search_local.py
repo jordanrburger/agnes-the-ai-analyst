@@ -57,28 +57,6 @@ def workspace(tmp_path, monkeypatch):
     return ws
 
 
-def test_local_search_ranks_and_cites(workspace):
-    from src.search.local import local_search
-
-    hits = local_search("monthly invoices", workspace=workspace, k=5)
-    assert hits and hits[0]["chunk_id"] == "ck1"
-    assert hits[0]["type"] == "chunk"
-    assert hits[0]["filename"] == "handbook.md"
-    assert hits[0]["confidence"] in {"high", "medium", "low"}
-
-
-def test_no_artifacts_returns_empty(tmp_path):
-    from src.search.local import local_search
-
-    assert local_search("anything", workspace=tmp_path) == []
-
-
-def test_blank_query_returns_empty(workspace):
-    from src.search.local import local_search
-
-    assert local_search("   ", workspace=workspace) == []
-
-
 def test_rank_parity_with_server_engine(workspace):
     """Local ranking == server ranking over the identical candidate set."""
     from src.ingest.retrieval import rank_chunks

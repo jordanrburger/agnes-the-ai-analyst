@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -31,7 +31,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -66,7 +66,7 @@ def test_notes_created_in_the_same_instant_list_in_id_descending_order(repo):
         repo.create(
             id=memory_id, agent_id="a1", owner_user_id="u1", content=memory_id, source_session_id="c1", status="active"
         )
-    instant = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    instant = datetime(2026, 1, 1, tzinfo=UTC)
     if hasattr(repo, "conn"):
         repo.conn.execute("UPDATE agent_memories SET created_at = ?", [instant])
     else:
@@ -93,13 +93,13 @@ def test_archive_removes_from_active(repo):
 
 def test_count_recent(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1")
-    since = datetime.now(timezone.utc) - timedelta(minutes=1)
+    since = datetime.now(UTC) - timedelta(minutes=1)
     assert repo.count_recent("a1", since) == 1
 
 
 def test_count_recent_excludes_older_rows(repo):
     repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id="c1")
-    since = datetime.now(timezone.utc) + timedelta(minutes=1)
+    since = datetime.now(UTC) + timedelta(minutes=1)
     assert repo.count_recent("a1", since) == 0
 
 
@@ -207,10 +207,12 @@ def test_create_accepts_turn_provenance_on_both_backends(repo):
         source_session_id="c1",
         source_turn_id="t1",
         source_message_id="msg_1",
+        written_by_user_id="u2",
     )
     row = repo.get("m1")
     assert row["source_session_id"] == "c1"
     assert row.get("source_turn_id") in ("t1", None) and row.get("source_message_id") in ("msg_1", None)
+    assert row.get("written_by_user_id") in ("u2", None)
 
 
 def test_pg_stores_turn_provenance(repo):
@@ -224,8 +226,17 @@ def test_pg_stores_turn_provenance(repo):
         source_session_id="c1",
         source_turn_id="t1",
         source_message_id="msg_1",
+        written_by_user_id="u2",
     )
-    assert repo.get("m2")["source_turn_id"] == "t1"
+    row = repo.get("m2")
+    assert row["source_turn_id"] == "t1"
+    assert row["written_by_user_id"] == "u2" and row["shared_at"] is None
+    assert repo.set_shared("m2", True) is True
+    shared_at = repo.get("m2")["shared_at"]
+    assert shared_at is not None
+    assert repo.set_shared("m2", True) is True and repo.get("m2")["shared_at"] == shared_at
+    assert repo.set_shared("m2", False) is True and repo.get("m2")["shared_at"] is None
+    assert repo.set_shared("no-such-note", True) is False
 
 
 def test_list_for_sessions_groups_by_session_oldest_first(repo):
@@ -472,3 +483,74 @@ def test_pg_an_approval_that_waited_for_the_lock_is_stamped_after_the_wait(repo)
     worker.join(timeout=10)
     assert repo.get("new")["activated_at"] >= released_at
     assert repo.get("old")["archived_at"] >= released_at
+
+
+def test_restore_brings_a_removed_note_back(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id=None, status="active")
+    repo.archive("m1")
+
+    assert repo.restore("m1") is True
+    row = repo.get("m1")
+    assert row["status"] == "active"
+    assert row["archived_at"] is None and row["activated_at"] is not None
+
+
+def test_restore_is_a_no_op_for_a_note_that_is_not_removed(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id=None)
+    assert repo.restore("m1") is False
+    assert repo.get("m1")["status"] == "pending"
+
+
+def test_pg_restore_refuses_a_note_whose_replacement_is_active(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="old", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="new", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="old")
+    repo.approve("new")
+
+    assert repo.restore("old") is False
+    assert repo.get("old")["status"] == "archived"
+
+
+def _active_ids(repo, ids):
+    return sorted(i for i in ids if repo.get(i)["status"] == "active")
+
+
+def test_pg_restoring_both_ends_of_a_replacement_leaves_one_active_note(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="a", agent_id="a1", owner_user_id="u1", content="hl", source_session_id="c1", status="active")
+    repo.create(id="b", agent_id="a1", owner_user_id="u1", content="l", source_session_id="c1", replaces_id="a")
+    repo.approve("b")
+    repo.archive("b")
+
+    assert repo.restore("a") is True
+    assert repo.restore("b") is True
+
+    assert _active_ids(repo, ["a", "b"]) == ["b"]
+
+
+def test_pg_restore_refuses_a_note_whose_later_descendant_is_active(repo):
+    if not hasattr(repo, "_engine"):
+        pytest.skip("PG side only")
+    repo.create(id="a", agent_id="a1", owner_user_id="u1", content="1", source_session_id="c1", status="active")
+    repo.create(id="b", agent_id="a1", owner_user_id="u1", content="2", source_session_id="c1", replaces_id="a")
+    repo.approve("b")
+    repo.create(id="c", agent_id="a1", owner_user_id="u1", content="3", source_session_id="c1", replaces_id="b")
+    repo.approve("c")
+    before = {i: repo.get(i) for i in ("a", "b", "c")}
+
+    assert repo.restore("a") is False
+
+    assert {i: repo.get(i) for i in ("a", "b", "c")} == before
+    assert _active_ids(repo, ["a", "b", "c"]) == ["c"]
+
+
+def test_update_content_changes_only_an_active_note(repo):
+    repo.create(id="m1", agent_id="a1", owner_user_id="u1", content="x", source_session_id=None, status="active")
+    repo.create(id="m2", agent_id="a1", owner_user_id="u1", content="y", source_session_id=None)
+
+    assert repo.update_content("m1", "x2") is True
+    assert repo.update_content("m2", "y2") is False
+    assert repo.get("m1")["content"] == "x2"
+    assert repo.get("m2")["content"] == "y"

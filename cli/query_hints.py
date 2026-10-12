@@ -27,7 +27,11 @@ __all__ = [
     "column_not_found_hint",
     "graph_not_found_hint",
     "library_not_found_hint",
+    "memory_check_not_found_hint",
+    "memory_item_not_received_hint",
+    "memory_proposal_not_found_hint",
     "missing_table",
+    "passthrough_copies_removed_notice",
     "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
     "policied_table_snapshot_hint",
@@ -37,6 +41,7 @@ __all__ = [
     "scan_truncated_error",
     "sharepoint_connection_not_found_hint",
     "unregistered_table_hint",
+    "volatile_count_lines",
 ]
 
 _TABLE_MISS_RE = re.compile(r"Table with name ([A-Za-z_][A-Za-z0-9_]*) does not exist")
@@ -115,6 +120,18 @@ def issue_not_found_hint() -> str:
     `_owned_or_admin`) — so a hint can never be used to probe for an id's
     existence."""
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
+
+
+def memory_check_not_found_hint() -> str:
+    return "No such memory check. List them: agnes admin memory checks list --status active"
+
+
+def memory_proposal_not_found_hint() -> str:
+    return "No such memory proposal. List them: agnes admin memory proposals list"
+
+
+def memory_item_not_received_hint() -> str:
+    return "Not an item you receive. List them: agnes memory items list --include-dismissed"
 
 
 def artifact_not_found_hint(ref: str) -> str:
@@ -225,6 +242,31 @@ def policied_auto_snapshot_skip_hint(table_id: str, *, estimated_scan_bytes: int
     )
 
 
+def passthrough_copies_removed_notice(
+    names: list[str], unattributed: list[str] | tuple[str, ...] = (), quarantine: str | None = None
+) -> str:
+    untraceable = sorted(set(unattributed))
+    known = sorted(set(names) - set(untraceable))
+    parts: list[str] = []
+    if known:
+        parts.append(
+            f"Removed {len(known)} local copies of BigQuery data (BigQuery now reads as you): "
+            f"{', '.join(known)}. Read them live with `agnes query`."
+        )
+    if untraceable:
+        one = len(untraceable) == 1
+        noun = "snapshot" if one else "snapshots"
+        lead = f"Also moved {len(untraceable)} {noun}" if known else f"Moved {len(untraceable)} {noun}"
+        tail = "" if known else " (BigQuery now reads as you)"
+        where = quarantine or "user/snapshots/.passthrough-quarantine/"
+        parts.append(
+            f"{lead} whose source could not be told apart from BigQuery{tail} to {where}: "
+            f"{', '.join(untraceable)}. Move {'it' if one else 'them'} back into user/snapshots/ if "
+            f"{'it' if one else 'they'} came from another source."
+        )
+    return " ".join(parts)
+
+
 def scan_truncated_error(table_id: str) -> str:
     """Shared error text for a `/api/v2/scan` response that carried
     `X-Agnes-Scan-Truncated: 1` (Devin review, PR #2618, rounds 6-7):
@@ -315,3 +357,10 @@ _PURCHASED_ACCESS_HINTS = {
 
 def purchased_access_hint(code: str) -> str | None:
     return _PURCHASED_ACCESS_HINTS.get(code)
+
+
+def volatile_count_lines(counts: list[dict]) -> list[str]:
+    return [
+        f"Hard-coded count: '{count.get('excerpt', '')}'. Point to a metric or a query instead."
+        for count in counts
+    ]

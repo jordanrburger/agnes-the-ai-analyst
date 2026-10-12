@@ -41,9 +41,6 @@ export function EditDigestModal({ open, editing, collections, saving, onClose, o
     return () => document.removeEventListener('keydown', onKey)
   }, [open, onClose])
 
-  // Backdrop click dismisses, exactly as the legacy page's global handler does
-  // (`if (e.target === el) el.classList.remove("is-open")`) — a click that lands
-  // on the card itself must not close the modal.
   return (
     <div
       className={'modal-backdrop' + (open ? ' is-open' : '')}
@@ -117,7 +114,7 @@ export function EditDigestModal({ open, editing, collections, saving, onClose, o
         <div className="modal-actions">
           <button
             type="button"
-            className="btn btn-secondary"
+            className="btn btn-ghost"
             data-close-modal="edit-modal"
             onClick={onClose}
           >

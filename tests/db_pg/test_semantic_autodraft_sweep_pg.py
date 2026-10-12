@@ -1,33 +1,3 @@
-"""``POST /api/admin/semantic-auto-draft-sweep`` (semantic-phase5, wave 2) —
-PG-backend behavior.
-
-A3 PG-first ratchet: the sweep's dedup flag
-(``table_registry.mark_semantic_draft_pending`` / ``clear_semantic_draft_
-pending``) is a Postgres-only column, so ``app/api/semantic_models.py``
-gates the whole endpoint PG-only (``if not use_pg(): raise
-RequiresPostgresBackend(...)``) — every behavior this file pins (dedup,
-batch limiting, concurrency-cap degradation, applied/no_apply_call
-detection, system-identity/surface wiring) can therefore only be exercised
-against the Postgres backend. The DuckDB-side clean-501 behavior is covered
-by ``tests/test_semantic_autodraft_sweep.py``.
-
-Uses ``state_backend`` + ``seeded_app_both`` (the dual-backend endpoint
-harness) and skips the DuckDB param per the fixture's own documented
-pattern for PG-only assertions — matches
-``tests/db_pg/test_semantic_autodraft_pg.py``.
-
-Two mocking strategies, by design (unchanged from the pre-A3 file):
-
-- Most tests here mock ``app.chat.headless.run_one_shot`` itself (the same
-  seam ``tests/test_agent_responses_api.py`` uses) — they exercise the
-  sweep's OWN logic: dedup, batch limiting, concurrency-cap degradation,
-  applied/no_apply_call detection.
-- ``TestSystemIdentityAndSurface`` instead installs a minimal fake
-  ``ChatManager`` and lets the REAL ``run_one_shot`` run against it, so the
-  user_email/surface/profile wiring is exercised through production code
-  rather than re-asserted against a mock's captured kwargs.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -35,6 +5,8 @@ import pytest
 from app.auth.system_users import SEMANTIC_DRAFTER_USER_EMAIL
 from app.chat.manager import ConcurrencyCapHit, set_current_chat_manager
 from app.chat.types import Surface
+
+pytestmark = pytest.mark.parametrize("state_backend", ["pg"], indirect=True)
 
 
 def _auth(token: str) -> dict:
@@ -405,7 +377,7 @@ class _FakeManager:
         self._sinks: dict[str, object] = {}
         self._next_id = 0
 
-    async def create_session(self, *, user_email, surface, agent_id=None, profile=None):
+    async def create_session(self, *, user_email, surface, agent_id=None, profile=None, origin=None):
         self.create_session_calls.append(
             {"user_email": user_email, "surface": surface, "agent_id": agent_id, "profile": profile}
         )
@@ -415,7 +387,7 @@ class _FakeManager:
     async def attach(self, chat_id, sink, is_primary=True):
         self._sinks[chat_id] = sink
 
-    async def send_user_message(self, chat_id, prompt, sender_email=None):
+    async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
         sink = self._sinks[chat_id]
         await sink.send_json({"type": "assistant_message", "content": "drafted"})
         await sink.send_json({"type": "done"})

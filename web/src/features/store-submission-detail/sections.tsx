@@ -1,5 +1,5 @@
 import { Badge } from '@keboola/design'
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import {
   FactList,
   IndexBody,
@@ -10,7 +10,6 @@ import {
   type DetailSection,
   type Fact,
 } from '../../patterns'
-import { fmtSize } from '../store-submissions/columns'
 import { fmtUtc, relativeTime } from './format'
 import { useNow } from './hooks'
 import type {
@@ -219,14 +218,6 @@ function deleteScopeHelp(d: StoreSubmissionDetailResponse): ReactNode {
 }
 
 function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
-  if (sub.status === 'approved') {
-    return (
-      <p>
-        Already approved — no override needed. Use <strong>Rescan</strong> to re-evaluate against
-        current rules; it may flip the verdict.
-      </p>
-    )
-  }
   if (sub.status === 'overridden') {
     return <p>Already admin-overridden. Rescan to clear the override and re-evaluate.</p>
   }
@@ -239,28 +230,6 @@ function overrideAvailabilityHelp(sub: StoreSubmissionAdminItem): ReactNode {
     )
   }
   return null
-}
-
-function versionFact(d: StoreSubmissionDetailResponse): ReactNode {
-  if (!d.submission_version_no) return '— (legacy or hash not in history)'
-  return (
-    <>
-      <strong>v{d.submission_version_no}</strong>{' '}
-      {d.entity_version_no && d.entity_version_no === d.submission_version_no ? (
-        <Verdict value="approved" label="current" />
-      ) : d.entity_version_no ? (
-        `superseded — current is v${d.entity_version_no}`
-      ) : null}
-    </>
-  )
-}
-
-function reviewedByFact(sub: StoreSubmissionAdminItem): ReactNode {
-  if (sub.reviewed_by_model) return <code>{sub.reviewed_by_model}</code>
-  if (sub.status === 'pending_llm' || sub.status === 'pending_inline') return '⟳ in flight'
-  if (sub.status === 'blocked_inline') return '— (inline-blocked, LLM skipped)'
-  if (sub.status === 'approved') return '— (guardrails disabled or no API key)'
-  return '—'
 }
 
 function bundleStatusFact(sub: StoreSubmissionAdminItem): ReactNode {
@@ -276,10 +245,20 @@ function bundleStatusFact(sub: StoreSubmissionAdminItem): ReactNode {
   return 'no bundle (legacy row)'
 }
 
-function overviewFacts(d: StoreSubmissionDetailResponse): Fact[] {
+function referenceFacts(d: StoreSubmissionDetailResponse): Fact[] {
   const sub = d.sub
   return [
-    { label: 'Status (verdict)', value: <Verdict value={sub.status} /> },
+    { label: 'Submission ID', value: <code>{sub.id}</code> },
+    {
+      label: 'Entity ID',
+      value: sub.entity_id ? <code>{sub.entity_id}</code> : 'none — bundle purged or legacy row',
+    },
+    { label: 'Bundle hash', value: sub.version ? <code>{sub.version}</code> : '—' },
+    {
+      label: 'Bundle SHA256',
+      value: sub.bundle_sha256 ? <code>{sub.bundle_sha256}</code> : '—',
+    },
+    { label: 'Bundle status', value: bundleStatusFact(sub) },
     {
       label: 'Entity lifecycle',
       value: d.entity_visibility_status ? (
@@ -291,57 +270,23 @@ function overviewFacts(d: StoreSubmissionDetailResponse): Fact[] {
         'entity gone'
       ),
     },
-    { label: 'Version', value: versionFact(d) },
-    { label: 'Bundle hash', value: sub.version ? <code>{sub.version}</code> : '—' },
-    {
-      label: 'Submitter',
-      value: (
-        <a href={`/admin/store/submissions?submitter=${encodeURIComponent(sub.submitter_id)}`}>
-          {sub.submitter_email || sub.submitter_id}
-        </a>
-      ),
-    },
     {
       label: 'Created',
       value: sub.created_at ? (
         <time dateTime={sub.created_at}>{fmtUtc(sub.created_at)}</time>
       ) : null,
     },
-    {
-      label: 'Last update',
-      value: sub.updated_at ? (
-        <>
-          <time dateTime={sub.updated_at}>{fmtUtc(sub.updated_at)}</time> ·{' '}
-          <RelativeTime iso={sub.updated_at} />
-        </>
-      ) : null,
-    },
-    { label: 'Reviewed by model', value: reviewedByFact(sub) },
-    {
-      label: 'Entity ID',
-      value: sub.entity_id ? <code>{sub.entity_id}</code> : 'none — bundle purged or legacy row',
-    },
-    { label: 'Bundle size', value: fmtSize(sub.file_size) },
-    {
-      label: 'Bundle SHA256',
-      value: sub.bundle_sha256 ? <code className="tw:break-all">{sub.bundle_sha256}</code> : '—',
-    },
-    { label: 'Bundle status', value: bundleStatusFact(sub) },
   ]
 }
 
-function overviewSection(d: StoreSubmissionDetailResponse): DetailSection {
-  return {
-    id: 'subdet-overview',
-    title: 'Overview',
-    body: (
-      <>
-        <FactList layout="grid" facts={overviewFacts(d)} />
-        {deleteScopeHelp(d)}
-        {overrideAvailabilityHelp(d.sub)}
-      </>
-    ),
-  }
+export function asideSections(d: StoreSubmissionDetailResponse): DetailSection[] {
+  return [
+    {
+      id: 'subdet-reference',
+      title: 'Reference',
+      body: <FactList facts={referenceFacts(d)} />,
+    },
+  ]
 }
 
 type Sibling = StoreSubmissionDetailResponse['sibling_submissions'][number]
@@ -582,7 +527,12 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   const llm = sub.llm_findings as LlmFindingsShape | null | undefined
   if (!llm) {
     if (sub.status === 'pending_inline' || sub.status === 'pending_llm') {
-      return <StateView state="loading" message="Review still in progress…" />
+      return (
+        <StateView
+          state="empty"
+          message="The review is still running. Its verdict appears here when it lands."
+        />
+      )
     }
     return <StateView state="empty" message="No LLM verdict (review skipped or not yet run)." />
   }
@@ -603,36 +553,6 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   return (
     <>
       {llm.summary && <p>{llm.summary}</p>}
-      {findings.length > 0 && (
-        <>
-          <h3 className="tw:mt-5 tw:mb-2 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-neutral-500">
-            Security findings
-          </h3>
-          <Records
-            rows={findings}
-            columns={LLM_FINDING_COLUMNS}
-            rowKey={indexKey}
-            empty="No security findings."
-          />
-        </>
-      )}
-      {qualityIssues.length > 0 && (
-        <>
-          <h3 className="tw:mt-5 tw:mb-2 tw:text-xs tw:font-semibold tw:uppercase tw:tracking-wide tw:text-neutral-500">
-            Content quality issues{' '}
-            <Verdict
-              value={llm.content_quality?.verdict === 'fail' ? 'fail' : 'safe'}
-              label={llm.content_quality?.verdict}
-            />
-          </h3>
-          <Records
-            rows={qualityIssues}
-            columns={CONTENT_ISSUE_COLUMNS}
-            rowKey={indexKey}
-            empty="No content quality issues."
-          />
-        </>
-      )}
       {findings.length === 0 &&
         qualityIssues.length === 0 &&
         (sub.status === 'blocked_llm' || sub.status === 'review_error' ? (
@@ -663,19 +583,61 @@ function llmBody(sub: StoreSubmissionAdminItem): ReactNode {
   )
 }
 
-function llmReviewSection(d: StoreSubmissionDetailResponse): DetailSection {
+function llmReviewSections(d: StoreSubmissionDetailResponse): DetailSection[] {
   const llm = d.sub.llm_findings as LlmFindingsShape | null | undefined
-  return {
-    id: 'subdet-llm',
-    title: 'LLM security review',
-    badges: (
-      <>
-        <Vchip n={d.submission_version_no} />
-        {llm?.risk_level && <Verdict value={llm.risk_level} />}
-      </>
-    ),
-    body: llmBody(d.sub),
+  const findings = indexed(llm?.findings)
+  const qualityIssues = indexed(llm?.content_quality?.issues)
+  const sections: DetailSection[] = [
+    {
+      id: 'subdet-llm',
+      title: 'LLM security review',
+      badges: (
+        <>
+          <Vchip n={d.submission_version_no} />
+          {llm?.risk_level && <Verdict value={llm.risk_level} />}
+        </>
+      ),
+      body: llmBody(d.sub),
+    },
+  ]
+  if (!llm || llm.error) return sections
+  if (findings.length > 0) {
+    sections.push({
+      id: 'subdet-llm-findings',
+      title: 'Security findings',
+      frame: false,
+      body: (
+        <Records
+          rows={findings}
+          columns={LLM_FINDING_COLUMNS}
+          rowKey={indexKey}
+          empty="No security findings."
+        />
+      ),
+    })
   }
+  if (qualityIssues.length > 0) {
+    sections.push({
+      id: 'subdet-llm-quality',
+      title: 'Content quality issues',
+      frame: false,
+      badges: (
+        <Verdict
+          value={llm.content_quality?.verdict === 'fail' ? 'fail' : 'safe'}
+          label={llm.content_quality?.verdict}
+        />
+      ),
+      body: (
+        <Records
+          rows={qualityIssues}
+          columns={CONTENT_ISSUE_COLUMNS}
+          rowKey={indexKey}
+          empty="No content quality issues."
+        />
+      ),
+    })
+  }
+  return sections
 }
 
 function otherAttemptsSection(d: StoreSubmissionDetailResponse): DetailSection | null {
@@ -694,7 +656,6 @@ function otherAttemptsSection(d: StoreSubmissionDetailResponse): DetailSection |
 
 export function mainSections(d: StoreSubmissionDetailResponse): DetailSection[] {
   return [
-    overviewSection(d),
     versionsSection(d),
     overrideHistorySection(d),
     submissionActivitySection(d),
@@ -702,7 +663,21 @@ export function mainSections(d: StoreSubmissionDetailResponse): DetailSection[] 
     manifestSection(d),
     staticSecuritySection(d),
     qualitySection(d),
-    llmReviewSection(d),
+    ...llmReviewSections(d),
     otherAttemptsSection(d),
-  ].filter((s): s is DetailSection => s !== null)
+  ]
+    .flat()
+    .filter((s): s is DetailSection => s !== null)
+}
+
+export function helpNotes(d: StoreSubmissionDetailResponse): ReactNode {
+  const items = [deleteScopeHelp(d), overrideAvailabilityHelp(d.sub)].filter(Boolean)
+  if (items.length === 0) return null
+  return (
+    <Note tone="neutral" id="subdet-help">
+      {items.map((item, i) => (
+        <Fragment key={i}>{item}</Fragment>
+      ))}
+    </Note>
+  )
 }

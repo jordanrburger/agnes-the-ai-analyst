@@ -44,13 +44,22 @@ labels each member with its source:
 - **Synced from Google, Microsoft or Okta**: if your instance syncs
   directory groups at sign-in, a person's groups are refreshed every time
   they sign in. Okta groups are read from Okta in the background instead,
-  about every 15 minutes while the person is active; an admin connects Okta
-  on [Server configuration](/admin/server-config). Synced groups are
+  about every 15 minutes while the person is active, either per person or,
+  when Okta only allows reading groups, per group whose name starts with a
+  chosen prefix (new matching groups appear on their own); an admin connects
+  Okta on [Server configuration](/admin/server-config). Synced groups are
   read-only in {{ brand }}. To remove someone from one, change the group in
   your directory; the change applies at their next sign-in or refresh. A
   group that comes from Okta is shown by its key with the Okta name as its
   description, and search finds it by either. Microsoft group sync is off
-  unless your instance turns it on.
+  unless your instance turns it on. It has two separate switches on
+  [Server configuration](/admin/server-config): one for Microsoft sign-in,
+  one for external SSO sign-in with Microsoft Entra ID. Both put a person
+  into the same groups. Microsoft Entra groups can also be read in the
+  background, with an app registration an admin connects on
+  [Server configuration](/admin/server-config); then a change in Entra
+  reaches {{ brand }} within about 15 minutes whichever way the person
+  signs in.
 - **System-managed**: the automatic Everyone membership, and the first
   admin set up when the instance was deployed.
 
@@ -65,7 +74,10 @@ reaches and what it can use, and add or remove grants there.
 
 Tables are shared through **data packages**, not one at a time. A table that
 is in no package reaches no analyst. Put it in a package and grant the
-package.
+package. Two kinds of table also reach people without a package: a table made
+from a file uploaded to a collection reaches whoever can open that collection,
+and a table a hosted data app keeps reaches the app's owner. The same holds for
+those people's agents.
 
 ### Required or available: Automatic and Optional
 
@@ -164,6 +176,11 @@ agnes admin table-policy preview <table> --as alice@example.com
 ```
 
 `--requirement required` is **Automatic**. Leave it out for **Optional**.
+
+Run these from your own terminal. Your chat agent works without admin
+rights: it can read admin lists such as `agnes admin group list` or
+`agnes admin grant list`, but it cannot make admin changes, and it sees data
+only through the grants of your other groups.
 
 ## Best practices
 

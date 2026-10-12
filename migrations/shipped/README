@@ -1,0 +1,47 @@
+Shipped Alembic revision ids - APPEND-ONLY (issue #2086).
+
+Every id that has ever reached a released image has one EMPTY marker file here,
+named exactly like the revision id (migrations/shipped/<revision_id>). Once a
+marker is added it NEVER moves or disappears - this directory only grows.
+Landing a marker is a promise: some database, somewhere, may already have
+exactly this string stamped in its alembic_version table.
+
+Renumbering or deleting a shipped id breaks that promise. ScriptDirectory stops
+recognizing the id an already-migrated database is sitting on, so
+src/db_pg.py::assert_pg_at_head/ensure_pg_at_head can no longer tell a
+genuinely stranded (renumbered-away) database from one that is merely AHEAD
+(an app rollback after a newer image already migrated) - and no image, past or
+future, knows how to move a stranded database forward. This happened for real:
+facts_ingest_runs shipped as 0077_facts_ingest_runs, then got renumbered to
+0078_facts_ingest_runs when a parallel 0077_ontology_drafts migration merged
+first and claimed that number. Every database that had already applied the old
+id was stranded - see RENUMBERED_REVISION_REPAIRS in src/db_pg.py for the
+repair, and docs/migrations.md -> "A database stranded by a renumbered
+revision" for the operator runbook. 0077_facts_ingest_runs itself has NO marker
+- it no longer resolves in the current chain by construction, so it cannot pass
+rule (a) below; it lives only in the repair map.
+
+Why one file per id instead of one list: a single shared file that every
+migration PR appends to makes the GitHub merge queue eject the second PR with
+merge_conflict, because GitHub does not honor .gitattributes merge drivers.
+Distinct files never conflict.
+
+tests/test_alembic_revision_ratchet.py enforces this from both directions:
+  (a) every marker must still resolve via ScriptDirectory.get_revision - a
+      renumber or delete of a migration fails this test.
+  (b) every id in the live migration chain (ScriptDirectory.walk_revisions)
+      must have a marker - a new migration that forgets to add its marker
+      fails this test until the file is created.
+scripts/verify_syncmap.py rejects deleting or renaming a marker.
+
+Add a marker with: touch migrations/shipped/<revision_id>
+Insert new revisions at the HEAD of the chain - never renumber or reuse an id
+that has already shipped, even if it never reached production. An id on main
+has shipped; an id only on an unmerged branch has not, unless an image built
+from that branch migrated a real database. When main moves under a branch,
+python3 scripts/dev/renumber_migration.py re-parents and renumbers only the
+branch's own revisions (never one main has), moves their markers here and
+rewrites migrations/HEAD - see docs/migrations.md -> "Two pull requests on the
+same parent". Older collisions kept both ids, which is why
+0045/0049/0051/0057/0059/0085/0086/0087/0088/0094/0096 share a numeric prefix.
+README is the only non-marker file here.

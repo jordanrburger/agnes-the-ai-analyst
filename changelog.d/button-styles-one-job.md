@@ -1,0 +1,2 @@
+### Changed
+- Buttons now have one style per job across Agnes. Every outlined button (bordered, grey) is now the soft tinted "secondary" style, on React and classic pages alike, and Cancel in dialogs and side panels is a plain text button so the action beside it stands out. A new lint rule keeps outline buttons and non-quiet Cancel buttons from coming back, and Storybook gains a `Foundations/Buttons` page showing every style and where each one goes.

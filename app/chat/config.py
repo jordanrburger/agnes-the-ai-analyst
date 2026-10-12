@@ -10,7 +10,8 @@ from pathlib import Path
 
 import yaml
 
-from app.instance_config import coerce_flag_value, get_value
+from app.auth.system_users import is_check_runner
+from app.instance_config import coerce_flag_value, get_memory_config, get_value
 
 logger = logging.getLogger(__name__)
 
@@ -146,6 +147,10 @@ class ChatConfig:
     # ``concurrency_per_user``.
     docker_max_total_sandboxes: int = 10
     kai_max_total_sandboxes: int = 20
+    kai_stop_paused_after_s: int = 3600
+    sidecar_max_parts: int = 40
+    sidecar_continuation_streak_cap: int = 40
+    sidecar_progress_ttl_hours: int = 24
     # Lifecycle when the last sink detaches: "pause" (snapshot, resumable)
     # or "kill" (legacy cost-minimizing behavior).
     on_detach: str = "pause"
@@ -251,7 +256,7 @@ class ChatConfig:
     # read once it exists — an operator setting this expecting it to bound
     # the pending cap will be silently misled until the reaper lands.
     agent_memory_pending_ttl_days: int = 30
-    slack: "SlackConfig" = field(default_factory=SlackConfig)
+    slack: SlackConfig = field(default_factory=SlackConfig)
 
 
 def _parse_slack_config(raw_chat: dict) -> SlackConfig:
@@ -469,6 +474,51 @@ def concurrency_cap(config: ChatConfig) -> int:
     return cap
 
 
+def concurrency_cap_for(config: ChatConfig, user_email: str) -> int:
+    cap = concurrency_cap(config)
+    if not is_check_runner(user_email):
+        return cap
+    memory = get_memory_config() or {}
+    return max(cap, int(memory.get("check_parallel_attempts") or 0))
+
+
+def _effective_chat_int(config_value: int, key: str, floor: int = 1) -> int:
+    fallback = max(config_value, floor)
+    try:
+        raw = get_value("chat", key, default=None)
+    except Exception:
+        logger.warning(
+            "could not read chat.%s — keeping the value this process booted with (%d)", key, fallback, exc_info=True
+        )
+        return fallback
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return fallback
+    if isinstance(raw, bool):
+        logger.warning("chat.%s is a boolean (%r), not a count — keeping %d", key, raw, fallback)
+        return fallback
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        logger.warning("invalid chat.%s %r — keeping %d", key, raw, fallback)
+        return fallback
+    if value < floor:
+        logger.warning("chat.%s=%d is below the minimum of %d — keeping %d", key, value, floor, fallback)
+        return fallback
+    return value
+
+
+def sidecar_max_parts(config: ChatConfig) -> int:
+    return _effective_chat_int(config.sidecar_max_parts, "sidecar_max_parts")
+
+
+def sidecar_continuation_streak_cap(config: ChatConfig) -> int:
+    return _effective_chat_int(config.sidecar_continuation_streak_cap, "sidecar_continuation_streak_cap")
+
+
+def sidecar_progress_ttl_hours(config: ChatConfig) -> int:
+    return _effective_chat_int(config.sidecar_progress_ttl_hours, "sidecar_progress_ttl_hours")
+
+
 def _resolve_chat_enabled(raw: dict) -> bool:
     """``chat.enabled`` resolution: ``AGNES_CHAT_ENABLED`` env (new, additive
     — #1022 feature-flag canonicalization) > the ``enabled`` key in the
@@ -610,6 +660,10 @@ def load_chat_config(instance_yaml: Path) -> ChatConfig:
         docker_egress_proxy_url=_raw_str(raw, "docker_egress_proxy_url", "http://agnes-egress-proxy:3128"),
         docker_max_total_sandboxes=_raw_int(raw, "docker_max_total_sandboxes", 10),
         kai_max_total_sandboxes=_raw_int(raw, "kai_max_total_sandboxes", 20),
+        kai_stop_paused_after_s=_raw_int(raw, "kai_stop_paused_after_s", 3600),
+        sidecar_max_parts=_raw_int(raw, "sidecar_max_parts", 40),
+        sidecar_continuation_streak_cap=_raw_int(raw, "sidecar_continuation_streak_cap", 40),
+        sidecar_progress_ttl_hours=_raw_int(raw, "sidecar_progress_ttl_hours", 24),
         on_detach=_parse_on_detach(raw),
         detach_linger_seconds=detach_linger_seconds,
         # Falls back to detach_linger_seconds's own resolved value when the
@@ -750,6 +804,12 @@ def resolved_host_scope(host: str, *, timeout: float = 2.0) -> str:
     return "private" if "private" in scopes else "public"
 
 
+def foundation_mcp_enabled() -> bool:
+    from app.instance_config import feature_enabled
+
+    return feature_enabled("chat", "foundation_mcp_enabled", default=True)
+
+
 def sandbox_rails_url(provider: str = "") -> str:
     """URL a chat sandbox uses to reach Agnes, resolved for ``provider``.
 
@@ -807,7 +867,7 @@ def _resolve_rails(provider: str) -> tuple[str, str]:
     return "http://127.0.0.1:8000", ""
 
 
-def egress_compose_mismatches(cfg: "ChatConfig") -> list[str]:
+def egress_compose_mismatches(cfg: ChatConfig) -> list[str]:
     """Ways an allowlist-mode instance's config can disagree with compose.
 
     Allowlist mode is split across two owners: the app decides which

@@ -26,6 +26,8 @@ from urllib.parse import quote
 from app.auth_context import AuthContext
 from app.cursor import decode_key_cursor, encode_key_cursor
 from app.web import vocabulary
+from app.web.admin_nav import IMPROVEMENT_PATH
+from src.corporate_memory.curation import memory_review_reachable
 
 logger = logging.getLogger(__name__)
 
@@ -511,7 +513,7 @@ _SECTION_LABELS = {
     # collections nested inside it as folders — and hosted data apps as a
     # trailing block (_SECTION_OF): everything the caller or their agent
     # made, hence the umbrella name.
-    "files": "Artifacts",
+    "files": "Files",
     "skill": "Skills",
     "plugin": "Plugins",
     "agent": "Agent templates",
@@ -1341,6 +1343,14 @@ def _resume_index(
     return len(coords)
 
 
+def _band_link(key: str, auth: AuthContext) -> dict[str, str] | None:
+    if key == "agent":
+        return {"href": "/agents?from_template=1", "label": "Start from a template"}
+    if key == "memory_domain" and isinstance(auth.user, dict) and memory_review_reachable(auth.user):
+        return {"href": IMPROVEMENT_PATH, "label": "Review proposals"}
+    return None
+
+
 def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> dict:
     """Everything the Library page (and, later, `GET /api/library`) renders.
 
@@ -1376,6 +1386,8 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         build_artefact_access_context,
         collection_visibility,
     )
+    from app.services.semantic_layer_list import glossary_count_label as _glossary_count_label
+    from app.services.semantic_layer_list import glossary_terms_count as _glossary_terms_count
     from app.web.router import (
         _LIBRARY_COLLECTIONS_FETCH_CAP,
         _LIBRARY_ENTITY_FACET_LIMIT,
@@ -1385,8 +1397,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         _entity_facet_spec,
         _entity_facet_token,
         _facts_repo_if_available,
-        _glossary_count_label,
-        _glossary_terms_count,
         _has_readable_semantic_model,
     )
     from src.repositories import (
@@ -2236,18 +2246,12 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         dom_slugs = {r["id"]: r.get("slug") for r in memory_domains_repo().list(limit=100000)}
     except Exception:
         dom_slugs = {}
-    # Per-domain item/required counts — the same numbers the standalone
-    # /corporate-memory cards carry (that page 302s here under rail, so the
-    # band inherits its duties). One grouped COUNT query, not a per-domain
-    # item load: pulling every knowledge item's full body to display two
-    # numbers made the Library's render cost scale with the knowledge base
-    # (Devin review on this PR). ``None`` means the counts are UNKNOWN (the
-    # read failed) — the rows below then render without counts and, crucially,
-    # without the empty-domain hiding rule, because "we could not count" must
-    # not read as "there is nothing here" and silently drop granted knowledge.
-    dom_counts: dict[str, tuple[int, int]] | None
+    dom_counts: dict[str, int] | None
     try:
-        dom_counts = memory_domains_repo().count_items_by_domain()
+        from app.api.stack_views import domain_item_audience
+        from src.corporate_memory.domain_items import counts_by_domain
+
+        dom_counts = counts_by_domain(domain_item_audience(auth.user, conn))
     except Exception as e:
         logger.warning("/library: could not count memory-domain items: %s", e)
         dom_counts = None
@@ -2284,7 +2288,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         # knowledge the caller is granted.
                         row_meta = e.category or ""
                     else:
-                        n_items, n_required = dom_counts.get(e.id, (0, 0))
+                        n_items = dom_counts.get(e.id, 0)
                         # A domain with KNOWN-zero content has nothing to opt
                         # into — same rule as the standalone page
                         # (_has_content): hidden unless the mandate itself is
@@ -2293,8 +2297,6 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         if n_items == 0 and e.requirement != "required":
                             continue
                         row_meta = f"{n_items} item{'s' if n_items != 1 else ''}"
-                        if n_required:
-                            row_meta += f" · {n_required} required"
                 _add_shared_row(
                     item_id=e.id,
                     title=e.name,
@@ -2924,9 +2926,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # second link beside that one competed with it for a fixed
                 # 170px column while offering something true of every row in
                 # the band equally.
-                "band_link": (
-                    {"href": "/agents?from_template=1", "label": "Start from a template"} if key == "agent" else None
-                ),
+                "band_link": _band_link(key, auth),
                 # Top-level entries only — a folder counts once, not once per
                 # file inside it (its own count rides the folder row).
                 "count": len(rows),

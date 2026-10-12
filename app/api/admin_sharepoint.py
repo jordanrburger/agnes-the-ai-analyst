@@ -582,7 +582,7 @@ class SplitApplyBody(BaseModel):
 #: ``Sites.Selected`` a bookmarked ``manual_sites`` entry is how the clone
 #: resolves the site AT ALL (``/sites`` enumeration 403s), and the other two
 #: are inert bookkeeping until the clone has scopes/subscriptions of its own.
-_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction")
+_CLONE_EXCLUDED_CONFIG_KEYS = ("scopes", "extraction", "webhook_subscriptions")
 
 #: Upper bound on ``SplitApplyBody.n`` / the ``split-plan`` preview's ``n``
 #: query param — see :class:`SplitApplyBody`'s own docstring for why.
@@ -4509,7 +4509,9 @@ def _trigger_shard_rerun(
     if options.timeout_s is not None:
         rerun_payload["timeout_s"] = options.timeout_s
 
-    result = _enqueue_shard_plan(connection_id, named, rerun_payload, run_generation=run_generation)
+    result = _enqueue_shard_plan(
+        connection_id, named, rerun_payload, run_generation=run_generation, partial_shard_rerun=True
+    )
     _record_extraction_dispatch(row, result["parent_run_id"])
     logger.info(
         "sharepoint connection %s: re-running %d shard(s) %s (parent run %s)",

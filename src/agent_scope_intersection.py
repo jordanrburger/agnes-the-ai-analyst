@@ -90,11 +90,14 @@ own docstring).
 
 from __future__ import annotations
 
-from typing import Iterable, Optional, Tuple
+import logging
+from typing import Callable, Iterable, Optional, Tuple
 
 import duckdb
 
 from app.resource_types import ResourceType
+
+logger = logging.getLogger(__name__)
 
 #: Return shape of :func:`resolve_agent_authority` — also what
 #: ``AgentPrincipal.intersection`` (``app/auth/session_principal.py``)
@@ -282,11 +285,39 @@ def _owned_collection_ids(owner_user_id: str) -> frozenset[str]:
         return frozenset()
 
 
+def _owned_data_app_ids(
+    owner_user_id: str,
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> frozenset[str]:
+    if not owner_user_id:
+        return frozenset()
+    try:
+        from app.auth.access import owned_data_app_ids
+
+        return frozenset(owned_data_app_ids({"id": owner_user_id}, conn, admin_sees_all=False) or ())
+    except Exception:
+        logger.warning("owned data apps lookup failed; counting none", exc_info=True)
+        return frozenset()
+
+
+def _derived_table_ids(collection_ids: frozenset[str], data_app_ids: frozenset[str]) -> frozenset[str]:
+    if not collection_ids and not data_app_ids:
+        return frozenset()
+    try:
+        from src.rbac import tables_derived_from
+
+        return tables_derived_from(collection_ids, data_app_ids)
+    except Exception:
+        logger.warning("derived table lookup failed; counting none", exc_info=True)
+        return frozenset()
+
+
 def _owner_ids_for_type(
     owner_user_id: str,
     rt_value: str,
     conn: Optional[duckdb.DuckDBPyConnection] = None,
     owner_pkgs: Optional[frozenset[str]] = None,
+    owner_collections: Optional[frozenset[str]] = None,
 ) -> frozenset[str]:
     """How far ONE identity's access reaches for one axis. Named for its
     original caller (the owner side of the old owner-intersection), but
@@ -294,19 +325,6 @@ def _owner_ids_for_type(
     self-granted ``agent_scope`` row narrows to ``item ∩ this function's
     result for that row's granter``, not hard-coded to the agent's owner.
     "Owner" below means "whichever identity this call is checking".
-
-    Plain group grants for every type, plus the two derivations that reflect
-    how a real user actually holds data access — both deliberately
-    god-mode-free (SR-1: an admin identity's agent gets the admin's
-    *explicit* grants, never the short-circuit):
-
-    - TABLE: per-table grants ∪ member tables of the identity's granted data
-      packages. The unified-stack model routes analyst table access through
-      packages (``src/rbac.py::can_access_table``), so grants-only here
-      denied every table to an agent whose backing identity had a
-      package-shaped stack.
-    - COLLECTION: group grants ∪ collections the identity created (ownership
-      grants access — ``accessible_collection_ids``).
 
     ``owner_pkgs`` lets the caller pass this identity's package set in when it
     has already resolved it. :func:`resolve_agent_authority` may call this
@@ -318,7 +336,13 @@ def _owner_ids_for_type(
     base = _allowed_ids_for_user(owner_user_id, rt_value, conn)
     if rt_value == ResourceType.TABLE.value:
         pkgs = _owner_package_ids(owner_user_id, conn) if owner_pkgs is None else owner_pkgs
-        return base | _package_table_ids(pkgs, conn)
+        collections = (
+            _owner_ids_for_type(owner_user_id, ResourceType.COLLECTION.value, conn)
+            if owner_collections is None
+            else owner_collections
+        )
+        derived = _derived_table_ids(collections, _owned_data_app_ids(owner_user_id, conn))
+        return base | _package_table_ids(pkgs, conn) | derived
     if rt_value == ResourceType.DATA_PACKAGE.value:
         # Narrowed the same way, so the agent's own package list cannot show
         # (or authorize) a package its owner does not effectively hold.
@@ -335,6 +359,28 @@ def _owner_ids_for_type(
 #: reach ``resolve_agent_authority`` measures per owner/granter, exposed under
 #: a name that does not say "owner".
 identity_ids_for_type = _owner_ids_for_type
+
+
+def reach_resolver(
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> Callable[[str, str], frozenset[str]]:
+    pkgs: dict[str, frozenset[str]] = {}
+    reach: dict[tuple[str, str], frozenset[str]] = {}
+
+    def resolve(user_id: str, rt_value: str) -> frozenset[str]:
+        key = (user_id, rt_value)
+        if key not in reach:
+            if user_id not in pkgs:
+                pkgs[user_id] = _owner_package_ids(user_id, conn)
+            collections = (
+                resolve(user_id, ResourceType.COLLECTION.value) if rt_value == ResourceType.TABLE.value else None
+            )
+            reach[key] = _owner_ids_for_type(
+                user_id, rt_value, conn, owner_pkgs=pkgs[user_id], owner_collections=collections
+            )
+        return reach[key]
+
+    return resolve
 
 
 def agent_scope_filter(
@@ -440,18 +486,7 @@ def resolve_agent_authority(
     if not owner_user_id:
         return {}
 
-    # One data-package-reach resolve per identity this call touches (the
-    # owner, plus any distinct non-admin granter a 'selected' row names),
-    # cached so a request scoped to N rows from the same granter pays for
-    # the grant read + StackResolver pass once, not N times.
-    pkg_cache: dict[str, frozenset[str]] = {}
-
-    def _pkgs_for(user_id: str) -> frozenset[str]:
-        if user_id not in pkg_cache:
-            pkg_cache[user_id] = _owner_package_ids(user_id, conn)
-        return pkg_cache[user_id]
-
-    owner_pkgs = _pkgs_for(owner_user_id)
+    reach = reach_resolver(conn)
 
     # Per-item_type resolved id cache: TABLE's expansion and DATA_PACKAGE's
     # own axis both need the declared package set resolved the same way, and
@@ -480,8 +515,7 @@ def resolve_agent_authority(
                 # short-circuit).
                 resolved.add(item_id)
                 continue
-            granter_set = _owner_ids_for_type(granter_id, rt_value, conn, owner_pkgs=_pkgs_for(granter_id))
-            if item_id in granter_set:
+            if item_id in reach(granter_id, rt_value):
                 resolved.add(item_id)
         selected_cache[item_type] = frozenset(resolved)
         return selected_cache[item_type]
@@ -493,7 +527,7 @@ def resolve_agent_authority(
             # Resource type the agent does not model at all -> pass through
             # the owner's current access, unchanged (no scope row exists to
             # carry a different granter for it).
-            owner_set = _owner_ids_for_type(owner_user_id, rt.value, conn, owner_pkgs=owner_pkgs)
+            owner_set = reach(owner_user_id, rt.value)
             if owner_set:
                 result[rt.value] = owner_set
             continue
@@ -501,7 +535,7 @@ def resolve_agent_authority(
         mode_field, item_type = axis
         mode = agent_row.get(mode_field)
         if mode == "all":
-            owner_set = _owner_ids_for_type(owner_user_id, rt.value, conn, owner_pkgs=owner_pkgs)
+            owner_set = reach(owner_user_id, rt.value)
             if owner_set:
                 result[rt.value] = owner_set
         elif mode == "selected":
@@ -516,7 +550,12 @@ def resolve_agent_authority(
                 # authority over expands to nothing), so no extra narrowing
                 # is needed here.
                 declared_pkgs = _resolve_selected("data_package", ResourceType.DATA_PACKAGE.value)
-                resolved = resolved | _package_table_ids(declared_pkgs, conn)
+                declared_collections = _resolve_selected("collection", ResourceType.COLLECTION.value)
+                resolved = (
+                    resolved
+                    | _package_table_ids(declared_pkgs, conn)
+                    | _derived_table_ids(declared_collections, frozenset())
+                )
             if resolved:
                 result[rt.value] = resolved
         else:
@@ -527,6 +566,32 @@ def resolve_agent_authority(
             result[rt.value] = frozenset()
 
     return result
+
+
+def resolve_caller_authority(
+    agent_id: Optional[str],
+    caller_user_id: Optional[str],
+    conn: Optional[duckdb.DuckDBPyConnection] = None,
+) -> AgentAuthority:
+    if not agent_id or not caller_user_id:
+        return {}
+    from src.repositories import agents_repo
+
+    agent_row = agents_repo().get_by_id(agent_id)
+    if not agent_row or agent_row.get("deleted_at") is not None:
+        return {}
+    authority = resolve_agent_authority(agent_id, conn)
+    if str(caller_user_id) == str(agent_row.get("owner_user_id")):
+        return authority
+    caller_reach = reach_resolver(conn)
+    narrowed: AgentAuthority = {}
+    for rt_value, ids in authority.items():
+        if not ids:
+            continue
+        reach = ids & caller_reach(str(caller_user_id), rt_value)
+        if reach:
+            narrowed[rt_value] = reach
+    return narrowed
 
 
 # ---------------------------------------------------------------------------
@@ -592,7 +657,11 @@ def writer_can_access_item(
     if item_type == "table":
         base = _allowed_ids_for_user(writer_user_id, ResourceType.TABLE.value, conn)
         pkgs = _allowed_ids_for_user(writer_user_id, ResourceType.DATA_PACKAGE.value, conn)
-        return item_id in (base | _package_table_ids(pkgs, conn))
+        collections = _allowed_ids_for_user(
+            writer_user_id, ResourceType.COLLECTION.value, conn
+        ) | _owned_collection_ids(writer_user_id)
+        derived = _derived_table_ids(collections, _owned_data_app_ids(writer_user_id, conn))
+        return item_id in (base | _package_table_ids(pkgs, conn) | derived)
     if item_type == "data_package":
         return item_id in _allowed_ids_for_user(writer_user_id, ResourceType.DATA_PACKAGE.value, conn)
     if item_type == "collection":
@@ -712,7 +781,7 @@ def _writer_can_use_purchased(writer_user_id: str, source_id: str) -> bool:
     caller = WalletCaller(
         user_id=writer_user_id,
         agent_id=None,
-        funding_user_id=writer_user_id,
+        spender_user_id=writer_user_id,
         human=True,
         session_id=None,
         turn_id=None,

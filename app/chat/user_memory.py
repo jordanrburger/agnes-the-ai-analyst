@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from src.audit_helpers import log_safe
+from src.corporate_memory.explicit_capture import organization_capture_available
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,21 @@ def chat_user_memory_available() -> bool:
         return bool(switch_value("chat_user_memory")) and bool(use_pg()) and bool(get_agent_profiles_enabled())
     except Exception:
         logger.exception("chat user memory: availability could not be resolved; treating it as unavailable")
+        return False
+
+
+def user_memory_page_visible(user: dict[str, Any] | None, *, resync: bool = True) -> bool:
+    if not user or not chat_user_memory_available():
+        return False
+    try:
+        from app.auth import access
+        from app.resource_types import ResourceType
+
+        if resync:
+            return bool(access.has_resource_access(user, ResourceType.CHAT, "chat"))
+        return bool(access.can_access(user["id"], ResourceType.CHAT.value, "chat"))
+    except Exception:
+        logger.warning("user memory page visibility check failed", exc_info=True)
         return False
 
 
@@ -64,6 +80,23 @@ def _agent(agent_id: str) -> dict[str, Any] | None:
     from src.repositories import agents_repo
 
     return agents_repo().get_by_id(agent_id)
+
+
+_ORGANIZATION_MESSAGE = (
+    "Proposed for everyone. The user sees it under your answer and chooses: suggest it for everyone, "
+    "which queues it for review, or save it for themselves. Nothing is saved or shared until they choose; "
+    "tell them it will be queued for review, never that it is saved or known to everyone."
+)
+
+_OUTCOME_MESSAGES = {
+    "active": (
+        "Saved. The note is active and applies from the user's next conversation; "
+        "no approval is needed and the user can remove it from their notes page."
+    ),
+    "pending": (
+        "Proposed. The user sees it under your answer and decides; nothing is saved until they approve it."
+    ),
+}
 
 
 def _write(**kwargs: Any) -> dict[str, Any]:
@@ -156,10 +189,19 @@ def remember_from_chat(
             reason=(reason or "").strip() or None,
             replaces=(replaces or "").strip() or None,
             scope=(scope or "").strip() or None,
+            confirm_line=True,
         )
     except MemoryWriteRefused as exc:
         return {"ok": False, "code": exc.code}
-    return {"ok": True, **written, "agent_id": agent["id"]}
+    message = _ORGANIZATION_MESSAGE if written.get("scope") == "organization" else _OUTCOME_MESSAGES[written["status"]]
+    return {
+        "ok": True,
+        **written,
+        "scope": written.get("scope") or "personal",
+        "can_suggest": organization_capture_available(),
+        "agent_id": agent["id"],
+        "message": message,
+    }
 
 
 def _default_agent_of(user_id: str) -> dict[str, Any] | None:

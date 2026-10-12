@@ -89,7 +89,7 @@ class FakeManager:
         self.killed: list[str] = []
         self.sessions: list[str] = []
 
-    async def create_session(self, *, user_email, surface, agent_id=None, profile=None):
+    async def create_session(self, *, user_email, surface, agent_id=None, profile=None, origin=None):
         from src.repositories import chat_session_repo
 
         session = chat_session_repo().create_session(user_email=user_email, surface=surface, agent_id=agent_id)
@@ -99,7 +99,7 @@ class FakeManager:
     async def attach(self, chat_id, sink, is_primary=True):
         self.sink = sink
 
-    async def send_user_message(self, chat_id, prompt, sender_email=None):
+    async def send_user_message(self, chat_id, prompt, sender_email=None, turn_id=None):
         from src.repositories import wallet_repo
 
         self.sent.append(prompt)
@@ -142,23 +142,13 @@ def _use_manager(monkeypatch, loop, manager):
 
 
 def _enqueued_payload(env, monkeypatch):
-    from app.api import agent_runtime
+    from src.repositories import jobs_repo
 
-    captured: list[dict] = []
-    real = agent_runtime.jobs_repo
-
-    class Capture:
-        def enqueue(self, kind, payload, **kw):
-            captured.append(payload)
-            return real().enqueue(kind, payload, **kw)
-
-        def __getattr__(self, name):
-            return getattr(real(), name)
-
-    monkeypatch.setattr(agent_runtime, "jobs_repo", lambda: Capture())
     r = _post(env, env["owner"], background=True, mandate=MANDATE)
     assert r.status_code == 202, r.text
-    return captured[0]
+    payload = jobs_repo().get(r.json()["job_id"])["payload_json"]
+    assert payload["run_id"] == r.json()["run_id"]
+    return payload
 
 
 def test_responses_mandate_requires_human_session(env, monkeypatch):
@@ -247,9 +237,12 @@ def test_job_retry_does_not_duplicate_mandate(env, monkeypatch, worker_loop):
     manager = FakeManager(env["agent_id"], "owner1")
     _use_manager(monkeypatch, worker_loop, manager)
     kinds._run_agent_response(payload)
-    kinds._run_agent_response(payload)
+    with pytest.raises(RuntimeError) as exc:
+        kinds._run_agent_response(payload)
+    assert "run_dispatch_refused" in str(exc.value)
     assert len(wallet_repo().list_mandates(funding_user_id="owner1")) == 1
-    assert manager.mandate_at_send[1] is None
+    assert len(manager.sent) == 1
+    assert manager.killed == manager.sessions[1:]
 
 
 def test_background_refusal_fails_job_without_sending(env, monkeypatch, worker_loop):

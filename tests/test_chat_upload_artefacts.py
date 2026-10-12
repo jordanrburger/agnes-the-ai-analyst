@@ -109,9 +109,3 @@ def test_chat_data_upload_is_not_warned_about_the_library(seeded_app):
     r = _chat_upload(seeded_app, "legacy.xls", b"\xd0\xcf\x11\xe0 sheet", "application/vnd.ms-excel", "data")
     assert r.status_code == 200, r.text
     assert "Library" not in (r.json()["delivery_warning"] or "")
-
-
-def test_collections_upload_docstring_does_not_promise_tiff():
-    from app.api.collections import upload_files
-
-    assert "tiff" not in (upload_files.__doc__ or "").lower()

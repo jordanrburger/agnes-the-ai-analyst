@@ -12,15 +12,34 @@ export interface SamplePreviewModalProps {
 type SampleRow = Record<string, unknown>
 
 type PreviewState =
-  { kind: 'loading' } | { kind: 'error'; message: string } | { kind: 'rows'; rows: SampleRow[] }
+  | { kind: 'loading' }
+  | { kind: 'error'; message: string; connectUrl?: string }
+  | { kind: 'rows'; rows: SampleRow[] }
+
+function connectLink(body: unknown): string | undefined {
+  const detail = (body as { detail?: unknown } | null)?.detail
+  if (!detail || typeof detail !== 'object') return undefined
+  const url = (detail as { connect_url?: unknown }).connect_url
+  return typeof url === 'string' && /^https?:\/\//i.test(url) ? url : undefined
+}
 
 function errorText(body: unknown, fallback: string): string {
   const detail = (body as { detail?: unknown } | null)?.detail
   if (typeof detail === 'string' && detail) return detail
   if (detail && typeof detail === 'object') {
-    const { message, reason } = detail as { message?: unknown; reason?: unknown }
-    if (typeof message === 'string' && message) return message
-    if (typeof reason === 'string' && reason) return reason
+    const { hint, message, reason, columns } = detail as {
+      columns?: unknown
+      hint?: unknown
+      message?: unknown
+      reason?: unknown
+    }
+    const names = Array.isArray(columns)
+      ? columns.filter((c): c is string => typeof c === 'string' && c !== '')
+      : []
+    const suffix = names.length ? ` Protected columns: ${names.join(', ')}` : ''
+    if (typeof hint === 'string' && hint) return hint + suffix
+    if (typeof message === 'string' && message) return message + suffix
+    if (typeof reason === 'string' && reason) return reason + suffix
   }
   return fallback
 }
@@ -35,7 +54,16 @@ function sampleColumns(rows: SampleRow[]): Column<SampleRow>[] {
 
 function PreviewBody({ state }: { state: PreviewState }) {
   if (state.kind === 'loading') return <StateView state="loading" message="Loading…" />
-  if (state.kind === 'error') return <StateView state="failed" message={state.message} />
+  if (state.kind === 'error') {
+    const message = state.connectUrl ? (
+      <>
+        {state.message} <a href={state.connectUrl}>Connect</a>
+      </>
+    ) : (
+      state.message
+    )
+    return <StateView state="failed" message={message} />
+  }
   const rows = state.rows
   return (
     <IndexBody<SampleRow>
@@ -60,12 +88,15 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
       .then(async (res) => {
         if (!res.ok) {
           let message = res.statusText || `HTTP ${res.status}`
+          let connectUrl: string | undefined
           try {
-            message = errorText(await res.json(), message)
+            const body = await res.json()
+            message = errorText(body, message)
+            connectUrl = connectLink(body)
           } catch {
             void 0
           }
-          if (!cancelled) setState({ kind: 'error', message })
+          if (!cancelled) setState({ kind: 'error', message, connectUrl })
           return
         }
         const data = await res.json()
@@ -92,7 +123,7 @@ export function SamplePreviewModal({ tableId, tableName, open, onClose }: Sample
           <PreviewBody state={state} />
         </Modal.Body>
         <Modal.Footer>
-          <Button type="button" variant="outline" onClick={onClose}>
+          <Button type="button" variant="secondary" onClick={onClose}>
             Close
           </Button>
         </Modal.Footer>

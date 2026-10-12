@@ -85,16 +85,204 @@ class TestChainShape:
         assert setup["summary"]
 
     def test_verify_is_the_chain_read_back(self, seeded_app):
-        """The last step is the one an admin cannot tick by visiting a page:
-        it is done only when nothing earlier is merely 'done' while still
-        broken."""
         setup = resolve_journey()["setup"]
         steps = {s["key"]: s for s in setup["steps"]}
-        verify = steps["verify"]
         earlier_all_done = all(steps[k]["done"] for k in _STEPS[:-1])
-        gaps = [s["health"] for s in setup["steps"] if s.get("health")]
-        no_warnings = all(h["level"] != "warn" for h in gaps)
-        assert verify["done"] == (earlier_all_done and no_warnings)
+        delivers = admin_dashboard._area_people()["delivers_to_person"]
+        assert steps["verify"]["done"] == (earlier_all_done and delivers)
+
+    @staticmethod
+    def _areas(monkeypatch, *, data=None, people=None, access=None):
+        base_data = {
+            "sources": 1,
+            "sources_unhealthy": 0,
+            "tables": 40,
+            "packages": 3,
+            "packages_with_tables": 2,
+            "unpackaged": 0,
+        }
+        base_people = {
+            "people": 12,
+            "groups": 4,
+            "covered": 12,
+            "uncovered": 0,
+            "delivers_to_person": True,
+            "reached_people": 9,
+            "reached_packages": 2,
+        }
+        base_access = {"packages": 3, "shared": 3, "unshared": 0, "grants": 3, "groups_granted": 2}
+        monkeypatch.setattr(admin_dashboard, "_area_data", lambda: {**base_data, **(data or {})})
+        monkeypatch.setattr(admin_dashboard, "_area_people", lambda: {**base_people, **(people or {})})
+        monkeypatch.setattr(admin_dashboard, "_area_access", lambda: {**base_access, **(access or {})})
+
+    def test_coverage_gaps_do_not_keep_the_chain_open_forever(self, monkeypatch):
+        self._areas(
+            monkeypatch,
+            data={"unpackaged": 25},
+            people={"uncovered": 3, "covered": 9},
+            access={"unshared": 1, "shared": 2},
+        )
+        setup = resolve_journey()["setup"]
+        steps = {s["key"]: s for s in setup["steps"]}
+        assert steps["verify"]["done"] is True
+        assert setup["complete"] is True
+        assert steps["package"]["health"]["level"] == "warn"
+        assert steps["people"]["health"]["level"] == "warn"
+        assert steps["share"]["health"]["level"] == "warn"
+
+    def test_verify_stays_open_while_only_admins_are_reached(self, monkeypatch):
+        self._areas(monkeypatch, people={"delivers_to_person": False, "reached_people": 0, "reached_packages": 0})
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert all(steps[k]["done"] for k in _STEPS[:-1])
+        assert steps["verify"]["done"] is False
+
+    def test_an_unreadable_source_still_keeps_verify_open(self, monkeypatch):
+        self._areas(monkeypatch, data={"sources_unhealthy": 1})
+        steps = {s["key"]: s for s in resolve_journey()["setup"]["steps"]}
+        assert steps["verify"]["done"] is False
+
+    @staticmethod
+    def _granted_group(*, with_table: bool = True, status: str = "prod", requirement: str = "required"):
+        from src.repositories import (
+            data_packages_repo,
+            resource_grants_repo,
+            table_registry_repo,
+            user_groups_repo,
+        )
+
+        group = user_groups_repo().create(name="journey-analysts")
+        packages = data_packages_repo()
+        pkg_id = packages.create(
+            name="journey-pkg",
+            slug="journey-pkg",
+            description=None,
+            icon=None,
+            color=None,
+            created_by="admin1",
+            status=status,
+        )
+        if with_table:
+            table_registry_repo().register(id="journey_t", name="journey_t", query_mode="local")
+            packages.add_table(pkg_id, "journey_t", added_by="admin1")
+        resource_grants_repo().create(group["id"], "data_package", pkg_id, requirement=requirement)
+        return group["id"]
+
+    @staticmethod
+    def _delivers_after_adding(member_id: str, **package) -> bool:
+        from src.repositories import user_group_members_repo
+
+        assert admin_dashboard._area_people()["delivers_to_person"] is False
+        group_id = TestChainShape._granted_group(**package)
+        user_group_members_repo().add_member(member_id, group_id, source="admin")
+        return admin_dashboard._area_people()["delivers_to_person"]
+
+    def test_an_admin_granted_a_package_is_not_the_person_it_reaches(self, seeded_app):
+        assert self._delivers_after_adding("admin1") is False
+
+    def test_a_grant_to_an_empty_package_reaches_nobody(self, seeded_app):
+        assert self._delivers_after_adding("analyst1", with_table=False) is False
+
+    @pytest.mark.parametrize("status", ["draft", "coming-soon"])
+    def test_an_undeliverable_package_reaches_nobody(self, seeded_app, status):
+        assert self._delivers_after_adding("analyst1", status=status) is False
+
+    def test_an_unsubscribed_available_grant_reaches_nobody_in_classic_mode(self, seeded_app, monkeypatch):
+        import app.instance_config as instance_config
+
+        monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: False)
+        assert self._delivers_after_adding("analyst1", requirement="available") is False
+
+    def test_an_available_grant_reaches_its_members_under_auto_membership(self, seeded_app, monkeypatch):
+        import app.instance_config as instance_config
+
+        monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: True)
+        assert self._delivers_after_adding("analyst1", requirement="available") is True
+
+    @staticmethod
+    def _verify_detail() -> str:
+        return {s["key"]: s for s in resolve_journey()["setup"]["steps"]}["verify"]["detail"]
+
+    def test_verify_detail_counts_the_people_a_package_reaches(self, seeded_app):
+        assert self._delivers_after_adding("analyst1") is True
+        assert self._verify_detail().startswith("1 package reaches 1 person besides admins")
+
+    def test_verify_detail_does_not_claim_a_draft_reaches_anyone(self, seeded_app):
+        assert self._delivers_after_adding("analyst1", status="draft") is False
+        assert self._verify_detail() == "No package has reached anyone besides admins yet."
+
+    def test_an_unsubscribed_everyone_grant_does_not_hide_later_recipients(self, seeded_app, monkeypatch):
+        import app.instance_config as instance_config
+        from src.repositories import data_packages_repo, user_group_members_repo, users_repo
+
+        monkeypatch.setattr(instance_config, "get_stack_auto_membership", lambda: False)
+        group_id = self._granted_group()
+        user_group_members_repo().add_member("analyst1", group_id, source="admin")
+        packages = data_packages_repo()
+        optional_id = packages.create(
+            name="journey-optional",
+            slug="journey-optional",
+            description=None,
+            icon=None,
+            color=None,
+            created_by="admin1",
+        )
+        packages.add_table(optional_id, "journey_t", added_by="admin1")
+        required_id = next(p["id"] for p in packages.list() if p["slug"] == "journey-pkg")
+        grants = [
+            {"group_id": "everyone", "resource_id": optional_id, "requirement": "available", "scope": "everyone"},
+            {"group_id": group_id, "resource_id": required_id, "requirement": "required", "scope": "group"},
+        ]
+        active = [u for u in users_repo().list_all() if u.get("active", True)]
+        assert admin_dashboard._delivery(active, grants, {"admin1"})["delivers_to_person"] is True
+
+    def test_a_duckdb_grant_on_the_everyone_group_reaches_only_its_members(self, seeded_app):
+        from src.repositories import (
+            resource_grants_repo,
+            user_group_members_repo,
+            user_groups_repo,
+            users_repo,
+        )
+
+        everyone = next(g for g in user_groups_repo().list_all() if g.get("is_system") and g["name"] == "Everyone")
+        group_id = self._granted_group()
+        pkg_id = next(g["resource_id"] for g in resource_grants_repo().list_all() if g["group_id"] == group_id)
+        resource_grants_repo().create(everyone["id"], "data_package", pkg_id, requirement="required")
+        member_ids = {m["id"] for m in user_group_members_repo().list_members_for_group(everyone["id"])}
+        for uid in ("aaa1", "aaa2", "aaa3"):
+            users_repo().create(id=uid, email=f"{uid}@example.com", name=uid)
+            assert uid not in member_ids
+        users_repo().create(id="zzz9", email="zzz9@example.com", name="Member")
+        user_group_members_repo().add_member("zzz9", everyone["id"], source="admin")
+        assert admin_dashboard._area_people()["delivers_to_person"] is True
+
+    def test_stack_resolution_is_bounded_however_many_people_are_granted(self, seeded_app, monkeypatch):
+        from app.services import stack_resolver
+        from src.repositories import user_group_members_repo, users_repo
+
+        group_id = self._granted_group()
+        for i in range(25):
+            users_repo().create(id=f"bulk{i}", email=f"bulk{i}@example.com", name=f"Bulk {i}")
+            user_group_members_repo().add_member(f"bulk{i}", group_id, source="admin")
+        calls = []
+        monkeypatch.setattr(
+            stack_resolver.StackResolver,
+            "stack",
+            lambda self, uid, rt: calls.append(uid) or [],
+        )
+        assert admin_dashboard._area_people()["delivers_to_person"] is False
+        assert 0 < len(calls) <= admin_dashboard._DELIVERY_CONFIRMATIONS
+
+    def test_a_system_identity_is_not_a_person_reached(self, seeded_app):
+        from src.repositories import users_repo
+        from src.service_accounts import SYSTEM_IDENTITY_EMAILS
+
+        users = users_repo()
+        email = SYSTEM_IDENTITY_EMAILS[0]
+        existing = users.get_by_email(email)
+        uid = existing["id"] if existing else "journey-system"
+        if not existing:
+            users.create(id=uid, email=email, name="System")
+        assert self._delivers_after_adding(uid) is False
 
     def test_every_journey_href_is_a_real_admin_route(self):
         """Same dead-link rule as the signal registry: these URLs are
@@ -149,17 +337,6 @@ class TestChainSemantics:
         finally:
             grants.delete(grant_id)
 
-    def test_unpackaged_counts_only_distributable_modes(self):
-        """`remote` tables are reachable without a package (server-side
-        execution), so counting them as 'analysts cannot pull them' would be
-        a false alarm — while a blank query_mode folds to `local`, the same
-        rule the manifest and the distribution gate apply."""
-        assert admin_dashboard._is_distributable({"query_mode": ""})
-        assert admin_dashboard._is_distributable({"query_mode": None})
-        assert admin_dashboard._is_distributable({"query_mode": "local"})
-        assert admin_dashboard._is_distributable({"query_mode": "materialized"})
-        assert not admin_dashboard._is_distributable({"query_mode": "remote"})
-
     def test_a_warn_health_line_always_has_somewhere_to_go(self, seeded_app):
         for s in resolve_journey()["setup"]["steps"]:
             health = s.get("health")
@@ -179,12 +356,6 @@ class TestChainSemantics:
 
 
 class TestHubRendersTheChain:
-    def test_steps_render_on_admin(self, seeded_app):
-        c = seeded_app["client"]
-        body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        for key in _STEPS:
-            assert f'data-step="{key}"' in body
-
     def test_the_open_panel_leads_with_the_next_step(self, seeded_app):
         c = seeded_app["client"]
         body = c.get("/admin", headers=_auth(seeded_app["admin_token"])).text
@@ -196,30 +367,6 @@ class TestHubRendersTheChain:
         # The current step's WHY is on the page — the reason the panel exists.
         # Escaped: the copy carries apostrophes, which Jinja renders as `&#39;`.
         assert markupsafe.escape(current["why"])[:40] in body
-
-    def test_a_completed_chain_graduates_instead_of_disappearing(self, seeded_app, monkeypatch):
-        """The old path deleted itself once done, taking the guidance with it
-        exactly when a second admin inherited the instance. It now collapses
-        to a summary row that reopens the list."""
-        real = admin_dashboard.resolve_journey
-
-        def _complete():
-            journey = real()
-            for s in journey["setup"]["steps"]:
-                s.update(done=True, current=False, state="done", failed=False)
-            journey["setup"].update(
-                complete=True,
-                done_count=journey["setup"]["total"],
-            )
-            return journey
-
-        monkeypatch.setattr(admin_dashboard, "resolve_journey", _complete)
-        body = seeded_app["client"].get("/admin", headers=_auth(seeded_app["admin_token"])).text
-        assert "This instance is set up" in body
-        # Still reachable — every step is still in the DOM, behind the summary.
-        assert 'data-step="verify"' in body
-        # ...and the panel no longer claims the setup is unfinished.
-        assert "Set up this instance" not in body
 
 
 @pytest.fixture(autouse=True)

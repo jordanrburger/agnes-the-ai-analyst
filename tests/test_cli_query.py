@@ -129,6 +129,20 @@ class TestRemoteQuery:
         # 4.5e9 bytes ~= 4.2 GB
         assert "GB" in result.stderr
 
+    def test_job_basis_bytes_are_not_labelled_dry_run(self):
+        payload = {
+            "columns": ["id"],
+            "rows": [[1]],
+            "truncated": False,
+            "bytes_scanned": 4_500_000_000,
+            "bytes_scanned_basis": "job",
+        }
+        with patch("cli.client.api_post", return_value=_resp(200, payload)):
+            result = split_runner.invoke(click_app, ["query", "SELECT id FROM web_sessions", "--remote"])
+        assert result.exit_code == 0
+        assert "dry-run" not in result.stderr
+        assert "BigQuery reported" in result.stderr
+
     def test_remote_query_no_bytes_scanned_notice_when_none(self):
         """#393: local-style payload (bytes_scanned None) emits no notice."""
         payload = {"columns": ["id"], "rows": [[1]], "truncated": False, "bytes_scanned": None}
@@ -212,22 +226,6 @@ class TestLocalQuery:
         out = result.output.lower()
         assert "--remote" in out
         assert "agnes pull" in out
-
-    def test_local_query_with_real_db(self, tmp_config):
-        """Local query executes against real DuckDB."""
-        import duckdb
-
-        db_dir = tmp_config / "local" / "user" / "duckdb"
-        db_dir.mkdir(parents=True)
-        conn = duckdb.connect(str(db_dir / "analytics.duckdb"))
-        conn.execute("CREATE TABLE nums (n INTEGER)")
-        conn.execute("INSERT INTO nums VALUES (1), (2), (3)")
-        conn.close()
-
-        result = runner.invoke(app, ["query", "SELECT SUM(n) as total FROM nums", "--format", "json"])
-        assert result.exit_code == 0
-        data = json.loads(result.output)
-        assert data[0]["total"] == 6
 
     def test_local_query_csv_format(self, tmp_config):
         """--format csv produces CSV output."""

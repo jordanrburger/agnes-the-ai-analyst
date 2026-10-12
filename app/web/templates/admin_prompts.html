@@ -1,7 +1,7 @@
 {% extends "base_admin_page.html" %}
 {% block title %}Prompts — {{ config.INSTANCE_NAME }}{% endblock %}
 
-{% set page_hero_eyebrow = "Agent Experience" %}
+{% set page_hero_eyebrow = "Agent experience" %}
 {% set page_hero_title = "Prompts" %}
 {% set page_hero_plain = True %}
 {% set page_hero_subtitle = "The prompts every analyst workspace is seeded with, and the Git repo they can bind to. Edit inline (Editor override) or point a prompt at a file in the template repo (Git)." %}
@@ -31,7 +31,7 @@
   .prompt-cards { display: grid; gap: 24px; }
   .prompt-card {
     border: 1px solid var(--ds-border);
-    border-radius: 10px;
+    border-radius: var(--ds-radius-card);
     background: var(--ds-surface);
     padding: 20px;
   }
@@ -438,11 +438,6 @@
       await load();
     });
     card.querySelector('[data-action="reset"]').addEventListener('click', async function () {
-      // TCRD-227: one click used to destroy the operator's override with no
-      // confirmation and no way back. Same design-system confirm every other
-      // destructive admin action uses; the `: true` fallback (not a native
-      // confirm — banned by the design-system contract) matches
-      // admin_package_detail.html's idiom when modal.js is absent.
       const ok = window.confirmModal
         ? await window.confirmModal({
             title: 'Reset to the shipped default?',

@@ -425,14 +425,14 @@
                  about the person), and `Organization` is simply gone — this cell
                  already reads "Your organization" for an organization-published
                  row, so the chip repeated it. #}
-              <td><span class="lib-owner-name">{{ c.owner_label }}</span></td>
+              <td class="lib-cell-owner"><span class="lib-owner-name">{{ c.owner_label }}</span></td>
               {# Sharing is the control, not just a read-out: on something the
                  caller owns the badge IS the button that opens the sharing
                  dialog (chevron + hover state say so). On something shared WITH
                  them it stays a plain badge whose tooltip explains that only the
                  owner can change access — a control that can't act is worse than
                  no control. #}
-              <td>
+              <td class="lib-cell-sharing">
                 {# `private` maps onto the sprite's `lock` 1:1; `shared`/`workspace`
                    keep their bespoke three-node glyph inline — the sprite carries
                    no share-graph icon, and `users` would change what this says
@@ -967,7 +967,7 @@
   }
 
   /* Column headers: a label for the column, not a heading in the list. */
-  .library-page .lib-table thead th { font-size: 10.5px; letter-spacing: .07em; color: var(--ds-text-muted); }
+  .library-page .lib-table thead th { font-size: 12px; color: var(--ds-text-muted); }
 
   /* The list follows the tabs directly. The shell puts 14px on `.idx-band` and
      28px more on its inner box — sized for a page whose header ends in prose
@@ -1761,7 +1761,7 @@
   .lib-modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; }
   .lib-modal[hidden] { display: none; }
   .lib-modal-backdrop { position: absolute; inset: 0; background: rgba(15, 23, 42, .45); }
-  .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
+  .lib-modal-card { position: relative; z-index: 1; width: min(460px, calc(100vw - 32px)); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-2xl); box-shadow: var(--ds-shadow-md); padding: 20px 22px 22px; }
   .lib-modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 12px; }
   .lib-modal-head h2 { font-size: 18px; margin: 0; }
   .lib-modal-x { border: none; background: none; font-size: 22px; line-height: 1; cursor: pointer; color: var(--ds-text-muted); padding: 0 4px; font-family: inherit; }
@@ -2175,6 +2175,25 @@
   @media (max-width: 1220px) {
     html[data-ui-layout="rail"] .lib-tablewrap { overflow-x: auto; }
   }
+  @media (max-width: 560px) {
+    .lib-table { min-width: 0; }
+    .lib-table col.lib-col-owner,
+    .lib-table col.lib-col-sharing,
+    .lib-table col.lib-col-usage { width: 0; }
+    .lib-table :is(th, td):is(.lib-cell-owner, .lib-cell-sharing, .lib-cell-usage) {
+      padding: 0; border-left: 0; border-right: 0; overflow: hidden; visibility: hidden;
+    }
+    .lib-table col.lib-col-actions { width: 48px; }
+    .lib-table :is(th, td).lib-cell-actions { padding-left: 8px; padding-right: 8px; }
+    .lib-slot--stack { width: 32px; }
+    .lib-slot--stack .lib-stackpill { height: 32px; padding: 0; font-size: 0; gap: 0; }
+    .lib-slot--stack .lib-stackpill svg { width: 14px; height: 14px; }
+    .lib-group .fbar-group__hint { display: none; }
+    .lib-name-title {
+      display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+      white-space: normal; overflow-wrap: anywhere;
+    }
+  }
 </style>
 {% endblock %}
 
@@ -2225,11 +2244,13 @@
          below this branch). `destination` is absent both when the switch is
          off AND is never set for a bare unnarrowed `/library` hit, so this
          branch changes nothing about `/library`'s own heading in either of
-         those cases — `tests/test_web_library_entry_heading.py` keeps
-         holding for it. #}
+         those cases. #}
       {% if destination %}
       <h1 class="page-title">{{ destination.h1 }}</h1>
       <p class="page-lede">{{ destination.lede }}</p>
+      {% if destination.received_items is not none %}
+      <p class="page-lede"><a href="/memory/items">Items you receive ({{ destination.received_items }})</a></p>
+      {% endif %}
       {% else %}
       {% set _lib_entry_scope = 'mine' if (library_scope == 'mine' or (library_stack_only and not library_scope)) else (library_scope if library_scope == 'available' else '') %}
       {# The three rail rows (Marketplace, Data Packages, Memory) and the two
@@ -2241,9 +2262,7 @@
          An EYEBROW, not the h1: `?section=` selects the tab but does not
          filter within it — Data packages arrives on Knowledge, which also
          holds Files, Memory and Recipes — so heading the page "Data packages"
-         would claim a narrowing that never happened (the rule
-         tests/test_web_library_entry_heading.py enforces, and it still
-         holds). What the reader was missing is not a different h1: it is any
+         would claim a narrowing that never happened. What the reader was missing is not a different h1: it is any
          confirmation that the name they clicked and the page they got are
          the same place.
 
@@ -2489,7 +2508,7 @@
         <button type="button" class="fbar-filter__btn" id="lib-filter-btn" aria-haspopup="true" aria-expanded="false">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
           Filter
-          <span class="fbar-filter__n" hidden>0</span>
+          <span class="fbar-filter__n" hidden></span>
         </button>
         <div class="fbar-menu fbar-menu--cats" id="lib-filter-menu" role="menu" aria-label="Filter library" hidden>
           {# "Not in stack yet" — the acquisition question ("what could I add?"),
@@ -2921,7 +2940,7 @@
   {# `hidden` on a section whose tab is not the active one — see the note on
      the count below. Written AFTER `data-lib-sec` so the attribute order the
      section-order guard matches on is untouched. #}
-  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% endif %}
+  <section class="fbar-group lib-group" data-lib-sec="{{ sec.key }}"{% if sec.tab != library_active_tab %} hidden{% endif %}{% if sec.key == 'recipe' %} id="recipes"{% else %} id="lib-sec-{{ sec.key }}"{% endif %}
            style="--lib-kind: var(--ds-kind-{{ sec.kind }}); --lib-kind-soft: var(--ds-kind-{{ sec.kind }}-soft);">
     {# The band is the block host of the shared component (`.fbar-groupband`),
        sticky at the top of its own section so the group you are reading stays
@@ -2977,12 +2996,12 @@
                 Name <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
             </th>
-            <th scope="col" aria-sort="none">
+            <th scope="col" class="lib-cell-owner" aria-sort="none">
               <button type="button" class="lib-sort" data-sort-key="owner" data-sort-first="asc" data-sort-label="owner">
                 Owner <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
             </th>
-            <th scope="col" aria-sort="none">
+            <th scope="col" class="lib-cell-sharing" aria-sort="none">
               <button type="button" class="lib-sort" data-sort-key="sharing" data-sort-first="asc" data-sort-label="sharing">
                 Sharing <span class="lib-sort__dir" aria-hidden="true"></span>
               </button>
@@ -2993,7 +3012,7 @@
                column whose content is self-describing does not need a word;
                the header stays for the grid, screen readers get the name. #}
             {% if destination and destination.key == 'marketplace' %}
-            <th scope="col" title="Last 30 days">Usage</th>
+            <th scope="col" class="lib-cell-usage" title="Last 30 days">Usage</th>
             {% endif %}
             <th scope="col" class="lib-cell-actions"><span class="lib-sr">Access</span></th>
           </tr>
@@ -3245,6 +3264,7 @@
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/share_dialog.js') }}"></script>
+{{ spa_island_tags('src/islands/share-dialog/main.tsx') }}
 <script>
 (function () {
   'use strict';

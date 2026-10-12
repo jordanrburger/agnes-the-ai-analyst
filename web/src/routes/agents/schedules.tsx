@@ -7,7 +7,7 @@ import { agentSchedulesApi } from '../../features/agent-schedules/api'
 import {
   scheduleRowActions,
   SCHEDULE_COLUMNS,
-  matchesFilter,
+  searchText,
 } from '../../features/agent-schedules/columns'
 import {
   applyAgentSelection,
@@ -209,7 +209,6 @@ function AgentSchedulesRoute() {
               action={{
                 label: 'Reconnect',
                 href: lapsed.length === 1 ? lapsed[0].href : '/me/connections',
-                variant: 'primary',
               }}
             >
               {lapsed.length === 1
@@ -246,7 +245,7 @@ function AgentSchedulesRoute() {
         placeholder: 'Search by name, agent or prompt…',
         value: filter,
         onChange: setFilter,
-        matches: matchesFilter,
+        searchText,
       }}
       filter={
         all.length === 0 ? null : (
@@ -298,7 +297,7 @@ function AgentSchedulesRoute() {
         title={openRunsFor?.name ?? ''}
         subtitle={openRunsFor?.prompt ?? undefined}
       >
-        {runs.isPending ? <div>Loading…</div> : null}
+        {runs.isPending ? <StateView state="loading" message="Loading run history…" /> : null}
         {runs.isError ? <div>Failed to load run history.</div> : null}
         {runs.data && runs.data.older.length > 0 ? (
           <>

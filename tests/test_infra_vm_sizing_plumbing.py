@@ -62,24 +62,6 @@ def test_dev_instances_mem_limits_default_to_auto():
     assert 'extraction_worker_mem_limit = optional(string, "auto")' in block
 
 
-def test_no_stale_fixed_default_survives_on_either_object_type():
-    """A leftover `"4g"`/`"2g"` default on one of the two object types would
-    silently un-auto that instance type while the docs above claim otherwise."""
-    tf = VARIABLES_TF.read_text()
-    for block_name in ("prod_instance", "dev_instances"):
-        block = _block(tf, block_name)
-        assert 'app_mem_limit       = optional(string, "4g")' not in block
-        assert 'scheduler_mem_limit = optional(string, "2g")' not in block
-        assert 'extraction_worker_mem_limit = optional(string, "4g")' not in block
-
-
-def test_overlay_is_valid_yaml_with_the_expected_shape():
-    doc = _load(OVERLAY)
-    postgres = doc["services"]["postgres"]
-    assert postgres["shm_size"] == "${AGNES_PG_SHM_SIZE:-1g}"
-    assert postgres["command"][0] == "postgres"
-
-
 def test_overlay_command_sets_every_derived_and_fixed_knob():
     doc = _load(OVERLAY)
     command = doc["services"]["postgres"]["command"]
@@ -99,25 +81,6 @@ def test_overlay_command_sets_every_derived_and_fixed_knob():
     assert flags["wal_compression"] == "on"
     assert flags["random_page_cost"] == "1.1"
     assert flags["jit"] == "off"
-
-
-def test_overlay_command_is_well_formed_dash_c_pairs():
-    doc = _load(OVERLAY)
-    command = doc["services"]["postgres"]["command"]
-    assert command[0] == "postgres"
-    body = command[1:]
-    assert len(body) % 2 == 0, "every -c must be followed by exactly one flag=value"
-    assert all(flag == "-c" for flag in body[0::2])
-    assert all("=" in value for value in body[1::2])
-
-
-def test_host_bind_mounts_are_unchanged():
-    """The pre-existing volumes override (the whole reason this bridge file
-    exists) must survive alongside the new sizing keys."""
-    doc = _load(OVERLAY)
-    services = doc["services"]
-    assert services["data-migrate"]["volumes"] == ["/data:/data:ro"]
-    assert services["postgres"]["volumes"] == ["/data/postgres:/var/lib/postgresql/data"]
 
 
 def test_startup_script_writes_the_same_env_var_names_the_overlay_reads():

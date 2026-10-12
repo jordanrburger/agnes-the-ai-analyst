@@ -4,6 +4,8 @@ import html
 import logging
 from typing import Any
 
+from src.notification_wording import person_name, row_body
+
 logger = logging.getLogger(__name__)
 
 NO_ACCESS = "no_access"
@@ -41,7 +43,7 @@ def _email(sender: str, title: str, excerpt_text: str, link: str | None) -> tupl
 
 def run_mention_delivery(payload: dict) -> None:
     from app.auth._common import smtp_configured
-    from app.notifications import publish_notification
+    from app.notifications import publish_notification, record_in_inbox
     from src.artifacts import share_notify
     from src.artifacts.mentions import excerpt, user_can_read_thread
     from src.artifacts.service import service
@@ -66,13 +68,15 @@ def run_mention_delivery(payload: dict) -> None:
         return
 
     recipient = users_repo().get_by_id(recipient_id)
-    sender = _name_of(
-        users_repo().get_by_id(mention["mentioned_by_user_id"]) if mention["mentioned_by_user_id"] else None
-    )
+    sender_user = users_repo().get_by_id(mention["mentioned_by_user_id"]) if mention["mentioned_by_user_id"] else None
+    sender = _name_of(sender_user)
     title = artifact.get("title") or "Untitled"
     body_text, reply_id = _content(mention, thread)
     short = excerpt(body_text)
     link = service().comment_url(artifact, thread["id"], reply_id)
+
+    hint = _hint(person_name(sender_user), title, short, link, artifact["id"], mention["id"])
+    record_in_inbox(recipient_id, hint)
 
     if mention.get("email_sent_at") is None and smtp_configured() and (recipient or {}).get("email"):
         subject, text, body = _email(sender, title, short, link)
@@ -80,7 +84,7 @@ def run_mention_delivery(payload: dict) -> None:
             raise RuntimeError(f"artifact-mention-deliver: email to {recipient_id} failed")
         comments.mark_mention_email_sent(mention["id"])
 
-    _publish_hint(publish_notification, recipient_id, sender, title, short, link, artifact["id"])
+    _publish_hint(publish_notification, recipient_id, hint)
     comments.mark_mention_delivered(mention["id"])
     _sweep_stale()
 
@@ -96,19 +100,22 @@ def _sweep_stale() -> None:
         logger.warning("artifact-mention-deliver: stale sweep failed", exc_info=True)
 
 
-def _publish_hint(
-    publish: Any, recipient_id: str, sender: str, title: str, short: str, link: str | None, artifact_id: str
-) -> None:
+def _hint(sender: str, title: str, short: str, link: str | None, artifact_id: str, mention_id: str) -> dict:
+    return {
+        "kind": "artifact_mention",
+        "title": _one_line(title) or "Untitled",
+        "body": row_body("Mentioned you", sender),
+        "excerpt": short,
+        "url": link,
+        "artifact_id": artifact_id,
+        "event_key": f"mention:{mention_id}",
+        "target_type": "artifact",
+        "target_id": artifact_id,
+    }
+
+
+def _publish_hint(publish: Any, recipient_id: str, hint: dict) -> None:
     try:
-        publish(
-            recipient_id,
-            {
-                "kind": "artifact_mention",
-                "title": f"{sender} mentioned you in “{title}”",
-                "body": short,
-                "url": link,
-                "artifact_id": artifact_id,
-            },
-        )
+        publish(recipient_id, hint)
     except Exception:
         logger.warning("artifact-mention-deliver: live hint to %s failed", recipient_id, exc_info=True)

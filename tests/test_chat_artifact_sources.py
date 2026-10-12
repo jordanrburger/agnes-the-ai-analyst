@@ -503,6 +503,7 @@ def test_the_conversation_aggregate_ranks_writes_above_reads_and_dedupes():
         "version": 5,
         "roles": [ROLE_COMMENTED, ROLE_READ],
         "new_version": None,
+        "head_version": 5,
         "comment_url": "https://a.example.com/p/shr_2/review",
     }
     assert rows[1]["roles"] == [ROLE_READ] and rows[1]["version"] == 2 and rows[1]["comment_url"] is None
@@ -522,6 +523,39 @@ def test_a_new_version_names_its_number_and_becomes_the_version_touched():
     (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
     assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
     assert row["new_version"] == 6 and row["version"] == 6
+
+
+def test_a_cli_publish_does_not_label_the_write_with_the_head_version():
+    turns = [
+        [
+            _tool(
+                "mcp__agnes__artifact_read",
+                {"artifact_id": "art2", "version": 4},
+                _read_result(artifact_id="art2", version=4),
+            )
+        ],
+        [_tool("Bash", {"command": "agnes artifact update art2 --base-version 4 --file f.md"}, "{}")],
+    ]
+    (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert row["roles"] == [ROLE_NEW_VERSION, ROLE_READ]
+    assert row["new_version"] is None
+    assert row["head_version"] == 5
+    assert row["version"] == 5
+
+
+def test_a_cli_publish_keeps_the_read_version_when_the_head_is_pinned_below_it():
+    turns = [
+        [
+            _tool(
+                "mcp__agnes__artifact_read",
+                {"artifact_id": "art2", "version": 7},
+                _read_result(artifact_id="art2", version=7),
+            )
+        ],
+        [_tool("Bash", {"command": "agnes artifact update art2 --base-version 7 --file f.md"}, "{}")],
+    ]
+    (row,) = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert row["new_version"] is None and row["head_version"] == 5 and row["version"] == 7
 
 
 def test_the_sessions_own_subject_is_listed_as_discussed_even_before_it_is_read():
@@ -799,6 +833,15 @@ def test_cli_option_values_are_skipped_by_position_not_by_text():
     assert artifact_uses([early]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=3)]
 
 
+def test_cli_read_all_with_max_chars_before_the_id_keeps_the_source():
+    whole = _tool(
+        "Bash",
+        {"command": "agnes artifact read --all --max-chars 900000 shr_1 --version 4"},
+        "Artifact: Plan (v4)\nUNTRUSTED…",
+    )
+    assert artifact_uses([whole]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=4)]
+
+
 def test_the_live_strip_folds_one_fewer_prior_message_than_the_window():
     """review on #3017: the live path folded the newest ARTIFACTS_WINDOW
     prior messages PLUS the new turn (501), while a reload folds the
@@ -948,3 +991,339 @@ def test_declared_artifact_claims_are_never_delivered_raw():
     # The fail-closed shape: every artifact claim goes, everything else stays.
     mixed = {"declared": True, "claims": [{"kind": "table", "ref": "t"}, {"kind": "artifact", "ref": "art_secret"}]}
     assert drop_artifact_claims(mixed) is mixed and mixed["claims"] == [{"kind": "table", "ref": "t"}]
+
+
+def _grounded_text(ref: str | None, version: int, *, verified: bool = True) -> str:
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+
+    grounded = GroundedSelection(
+        selection=Selection(exact="grew 12 %"),
+        version=version,
+        verified=verified,
+        occurrences=1 if verified else 0,
+        artifact_ref=ref,
+    )
+    return render_grounded(grounded, "what does this mean?")
+
+
+def test_a_verified_selection_is_a_document_source_even_when_no_tool_ran():
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        [{"type": "text", "text": "It means growth."}],
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text("shr_1", 2),
+    )
+
+    assert [(c["ref"], c["title"], c["version"], c["query"]) for c in out["claims"]] == [
+        ("art1", "Infra cost, last 6 months", 2, None)
+    ]
+
+
+def test_a_selection_without_a_named_artifact_uses_the_session_subject():
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text(None, 3),
+        subject_ref="shr_1",
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 3)]
+
+
+def test_an_unverified_selection_is_not_a_source():
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text("shr_1", 2, verified=False),
+    )
+
+    assert out["claims"] == []
+
+
+def test_a_selection_never_overrides_the_version_a_tool_read():
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 3}, _read_result(version=3))]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        parts,
+        USER,
+        resolver=_resolver,
+        user_text=_grounded_text("shr_1", 2),
+    )
+
+    assert [c["version"] for c in out["claims"]] == [3]
+
+
+def test_an_earlier_turns_read_is_a_source_of_an_answer_that_names_it():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+    text = "See [Infra cost, last 6 months](https://a.example.com/p/shr_1) (v2)."
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        [{"type": "text", "text": text}],
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content=text,
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 2)]
+
+
+def test_an_earlier_turns_read_is_not_a_source_of_an_answer_that_never_names_it():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content="Nothing about any document here.",
+    )
+
+    assert out["claims"] == []
+
+
+def test_an_earlier_turns_query_read_is_a_query_chip_when_the_answer_declares_the_artifact():
+    prior = [[_tool("mcp__agnes__artifact_query", {"artifact_id": "shr_1", "name": "infra_cost"}, _query_result())]]
+    out = attach_artifact_sources(
+        {"declared": True, "claims": [{"kind": "artifact", "ref": "shr_1", "verified": False}]},
+        None,
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content="",
+    )
+
+    assert [(c["ref"], c["query"]) for c in out["claims"]] == [("art1", "infra_cost")]
+
+
+def test_the_reload_path_threads_the_selection_and_prior_reads(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api import chat as chat_api
+
+    seen: list[dict] = []
+
+    def fake_attach(sources, parts, user, **kw):
+        seen.append({**kw, "prior_uses": list(kw["prior_uses"])})
+        return sources
+
+    monkeypatch.setattr(chat_api, "attach_artifact_sources", fake_attach)
+    read = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+
+    def row(i, role, content, parts=None):
+        return SimpleNamespace(
+            id=str(i),
+            role=role,
+            content=content,
+            tool_calls=None,
+            parts=parts,
+            sender_email=None,
+            created_at=None,
+            turn_id=None,
+            client_msg_id=None,
+            session_id="c1",
+        )
+
+    selection_text = _grounded_text("shr_1", 2)
+    rows = [
+        row(1, "user", selection_text),
+        row(2, "assistant", "a", read),
+        row(3, "user", "and then?"),
+        row(4, "assistant", "b"),
+    ]
+    chat_api._message_rows(rows, USER, subject_ref="shr_1", stamp_artifacts=False)
+
+    assert seen[0]["user_text"] == selection_text and seen[0]["prior_uses"] == []
+    assert seen[1]["user_text"] == "and then?" and [(u.ref, u.version) for u in seen[1]["prior_uses"]] == [("shr_1", 2)]
+    assert seen[1]["subject_ref"] == "shr_1" and seen[1]["content"] == "b"
+
+
+def test_a_wordless_pick_is_not_a_verified_selection():
+    from app.chat.artifact_selection import BLOCK_LEAD, grounded_target_of
+
+    wordless = (
+        f"{BLOCK_LEAD} — a picked element, no text: what the reader selected in version 2 of the artifact "
+        "shr_1 is a chart element and/or bound data, described below.\n\nwhat is this?"
+    )
+    verified = f"{BLOCK_LEAD} — a picked element, verified: occurs in version 2 of the artifact shr_1.\n\nq"
+    assert grounded_target_of(wordless) is None
+    assert grounded_target_of(verified) == ("shr_1", 2)
+
+
+def test_a_prior_read_needs_a_mention_even_when_the_turn_only_queried_the_artifact():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+    current = [_tool("mcp__agnes__artifact_query", {"artifact_id": "shr_1", "name": "infra_cost"}, _query_result())]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        current,
+        USER,
+        resolver=_resolver,
+        prior_parts=prior,
+        content="Revenue rose.",
+    )
+
+    assert [(c["version"], c["query"]) for c in out["claims"]] == [(None, "infra_cost")]
+
+
+def test_a_whole_title_a_link_or_an_exact_id_is_a_mention_but_a_fragment_is_not():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]]
+
+    def refs(content):
+        out = attach_artifact_sources(
+            {"declared": False, "claims": []}, None, USER, resolver=_resolver, prior_parts=prior, content=content
+        )
+        return [(c["ref"], c["version"]) for c in out["claims"]]
+
+    assert refs("Compare the infra cost with last year.") == []
+    assert refs("Compare the infra cost, last 6 months with last year.") == [("art1", 2)]
+    assert refs("Compare the infra cost, last 6 monthsX with last year.") == []
+    assert refs("See shr_10 for details.") == []
+    assert refs("See [Infra cost, last 6 months](https://a.example.com/p/other).") == [("art1", 2)]
+    assert refs("It is at https://a.example.com/p/shr_1.") == [("art1", 2)]
+
+
+def test_the_live_turn_selects_the_user_message_of_its_own_turn():
+    from types import SimpleNamespace
+
+    from app.chat.manager import _turn_user_text
+
+    def msg(role, content, turn):
+        return SimpleNamespace(role=role, content=content, turn_id=turn)
+
+    rows = [msg("user", "later", "t2"), msg("assistant", "a", "t1"), msg("user", "mine", "t1")]
+    assert _turn_user_text(rows, "t1") == "mine"
+    assert _turn_user_text(rows, "t3") is None
+    legacy = [msg("user", "newest", None), msg("user", "older", None)]
+    assert _turn_user_text(legacy, "t1") == "newest"
+
+
+def test_a_title_two_read_artifacts_share_is_not_a_mention_of_either():
+    twin = dict(_TITLES["art1"], artifact_id="art9", share_id="shr_9", url="https://a.example.com/p/shr_9")
+
+    def resolver(ref, user):
+        if ref in ("art9", "shr_9"):
+            return dict(twin)
+        return _resolver(ref, user)
+
+    prior = [
+        [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())],
+        [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_9", "version": 4}, _read_result())],
+    ]
+
+    def refs(content):
+        out = attach_artifact_sources(
+            {"declared": False, "claims": []}, None, USER, resolver=resolver, prior_parts=prior, content=content
+        )
+        return sorted(c["ref"] for c in out["claims"])
+
+    assert refs("Infra cost, last 6 months shows a decrease.") == []
+    assert refs("See [Infra cost, last 6 months](https://a.example.com/p/shr_9).") == ["art9"]
+
+
+def test_a_current_read_labels_the_version_even_when_an_earlier_turn_read_a_newer_one():
+    prior = [[_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 5}, _read_result())]]
+    current = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []}, current, USER, resolver=_resolver, prior_parts=prior, content=""
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 2)]
+
+
+def test_prior_uses_can_be_passed_already_derived():
+    from app.chat.artifact_sources import ArtifactUse, ROLE_READ
+
+    out = attach_artifact_sources(
+        {"declared": False, "claims": []},
+        None,
+        USER,
+        resolver=_resolver,
+        prior_uses=[ArtifactUse(ref="shr_1", role=ROLE_READ, version=2)],
+        content="See [Infra cost, last 6 months](https://a.example.com/p/shr_1).",
+    )
+
+    assert [(c["ref"], c["version"]) for c in out["claims"]] == [("art1", 2)]
+
+
+def test_a_delta_fetch_derives_prior_artifact_reads_from_rows_before_the_slice(monkeypatch):
+    from datetime import datetime, timedelta
+    from types import SimpleNamespace
+
+    from app.chat.message_parts import artifact_read_uses_at_or_before
+
+    read = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    t0 = datetime(2026, 1, 1)
+
+    def row(i, role, parts=None):
+        return SimpleNamespace(id=str(i), role=role, parts=parts, created_at=t0 + timedelta(seconds=i))
+
+    newest_first = [row(4, "assistant"), row(3, "user"), row(2, "assistant", read), row(1, "user")]
+    assert [(u.ref, u.version) for u in artifact_read_uses_at_or_before("3", newest_first)] == [("shr_1", 2)]
+    assert artifact_read_uses_at_or_before("1", newest_first) == []
+    assert artifact_read_uses_at_or_before("missing", newest_first) == []
+
+
+def test_a_legacy_rich_verdict_wording_is_still_a_grounded_target():
+    from app.chat.artifact_selection import BLOCK_LEAD, grounded_target_of
+
+    legacy = f"{BLOCK_LEAD} — verified: its text occurs in version 3 of the artifact shr_1.\n\nq"
+    legacy_unverified = f"{BLOCK_LEAD} — unverified: its text occurs in version 3 of the artifact shr_1.\n\nq"
+    assert grounded_target_of(legacy) == ("shr_1", 3)
+    assert grounded_target_of(legacy_unverified) is None
+
+
+def test_prior_reads_sharing_a_timestamp_keep_transcript_order():
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app.chat.message_parts import artifact_read_uses_at_or_before
+
+    t0 = datetime(2026, 1, 1)
+
+    def read(version):
+        return [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": version}, _read_result())]
+
+    rows = [
+        SimpleNamespace(id="3", role="user", parts=None, created_at=t0),
+        SimpleNamespace(id="1", role="assistant", parts=read(1), created_at=t0),
+        SimpleNamespace(id="2", role="assistant", parts=read(2), created_at=t0),
+    ]
+    assert [u.version for u in artifact_read_uses_at_or_before("3", rows)] == [1, 2]
+
+
+def test_a_declared_claim_resolving_to_a_read_artifact_by_another_name_is_folded_into_the_derived_claim():
+    sources = {
+        "declared": True,
+        "claims": [{"kind": "artifact", "ref": "https://a.example.com/p/shr_1", "verified": True}],
+    }
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1", "version": 2}, _read_result())]
+    out = attach_artifact_sources(sources, parts, USER, resolver=lambda ref, user: _resolver("shr_1", user))
+    artifact_claims = [c for c in out["claims"] if c["kind"] == "artifact"]
+    assert [(c["ref"], c["version"]) for c in artifact_claims] == [("art1", 2)]
+
+
+def test_a_read_whose_result_names_no_version_stays_unversioned():
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "shr_1"}, "not json")]
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert [c["version"] for c in out["claims"]] == [None]
+
+
+@pytest.mark.parametrize("wrap", ["blocks", "content_dict", "structured"])
+def test_a_wrapped_mcp_result_is_unwrapped(wrap):
+    text = _query_result()
+    if wrap == "blocks":
+        result = [{"type": "text", "text": text}]
+    elif wrap == "content_dict":
+        result = {"content": [{"type": "text", "text": text}], "isError": False}
+    else:
+        result = {"structuredContent": json.loads(text), "content": []}
+    parts = [_tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "infra_cost"}, result)]
+    (use,) = artifact_uses(parts)
+    assert use.refreshed_at == "2026-09-28T10:00:00Z"
+    out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
+    assert out["claims"][0]["refreshed_at"] == "2026-09-28T10:00:00Z"

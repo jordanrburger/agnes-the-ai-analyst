@@ -1,0 +1,2 @@
+### Changed
+- The semantic model page (`/semantic-layer/{slug}`) now renders in the React app. It keeps the five tabs, the `?tab=` and `?q=` links, the `model_id` pin, the detach and re-attach actions and the return link to a chat; tabs now show their object counts, the filter-chip is replaced by the page's search box, and detach and re-attach refresh the page in place with a confirmation dialog and a toast.

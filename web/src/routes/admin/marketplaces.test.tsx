@@ -49,6 +49,9 @@ const MP = {
   token_env: null,
   token_set_by: null,
   token_set_at: null,
+  token_expires_at: null,
+  token_expires_in_days: null,
+  token_expiry_status: null,
   plugin_count: 2,
   last_synced_at: null,
   last_error: null,
@@ -158,6 +161,36 @@ describe('MarketplacesPage', () => {
     expect(calls.some((c) => c.method === 'POST' && c.path === '/api/marketplaces')).toBe(false)
   })
 
+  it('marks each empty required field instead of posting', async () => {
+    mount()
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add marketplace' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+    await screen.findByText('Display name is required')
+    expect(screen.getByText('Slug is required')).toBeInTheDocument()
+    expect(screen.getByText('Git URL is required')).toBeInTheDocument()
+    expect(screen.getByText('Curator full name is required')).toBeInTheDocument()
+    expect(screen.getByText('Curator email is required')).toBeInTheDocument()
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/marketplaces')).toBe(false)
+  })
+
+  it('shows a failed registration inside the Add sheet and keeps it open', async () => {
+    mount({
+      'POST /api/marketplaces': () => json({ detail: 'Slug already registered' }, 409),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add marketplace' }))
+    await userEvent.type(screen.getByLabelText('Display name'), 'Acme')
+    await userEvent.click(screen.getByLabelText('Slug (directory name)'))
+    await userEvent.type(screen.getByLabelText('Git URL (https://)'), 'https://github.com/x/y.git')
+    await userEvent.type(screen.getByLabelText(/Curator full name/), 'Jane Doe')
+    await userEvent.type(screen.getByLabelText(/Curator email/), 'jane@example.com')
+    await userEvent.click(screen.getByRole('button', { name: 'Register' }))
+    const sheet = screen.getByRole('dialog', { name: 'Add marketplace' })
+    expect(await within(sheet).findByText('Slug already registered')).toBeInTheDocument()
+    expect(within(sheet).getByRole('button', { name: 'Register' })).toBeEnabled()
+  })
+
   it('syncs a marketplace and shows the result panel', async () => {
     mount({
       'POST /api/marketplaces/acme/sync': () =>
@@ -251,6 +284,35 @@ describe('MarketplacesPage', () => {
     expect(patch?.body).toMatchObject({ branch: '', ref: '' })
   })
 
+  it('prefills the recorded expiry in the Edit sheet and sends the changed value', async () => {
+    mount({
+      'GET /api/marketplaces': () =>
+        json([
+          {
+            ...MP,
+            has_token: true,
+            token_env: 'AGNES_MARKETPLACE_ACME_TOKEN',
+            token_set_by: 'ops@example.com',
+            token_set_at: '2026-10-01T10:00:00+00:00',
+            token_expires_at: '2026-10-14T00:00:00+00:00',
+            token_expires_in_days: 3,
+            token_expiry_status: 'expiring',
+          },
+        ]),
+      'PATCH /api/marketplaces/acme': () => json(MP),
+    })
+    await screen.findByText('Acme Marketplace')
+    await userEvent.click(within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Edit' }))
+    const expiry = screen.getByLabelText('Token expires on')
+    expect(expiry).toHaveValue('2026-10-14')
+    await userEvent.clear(expiry)
+    await userEvent.type(expiry, '2027-10-01')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByText('Marketplace updated')
+    const patch = calls.find((c) => c.method === 'PATCH' && c.path === '/api/marketplaces/acme')
+    expect(patch?.body).toMatchObject({ token_expires_at: '2027-10-01' })
+  })
+
   it('shows the next scheduled run under the Edit schedule field', async () => {
     mount()
     await screen.findByText('Acme Marketplace')
@@ -301,5 +363,97 @@ describe('MarketplacesPage', () => {
     await screen.findByText('my-plugin')
     expect(screen.getByRole('dialog', { name: 'Disable plugin?' })).not.toHaveClass('is-open')
     expect(calls.some((c) => c.method === 'POST' && c.path.includes('/plugins/'))).toBe(false)
+  })
+
+  it('warns about plugins granted to no group and drops the warning once granted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () => json([]),
+    })
+    const note = await screen.findByText('1 plugin granted to no group')
+    expect(note.closest('#mp-ungranted-note')).not.toBeNull()
+    expect(screen.getByRole('link', { name: 'Grant it to a group' })).toHaveAttribute(
+      'href',
+      '/admin/access?kind=marketplace_plugin',
+    )
+    expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true)
+  })
+
+  it('shows no warning when every plugin is granted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () =>
+        json([
+          {
+            id: 'g1',
+            group_id: 'grp',
+            group_name: 'Everyone',
+            resource_type: 'marketplace_plugin',
+            resource_id: 'acme/my-plugin',
+            requirement: 'available',
+          },
+        ]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+  })
+
+  it('does not count admin-disabled plugins as ungranted', async () => {
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([{ ...PLUGIN, admin_disabled: true }]),
+      'GET /api/admin/grants': () => json([]),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+  })
+
+  it('refetches plugin grants after a disable that revokes them, so a re-enabled plugin is flagged', async () => {
+    let grantsRevoked = false
+    mount({
+      'GET /api/marketplaces/acme/plugins': () => json([PLUGIN]),
+      'GET /api/admin/grants': () =>
+        json(
+          grantsRevoked
+            ? []
+            : [
+                {
+                  id: 'g1',
+                  group_id: 'grp',
+                  group_name: 'Everyone',
+                  resource_type: 'marketplace_plugin',
+                  resource_id: 'acme/my-plugin',
+                  requirement: 'available',
+                },
+              ],
+        ),
+      'POST /api/marketplaces/acme/plugins/my-plugin/disable': () => {
+        grantsRevoked = true
+        return json({
+          admin_disabled: true,
+          marketplace_id: 'acme',
+          plugin_name: 'my-plugin',
+          revoked_grants: 1,
+        })
+      },
+      'POST /api/marketplaces/acme/plugins/my-plugin/enable': () =>
+        json({ admin_disabled: false, marketplace_id: 'acme', plugin_name: 'my-plugin' }),
+    })
+    await screen.findByText('Acme Marketplace')
+    await vi.waitFor(() => expect(calls.some((c) => c.path === '/api/admin/grants')).toBe(true))
+    expect(screen.queryByText(/granted to no group/)).toBeNull()
+    const grantReads = () => calls.filter((c) => c.path === '/api/admin/grants').length
+    const before = grantReads()
+    await userEvent.click(
+      within(rowOf('Acme Marketplace')).getByRole('button', { name: 'Details' }),
+    )
+    await screen.findByText('my-plugin')
+    await userEvent.click(screen.getByRole('radio', { name: 'Off' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Disable plugin?' })
+    await userEvent.click(within(dialog).getByRole('checkbox'))
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Disable plugin' }))
+    await screen.findByText('Disabled my-plugin — revoked 1 grant')
+    await vi.waitFor(() => expect(grantReads()).toBeGreaterThan(before))
   })
 })

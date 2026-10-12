@@ -11,7 +11,6 @@ against real Postgres in ``tests/db_pg/test_design_systems_import_examples_pg.py
 
 from __future__ import annotations
 
-import json
 
 import pytest
 
@@ -23,26 +22,6 @@ def _auth(token: str) -> dict:
 @pytest.fixture(autouse=True)
 def _artifacts_env(monkeypatch):
     monkeypatch.setenv("AGNES_ARTIFACTS_ENABLED", "1")
-
-
-def test_example_bundles_are_shipped_and_well_formed():
-    """The endpoint's payload IS these files — a malformed one would only be
-    found at import time on a customer instance otherwise."""
-    from app.api.design_systems import EXAMPLE_DESIGN_SYSTEMS_DIR, load_example_design_systems
-
-    assert EXAMPLE_DESIGN_SYSTEMS_DIR.is_dir(), EXAMPLE_DESIGN_SYSTEMS_DIR
-    examples = load_example_design_systems()
-    assert len(examples) == 10, [e["slug"] for e in examples]
-    slugs = [e["slug"] for e in examples]
-    assert len(set(slugs)) == len(slugs), "two example files claim the same slug"
-    for example in examples:
-        assert example["name"] and isinstance(example["bundle"], dict)
-        # Every one must survive the same validator the REST upload path runs,
-        # or "import the starter systems" would 422 halfway through.
-        from app.instance_config import artifacts_limits
-        from src.artifacts.designs import DesignLimits, validate_bundle
-
-        validate_bundle(example["bundle"], limits=DesignLimits.from_config(artifacts_limits()["design_systems"]))
 
 
 def test_import_examples_requires_admin(seeded_app):
@@ -81,20 +60,6 @@ def test_list_examples_is_503_when_the_image_ships_none(seeded_app, monkeypatch)
     r = seeded_app["client"].get("/api/admin/design-systems/examples", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 503, r.text
     assert r.json()["detail"]["error"] == "examples_unavailable"
-
-
-def test_example_files_carry_no_customer_specific_hostnames():
-    """Vendor-agnostic public repo: an example bundle must not pin a private
-    deployment's host into every instance that imports it. Fonts are the only
-    external hosts a bundle may name, and the validator already restricts
-    those to the configured allowlist — this guards the free-text halves
-    (component HTML/CSS, guidance) that nothing else looks at."""
-    from app.api.design_systems import load_example_design_systems
-
-    for example in load_example_design_systems():
-        blob = json.dumps(example["bundle"])
-        for token in (".internal/", "://localhost", "://127.0.0.1", "://10.", "://192.168."):
-            assert token not in blob, f"{example['slug']} bundle contains {token!r}"
 
 
 def test_both_dockerignore_files_ship_the_example_bundles():

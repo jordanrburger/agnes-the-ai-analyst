@@ -22,6 +22,7 @@ import logging
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
+from urllib.parse import quote
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -48,6 +49,7 @@ from src.repositories import (
     users_repo,
 )
 from app.auth.dependencies import _get_db, get_current_user
+from app.chat.session_principal_guard import refuse_principal_read
 from app.resource_types import ResourceType
 from app.services.journey import mark_journey
 from app.utils import get_marketplace_cache_dir, get_marketplaces_dir
@@ -55,11 +57,14 @@ from src.marketplace import BUILTIN_MARKETPLACE_SLUG, is_safe_plugin_name
 from src.marketplace_filter import (
     _contained_plugin_dir,
     _resolve_raw,
+    curated_prefixed_name,
     everyone_required_plugin_keys,
     is_unserved_path,
     required_plugin_keys,
     resolve_allowed_plugins,
     resolve_manifest_name,
+    served_store_installs,
+    store_prefixed_name,
 )
 from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
@@ -178,6 +183,11 @@ class CategoryEntry(BaseModel):
 
 class CategoriesResponse(BaseModel):
     items: List[CategoryEntry]
+
+
+class MarketplaceFormatGuide(BaseModel):
+    title: str
+    markdown: str
 
 
 class InnerItemSummary(BaseModel):
@@ -317,6 +327,7 @@ class PluginDetailResponse(BaseModel):
     entity_id: Optional[str] = None  # flea only
     plugin_name: str
     manifest_name: str
+    prefixed_name: Optional[str] = None
     # Trust axis — the same two stored fields `MarketplaceItem` (the listing
     # row) already carries, so a detail page can spell the one trust
     # vocabulary (`macros/_trustmark.html`) instead of the retired
@@ -1290,6 +1301,33 @@ async def list_items(
     )
 
 
+_FORMAT_GUIDE_TITLE = "Curated Marketplace format guide"
+_FORMAT_GUIDE_UNAVAILABLE = "The source markdown file is missing from this deployment."
+
+
+def _split_title(markdown: str) -> tuple[str, str]:
+    lines = markdown.splitlines()
+    for index, line in enumerate(lines):
+        if not line.strip():
+            continue
+        if line.startswith("# "):
+            return line[2:].strip(), "\n".join(lines[index + 1 :]).lstrip("\n")
+        break
+    return _FORMAT_GUIDE_TITLE, markdown
+
+
+@router.get("/format-guide", response_model=MarketplaceFormatGuide)
+async def format_guide(user: dict = Depends(get_current_user)) -> MarketplaceFormatGuide:
+    """The Curated Marketplace authoring guide as Markdown, its first heading split off as the title."""
+    md_path = Path(__file__).resolve().parent.parent.parent / "docs" / "curated-marketplace-format.md"
+    try:
+        md_text = md_path.read_text(encoding="utf-8")
+    except OSError:
+        return MarketplaceFormatGuide(title=_FORMAT_GUIDE_TITLE, markdown=_FORMAT_GUIDE_UNAVAILABLE)
+    title, body = _split_title(md_text)
+    return MarketplaceFormatGuide(title=title, markdown=body)
+
+
 # ---------------------------------------------------------------------------
 # GET /api/marketplace/categories
 # ---------------------------------------------------------------------------
@@ -1896,6 +1934,7 @@ def curated_detail_payload(
         marketplace_name=meta["name"],
         plugin_name=plugin_name,
         manifest_name=(raw.get("name") if isinstance(raw, dict) else None) or plugin_name,
+        prefixed_name=curated_prefixed_name(marketplace_id, plugin_name) if (marketplace_id, plugin_name) in subs else None,
         description=plugin_row.get("description"),
         version=plugin_row.get("version"),
         category=plugin_row.get("category"),
@@ -1986,6 +2025,7 @@ async def flea_detail(
     # through the marketplace JSON feed even though it's quarantined
     # and excluded from the public listing.
     _enforce_visibility(entity, user, conn)
+    refuse_principal_read(user)
 
     plugin_root = Path(get_store_dir()) / entity_id / "plugin"
 
@@ -2034,6 +2074,9 @@ async def flea_detail(
     is_installed = user_store_installs_repo().is_installed(
         user["id"],
         entity_id,
+    )
+    served_as_plugin = entity["type"] == "plugin" and any(
+        row["id"] == entity_id for row in served_store_installs(conn, user["id"])
     )
 
     from app.api.store import entity_cover_url
@@ -2100,6 +2143,7 @@ async def flea_detail(
         entity_id=entity_id,
         plugin_name=_flea_display_name,
         manifest_name=invocation,
+        prefixed_name=store_prefixed_name(entity_id) if served_as_plugin else None,
         # v49 phase-2: surface the user-friendly title + short description
         # via the existing curated-side fields. JS heroTitle chain already
         # prefers `display_name`, and the hero-tagline element already
@@ -3069,8 +3113,10 @@ def _doc_disposition(filename: str) -> dict:
     open, programmatic fetch, curl, …). Filename is the basename so the
     browser save dialog shows something readable.
     """
-    safe = Path(filename).name or "download"
-    return {"Content-Disposition": f'attachment; filename="{safe}"'}
+    safe = Path(filename).name.replace("\r", "").replace("\n", "").replace('"', "") or "download"
+    quoted = quote(safe)
+    disposition = f'attachment; filename="{safe}"' if quoted == safe else f"attachment; filename*=utf-8''{quoted}"
+    return {"Content-Disposition": disposition}
 
 
 # Mapping from validated image extension to the Content-Type we serve.

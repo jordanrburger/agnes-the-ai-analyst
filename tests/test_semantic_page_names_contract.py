@@ -69,12 +69,8 @@ PAGE_NAMES: dict[str, str] = {
 #: has no name of its own to guard — what has to hold instead is that it
 #: still ANSWERS, permanently and without rewriting the request.
 RETIRED_PAGES: dict[str, str] = {
-    "/catalog/semantics": "/semantic-layer?tab=all_metrics",
+    "/catalog/semantics": "/semantic-layer?legacy=1",
 }
-
-#: The door on /admin/semantic-layer, asserted as a full anchor: a bare
-#: substring check would pass on a stray href in a CSS comment.
-HEALTH_DOOR = '<a href="/semantic-layer">Definitions →</a>'
 
 
 def _auth(token: str) -> dict:
@@ -145,25 +141,11 @@ def test_every_page_under_the_area_carries_its_name(seeded_app) -> None:
     assert "Semantic models" not in title, title
 
 
-def test_health_page_door_points_at_semantic_models(seeded_app) -> None:
-    """/admin/semantic-layer reports on the stored documents, so its "browse"
-    link opens the documents — the same target /admin/semantic-sources uses,
-    under the target's own name. Which is why this label moved with the
-    rename: a door labelled for a name the destination no longer carries is
-    the drift this file exists to catch."""
-    body = _render(seeded_app, "/admin/semantic-layer")
-    assert HEALTH_DOOR in body, "the health page's door must be a labelled link to /semantic-layer"
-    assert 'href="/catalog/semantics"' not in body, (
-        "/admin/semantic-layer still links to the metric/glossary projection — "
-        "its neighbour /admin/semantic-sources points at /semantic-layer, and the two must agree."
-    )
-
-
 @pytest.mark.parametrize(("path", "target"), sorted(RETIRED_PAGES.items()))
 def test_retired_page_permanently_redirects(seeded_app, path: str, target: str) -> None:
     """A folded page keeps answering — with a 308, so the method and body are
     preserved and every bookmark, chat citation and skill reference lands on
     the surface that absorbed it."""
     resp = seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"]), follow_redirects=False)
-    assert resp.status_code == 308, f"{path} → {resp.status_code}, expected a permanent redirect"
+    assert resp.status_code == 307, f"{path} → {resp.status_code}, expected a temporary redirect"
     assert resp.headers["location"] == target

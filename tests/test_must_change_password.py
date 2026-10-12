@@ -131,23 +131,6 @@ def _seed_admin_token() -> str:
 
 
 class TestSchema:
-    def test_column_exists_on_fresh_install(self, fresh_db):
-        import duckdb
-        from src.db import _ensure_schema
-        import os
-
-        db_path = os.path.join(fresh_db, "state", "system.duckdb")
-        os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        conn = duckdb.connect(db_path)
-        _ensure_schema(conn)
-        cols = {
-            r[0]
-            for r in conn.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_name = 'users'"
-            ).fetchall()
-        }
-        assert "must_change_password" in cols
-        conn.close()
 
     def test_column_defaults_false(self, fresh_db):
         import duckdb

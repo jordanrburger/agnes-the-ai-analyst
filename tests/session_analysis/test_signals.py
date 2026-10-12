@@ -59,5 +59,5 @@ def test_long_subjects_are_truncated():
 
 
 def test_to_dict_is_json_shaped():
-    ref = KnowledgeSignalRef("agent_discovered", "where bench is recorded", (4, 5))
-    assert ref.to_dict() == {"kind": "agent_discovered", "subject": "where bench is recorded", "turn_ids": [4, 5]}
+    ref = KnowledgeSignalRef("source_gap", "where bench is recorded", (4, 5))
+    assert ref.to_dict() == {"kind": "source_gap", "subject": "where bench is recorded", "turn_ids": [4, 5]}

@@ -1,169 +1,16 @@
-"""SQLAlchemy models for the knowledge cluster:
-knowledge_items, knowledge_contradictions, knowledge_item_relations,
-verification_evidence, knowledge_votes, knowledge_item_user_dismissed,
-memory_domains, knowledge_item_domains, memory_domain_suggestions.
-
-Mirrors src/db.py:126-246 (core knowledge cluster) and src/db.py:585-644
-(v49+ Memory Domains: first-class domain entities, M:N bridge to
-knowledge_items, and the v55 admin suggestion queue).
+"""SQLAlchemy models for memory domains and the authoring suggestion queues:
+memory_domains, memory_domain_suggestions, authoring_suggestions.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import (
-    Boolean,
-    DateTime,
-    Double,
-    ForeignKey,
-    Index,
-    Integer,
-    PrimaryKeyConstraint,
-    String,
-    Text,
-    UniqueConstraint,
-    text,
-)
-from sqlalchemy import text as sa_text
+from sqlalchemy import DateTime, Index, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
-
-
-class KnowledgeItem(Base):
-    __tablename__ = "knowledge_items"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    title: Mapped[str] = mapped_column(String, nullable=False)
-    content: Mapped[str | None] = mapped_column(Text, nullable=True)
-    category: Mapped[str | None] = mapped_column(String, nullable=True)
-    tags: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    status: Mapped[str] = mapped_column(String, server_default=text("'pending'"), nullable=False)
-    contributors: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    source_user: Mapped[str | None] = mapped_column(String, nullable=True)
-    audience: Mapped[str | None] = mapped_column(String, nullable=True)
-    confidence: Mapped[float | None] = mapped_column(Double, nullable=True)
-    domain: Mapped[str | None] = mapped_column(String, nullable=True)
-    entities: Mapped[list | None] = mapped_column(JSONB, nullable=True)
-    source_type: Mapped[str] = mapped_column(String, server_default=text("'claude_local_md'"), nullable=False)
-    source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    valid_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    valid_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    supersedes: Mapped[str | None] = mapped_column(String, nullable=True)
-    sensitivity: Mapped[str] = mapped_column(String, server_default=text("'internal'"), nullable=False)
-    is_personal: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=text("CURRENT_TIMESTAMP"),
-    )
-    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    # v50+ Required-onboarding flag (matches the Required column on Memory
-    # Domains / Data Packages — same semantics across all three). Nullable
-    # because legacy DuckDB rows predate the column and don't carry a value.
-    is_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
-
-    __table_args__ = (
-        Index("idx_knowledge_items_status", "status"),
-        Index("idx_knowledge_items_category", "category"),
-        Index("idx_knowledge_items_domain", "domain"),
-        Index("idx_knowledge_items_source_user", "source_user"),
-    )
-
-
-class KnowledgeContradiction(Base):
-    __tablename__ = "knowledge_contradictions"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    item_a_id: Mapped[str] = mapped_column(String, nullable=False)
-    item_b_id: Mapped[str] = mapped_column(String, nullable=False)
-    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
-    severity: Mapped[str | None] = mapped_column(String, nullable=True)
-    suggested_resolution: Mapped[str | None] = mapped_column(Text, nullable=True)
-    resolved: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
-    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    resolution: Mapped[str | None] = mapped_column(String, nullable=True)
-    detected_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=text("CURRENT_TIMESTAMP"),
-    )
-
-
-class KnowledgeItemRelation(Base):
-    __tablename__ = "knowledge_item_relations"
-
-    item_a_id: Mapped[str] = mapped_column(String, nullable=False)
-    item_b_id: Mapped[str] = mapped_column(String, nullable=False)
-    relation_type: Mapped[str] = mapped_column(String, nullable=False)
-    score: Mapped[float | None] = mapped_column(Double, nullable=True)
-    resolved: Mapped[bool] = mapped_column(Boolean, server_default=text("FALSE"), nullable=False)
-    resolved_by: Mapped[str | None] = mapped_column(String, nullable=True)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    resolution: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=text("CURRENT_TIMESTAMP"),
-    )
-
-    __table_args__ = (
-        PrimaryKeyConstraint("item_a_id", "item_b_id", "relation_type"),
-        Index("idx_knowledge_item_relations_resolved", "resolved"),
-    )
-
-
-class VerificationEvidence(Base):
-    __tablename__ = "verification_evidence"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    item_id: Mapped[str] = mapped_column(String, nullable=False)
-    source_user: Mapped[str | None] = mapped_column(String, nullable=True)
-    source_ref: Mapped[str | None] = mapped_column(String, nullable=True)
-    detection_type: Mapped[str | None] = mapped_column(String, nullable=True)
-    user_quote: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=text("CURRENT_TIMESTAMP"),
-    )
-
-    __table_args__ = (Index("idx_verification_evidence_item", "item_id"),)
-
-
-class KnowledgeVote(Base):
-    __tablename__ = "knowledge_votes"
-
-    item_id: Mapped[str] = mapped_column(String, nullable=False)
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    vote: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    voted_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=text("CURRENT_TIMESTAMP"),
-    )
-
-    __table_args__ = (PrimaryKeyConstraint("item_id", "user_id"),)
-
-
-class KnowledgeItemUserDismissed(Base):
-    __tablename__ = "knowledge_item_user_dismissed"
-
-    user_id: Mapped[str] = mapped_column(String, nullable=False)
-    item_id: Mapped[str] = mapped_column(String, nullable=False)
-    dismissed_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=text("CURRENT_TIMESTAMP"),
-    )
-
-    __table_args__ = (
-        PrimaryKeyConstraint("user_id", "item_id"),
-        Index("idx_knowledge_item_user_dismissed_user", "user_id"),
-    )
 
 
 class MemoryDomain(Base):
@@ -205,41 +52,6 @@ class MemoryDomain(Base):
         DateTime(timezone=True),
         server_default=text("CURRENT_TIMESTAMP"),
         nullable=False,
-    )
-
-
-class KnowledgeItemDomain(Base):
-    """M:N bridge between ``knowledge_items`` and ``memory_domains``.
-
-    The DuckDB DDL declares both ``REFERENCES knowledge_items(id)`` and
-    ``REFERENCES memory_domains(id)`` but no ``ON DELETE`` clause.
-    Mirroring the data_packages_tables precedent (Task 1A.1), we
-    declare the FK with ``ON DELETE CASCADE`` on the *owning-side*
-    parent (``memory_domains``) so a hard DELETE doesn't leave orphans,
-    and omit the FK on ``item_id`` — repository code clears the
-    junction explicitly when an item is removed, matching the
-    asymmetric pattern in ``DataPackageTable`` (FK on ``package_id``,
-    bare ``table_id``).
-    """
-
-    __tablename__ = "knowledge_item_domains"
-
-    item_id: Mapped[str] = mapped_column(String, nullable=False)
-    domain_id: Mapped[str] = mapped_column(
-        String,
-        ForeignKey("memory_domains.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    added_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=text("CURRENT_TIMESTAMP"),
-        nullable=False,
-    )
-    added_by: Mapped[str | None] = mapped_column(String, nullable=True)
-
-    __table_args__ = (
-        PrimaryKeyConstraint("item_id", "domain_id"),
-        Index("idx_knowledge_item_domains_domain", "domain_id"),
     )
 
 
@@ -305,59 +117,3 @@ class AuthoringSuggestion(Base):
     created_resource_id: Mapped[str | None] = mapped_column(String, nullable=True)
 
     __table_args__ = (Index("idx_authoring_suggestions_status", "status"),)
-
-
-class MemoryMiningConsent(Base):
-    """v78 per-user opt-IN to having one's session transcripts mined into
-    shared corporate memory (privacy gate). Mirrors ``src/db.py``
-    ``memory_mining_consent``."""
-
-    __tablename__ = "memory_mining_consent"
-
-    user_email: Mapped[str] = mapped_column(String, primary_key=True)
-    opted_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    opted_out_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        server_default=text("CURRENT_TIMESTAMP"),
-        nullable=False,
-    )
-
-
-class KnowledgeItemFollowUp(Base):
-    """A follow-up prompt a knowledge item offers under a chat answer that
-    cites one of its ``applies_to`` refs (spec 2026-09-16 §2.1).
-
-    PG-ONLY under the A3 ratchet — a separate table rather than a JSON
-    column on the frozen ``knowledge_items`` pair. Every ``server_default``
-    mirrors ``migrations/versions/0123_knowledge_item_follow_ups.py`` exactly
-    (the round-trip test diffs them).
-    """
-
-    __tablename__ = "knowledge_item_follow_ups"
-
-    id: Mapped[str] = mapped_column(String, primary_key=True)
-    item_id: Mapped[str] = mapped_column(String, ForeignKey("knowledge_items.id", ondelete="CASCADE"), nullable=False)
-    position: Mapped[int] = mapped_column(Integer, nullable=False)
-    # The attribute is named after the column, so from here on `text` is this
-    # column, not sqlalchemy.text — the defaults below use the `sa_text` alias.
-    text: Mapped[str] = mapped_column(Text, nullable=False)
-    #: Typed refs (``table:<id>`` …) — the ``sources`` block vocabulary.
-    applies_to: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=sa_text("'[]'::jsonb"))
-    #: ``authored`` | ``mined``.
-    source: Mapped[str] = mapped_column(String, nullable=False, server_default=sa_text("'authored'"))
-    #: Mined rows: ``{"users": n, "count": n, "window_days": n, "min_distinct_users": n, "last_seen": iso}``.
-    evidence: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa_text("CURRENT_TIMESTAMP")
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, server_default=sa_text("CURRENT_TIMESTAMP")
-    )
-
-    __table_args__ = (
-        UniqueConstraint("item_id", "position", name="uq_knowledge_item_follow_ups_item_position"),
-        Index("idx_knowledge_item_follow_ups_item", "item_id"),
-        Index("ix_knowledge_item_follow_ups_applies_to", "applies_to", postgresql_using="gin"),
-    )

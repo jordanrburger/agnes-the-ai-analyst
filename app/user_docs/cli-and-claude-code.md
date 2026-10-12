@@ -59,7 +59,19 @@ agnes onboard --server-url {{ server_url }} --workspace .
 downloads your data, installs your marketplace plugins and checks everything
 works. It's safe to run again if something was interrupted. On a machine with
 no browser, use `agnes auth login --no-browser` to get a link you can open
-somewhere else.
+somewhere else. The sign-in waits 180 seconds by default; if a first login on a
+new device needs longer, add `--login-timeout 600` (30 to 3600 seconds) to
+`agnes auth login` or `agnes onboard`.
+
+`agnes onboard` never prompts in the terminal when it runs without one or with
+`--json`; `--yes` does the same in a terminal and takes the default answer to
+every question. When a sign-in is needed, the browser flow still opens and waits
+up to `--login-timeout`. With `--no-browser` and no sign-in at all, it prints the
+link and waits for you to open it, also up to `--login-timeout`. If the saved
+sign-in has been rejected by the server, onboarding removes it and signs you in
+again the same way; with `--no-browser` it stops instead and the `auth` step is
+reported as failed.
+`agnes onboard --telemetry` also turns on session telemetry after sign-in.
 
 Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
 and tools only load in a new session.
@@ -137,6 +149,11 @@ profile:
 ```bash
 curl -fsSL {{ server_url }}/cli/install.sh | AGNES_PROFILE=acme bash
 ```
+
+The installer never re-points a profile that already belongs to another
+server. If the profile it would write to points elsewhere, it leaves that
+configuration as it is and prints the command to install into a second
+profile instead. A configuration it cannot read is also left untouched.
 
 `agnes profile remove acme` signs the profile out on its server and deletes its
 CLI state; the workspace folder stays on disk.
@@ -224,6 +241,58 @@ A single total, such as a count, doesn't need a snapshot. Just run it
 server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
 Very expensive remote queries are stopped by a cost limit. If you hit it,
 narrow the `--where` or switch to a snapshot.
+
+A query that runs on BigQuery is refused with `bq_sql_read_differently` when
+BigQuery would read one of its strings or comments differently than
+{{ brand }}'s access checks do. The usual causes are a backslash inside a
+quoted string, a `#` comment, or a `/* */` comment nested in another. Remove
+the backslash, use `--` for comments, and don't nest comments or put quote
+and comment marks inside one another. The same applies to
+`agnes snapshot create --from-query`.
+
+### CLAUDE.local.md upload limit
+
+`agnes push` skips a `CLAUDE.local.md` file over the server's size limit
+with a warning, including in quiet mode; session uploads continue. The
+default is 1 MiB. An admin can change the **CLAUDE.local.md upload limit** in
+[Server configuration](/admin/server-config) without restarting. Reduce the
+file or agree a larger limit with your admin; the last accepted notes stay
+on the server until a smaller file is uploaded.
+
+The CLI checks the file's original size before redacting tokens, so an
+oversized file is skipped even if redaction would make it smaller. If the
+server's current limit cannot be read, the CLI uses 1 MiB for that run;
+after the server recovers, run `agnes push` again to use its current limit.
+`agnes push --dry-run` reports the same size-based skip before uploading.
+
+### When a query is refused
+
+Before a query runs on the server (in the chat, through the connector, or
+with `agnes query` when it runs server-side), {{ brand }} reads it to check
+every table and function it uses against your access. A query it cannot
+check is refused, and the message says why. What to do instead:
+
+- **`PIVOT` or `UNPIVOT` statements** can't be checked. Rewrite the pivot as
+  an aggregate with one `CASE WHEN` per column and a `GROUP BY`, for example
+  `SUM(CASE WHEN month = 1 THEN amount END) AS jan … GROUP BY customer`.
+- **Queries that run too long** stop with a timeout error. Server queries
+  have a default execution limit of 600 seconds; an admin can change it in
+  [Server configuration](/admin/server-config) without restarting. Remote
+  sources may apply a shorter limit. Preparing the query is outside this
+  execution limit. Narrow the data or split the work
+  before retrying.
+- **Very long statements** (over the inspection limit, 256 KiB unless an
+  admin changed it) are refused. Split the work into several smaller
+  queries.
+- **Functions that aren't on the allowlist** are refused. Query the
+  registered tables by name. Functions that read files, change settings or
+  inspect the database engine aren't available.
+- **File paths** such as `'data/export.parquet'` are refused. Ask an admin
+  to register the data as a table, then query it by name.
+- **Catalog listings** (`information_schema`, `SHOW TABLES` in any form) are
+  refused. Use `agnes catalog` to see what you can query and `agnes schema
+  <table>` for its columns. In the chat or a connected tool, ask for the
+  catalog instead.
 
 **Use the official metric definitions.** Before calculating a business
 metric, look it up with `agnes catalog --metrics` and use its SQL. Don't

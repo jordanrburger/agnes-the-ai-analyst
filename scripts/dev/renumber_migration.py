@@ -1,0 +1,273 @@
+"""Put this branch's Alembic revisions back on top of the base branch's head.
+
+Run it after merging the base branch when migrations/HEAD conflicts, and after
+`alembic revision` to record a new revision. A revision the base branch already
+has is never touched. Every other revision is re-parented onto the base head
+and renumbered after the base's highest number, together with its
+migrations/shipped/ marker, the references to it in files this branch changed,
+and migrations/HEAD; the result must have a single head.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import re
+import subprocess
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+VERSIONS_DIR = "migrations/versions"
+SHIPPED_DIR = "migrations/shipped"
+HEAD_FILE = "migrations/HEAD"
+NUMBER_PREFIX = re.compile(r"^(\d+)_")
+
+
+class RenumberError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Revision:
+    revision: str
+    parents: tuple[str, ...]
+    path: str
+
+
+@dataclass(frozen=True)
+class Move:
+    old: Revision
+    new_id: str
+    new_parent: str
+
+
+def _git(repo: Path, *args: str) -> str:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise RenumberError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def _assigned_values(source: str) -> dict[str, ast.expr]:
+    values: dict[str, ast.expr] = {}
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+            values[node.target.id] = node.value
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            values[node.targets[0].id] = node.value
+    return values
+
+
+def parse_revision(source: str, path: str) -> Revision | None:
+    values = _assigned_values(source)
+    if "revision" not in values:
+        return None
+    down = ast.literal_eval(values["down_revision"]) if "down_revision" in values else None
+    parents = () if down is None else (down,) if isinstance(down, str) else tuple(down)
+    return Revision(revision=ast.literal_eval(values["revision"]), parents=parents, path=path)
+
+
+def _is_revision_file(path: str) -> bool:
+    return path.endswith(".py") and not path.endswith("/__init__.py")
+
+
+def base_revisions(repo: Path, base: str) -> dict[str, Revision]:
+    names = _git(repo, "ls-tree", "--name-only", f"{base}:{VERSIONS_DIR}").split()
+    paths = [f"{VERSIONS_DIR}/{name}" for name in names if _is_revision_file(f"{VERSIONS_DIR}/{name}")]
+    batch = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input="".join(f"{base}:{path}\n" for path in paths).encode(),
+        capture_output=True,
+        check=True,
+    ).stdout
+    revisions: dict[str, Revision] = {}
+    offset = 0
+    for path in paths:
+        header_end = batch.index(b"\n", offset)
+        size = int(batch[offset:header_end].split()[2])
+        source = batch[header_end + 1 : header_end + 1 + size].decode("utf-8")
+        offset = header_end + 2 + size
+        if parsed := parse_revision(source, path):
+            revisions[parsed.revision] = parsed
+    return revisions
+
+
+def working_revisions(repo: Path) -> dict[str, Revision]:
+    revisions: dict[str, Revision] = {}
+    for file in sorted((repo / VERSIONS_DIR).glob("*.py")):
+        path = file.relative_to(repo).as_posix()
+        if _is_revision_file(path) and (parsed := parse_revision(file.read_text(encoding="utf-8"), path)):
+            revisions[parsed.revision] = parsed
+    return revisions
+
+
+def single_head(revisions: dict[str, Revision], where: str) -> str:
+    referenced = {parent for rev in revisions.values() for parent in rev.parents}
+    heads = sorted(set(revisions) - referenced)
+    if len(heads) != 1:
+        raise RenumberError(f"expected one head on {where}, found {heads}")
+    return heads[0]
+
+
+def _number(revision_id: str) -> int:
+    match = NUMBER_PREFIX.match(revision_id)
+    return int(match.group(1)) if match else 0
+
+
+def own_chain(base: dict[str, Revision], working: dict[str, Revision]) -> list[Revision]:
+    own = {rid: rev for rid, rev in working.items() if rid not in base}
+    roots = [rev for rev in own.values() if not any(parent in own for parent in rev.parents)]
+    chain = roots[:1] if len(roots) == 1 else []
+    while chain and len(chain) < len(own):
+        children = [rev for rev in own.values() if chain[-1].revision in rev.parents]
+        if len(children) != 1:
+            break
+        chain.append(children[0])
+    if len(chain) != len(own) or any(len(rev.parents) != 1 for rev in chain):
+        raise RenumberError(
+            f"this branch's own revisions {sorted(own)} are not one linear chain; reconcile them by hand"
+        )
+    return chain
+
+
+def plan(base: dict[str, Revision], working: dict[str, Revision]) -> tuple[str, list[Move]]:
+    base_head = single_head(base, "the base branch")
+    next_number = max(_number(rid) for rid in base) + 1
+    moves: list[Move] = []
+    parent = base_head
+    for offset, rev in enumerate(own_chain(base, working)):
+        new_id = f"{next_number + offset:04d}_{NUMBER_PREFIX.sub('', rev.revision)}"
+        if new_id in base:
+            raise RenumberError(f"{new_id} already exists on the base branch")
+        moves.append(Move(old=rev, new_id=new_id, new_parent=parent))
+        parent = new_id
+    return base_head, moves
+
+
+def _replace_down_revision(source: str, new_parent: str) -> str:
+    value = _assigned_values(source)["down_revision"]
+    lines = source.splitlines(keepends=True)
+    start = sum(map(len, lines[: value.lineno - 1])) + value.col_offset
+    end = sum(map(len, lines[: (value.end_lineno or value.lineno) - 1])) + (value.end_col_offset or 0)
+    rewritten = source[:start] + json.dumps(new_parent) + source[end:]
+    return re.sub(r"^(Revises:[ \t]*).*$", lambda m: m.group(1) + new_parent, rewritten, count=1, flags=re.MULTILINE)
+
+
+def _changed_text_files(repo: Path, base: str) -> list[str]:
+    paths = _git(repo, "diff", "--name-only", base).split("\n")
+    paths += _git(repo, "ls-files", "--others", "--exclude-standard").split("\n")
+    return sorted({p for p in paths if p and (repo / p).is_file() and not p.startswith(SHIPPED_DIR)})
+
+
+def _rename_references(repo: Path, base: str, renames: dict[str, str]) -> list[str]:
+    pattern = re.compile(r"(?<!\w)(" + "|".join(map(re.escape, renames)) + r")(?!\w)")
+    touched = []
+    for path in _changed_text_files(repo, base):
+        try:
+            text = (repo / path).read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        updated = pattern.sub(lambda m: renames[m.group(1)], text)
+        if updated != text:
+            (repo / path).write_text(updated, encoding="utf-8")
+            touched.append(path)
+    return touched
+
+
+def _renamed_path(move: Move) -> str:
+    old_prefix = f"{_number(move.old.revision):04d}_"
+    stem = Path(move.old.path).stem
+    if not stem.startswith(old_prefix):
+        return move.old.path
+    return f"{VERSIONS_DIR}/{move.new_id[: len(old_prefix)]}{stem[len(old_prefix) :]}.py"
+
+
+def apply(repo: Path, base: str, moves: list[Move]) -> list[str]:
+    renames = {m.old.revision: m.new_id for m in moves if m.old.revision != m.new_id}
+    touched = []
+    for move in moves:
+        if move.old.parents[0] not in renames and move.old.parents != (move.new_parent,):
+            file = repo / move.old.path
+            file.write_text(_replace_down_revision(file.read_text(encoding="utf-8"), move.new_parent), "utf-8")
+            touched.append(move.old.path)
+    if renames:
+        touched += _rename_references(repo, base, renames)
+    path_moves = [(move.old.path, _renamed_path(move)) for move in moves if _renamed_path(move) != move.old.path]
+    for old_path, _ in path_moves:
+        (repo / old_path).rename(repo / f"{old_path}.renumbering")
+    for old_path, new_path in path_moves:
+        (repo / f"{old_path}.renumbering").rename(repo / new_path)
+        touched += [old_path, new_path]
+    new_ids = {move.new_id for move in moves}
+    for old_id in set(renames) - new_ids:
+        (repo / SHIPPED_DIR / old_id).unlink(missing_ok=True)
+        touched.append(f"{SHIPPED_DIR}/{old_id}")
+    for new_id in new_ids:
+        (repo / SHIPPED_DIR / new_id).touch()
+        touched.append(f"{SHIPPED_DIR}/{new_id}")
+    (repo / HEAD_FILE).write_text(moves[-1].new_id + "\n", encoding="utf-8")
+    touched.append(HEAD_FILE)
+    _git(repo, "add", "-A", "--", *sorted(set(touched)))
+    return sorted(set(touched))
+
+
+def verify(repo: Path, base: dict[str, Revision]) -> str:
+    from alembic.script import ScriptDirectory
+
+    working = working_revisions(repo)
+    missing = sorted(set(base) - set(working))
+    if missing:
+        raise RenumberError(f"revisions of the base branch disappeared: {missing}")
+    heads = ScriptDirectory(str(repo / "migrations")).get_heads()
+    if len(heads) != 1:
+        raise RenumberError(f"alembic still sees {len(heads)} heads: {heads}")
+    recorded = (repo / HEAD_FILE).read_text(encoding="utf-8").strip()
+    if recorded != heads[0]:
+        raise RenumberError(f"{HEAD_FILE} says {recorded!r} but alembic's head is {heads[0]!r}")
+    unmarked = sorted(rid for rid in working if not (repo / SHIPPED_DIR / rid).exists())
+    if unmarked:
+        raise RenumberError(f"revisions without a {SHIPPED_DIR}/ marker: {unmarked}")
+    return heads[0]
+
+
+def run(repo: Path, base: str, dry_run: bool) -> int:
+    base_revs = base_revisions(repo, base)
+    working = working_revisions(repo)
+    unmerged = sorted(set(base_revs) - set(working))
+    if unmerged:
+        raise RenumberError(f"merge {base} first; this tree lacks its revisions {unmerged}")
+    base_head, moves = plan(base_revs, working)
+    if not moves:
+        print(f"this branch adds no revision; {HEAD_FILE} is {base_head}")
+        if not dry_run:
+            (repo / HEAD_FILE).write_text(base_head + "\n", encoding="utf-8")
+            _git(repo, "add", "--", HEAD_FILE)
+        return 0
+    for move in moves:
+        print(f"{move.old.revision} on {', '.join(move.old.parents)} -> {move.new_id} on {move.new_parent}")
+    if dry_run:
+        return 0
+    for path in apply(repo, base, moves):
+        print(f"  staged {path}")
+    print(f"single head {verify(repo, base_revs)}; review the staged diff, then commit")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--base", default="origin/main", help="base branch ref (default: origin/main)")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan without changing any file")
+    parser.add_argument("--repo", type=Path, default=None, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    try:
+        repo = args.repo or Path(_git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        return run(repo, args.base, args.dry_run)
+    except (RenumberError, SyntaxError, ValueError, KeyError) as exc:
+        print(f"renumber-migration: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

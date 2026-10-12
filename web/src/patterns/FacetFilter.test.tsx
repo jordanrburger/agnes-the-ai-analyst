@@ -6,6 +6,8 @@ import {
   ExclusiveFacetFilter,
   FacetChips,
   FacetFilter,
+  FacetToggle,
+  FilterTabs,
   menuMaxHeight,
   submenuPosition,
   useFacetMenu,
@@ -26,7 +28,6 @@ const facets: Facet<Row>[] = [
   { key: 'empty', label: 'Never offered', values: () => [] },
 ]
 
-// Eleven owners — one past the point where a category grows a search field.
 const OWNERS = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kim']
 const manyRows = OWNERS.map((o) => ({ shared: 'Shared', cat: o }))
 
@@ -49,6 +50,14 @@ function Harness({ initial = {}, data = rows }: { initial?: FacetSelection; data
 }
 
 describe('FacetFilter', () => {
+  it('names the trigger by how many filters apply, never by a zero', () => {
+    const { unmount } = render(<Harness />)
+    expect(screen.queryByRole('button', { name: /\d/ })).toBeNull()
+    unmount()
+    render(<Harness initial={{ shared: ['Shared'], cat: ['Finance'] }} />)
+    expect(screen.getByRole('button', { name: /\b2\b/ })).toBeTruthy()
+  })
+
   it('keeps the menu out of the DOM until opened', () => {
     render(<Harness />)
     expect(screen.queryByRole('menu')).toBeNull()
@@ -138,14 +147,33 @@ describe('FacetFilter', () => {
     expect(btn.classList.contains('is-active')).toBe(false)
   })
 
-  it('gives a category of ten options no search field', () => {
-    render(<Harness data={manyRows.slice(0, 10)} />)
+  it('list-quick-filter: gives a category of six options no search field', () => {
+    render(<Harness data={manyRows.slice(0, 6)} />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
     expect(screen.queryByRole('searchbox', { name: 'Search Category options' })).toBeNull()
   })
 
-  it('searches the options of a category with more than ten, never the rows', () => {
+  it('list-quick-filter: gives a category of seven options a search field', () => {
+    render(<Harness data={manyRows.slice(0, 7)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    expect(screen.getByRole('searchbox', { name: 'Search Category options' })).toBeTruthy()
+  })
+
+  it('list-quick-filter: matches options ignoring accents and requiring every word', () => {
+    const accented = [...manyRows.slice(0, 6), { shared: 'Shared', cat: 'Zoë Novák' }]
+    render(<Harness data={accented} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    fireEvent.change(field, { target: { value: 'novak zoe' } })
+    expect(document.querySelectorAll('.fbar-menu__opt--miss')).toHaveLength(6)
+    fireEvent.change(field, { target: { value: 'novak ada' } })
+    expect(document.querySelectorAll('.fbar-menu__opt--miss')).toHaveLength(7)
+  })
+
+  it('searches the options of a category with more than six, never the rows', () => {
     render(<Harness data={manyRows} />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
@@ -219,6 +247,176 @@ describe('FacetFilter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.mouseDown(document.body)
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('FacetFilter — icon trigger', () => {
+  function IconHarness({ initial = {} }: { initial?: FacetSelection }) {
+    const [sel, setSel] = useState<FacetSelection>(initial)
+    return (
+      <FacetFilter
+        label="Filter the Inbox"
+        facets={facets}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+        trigger="icon"
+      />
+    )
+  }
+
+  it('is an icon named Filter that opens the same menu', () => {
+    render(<IconHarness />)
+    const button = screen.getByRole('button', { name: 'Filter' })
+    expect(button.textContent).toBe('')
+    fireEvent.click(button)
+    expect(screen.getByRole('menu', { name: 'Filter the Inbox' })).toBeTruthy()
+  })
+
+  it('says how many filters are applied', () => {
+    render(<IconHarness initial={{ shared: ['Shared'] }} />)
+    const button = screen.getByRole('button', { name: 'Filter, 1 applied' })
+    expect(button.className).toContain('is-active')
+  })
+})
+
+describe('FacetFilter — one facet', () => {
+  function OneFacet({ trigger }: { trigger: 'filter' | 'icon' | 'add' }) {
+    const [sel, setSel] = useState<FacetSelection>({})
+    return (
+      <FacetFilter
+        label="Filter data packages"
+        facets={[facets[0]!]}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+        trigger={trigger}
+      />
+    )
+  }
+
+  it.each(['filter', 'icon', 'add'] as const)(
+    "the %s trigger opens that facet's options directly, with no category step",
+    (trigger) => {
+      render(<OneFacet trigger={trigger} />)
+      const button = screen.getByRole('button', {
+        name: trigger === 'filter' ? /Filter/ : /Filter|Add filter/,
+      })
+      fireEvent.click(button)
+      expect(screen.getByRole('menu', { name: 'Filter data packages' }).className).toContain(
+        'fbar-menu--single',
+      )
+      expect(screen.getByText('Not shared')).toBeTruthy()
+      fireEvent.click(button)
+      expect(screen.queryByRole('menu')).toBeNull()
+    },
+  )
+})
+
+describe('FacetFilter — add trigger', () => {
+  function AddHarness({ initial = {} }: { initial?: FacetSelection }) {
+    const [sel, setSel] = useState<FacetSelection>(initial)
+    const menu = useFacetMenu()
+    return (
+      <>
+        <FacetChips
+          facets={facets}
+          selection={sel}
+          onChange={setSel}
+          onEdit={menu.openAt}
+          clearAll={false}
+        />
+        <FacetFilter
+          label="Filter data packages"
+          facets={facets}
+          rows={rows}
+          selection={sel}
+          onChange={setSel}
+          menu={menu}
+          trigger="add"
+        />
+      </>
+    )
+  }
+
+  it('reads "Add filter" with nothing applied and opens the same menu', () => {
+    render(<AddHarness />)
+    const add = screen.getByRole('button', { name: 'Add filter' })
+    expect(add.textContent).toContain('Add filter')
+    fireEvent.click(add)
+    expect(screen.getByRole('menu', { name: 'Filter data packages' })).toBeTruthy()
+  })
+
+  it('shrinks to an icon with no count once a filter is applied', () => {
+    render(<AddHarness initial={{ shared: ['Shared'] }} />)
+    const add = screen.getByRole('button', { name: 'Add filter' })
+    expect(add.textContent).toBe('')
+    expect(screen.queryByRole('button', { name: 'Filter' })).toBeNull()
+  })
+
+  it('leaves Clear all out when the chips ask for it', () => {
+    render(<AddHarness initial={{ shared: ['Shared'] }} />)
+    expect(screen.queryByRole('button', { name: 'Clear all' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /Clear Sharing filter/ }))
+    expect(screen.queryByRole('button', { name: /Edit filter/ })).toBeNull()
+  })
+})
+
+describe('FacetFilter — fixed vocabulary and single choice', () => {
+  type Doc = { state: string; age: string[] }
+  const docs: Doc[] = [
+    { state: 'Draft', age: ['Today', 'This week'] },
+    { state: 'Draft', age: ['This week'] },
+  ]
+  const fixed: Facet<Doc>[] = [
+    { key: 'state', label: 'Status', values: (d) => [d.state], options: ['Draft', 'Final'] },
+    {
+      key: 'age',
+      label: 'Edited',
+      values: (d) => d.age,
+      options: ['Today', 'This week', 'Older'],
+      single: true,
+    },
+  ]
+  function FixedHarness({ onChange }: { onChange?: (next: FacetSelection) => void }) {
+    const [sel, setSel] = useState<FacetSelection>({})
+    return (
+      <FacetFilter
+        label="Filter docs"
+        facets={fixed}
+        rows={docs}
+        selection={sel}
+        onChange={(next) => {
+          setSel(next)
+          onChange?.(next)
+        }}
+        counts
+      />
+    )
+  }
+
+  it('offers every fixed value, a zero one muted but still pickable', () => {
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Status/ }))
+    const final = screen.getByRole('checkbox', { name: /Final/ })
+    expect(final.closest('label')?.className).toContain('fbar-menu__opt--empty')
+    fireEvent.click(final)
+    expect(changes.at(-1)).toEqual({ state: ['Final'] })
+  })
+
+  it('keeps one value of a single-choice facet and clears it on a second click', () => {
+    const changes: FacetSelection[] = []
+    render(<FixedHarness onChange={(next) => changes.push(next)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Edited/ }))
+    expect(screen.getAllByRole('radio')).toHaveLength(3)
+    fireEvent.click(screen.getByRole('radio', { name: /Today/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /This week/ }))
+    expect(changes.at(-1)).toEqual({ age: ['This week'] })
+    fireEvent.click(screen.getByRole('radio', { name: /This week/ }))
+    expect(changes.at(-1)).toEqual({})
   })
 })
 
@@ -528,5 +726,147 @@ describe('ExclusiveFacetFilter — keyboard', () => {
     await user.tab()
     await user.keyboard('{ArrowRight}')
     expect(screen.getByTestId('value')).toHaveTextContent('open')
+  })
+})
+
+describe('FacetFilter options', () => {
+  it('shows how many rows carry each option when asked, in the facet order', () => {
+    const ordered: Facet<Row>[] = [
+      {
+        key: 'shared',
+        label: 'Sharing',
+        values: (r) => [r.shared],
+        order: ['Shared', 'Not shared'],
+      },
+    ]
+    render(
+      <FacetFilter
+        label="Filter"
+        facets={ordered}
+        rows={[...rows, { shared: 'Shared', cat: '' }]}
+        selection={{}}
+        onChange={() => undefined}
+        counts
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Shared2', 'Not shared1'])
+  })
+
+  it('counts each option under the other filters and drops the ones that cannot match', () => {
+    render(
+      <FacetFilter
+        label="Filter"
+        facets={facets}
+        rows={[
+          { shared: 'Shared', cat: 'Finance' },
+          { shared: 'Not shared', cat: 'Finance' },
+          { shared: 'Not shared', cat: 'Sales' },
+        ]}
+        selection={{ shared: ['Shared'] }}
+        onChange={() => undefined}
+        counts
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const labels = screen.getAllByRole('checkbox').map((c) => c.closest('label')?.textContent)
+    expect(labels).toEqual(['Finance1'])
+  })
+
+  it('moves focus into the menu when it opens and back to Filter when Escape closes it', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Sharing/ }))
+    await user.keyboard('{Escape}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Filter' }))
+  })
+})
+
+describe('FacetFilter pointer and keys', () => {
+  it('opens a category on mouse hover, and a click right after keeps it open', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    const sharing = screen.getByRole('button', { name: /^Sharing/ })
+    fireEvent.pointerEnter(sharing.closest('.fbar-cat') as Element, { pointerType: 'mouse' })
+    expect(sharing).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(sharing)
+    expect(sharing).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(sharing)
+    expect(sharing).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('moves between categories with the arrow keys and into the options with ArrowRight', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Sharing/ }))
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Category/ }))
+    await user.keyboard('{ArrowUp}{ArrowRight}')
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Not shared' }))
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getByRole('checkbox', { name: 'Shared' }))
+    await user.keyboard('{ArrowLeft}')
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /^Sharing/ }))
+  })
+})
+
+describe('FacetFilter search field keys', () => {
+  it('leaves the arrow keys to the caret inside a category search, and ArrowDown reaches the options', async () => {
+    const user = userEvent.setup()
+    render(<Harness data={manyRows} />)
+    await user.click(screen.getByRole('button', { name: 'Filter' }))
+    await user.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    await user.click(field)
+    await user.type(field, 'a{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(document.activeElement).toBe(field)
+    await user.keyboard('{ArrowDown}')
+    expect(document.activeElement).toBe(screen.getAllByRole('checkbox')[0])
+  })
+})
+
+describe('FacetToggle', () => {
+  it('reports its pressed state and flips it', () => {
+    const onChange = vi.fn()
+    render(<FacetToggle label="Live data" pressed={false} onChange={onChange} count={3} />)
+    const toggle = screen.getByRole('button', { name: 'Live data 3' })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(toggle)
+    expect(onChange).toHaveBeenCalledWith(true)
+  })
+})
+
+describe('FilterTabs', () => {
+  function Tabs() {
+    const [value, setValue] = useState('all')
+    return (
+      <FilterTabs
+        label="Status"
+        value={value}
+        onChange={setValue}
+        tabs={[
+          { value: 'all', label: 'All', count: 3 },
+          { value: 'final', label: 'Final', count: 1 },
+        ]}
+      />
+    )
+  }
+
+  it('is one tab stop whose arrow keys move and select', async () => {
+    const user = userEvent.setup()
+    render(<Tabs />)
+    const all = screen.getByRole('radio', { name: 'All 3' })
+    expect(all).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Final 1' })).toHaveAttribute('tabindex', '-1')
+    all.focus()
+    await user.keyboard('{ArrowRight}')
+    const final = screen.getByRole('radio', { name: 'Final 1' })
+    expect(final).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(final)
   })
 })

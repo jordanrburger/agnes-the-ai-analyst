@@ -1,26 +1,3 @@
-"""Track C7 MVP — the caller-row-filtering laundering assertion against a
-REAL Postgres backend (adversarial RBAC hardening review, PR #1742, Fix 3).
-
-``tests/test_agent_delegation.py::TestDelegationLaundering`` proves THE
-SECURITY INVARIANT of delegation — a delegated child session's row-level
-access policy binds to the ORIGINAL CALLER, never A's owner or B's owner —
-but only against DuckDB-backed app-state (its ``e2e_env`` fixture sets no
-``DATABASE_URL``). ``tests/db_pg/test_endpoints_smoke.py``'s PG
-status-parity sweep exempts the delegate route entirely, citing that
-DuckDB-only test as coverage. This file closes the gap: the SAME assertion,
-driven through a real Postgres backend for every app-state table the
-delegation path touches (users, groups, resource_grants, table_registry's
-access-policy column, agents/agent_scope, chat_sessions) — mirroring the
-alembic-head + system-group-seed idiom from
-``tests/db_pg/_parity_sweep_util.py`` / ``test_resolve_agent_authority_pg.py``.
-
-The row DATA itself and the SQL access-policy evaluation still run through
-``extract.duckdb``/``analytics.duckdb`` — those are the analytics engine
-regardless of app-state backend (the extract.duckdb contract in
-``docs/architecture.md``), so exercising them via DuckDB here is the
-correct, unchanged split — not a parity gap.
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -201,6 +178,7 @@ def _build_deleg_env_pg(e2e_env, mock_extract_factory, monkeypatch, pg_engine, t
     # the backend-aware factory instead of a raw DuckDB conn.
     pkg_group = user_groups_repo().create(name="c7-deleg-pkg-pg", created_by="admin1")
     user_group_members_repo().add_member("admin1", pkg_group["id"], source="admin", added_by="admin1")
+    user_group_members_repo().add_member("grantee1", pkg_group["id"], source="admin", added_by="admin1")
     pkg_id = data_packages_repo().create(
         name="c7 deleg pkg pg",
         slug="c7-deleg-pkg-pg",

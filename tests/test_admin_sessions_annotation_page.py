@@ -17,24 +17,12 @@ def _page(seeded_app) -> str:
 
 
 class TestTheColumnAndFiltersAreDeclared:
-    def test_the_review_column_and_its_editor_exist(self, seeded_app):
-        text = _page(seeded_app)
-        assert "annotationCell" in text
-        assert 'id="sx-annot"' in text
-
-    def test_both_filters_start_hidden(self, seeded_app):
-        """Annotations are Postgres-only; an always-empty filter is worse
-        than no filter, so the controls are absent until the listing says
-        they can be served."""
-        text = _page(seeded_app)
-        assert 'id="sx-review-cell" hidden' in text
-        assert 'id="sx-tag-cell" hidden' in text
 
     def test_the_column_count_follows_both_optional_columns(self, seeded_app):
         """A hard-coded colspan leaves the empty state short by a cell the
         moment either optional column appears."""
         text = _page(seeded_app)
-        assert "return 9 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0)" in text
+        assert "return 10 + (outcomesAvailable ? 1 : 0) + (annotationsAvailable ? 1 : 0)" in text
 
 
 class TestTheEditorWritesOnlyWhatChanged:
@@ -301,4 +289,3 @@ class TestAnOverlongTagInALinkIsDroppedNotTruncated:
         temporal dead zone, and the page throws before rendering anything."""
         text = _page(seeded_app)
         assert text.index("const MAX_TAG_LENGTH") < text.index("const state = readUrl();")
-

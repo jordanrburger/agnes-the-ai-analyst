@@ -21,6 +21,7 @@ from app.chat.turn_context import (
     turn_key,
     workload_for_surface,
 )
+from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import reset_coordination_for_tests
 
 
@@ -78,23 +79,18 @@ def test_a_record_without_a_turn_id_is_not_a_record():
     assert read_turn("s1") is None
 
 
-def test_coordination_outage_never_raises(monkeypatch):
-    import app.chat.turn_context as tc
-    from app.coordination.base import CoordinationUnavailable
-
-    def _boom():
-        raise CoordinationUnavailable("down")
-
-    monkeypatch.setattr(tc, "coordination", _boom)
-    publish_turn("s1", _rec())
-    assert read_turn("s1") is None
-
-
-def test_an_unexpected_backend_failure_is_swallowed_too(monkeypatch):
+@pytest.mark.parametrize(
+    "error",
+    [
+        pytest.param(CoordinationUnavailable("down"), id="CoordinationUnavailable"),
+        pytest.param(RuntimeError("backend on fire"), id="RuntimeError"),
+    ],
+)
+def test_a_backend_failure_never_raises(monkeypatch, error):
     import app.chat.turn_context as tc
 
     def _boom():
-        raise RuntimeError("backend on fire")
+        raise error
 
     monkeypatch.setattr(tc, "coordination", _boom)
     publish_turn("s1", _rec())
@@ -158,43 +154,43 @@ def test_publish_then_read_round_trips_ended_at():
 # --- started_no_later_than (finding A / finding B shared rule) -----------
 
 
-def test_started_no_later_than_true_when_turn_predates_reference():
-    rec = _rec(started_at="2026-09-08T10:00:00+00:00")
-    reference = datetime(2026, 9, 8, 10, 0, 1, tzinfo=UTC)
-    assert started_no_later_than(rec, reference) is True
-
-
-def test_started_no_later_than_false_when_turn_is_newer_than_reference():
-    rec = _rec(started_at="2026-09-08T10:00:05+00:00")
-    reference = datetime(2026, 9, 8, 10, 0, 0, tzinfo=UTC)
-    assert started_no_later_than(rec, reference) is False
-
-
-def test_started_no_later_than_true_at_exact_equality():
-    moment = datetime(2026, 9, 8, 10, 0, 0, tzinfo=UTC)
-    rec = _rec(started_at=moment.isoformat())
-    assert started_no_later_than(rec, moment) is True
-
-
-def test_started_no_later_than_false_on_malformed_started_at():
-    rec = _rec(started_at="not-a-timestamp")
-    assert started_no_later_than(rec, datetime.now(UTC)) is False
-
-
-def test_started_no_later_than_false_on_missing_started_at():
-    rec = _rec(started_at=None)
-    assert started_no_later_than(rec, datetime.now(UTC)) is False
-
-
-def test_started_no_later_than_tolerates_a_naive_reference_started_at():
-    # started_at is always published tz-aware; guard against a naive value
-    # anyway rather than raising.
-    naive = "2026-09-08T10:00:00"
-    rec = _rec(started_at=naive)
-    reference = datetime(2026, 9, 8, 10, 0, 1, tzinfo=UTC)
-    assert started_no_later_than(rec, reference) is True
-
-
-def test_a_second_or_two_ago_still_counts_as_no_later_than():
-    rec = _rec(started_at=(datetime.now(UTC) - timedelta(seconds=2)).isoformat())
-    assert started_no_later_than(rec, datetime.now(UTC)) is True
+@pytest.mark.parametrize(
+    ("started_at", "reference", "expected"),
+    [
+        pytest.param(
+            "2026-09-08T10:00:00+00:00",
+            datetime(2026, 9, 8, 10, 0, 1, tzinfo=UTC),
+            True,
+            id="true_when_turn_predates_reference",
+        ),
+        pytest.param(
+            "2026-09-08T10:00:05+00:00",
+            datetime(2026, 9, 8, 10, 0, 0, tzinfo=UTC),
+            False,
+            id="false_when_turn_is_newer_than_reference",
+        ),
+        pytest.param(
+            datetime(2026, 9, 8, 10, 0, 0, tzinfo=UTC).isoformat(),
+            datetime(2026, 9, 8, 10, 0, 0, tzinfo=UTC),
+            True,
+            id="true_at_exact_equality",
+        ),
+        pytest.param("not-a-timestamp", None, False, id="false_on_malformed_started_at"),
+        pytest.param(None, None, False, id="false_on_missing_started_at"),
+        pytest.param(
+            "2026-09-08T10:00:00",
+            datetime(2026, 9, 8, 10, 0, 1, tzinfo=UTC),
+            True,
+            id="tolerates_a_naive_reference_started_at",
+        ),
+        pytest.param(
+            (datetime.now(UTC) - timedelta(seconds=2)).isoformat(),
+            None,
+            True,
+            id="a_second_or_two_ago_still_counts_as_no_later_than",
+        ),
+    ],
+)
+def test_started_no_later_than(started_at, reference, expected):
+    rec = _rec(started_at=started_at)
+    assert started_no_later_than(rec, reference or datetime.now(UTC)) is expected

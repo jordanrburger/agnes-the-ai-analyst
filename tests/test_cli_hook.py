@@ -58,6 +58,15 @@ def test_session_end_spawns_push_with_transcript(monkeypatch, tmp_path):
     assert spawned[0] == ["agnes", "push", "--quiet", "--client", "codex", "--transcript", "/x/rollout.jsonl"]
 
 
+def test_session_end_for_codex_names_the_session_folder(monkeypatch, tmp_path):
+    spawned = []
+    monkeypatch.setattr("cli.commands.hook._spawn_detached", lambda argv: spawned.append(argv))
+    payload = {"transcript_path": "/x/rollout.jsonl", "cwd": str(tmp_path)}
+    r = CliRunner().invoke(app, ["hook", "session-end", "--client", "codex"], input=json.dumps(payload))
+    assert r.exit_code == 0
+    assert spawned[0][-2:] == ["--workspace", str(tmp_path)]
+
+
 def test_session_end_for_claude_code_runs_the_plain_push(monkeypatch, tmp_path):
     spawned = []
     monkeypatch.setattr("cli.commands.hook._spawn_detached", lambda argv: spawned.append(argv))
@@ -79,11 +88,15 @@ def test_unknown_client_is_rejected():
     assert r.exit_code != 0
 
 
-def test_spawn_detached_without_a_launcher_does_not_raise(monkeypatch):
+def test_spawn_detached_without_a_launcher_does_not_raise(monkeypatch, capsys):
     from cli.commands import hook
 
+    spawned = []
     monkeypatch.setattr(hook, "_agnes_launcher", lambda: None)
+    monkeypatch.setattr(hook.subprocess, "Popen", lambda *a, **kw: spawned.append(a))
     hook._spawn_detached(["agnes", "update", "--quiet"])
+    assert spawned == []
+    assert "agnes launcher not found" in capsys.readouterr().err
 
 
 def test_hook_group_is_hidden_from_top_level_help():

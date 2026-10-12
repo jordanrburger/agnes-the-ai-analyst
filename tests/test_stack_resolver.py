@@ -2,20 +2,18 @@
 
 Covers the auto-membership stack model:
 * API surface — browse / stack / is_required / add_to_stack /
-  remove_from_stack / memory_item_is_required
+  remove_from_stack
 * Resolution algorithm — stack membership = required ∪ available grants
   (auto, no subscription needed); ``materialized`` = required ∪ subscribed
   (local-download opt-in)
 * Required precedence — OR across grants
-* Memory item-level Required precedence — per-group MEMORY_ITEM
-  override, then global item.is_required
 """
 
 import pytest
 from fastapi import HTTPException
 
 from app.resource_types import ResourceType
-from app.services.stack_resolver import ResourceEntry, StackResolver
+from app.services.stack_resolver import StackResolver
 from tests._system_db import migrated_system_db
 
 
@@ -223,45 +221,6 @@ class TestRemoveFromStack:
         assert exc_info.value.status_code == 400
 
 
-# -------- Memory item-level Required precedence (Section 4.4) --------------
-
-
-class TestMemoryItemIsRequired:
-    """Top-down precedence:
-    1) any grant(MEMORY_ITEM, requirement='required')  → True
-    2) any grant(MEMORY_ITEM, requirement='available') → False
-    3) item.is_required = TRUE                          → True
-    4) otherwise                                        → False
-    """
-
-    def test_global_flag_true_makes_item_required(self, conn):
-        resolver = StackResolver(conn)
-        assert resolver.memory_item_is_required("u1", "k1", True) is True
-
-    def test_global_flag_false_keeps_item_not_required(self, conn):
-        resolver = StackResolver(conn)
-        assert resolver.memory_item_is_required("u1", "k1", False) is False
-
-    def test_per_group_required_overrides_global_false(self, conn):
-        _grant(conn, "g_sales", "memory_item", "k1", "required")
-        resolver = StackResolver(conn)
-        assert resolver.memory_item_is_required("u1", "k1", False) is True
-
-    def test_per_group_available_overrides_global_true(self, conn):
-        # Per-group 'available' means "force-NOT-required for this group"
-        # — overrides the global is_required=TRUE flag.
-        _grant(conn, "g_sales", "memory_item", "k1", "available")
-        resolver = StackResolver(conn)
-        assert resolver.memory_item_is_required("u1", "k1", True) is False
-
-    def test_required_grant_wins_over_available_grant(self, conn):
-        # Same precedence rule as DATA_PACKAGE — OR across grants.
-        _grant(conn, "g_sales", "memory_item", "k1", "available")
-        _grant(conn, "g_eng", "memory_item", "k1", "required")
-        resolver = StackResolver(conn)
-        assert resolver.memory_item_is_required("u1", "k1", False) is True
-
-
 # -------- Browse for MEMORY_DOMAIN ----------------------------------------
 
 
@@ -277,14 +236,6 @@ class TestBrowseMemoryDomain:
 
 
 # -------- ResourceEntry shape ----------------------------------------------
-
-
-class TestResourceEntryShape:
-    def test_dataclass_default_in_stack_false(self):
-        e = ResourceEntry(id="x", name="X")
-        assert e.in_stack is False
-        assert e.materialized is False
-        assert e.requirement == "available"
 
 
 # -------- Lifecycle status: draft / coming-soon ----------------------------
@@ -459,15 +410,3 @@ class TestEveryoneScopeReachesAGrouplessAccount:
         assert calls[0][0] == []
         assert required == {"pkg_everyone"}
         assert available == set()
-
-    def test_grants_still_splits_the_tiers_for_a_real_group(self, monkeypatch):
-        rows = [
-            {"resource_id": "pkg_req", "requirement": "required"},
-            {"resource_id": "pkg_avail", "requirement": "available"},
-        ]
-        r, _calls = self._resolver_with_stub(monkeypatch, rows)
-
-        required, available = r._grants(["g_sales"], ResourceType.DATA_PACKAGE)
-
-        assert required == {"pkg_req"}
-        assert available == {"pkg_avail"}

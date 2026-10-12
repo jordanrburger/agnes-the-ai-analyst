@@ -11,25 +11,12 @@ import random
 import re
 import time
 
+import pytest
+
 from app.api.artifacts_reader import _insertion_point
 
 
 class TestInsertionPoint:
-    def test_after_head_tag(self):
-        assert _insertion_point(b"<html><head>") == len(b"<html><head>")
-
-    def test_head_wins_over_html_and_doctype(self):
-        doc = b"<!doctype html><html><head>"
-        assert _insertion_point(doc) == len(doc)
-
-    def test_html_used_when_no_head(self):
-        doc = b"<!doctype html><html>"
-        assert _insertion_point(doc) == len(doc)
-
-    def test_doctype_used_when_no_head_or_html(self):
-        doc = b"<!doctype html>"
-        assert _insertion_point(doc) == len(doc)
-
     def test_top_of_document_when_nothing_matches(self):
         assert _insertion_point(b"<p>hi</p>") == 0
 
@@ -40,16 +27,6 @@ class TestInsertionPoint:
     def test_case_insensitive(self):
         assert _insertion_point(b"<HEAD>") == len(b"<HEAD>")
         assert _insertion_point(b"<!DOCTYPE html>") == len(b"<!DOCTYPE html>")
-
-    def test_head_with_attributes(self):
-        doc = b'<head data-x="1">'
-        assert _insertion_point(doc) == len(doc)
-
-    def test_head_followed_by_slash(self):
-        # Self-closing-ish spelling: "<head/>" -- '/' is one of the allowed
-        # boundary bytes right after "<head".
-        doc = b"<head/>"
-        assert _insertion_point(doc) == len(doc)
 
 
 # --------------------------------------------------------------------------
@@ -69,43 +46,22 @@ _CAP = 272 * 1024
 
 
 class TestInsertionPointIsLinear:
-    def test_many_doctype_occurrences_with_no_closing_bracket_stay_linear(self):
-        hostile = (b"<!doctype" * (_CAP // 9))[:_CAP]
+    @pytest.mark.parametrize(
+        ("opener", "tail"),
+        [
+            pytest.param(b"<!doctype", b"", id="doctype"),
+            pytest.param(b"<head ", b"", id="head"),
+            pytest.param(b"<html ", b"", id="html"),
+            pytest.param(b"<header", b"<head>", id="header_look_alikes_then_real_head"),
+        ],
+    )
+    def test_repeated_unclosed_opener_stays_linear(self, opener, tail):
+        hostile = (opener * (_CAP // len(opener)))[:_CAP] + tail
         started = time.monotonic()
         result = _insertion_point(hostile)
         elapsed = time.monotonic() - started
         assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == 0
-
-    def test_many_head_occurrences_with_no_closing_bracket_stay_linear(self):
-        hostile = (b"<head " * (_CAP // 6))[:_CAP]
-        started = time.monotonic()
-        result = _insertion_point(hostile)
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == 0
-
-    def test_many_html_occurrences_with_no_closing_bracket_stay_linear(self):
-        hostile = (b"<html " * (_CAP // 6))[:_CAP]
-        started = time.monotonic()
-        result = _insertion_point(hostile)
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == 0
-
-    def test_many_header_look_alikes_correctly_keep_scanning_past_all_of_them(self):
-        # Each occurrence fails the boundary check (next byte is 'e', not one
-        # of [\s>/]) cheaply, in both the old and new code -- not a timing
-        # regression case, but a correctness one: the scan must keep looking
-        # for a LATER, real "<head " rather than bailing out after the first
-        # look-alike (a failed boundary check is not the same as "no '>'
-        # anywhere", which IS a reason to stop).
-        hostile = (b"<header" * (_CAP // 7))[:_CAP] + b"<head>"
-        started = time.monotonic()
-        result = _insertion_point(hostile)
-        elapsed = time.monotonic() - started
-        assert elapsed < 2.0, f"{elapsed:.1f}s"
-        assert result == len(hostile)
+        assert result == (len(hostile) if tail else 0)
 
 
 # --------------------------------------------------------------------------
@@ -159,6 +115,9 @@ _INSERTION_POINT_EDGE_CASES = [
     b"<>",
     b"<head><head>",
     b"garbage<head garbage>more",
+    b"<html><head>",
+    b"<!doctype html><html>",
+    b'<head data-x="1">',
 ]
 
 

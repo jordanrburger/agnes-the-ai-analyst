@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from typing import Any
 
 from app.chat.artifact_chat import is_artifact_bound
@@ -276,15 +277,14 @@ def render_grounded(grounded: GroundedSelection, question: str) -> str:
     of = artifact_phrase(grounded.artifact_ref)
     if not grounded.verified:
         verdict = (
-            f"{BLOCK_LEAD} — unverified: this is what the reader saw on screen; it was not "
-            f"found in version {grounded.version} of {of} (it may be rendered or dynamic "
-            "text). Treat it as the reader's report of the screen."
+            f"{BLOCK_LEAD} — unverified: not in version {grounded.version}'s stored text of {of} "
+            "(may be rendered or dynamic). Treat it as the reader's report of the screen."
         )
     elif grounded.occurrences == 1:
-        verdict = f"{BLOCK_LEAD} — verified: this passage occurs in version {grounded.version} of {of}."
+        verdict = f"{BLOCK_LEAD} — verified: occurs in version {grounded.version} of {of}."
     else:
         verdict = (
-            f"{BLOCK_LEAD} — verified: this passage occurs {grounded.occurrences} times in version "
+            f"{BLOCK_LEAD} — verified: occurs {grounded.occurrences} times in version "
             f"{grounded.version} of {of}; the context did not single one out."
         )
     sel = grounded.selection
@@ -335,6 +335,31 @@ def split_grounded(text: str) -> tuple[str, str] | None:
         return None
     question = text[close_at + len(close_line) :].lstrip("\n")
     return payload["quote"], question
+
+
+_VERDICT_TARGET = re.compile(
+    r"(?<!un)verified: (?:this passage |its text )?occurs (?:\d+ times )?in version (\d+) of the artifact"
+    r"(?: ([A-Za-z0-9_-]{1,64})(?=[.;]))?"
+)
+
+
+def grounded_target_of(text: Any) -> tuple[str | None, int] | None:
+    from app.chat.artifact_attachments import split_attached
+
+    if not isinstance(text, str):
+        return None
+    attached = split_attached(text)
+    if attached is not None:
+        text = attached[1]
+    if not text.startswith(BLOCK_LEAD):
+        return None
+    first = text.split("\n", 1)[0]
+    if "unverified" in first:
+        return None
+    match = _VERDICT_TARGET.search(first)
+    if match is None:
+        return None
+    return match.group(2), int(match.group(1))
 
 
 def question_of(text: str) -> str:
@@ -458,7 +483,9 @@ def prepare_selection(session: Any, user: Any, raw_selection: Any, text: str) ->
 
         rich = parse_rich_selection(raw_selection)
         target = resolve_selection_target(session, user, raw_target)
-        return PendingSelection(text=text, grounded=ground_rich(user, target, rich))
+        return PendingSelection(
+            text=text, grounded=ground_rich(user, target, rich, session_id=getattr(session, "id", None))
+        )
     if isinstance(raw_selection, dict) and raw_selection.get("kind") == "text":
         raw_selection = {k: v for k, v in raw_selection.items() if k != "kind"}
     selection = parse_selection(raw_selection)

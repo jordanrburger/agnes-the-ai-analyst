@@ -16,9 +16,17 @@ import contextvars
 import json
 import logging
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+_SHARED_FILE_LINK_PATH = re.compile(r"(/api/v1/files/shared/)[^/?#\s]+")
+
+
+def redact_secret_path(path: str) -> str:
+    return _SHARED_FILE_LINK_PATH.sub(r"\1{token}", path)
+
 
 request_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
 
@@ -62,7 +70,8 @@ def _replica_id_safe() -> str:
 class _OAuthCallbackQueryRedactFilter(logging.Filter):
     """Strip the query string from uvicorn access-log lines for the outbound
     MCP OAuth connect callback (2026-07-30 outbound MCP OAuth sources spec
-    §6) — that query string carries ``code`` (a single-use authorization
+    §6) and for the source-credential (Google) connect callback — that
+    query string carries ``code`` (a single-use authorization
     code) and ``state`` (opaque but still worth not persisting verbatim in
     logs). No such log-redaction control exists elsewhere in this module
     before this filter; it's new code, not an existing assumption.
@@ -71,20 +80,21 @@ class _OAuthCallbackQueryRedactFilter(logging.Filter):
     ``'%s - "%s %s HTTP/%s" %d'`` with
     ``record.args = (client_addr, method, path_with_query_string,
     http_version, status)`` — this rewrites ``args[2]`` in place, dropping
-    everything from ``?`` onward, whenever the path (query stripped) is the
-    callback route. Any other shape of ``record.args`` (a different uvicorn
+    everything from ``?`` onward, whenever the path (query stripped) is one of the
+    callback routes. Any other shape of ``record.args`` (a different uvicorn
     version, a non-access logger) is left untouched.
     """
 
-    CALLBACK_PATH = "/api/mcp/oauth-client/callback"
+    CALLBACK_PATHS = frozenset({"/api/mcp/oauth-client/callback", "/api/source-credentials/callback"})
 
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path = args[2].split("?", 1)[0]
-            if path == self.CALLBACK_PATH:
+            redacted = redact_secret_path(path if path in self.CALLBACK_PATHS else args[2])
+            if redacted != args[2]:
                 new_args = list(args)
-                new_args[2] = path
+                new_args[2] = redacted
                 record.args = tuple(new_args)
         return True
 
@@ -125,7 +135,8 @@ def setup_logging(service: str | None = None, level: str | None = None) -> None:
     access_logger = logging.getLogger("uvicorn.access")
     access_logger.setLevel(logging.INFO if debug else logging.WARNING)
     access_logger.addFilter(_OAuthCallbackQueryRedactFilter())
-    logging.getLogger("httpx").setLevel(logging.WARNING)
+    for http_client_logger in ("httpx", "httpx2"):
+        logging.getLogger(http_client_logger).setLevel(logging.WARNING)
     # OTLP trace export shares this one entrypoint choke point, so a scheduler
     # or collector process follows the same observability.otlp settings as the
     # app. Never fatal.

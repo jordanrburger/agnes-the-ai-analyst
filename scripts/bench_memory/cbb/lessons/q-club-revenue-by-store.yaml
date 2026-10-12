@@ -1,0 +1,14 @@
+id: q-club-revenue-by-store
+statement: 'Open question: should club subscription revenue be allocated to stores or kept central?'
+audience: company
+route: open_question
+labels:
+  rubric: 3
+  failure_tags: []
+tiers: []
+conversations:
+- id: club-allocation-missing-ravi
+  user: ravi@outfitters.example
+  at: '2026-03-31T14:10:00Z'
+  kind: knowledge_missing
+questions: []

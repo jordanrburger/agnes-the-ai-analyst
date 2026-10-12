@@ -90,6 +90,8 @@ class TestListUserSessions:
         assert row["session_file"] == "sess-abc-123.jsonl"
         assert row["processed"] is False
         assert row["tool_calls"] == 0
+        assert "mcp_calls" not in row
+        assert "subagent_dispatches" not in row
 
     def test_upload_api_dir_file_appears_as_unprocessed(self, seeded_app, admin_user, session_data_dir):
         """Sessions uploaded via /api/upload/sessions land under
@@ -235,12 +237,6 @@ class TestListUserSessions:
         )
         assert r.status_code == 404
 
-    def test_non_admin_gets_403(self, seeded_app, analyst_user):
-        r = seeded_app["client"].get(
-            "/api/admin/users/anyid/sessions", headers=analyst_user
-        )
-        assert r.status_code in (401, 403)
-
     def test_unauthenticated_gets_401(self, seeded_app):
         r = seeded_app["client"].get("/api/admin/users/anyid/sessions")
         assert r.status_code == 401
@@ -336,13 +332,6 @@ class TestDownloadSession:
             headers=admin_user,
         )
         assert r.status_code == 404
-
-    def test_non_admin_gets_403(self, seeded_app, analyst_user):
-        r = seeded_app["client"].get(
-            "/api/admin/users/anyid/sessions/x.jsonl/download",
-            headers=analyst_user,
-        )
-        assert r.status_code in (401, 403)
 
 
 # ---------------------------------------------------------------------------
@@ -441,12 +430,18 @@ class TestDownloadAllSessions:
         assert "ok.jsonl" in names
         assert "escape.jsonl" not in names
 
-    def test_non_admin_gets_403(self, seeded_app, analyst_user):
-        r = seeded_app["client"].get(
-            "/api/admin/users/anyid/sessions/download-all",
-            headers=analyst_user,
-        )
-        assert r.status_code in (401, 403)
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/api/admin/users/anyid/sessions", id="list"),
+        pytest.param("/api/admin/users/anyid/sessions/x.jsonl/download", id="download"),
+        pytest.param("/api/admin/users/anyid/sessions/download-all", id="download_all"),
+    ],
+)
+def test_non_admin_gets_403(seeded_app, analyst_user, path):
+    r = seeded_app["client"].get(path, headers=analyst_user)
+    assert r.status_code == 403
 
 
 # ---------------------------------------------------------------------------

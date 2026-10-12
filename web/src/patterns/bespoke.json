@@ -1,6 +1,9 @@
 {
   "routes": {
-    "artifacts-preview.tsx": "Three-pane library browser (sidebar, grouped list, inspector) that no IndexPage or DetailPage layout expresses",
-    "artifacts-access.tsx": "Single-purpose request form whose states (form, pending, declined) are server-computed and whose textarea needs a length cap with a live counter, which FormPage's field kinds do not carry"
+    "artifacts/index.tsx": "Artifacts list searched on the server with client-side facets, a details drawer docked beside the list, and three places (artifacts, design systems, content systems) in one route, which IndexPage's client-side search does not express; it composes the shared PageHeader, ViewTabs, DisplayMenu, FacetFilter and IndexBody",
+    "artifacts-access.tsx": "Single-purpose request form whose states (form, pending, declined) are server-computed and whose textarea needs a length cap with a live counter, which FormPage's field kinds do not carry",
+    "inbox.tsx": "List beside a pane that hosts the selected item's own page, with keyboard selection and a phone list-then-full-screen flow, which no IndexPage or DetailPage layout expresses",
+    "slack/bind.tsx": "One-step confirmation whose result replaces the whole page with one of six server-defined outcomes, mirroring the Jinja template's bare container rather than any archetype's header and sections",
+    "privacy.tsx": "Signed-out static page in the bare chrome that reuses the pv-* markup of the in-app privacy modal; no archetype renders without the app chrome"
   }
 }

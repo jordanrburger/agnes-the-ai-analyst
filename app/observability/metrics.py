@@ -78,7 +78,7 @@ Job-queue + worker metrics (task 2):
 - Cardinality guards: `kind` is bounded to `app.worker.registry.JOB_KINDS`
   (anything else collapses to `"other"` — e.g. a job row inserted with a
   since-deregistered kind, or between-process registry drift); `lane` is
-  bounded to `heavy`/`light`/`extraction` (the caller's own value, already
+  bounded to `heavy`/`light`/`extraction`/`agent` (the caller's own value, already
   constrained by `JobKind.lane` validation in `app/worker/registry.py`); `outcome` is
   `done`/`failed`; the failure `reason` label is capped defensively
   (`_MAX_REASON_LEN`) and falls back to `"other"` for anything empty or
@@ -340,6 +340,23 @@ def _bounded_reason(reason: str) -> str:
     return reason
 
 
+notification_inbox_write_failures_total = Counter(
+    "agnes_notification_inbox_write_failures_total",
+    "Notifications whose inbox write failed; the live publish still ran.",
+    ["kind", "role", "replica"],
+    registry=REGISTRY,
+)
+
+
+def record_notification_inbox_failure(kind: str) -> None:
+    try:
+        notification_inbox_write_failures_total.labels(
+            kind=_bounded_reason(kind), role=role_label(), replica=_REPLICA_ID
+        ).inc()
+    except Exception:
+        logger.exception("metrics: record_notification_inbox_failure failed (non-fatal)")
+
+
 def record_job_claim(kind: str) -> None:
     """Record one successful `claim_next()` off the queue. Never raises."""
     try:
@@ -400,6 +417,59 @@ def record_ducklake_snapshot_age(age_seconds: float) -> None:
         ducklake_snapshot_age_seconds.labels(role=role_label(), replica=_REPLICA_ID).set(age_seconds)
     except Exception:
         logger.exception("metrics: record_ducklake_snapshot_age failed (non-fatal)")
+
+
+_CHAT_START_BUCKETS = (0.5, 1, 2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 30, 45, 60, 120, float("inf"))
+
+_CHAT_ENGINES = frozenset({"kai", "runner"})
+
+_CHAT_TURNS = frozenset({"first", "subsequent"})
+
+chat_first_token_seconds = Histogram(
+    "agnes_chat_first_token_seconds",
+    "Seconds from a chat turn being opened to the first token of the answer.",
+    ["engine", "surface", "turn", "role"],
+    buckets=_CHAT_START_BUCKETS,
+    registry=REGISTRY,
+)
+
+chat_model_start_seconds = Histogram(
+    "agnes_chat_model_start_seconds",
+    "Seconds from a chat turn being opened to the model starting to think. "
+    "Reported only by engines that emit a thinking activity frame (kai).",
+    ["engine", "surface", "turn", "role"],
+    buckets=_CHAT_START_BUCKETS,
+    registry=REGISTRY,
+)
+
+
+def _bounded_chat_surface(surface: str) -> str:
+    from app.chat.types import Surface
+
+    return surface if surface in {s.value for s in Surface} else "other"
+
+
+def _chat_start_labels(engine: str, surface: str, turn: str) -> dict[str, str]:
+    return {
+        "engine": engine if engine in _CHAT_ENGINES else "other",
+        "surface": _bounded_chat_surface(surface),
+        "turn": turn if turn in _CHAT_TURNS else "other",
+        "role": role_label(),
+    }
+
+
+def record_chat_first_token(engine: str, surface: str, turn: str, seconds: float) -> None:
+    try:
+        chat_first_token_seconds.labels(**_chat_start_labels(engine, surface, turn)).observe(seconds)
+    except Exception:
+        logger.exception("metrics: record_chat_first_token failed (non-fatal)")
+
+
+def record_chat_model_start(engine: str, surface: str, turn: str, seconds: float) -> None:
+    try:
+        chat_model_start_seconds.labels(**_chat_start_labels(engine, surface, turn)).observe(seconds)
+    except Exception:
+        logger.exception("metrics: record_chat_model_start failed (non-fatal)")
 
 
 class _QueuedJobsCollector:

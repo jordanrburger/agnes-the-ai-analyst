@@ -31,9 +31,10 @@ is adapted from the project's end-to-end test stack.
 **Target posture.** One host, app-state on the bundled Postgres side-car,
 analytics on DuckDB, TLS from your own CA, sign-in against your own Microsoft
 Entra tenant (or local passwords), skills from your own git. Note there is no
-generic LDAP or SAML provider — the directory options are Entra, a Keboola stack,
-Google Workspace, local passwords and SMTP magic links; plan your firewall rules
-against that list, not against "SSO" in the abstract. Chat and data sources are
+LDAP or SAML provider — the directory options are Entra, Okta or another OpenID
+Connect issuer (the runtime-configured `sso` provider, [`auth-sso-okta.md`](auth-sso-okta.md)),
+a Keboola stack, Google Workspace, local passwords and SMTP magic links; plan
+your firewall rules against that list, not against "SSO" in the abstract. Chat and data sources are
 deliberately deferred to [Phase 9](#phase-9--what-to-add-later) — each carries
 its own external dependency and neither is needed to serve skills.
 
@@ -48,7 +49,7 @@ Each of these changes what you do later; none is comfortable to revisit. If you 
 | **Hostname** | a name your users' browsers resolve | Needed before TLS. Changing it later needs `DOMAIN_ALIAS` and a migration window (`Caddyfile`, the legacy-domain site block). |
 | **TLS terminator** | bundled Caddy, or your own (nginx / load balancer / ingress) | The app speaks plain HTTP on `:8000` and is indifferent — `config/.env.template:222-225` names "Caddy, Cloudflare Tunnel, nginx, GCP LB, etc." Caddy is one container and gets you the internal-CA rotation script; your own terminator means you own cert rotation. |
 | **Certificate source** | internal CA (recommended), public ACME, self-signed | Internal CA is the **default** regime — leave `CADDY_TLS` unset. ACME needs public DNS plus ports 80 and 443 reachable from the internet. |
-| **Identity** | `microsoft` (your own Entra tenant), `password`, `email` | For a self-hosted instance **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23). `password` needs no configuration at all and is the safe rescue door. |
+| **Identity** | `microsoft` (your own Entra tenant), `sso` (Entra, Okta or another OIDC issuer, configured at runtime), `password`, `email` | For a self-hosted instance on Entra **you are the operator**, so the env-configured `microsoft` provider is the right one; the runtime-configured `sso` provider exists for the inverse case, where someone else hosts the instance and your tenant is external ([`auth-microsoft-oauth.md`](auth-microsoft-oauth.md):19-23) — and it is the only door for Okta ([`auth-sso-okta.md`](auth-sso-okta.md)), needing no environment variable and no restart. `password` needs no configuration at all and is the safe rescue door. |
 | **Container registry** | pull upstream, or mirror into your own | `AGNES_IMAGE_REPO`, `AGNES_CADDY_IMAGE` and `AGNES_POSTGRES_IMAGE` all take overrides. Mirror if your hosts have no egress, or if you want a pin nobody upstream can move. |
 
 **Artifacts reader hostname, if you will ever use Artifacts.** Artifacts are
@@ -1464,6 +1465,37 @@ clients only:
 Verify the rest against the code for your release rather than assuming the
 `ai:` block covers everything that reads it.
 
+### Pin the chat model
+
+The kai-agent turn engine reads the model it runs chat on from its own
+environment variable, `LLM_MODEL_NAME`, once at boot. When the variable is
+unset the engine's own schema default applies, and that default lags the
+current Claude generation. Neither a compose file nor `instance.yaml` sets it
+for you, so set it wherever you define the engine's environment, next to the
+`HOST_*` lines:
+
+```
+LLM_MODEL_NAME=claude-opus-5-5
+TITLE_MODEL_NAME=claude-haiku-4-5
+SUGGESTIONS_MODEL_NAME=claude-haiku-4-5
+```
+
+`LLM_MODEL_NAME` is the chat model; the other two are the cheap tier the
+engine uses for session titles and follow-up suggestions. Agnes ships
+`claude-opus-5-5` as the chat value, the first entry of `CURRENT_CLAUDE_MODELS`
+in [`connectors/llm/factory.py`](../connectors/llm/factory.py). The Terraform
+module writes the same three lines from its `kai_agent_model` and
+`kai_agent_utility_model` variables, and an `LLM_MODEL_NAME` entry in
+`kai_agent_env` overrides them for one deployment.
+
+If you skip this, chat answers on a superseded model and only your provider's
+usage report shows it. Agnes does surface it after the fact: the
+`/admin/server-config` overview's **Chat** line names the model the most
+recent chat turn ran on and warns when that model is not a current one, and
+`GET /api/admin/server-config/overview` carries the same fact as `chat_model`.
+It is read from the LLM call ledger, so it needs Postgres app-state (the
+default install).
+
 ### Private-network-only instances
 
 An intranet-only instance is a supported posture, not a workaround. In-network
@@ -1485,6 +1517,7 @@ cannot work for them. Templates are in
 | Package index (workstations) | CLI install and self-upgrade | The *public* index is avoidable: point `UV_INDEX_URL` / `PIP_INDEX_URL` at an internal mirror, or ship pre-resolved environments and take the install path out entirely. What is **not** avoidable is needing *some* dependency source. |
 | DuckDB extension repository | every boot, per remote-mode source | Not with a `local` source. Otherwise vendoring, which is unimplemented. |
 | Model provider API | chat, and the Artifacts security check (`artifacts.code_review`, on by default) | Not on the chat surface. The `ai:` block is redirectable. The Artifacts check can be switched off with `artifacts.code_review.enabled: false`; an admin then approves each viewer-data version by hand. |
+| Model provider API (document processing) | Collection image transcription, scanned-PDF OCR, document anonymization, fact extraction and knowledge digests | Image uploads: set `extraction.image_transcription.enabled: false` (default on). Scans: `extraction.scan_ocr.enabled: false` (default off). Images and scans share the scan-OCR provider ladder. Fact extraction and knowledge digests have their own switches. Anonymization is configured per scope; disabling it leaves content unanonymized. These calls send document content to the selected provider. |
 | Public ACME CA | Caddy, for the Artifacts reader host, only while `AGNES_ARTIFACTS_HOST` is set and no loaded certificate covers it (Phase 4 path) | Set `AGNES_ARTIFACTS_HOST` in `.env` before the rotator's first run, so the first CSR and certificate already carry it. On an instance whose certificate predates it, expect the attempts until the re-issued certificate is loaded. |
 | Google Fonts API (`fonts.googleapis.com`) | browser, only when a design system's font stylesheet uses the default allowlist | Set `artifacts.design_systems.font_hosts: []`; the bundled self-hosted fonts need no host. |
 | Object store | Artifacts, only with an external S3 store (not with `local` disk, nor the SeaweedFS overlay on the compose network) | Use `local`, or SeaweedFS inside your network. |
@@ -1494,7 +1527,11 @@ cannot work for them. Templates are in
 | cdnjs (CodeMirror) | browser, `/admin/prompts` only | No. That editor does not work offline. |
 | npm + package index | sandbox image build only | Build elsewhere, ship the image. |
 | Directory / OAuth endpoints | only for the providers you enable | Use `password`. |
+| Google OAuth token endpoint (`oauth2.googleapis.com`) and BigQuery API (`bigquery.googleapis.com`), per person | only with a BigQuery source in `passthrough` enforcement mode: each person's token exchange, refresh and revocation, and their queries | Use `service` mode, or no BigQuery source. |
 | Your Okta org (`https://<your-okta-domain>`) | only when the Okta group source is turned on; about one token request an hour; one or more API calls per active user every 15 minutes | Leave the group source off. |
+| Microsoft Graph (`graph.microsoft.com`) | only when Entra group sync is on (`auth.microsoft.group_sync_enabled` for the `microsoft` provider, `auth.sso.group_sync_enabled` for the `sso` provider's `entra` preset): one `GET /me/transitiveMemberOf` call, paged, per sign-in, with the signed-in user's delegated token | Leave both group-sync switches off; groups are then assigned by an admin. |
+| Microsoft Graph (`graph.microsoft.com`) and the Microsoft token endpoint (`login.microsoftonline.com`) | only when the Entra group source is turned on: one token request an hour, and per active user every 15 minutes one user lookup plus one group listing request per 999 groups, all against your own tenant | Leave the group source off. |
+| Your SSO issuer — `login.microsoftonline.com` for the `entra` preset, your Okta org or custom domain for `okta`, whatever issuer you enter for `generic` | only while the external SSO sign-in is configured: the discovery document on the first sign-in and after each config change, the signing keys when they rotate, and one token exchange per sign-in; the admin *Test config* probe fetches the discovery document on demand | Leave the external SSO sign-in unconfigured; the deploy-time providers (`microsoft`, `password`, `email`) do not use it. |
 | Your SMTP relay | only if `email` is enabled | Internal relay; invite links print regardless. |
 | OTLP collector, log/metric vendors | only when configured | All off by default. |
 | Base JSON-RPC endpoint | Agent Wallet only: the URL an admin stores (`agnes admin wallet rpc set`) for the wallet's network (Base Sepolia, or Base mainnet when `wallet.network: base`), called from the API and worker | The URL must be a public https host (private and internal addresses are refused, so a node inside your network cannot be used). Block the host, or leave the wallet off (`wallet` switch, off by default). |
@@ -1502,6 +1539,8 @@ cannot work for them. Templates are in
 | x402 discovery catalog | Agent Wallet only: `GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources` (public, no credentials), from the worker, once an hour while the `wallet` switch is on (about 25 requests of up to 1000 entries each per run, at most 200 requests or 15 minutes). Searches (`agnes wallet discover`, `wallet_discover`) read the stored copy and send nothing | `wallet.discovery_url` must be a public https host (private and internal addresses are refused, so an internal mirror cannot be used). Block the host, or leave the wallet off: with the host blocked the sync fails, searches answer from the last copy (or `503 discovery_unavailable` if there never was one) and nothing else is affected. |
 | Purchased Access merchant (Apify) | Agent Wallet only: `https://agi.apify.com` (purchase and prepaid-balance reads) and `https://mcp.apify.com` (tool calls), from the API server and worker, and only when an access is bought, called or its balance polled. HTTPS only, public addresses pinned at connect time, no redirects | Block both hosts, or leave the wallet off (`wallet` switch); existing accesses then answer `upstream_error` or `destination_refused` and a balance shows `unknown`. The hosts are fixed by Agnes's reviewed Access Adapter, not by instance configuration. |
 | Model provider (intent check) | Agent Wallet only, once per purchase | Set `wallet.intent_check_enabled: false`, or point the `ai:` block at an internal provider. |
+| Google Gemini Live (`generativelanguage.googleapis.com`, WebSocket) | Voice calls only, from the gateway-role process, for the length of every call: the caller's audio, the agent's instruction text (including an Instruction Artifact's content) and the conversation, from which Gemini returns audio and the transcript. The API key travels in a request header, never in the URL. Processing location and retention follow Google's Gemini API terms for paid services, which the operator accepts with the key: Google does not use paid-tier prompts and responses to improve its products, keeps them for a limited period to detect abuse, and offers no regional pinning on this API. Confirm the current terms before turning it on | Leave the `voice_calls` switch off, or store no Gemini key: with `voice.enabled` and no key the Call button is hidden and every voice route answers `503 voice_not_configured`. There is no on-prem speech model in this release. |
+| Twilio (`api.twilio.com`, and Twilio's Media Streams connecting in) | Phone calls only: Twilio carries the call audio between the phone network and this instance, and sees the caller's and the dialled number. Agnes calls `api.twilio.com` to place each Phone Enrolment call (the code is read to the person by Twilio's text-to-speech) and to hang up a call whose gateway was lost. Inbound, Twilio must reach `<public-url>/api/voice/twilio/incoming`, `/api/voice/twilio/status` and the `wss://` stream, so the instance's public origin has to be reachable from the internet. Agnes asks for no recording; Twilio keeps its own call logs (numbers, times, durations) under the account's retention settings | Store no Twilio credentials and assign no agent a number: browser calls keep working, phone calls and Phone Enrolment answer `503 voice_not_configured`. A private-network-only instance cannot take phone calls. |
 
 **No telemetry, no phone-home, no licence check.** The application ships no
 vendor observability agent, no usage beacon and no licence validation; the only
@@ -1543,6 +1582,23 @@ Things the managed path provides that you now own:
 - **An object store.** None is bundled. Artifacts use local disk or a store
   you run (the [SeaweedFS overlay](#artifacts) is documented, not shipped), and
   there is no object versioning as on the GCP bucket.
+- **Voice calls to agents.** Off until an admin turns on the `voice_calls`
+  switch and stores a Gemini API key (and, for phone calls, Twilio
+  credentials) through `agnes admin voice-secret set`. Without them the Call
+  button is hidden, phone numbers cannot be verified, and the API answers
+  `503 voice_not_configured`, never a 500. The speech model and the telephone
+  carrier are third-party services (Appendix A); no self-hosted alternative
+  ships. Postgres app-state only.
+- **Converting Office files to PDF in chat.** The converter runs LibreOffice
+  without network access, using `unshare -rn` inside the container. Where the
+  container may not create a network namespace (the default Docker seccomp
+  profile blocks it), `.doc`, `.ppt`, `.odt`, `.odp` and `.rtf` uploads are
+  marked unavailable with the reason `network_isolation_unavailable`, because
+  they cannot be checked for links to outside resources, and are tried again
+  after ten minutes; `.docx`, `.pptx` and `.potx` still convert after that
+  check. The decision is made by the worker that runs LibreOffice, so in a
+  role-split deployment only the worker container needs the namespace
+  permission. Allow it there to convert the other formats.
 - **Infrastructure as code.** The compose path is a documented sequence, not a
   reproducible artifact. The upstream Terraform module targets one specific
   cloud; porting it is mostly mechanical — the secret fetch, the registry

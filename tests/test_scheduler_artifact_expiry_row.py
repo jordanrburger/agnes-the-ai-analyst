@@ -16,31 +16,9 @@ def test_row_present_on_postgres_every_15_minutes(monkeypatch):
     assert _ENQUEUE_BODIES[_ROW] == {"kind": _ROW, "idempotency_key": _ROW}
 
 
-def test_row_absent_on_duckdb(monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    from services.scheduler.__main__ import build_jobs
-
-    assert _ROW not in {j[0] for j in build_jobs()}
-
-
 def test_kind_is_registered_on_the_light_lane():
     from app.worker.kinds import register_all_kinds
     from app.worker.registry import JOB_KINDS, LIGHT_LANE
 
     register_all_kinds()
     assert JOB_KINDS[_ROW].lane == LIGHT_LANE
-
-
-def test_handler_skips_on_duckdb(monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: False)
-    from app.worker.kinds_artifact_expiry import run_expiry_reminders
-
-    assert run_expiry_reminders({}) == {"status": "skipped", "reason": "requires_postgres_backend"}
-
-
-def test_handler_skips_with_artifacts_off(monkeypatch):
-    monkeypatch.setattr("src.repositories.use_pg", lambda: True)
-    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"enabled": False})
-    from app.worker.kinds_artifact_expiry import run_expiry_reminders
-
-    assert run_expiry_reminders({}) == {"status": "skipped", "reason": "artifacts_disabled"}

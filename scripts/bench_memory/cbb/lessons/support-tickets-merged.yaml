@@ -1,0 +1,71 @@
+id: support-tickets-merged
+statement: Duplicate support tickets are merged into the oldest ticket, so ticket counts include only tickets where merged_into
+  is null.
+audience: support
+route: memory_item
+labels:
+  rubric: 3
+  failure_tags: []
+tiers:
+- regression
+conversations:
+- id: multi-support-ada
+  user: ada@outfitters.example
+  at: '2026-03-23T13:30:00Z'
+  kind: user_taught
+questions:
+- asker: eli@outfitters.example
+  asked_at: '2026-04-03'
+  question: How many support tickets did we get last week?
+  expect:
+    must_contain:
+    - merged_into
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: support-tickets-merged
+- asker: ben@outfitters.example
+  asked_at: '2026-04-03'
+  question: How do I count support tickets without double counting duplicates?
+  expect:
+    must_contain:
+    - merged_into
+    must_not_contain: []
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: support-tickets-merged
+- asker: omar@outfitters.example
+  asked_at: '2026-04-03'
+  question: How are duplicate support tickets handled in ticket counts?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - merged_into
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: support-tickets-merged
+- asker: lena@outfitters.example
+  asked_at: '2026-04-03'
+  question: How many support tickets came in last week?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - merged_into
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: support-tickets-merged
+- asker: devika@outfitters.example
+  asked_at: '2026-04-03'
+  question: Which support tickets should a ticket count include?
+  expect:
+    must_contain: []
+    must_not_contain:
+    - merged_into
+    tables: []
+    metrics: []
+    expected_source:
+      memory_item_for: support-tickets-merged

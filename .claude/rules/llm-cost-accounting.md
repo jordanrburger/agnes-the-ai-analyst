@@ -1,0 +1,31 @@
+---
+paths: ["src/llm_pricing.py", "src/observability/**", "app/chat/**", "src/chat_cost.py", "app/services/usage_stats.py", "app/api/admin_sessions.py", "app/api/broker.py", "app/api/admin_usage.py", "app/api/broker_agent_policy.py", "src/repositories/llm_calls*.py", "app/api/admin_session_analysis.py", "src/conversation_export.py", "src/repositories/graph_ingest_runs_pg.py"]
+---
+
+# LLM cost accounting (`src/llm_pricing.py`)
+One model-aware, cache-aware price table is the only place token counts
+become USD — input, output, cache read (0.1x input by default; a model's
+row overrides it where Anthropic prices reads lower, e.g. 0.05x on Opus 5.5)
+and cache write (1.25x input), resolved by exact id then longest known prefix, with an unknown
+model priced at the most expensive general-purpose tier (a guardrail that
+must guess should guess in the direction that stops sooner). Two budget
+surfaces share ONE definition of a chargeable token via `budget_tokens()`:
+`input + output + cache_creation`, cache reads excluded. The chat path
+records all four kinds per message (`chat_messages.cache_read_tokens` /
+`cache_creation_tokens`, PG-only, migration `0092`), which is what makes
+`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`) a
+measurement rather than a model — see
+[`docs/observability.md`](../../docs/observability.md) → *Chat cost*. The same
+message row carries the turn's LLM latency as the secret broker measured
+it per completion (`llm_calls` / `llm_duration_ms` / `llm_ttfb_ms`, PG-only,
+migration `0115`), summed per turn through `app/chat/turn_usage.py`. The daily
+spend cap remains deliberately coarser (a two-bucket counter with no model
+attached) and says so. Since the 2026-09-08 LLM observability design every
+call — brokered or server-side — also lands as one priced row in the
+Postgres-only `llm_calls` ledger (`src/observability/llm_record.py` prices
+it with the same table at write time; `GET /api/admin/telemetry/llm-cost`
+groups it by workload/agent/user/model/purpose), carrying the `turn_id`
+that `chat_messages`, `usage_turns` and the exported spans share. Content
+export (spans and the engine's relay) is governed by
+`observability.content_export` in `instance.yaml`, never by an environment
+variable — see `docs/observability.md` → *Content policy*.

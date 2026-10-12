@@ -46,6 +46,7 @@ class AgentMemoriesRepository:
         origin: Optional[str] = None,
         reason: Optional[str] = None,
         replaces_id: Optional[str] = None,
+        written_by_user_id: Optional[str] = None,
     ) -> None:
         # `source_turn_id`/`source_message_id` (migration 0117, design
         # 2026-09-08 §3.5) are Postgres-only — the frozen DuckDB app-state
@@ -113,6 +114,23 @@ class AgentMemoriesRepository:
             "UPDATE agent_memories SET status = 'archived', archived_at = ? WHERE id = ?",
             [datetime.now(timezone.utc), id],
         )
+
+    def restore(self, id: str) -> bool:
+        row = self.get(id)
+        if row is None or row["status"] != "archived":
+            return False
+        self.conn.execute(
+            "UPDATE agent_memories SET status = 'active', activated_at = ?, archived_at = NULL WHERE id = ?",
+            [datetime.now(timezone.utc), id],
+        )
+        return True
+
+    def update_content(self, id: str, content: str) -> bool:
+        row = self.get(id)
+        if row is None or row["status"] != "active":
+            return False
+        self.conn.execute("UPDATE agent_memories SET content = ? WHERE id = ?", [content, id])
+        return True
 
     def delete(self, id: str) -> None:
         self.conn.execute("DELETE FROM agent_memories WHERE id = ?", [id])

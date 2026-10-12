@@ -192,7 +192,7 @@ def column_not_found_hint(error_text: str, sql: str) -> str | None:
 # `unregistered_table_hint` runs on `str(e)` of ANY failing query
 # (`app/api/query.py`'s `except Exception` handler), and DuckDB echoes the
 # caller's own quoted identifier back into the message verbatim -- an
-# attacker controls this text, and `QueryRequest.sql` has no length cap.
+# attacker controls this text.
 #
 # ReDoS note (security playbook section 5): the pattern used to be
 # `Table with name (.+?) does not exist` -- no DOTALL, so `.` already excludes
@@ -254,14 +254,26 @@ def unregistered_table_hint(error_text: str) -> str | None:
     name = _table_not_exist_name(error_text)
     if name is None:
         return None
+    return unregistered_table_name_hint(name)
+
+
+def source_system_path_hint(name: str) -> str | None:
     name = name.strip()
-    if _looks_like_source_system_path(name):
-        return (
-            f"Hint: `{name}` looks like a source-system path (e.g. a Keboola "
-            "bucket.table id or a BigQuery dataset.table), not a registered "
-            "Agnes table id. Run `catalog` to find the table's registered "
-            "id, then query that instead."
-        )
+    if not _looks_like_source_system_path(name):
+        return None
+    return (
+        f"Hint: `{name}` looks like a source-system path (e.g. a Keboola "
+        "bucket.table id or a BigQuery dataset.table), not a registered "
+        "Agnes table id. Run `catalog` to find the table's registered "
+        "id, then query that instead."
+    )
+
+
+def unregistered_table_name_hint(name: str) -> str:
+    name = name.strip()
+    source_path = source_system_path_hint(name)
+    if source_path is not None:
+        return source_path
     return (
         f"Hint: `{name}` is not a registered table. Run `catalog` to see "
         "what's available (or `catalog --json` for machine-readable output)."

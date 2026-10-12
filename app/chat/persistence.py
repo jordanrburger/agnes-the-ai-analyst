@@ -20,7 +20,7 @@ import secrets
 import threading
 from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 import duckdb
 
@@ -170,6 +170,21 @@ class ChatRepository:
             self._workdirs_pg = None
             self._participants_pg = None
 
+    @property
+    def _conn(self) -> Any:
+        if self._shared_conn is None:
+            return None
+        cursor = getattr(self._thread_cursors, "cursor", None)
+        if cursor is None:
+            cursor = self._shared_conn.cursor()
+            self._thread_cursors.cursor = cursor
+        return cursor
+
+    @_conn.setter
+    def _conn(self, conn: duckdb.DuckDBPyConnection | None) -> None:
+        self._shared_conn = conn
+        self._thread_cursors = threading.local()
+
     # --- sessions ----------------------------------------------------------
 
     def create_session(
@@ -186,7 +201,10 @@ class ChatRepository:
         profile_subject_id: Optional[str] = None,
         delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
+        origin: Optional[str] = None,
         memory_off: bool = False,
+        delegated_from: str | None = None,
+        private: bool = False,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -211,8 +229,15 @@ class ChatRepository:
                 profile_subject_id=profile_subject_id,
                 delegation_depth=delegation_depth,
                 profile_context=profile_context,
+                origin=origin,
                 memory_off=memory_off,
+                delegated_from=delegated_from,
+                private=private,
             )
+        if private:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("private chat sessions")
         if memory_off:
             from src.repositories import RequiresPostgresBackend
 
@@ -355,16 +380,24 @@ class ChatRepository:
         self,
         slack_channel_id: str,
         slack_thread_ts: str,
+        user_email: Optional[str] = None,
     ) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
-            return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts)
+            return self._sessions_pg.get_slack_thread_session(slack_channel_id, slack_thread_ts, user_email)
         # intentional: no await between SELECT and INSERT — Slack uniqueness without DB partial unique index
+        params: list[Any] = [slack_channel_id, slack_thread_ts]
+        user_clause = ""
+        if user_email is not None:
+            user_clause = " AND s.user_email = ?"
+            params.append(user_email)
         row = self._conn.execute(
             _SESSION_SELECT
             + " WHERE s.surface = 'slack_thread'"
             + " AND s.slack_channel_id = ? AND s.slack_thread_ts = ? AND s.archived = FALSE"
-            + _SESSION_GROUP,
-            [slack_channel_id, slack_thread_ts],
+            + user_clause
+            + _SESSION_GROUP
+            + " ORDER BY s.started_at, s.id LIMIT 1",
+            params,
         ).fetchone()
         return _row_to_session(row) if row else None
 
@@ -500,6 +533,39 @@ class ChatRepository:
             except duckdb.Error:
                 pass  # no such table on this backend
             return bool(self._conn.execute(parent_sql, [chat_id]).fetchall())
+
+    def escalate_origin(
+        self, chat_id: str, origin: str, *, keep: tuple[str, ...], unless_private: bool = False
+    ) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.escalate_origin(chat_id, origin, keep=keep, unless_private=unless_private)
+        return unless_private
+
+    def claim_private(
+        self,
+        chat_id: str,
+        user_id: str,
+        *,
+        allowed_origins: list[str],
+        legacy_surfaces: list[str],
+        legacy_slack: str,
+    ) -> list[str] | None:
+        if self._sessions_pg is None:
+            from src.repository_errors import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("private chat sessions")
+        return self._sessions_pg.claim_private(
+            chat_id,
+            user_id,
+            allowed_origins=allowed_origins,
+            legacy_surfaces=legacy_surfaces,
+            legacy_slack=legacy_slack,
+        )
+
+    def mark_shared(self, chat_id: str, origin: str, *, keep: tuple[str, ...]) -> bool:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.mark_shared(chat_id, origin, keep=keep)
+        return True
 
     def set_title(self, chat_id: str, title: str) -> None:
         """Persist a new title for a session. Safe to call after
@@ -1014,6 +1080,19 @@ class ChatRepository:
         ).fetchall()
         return {r[0]: r[1] for r in rows}
 
+    def openable_session_ids(self, session_ids: list[str], user_email: str) -> set[str]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.openable_session_ids(session_ids, user_email)
+        if not session_ids:
+            return set()
+        rows = self._conn.execute(
+            "SELECT s.id FROM chat_sessions s WHERE s.id = ANY(?) AND (s.user_email = ?"
+            " OR EXISTS (SELECT 1 FROM chat_session_participants p WHERE p.session_id = s.id"
+            " AND p.user_email = ? AND p.left_at IS NULL))",
+            [list(session_ids), user_email, user_email],
+        ).fetchall()
+        return {r[0] for r in rows}
+
     def has_turn(self, session_id: str, turn_id: str) -> bool:
         """See ``ChatMessagePgRepository.has_turn``. ``turn_id`` has no
         DuckDB column (A3 freeze -- ``append_message`` drops it), so the
@@ -1082,6 +1161,20 @@ class ChatRepository:
 
             raise RequiresPostgresBackend("next-action telemetry")
         return self._messages_pg.assistant_contents_since(since, limit=limit, surface=surface)
+
+    def list_messages_for_turn(
+        self, session_id: str, turn_id: str, *, after_id: str | None = None, limit: int = 500
+    ) -> list[ChatMessage]:
+        if self._messages_pg is None:
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("agent run transcripts")
+        return self._messages_pg.list_messages_for_turn(session_id, turn_id, after_id=after_id, limit=limit)
+
+    def turn_has_message(self, session_id: str, turn_id: str, message_id: str) -> bool:
+        if self._messages_pg is not None:
+            return self._messages_pg.turn_has_message(session_id, turn_id, message_id)
+        return False
 
     def list_for_sessions(self, session_ids: list[str]) -> dict[str, list[ChatMessage]]:
         """See ``ChatMessagePgRepository.list_for_sessions``'s docstring --
@@ -1278,6 +1371,11 @@ class ChatRepository:
             )
         return None
 
+    def list_delegated_children(self, parent_id: str, user_email: str, *, limit: int = 20) -> list[ChatSession]:
+        if self._sessions_pg is not None:
+            return self._sessions_pg.list_delegated_children(parent_id, user_email, limit=limit)
+        return []
+
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:
         """Co-sessions where this email is an active participant."""
         if self._participants_pg is not None:
@@ -1306,6 +1404,7 @@ class ChatRepository:
         invitee_user_id: str,
         seed_summary: Optional[str] = None,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> ChatSession:
         """Create a fresh co-session (is_co_session=TRUE, ephemeral=TRUE) with
         the owner + invitee as participants. Never blind-clones the source
@@ -1325,6 +1424,7 @@ class ChatRepository:
                 invitee_user_id=invitee_user_id,
                 seed_summary=seed_summary,
                 session_id=session_id,
+                origin=origin,
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)
@@ -1363,6 +1463,7 @@ class ChatRepository:
         source_session_id: str,
         owner_email: str,
         session_id: Optional[str] = None,
+        origin: str | None = None,
     ) -> str:
         """Fork a co-session into a private non-ephemeral session for ``owner_email``.
 
@@ -1378,6 +1479,7 @@ class ChatRepository:
                 source_session_id=source_session_id,
                 owner_email=owner_email,
                 session_id=session_id,
+                origin=origin,
             )
         chat_id = validate_chat_session_id(session_id) if session_id else _gen_id("chat")
         now = datetime.now(timezone.utc)

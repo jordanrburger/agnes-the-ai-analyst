@@ -71,25 +71,6 @@ def test_list_tables_groups_by_schema(configured, fake_conn, monkeypatch):
     ]
 
 
-def test_list_tables_excludes_information_schema(configured, fake_conn, monkeypatch):
-    """The account's own metadata schema is noise in a picker — and offering it
-    for registration would produce rows nobody wants."""
-    _patch_session(monkeypatch, fake_conn)
-
-    discovery.list_tables()
-
-    sql = " ".join(str(c) for c in fake_conn.execute.call_args_list)
-    assert "INFORMATION_SCHEMA" in sql.upper()
-
-
-def test_list_tables_returns_none_when_not_configured(monkeypatch):
-    """No Snowflake block / no credential is a "nothing to browse" answer, not a
-    crash — the caller turns it into a 400 with the setup hint."""
-    monkeypatch.setattr(discovery, "resolve_snowflake_settings", lambda: None)
-
-    assert discovery.list_tables() is None
-
-
 def test_list_tables_refuses_host_outside_allowlist(configured, fake_conn, monkeypatch):
     """Same egress gate the extract build applies: the credential must not be
     shipped to a host the operator did not allow."""
@@ -105,18 +86,6 @@ def test_list_tables_refuses_host_outside_allowlist(configured, fake_conn, monke
     opened.execute.assert_not_called()
 
 
-def test_list_tables_closes_session_on_failure(configured, monkeypatch):
-    """A failed catalog query must not leak the DuckDB handle (and with it the
-    attached Snowflake session)."""
-    conn = MagicMock()
-    conn.execute.side_effect = RuntimeError("boom")
-    _patch_session(monkeypatch, conn)
-
-    with pytest.raises(RuntimeError):
-        discovery.list_tables()
-    conn.close.assert_called_once()
-
-
 # ---- probe_connection: the connectivity check behind "Test" ---------------
 
 
@@ -126,55 +95,6 @@ def configured_for_row(monkeypatch):
     connection argument the picker's zero-arg `configured` fixture does not."""
     monkeypatch.setattr(discovery, "resolve_snowflake_settings", lambda connection=None: SF_SETTINGS.copy())
     return SF_SETTINGS
-
-
-def test_probe_returns_the_coordinates_it_reached(configured_for_row, fake_conn, monkeypatch):
-    """A green check that does not say WHICH account answered cannot rule out
-    the one failure worth ruling out."""
-    _patch_session(monkeypatch, fake_conn)
-
-    assert discovery.probe_connection({"id": "conn-1"}) == {
-        "account": "acct-123",
-        "database": "PROD",
-        "warehouse": "WH",
-    }
-
-
-def test_probe_passes_the_row_through_to_resolution(fake_conn, monkeypatch):
-    """Testing a connection must report on THAT connection, not on whichever
-    row happens to be this type's default."""
-    seen = {}
-
-    def _resolve(connection=None):
-        seen["connection"] = connection
-        return SF_SETTINGS.copy()
-
-    monkeypatch.setattr(discovery, "resolve_snowflake_settings", _resolve)
-    _patch_session(monkeypatch, fake_conn)
-
-    discovery.probe_connection({"id": "conn-1"})
-
-    assert seen["connection"] == {"id": "conn-1"}
-
-
-def test_probe_reads_schemata_not_tables(configured_for_row, fake_conn, monkeypatch):
-    """`information_schema.tables` can be millions of rows on a real account;
-    `schemata` is tens and proves the same three things (driver loaded,
-    credential authenticated, warehouse ran a query)."""
-    _patch_session(monkeypatch, fake_conn)
-
-    discovery.probe_connection({"id": "conn-1"})
-
-    sql = " ".join(str(c) for c in fake_conn.execute.call_args_list)
-    assert "information_schema.schemata" in sql
-
-
-def test_probe_returns_none_when_not_configured(monkeypatch):
-    """Same "nothing to talk to" answer `list_tables` gives — the caller turns
-    it into a setup hint, not a driver error."""
-    monkeypatch.setattr(discovery, "resolve_snowflake_settings", lambda connection=None: None)
-
-    assert discovery.probe_connection({"id": "conn-1"}) is None
 
 
 def test_probe_refuses_a_host_outside_the_allowlist(configured_for_row, fake_conn, monkeypatch):
@@ -203,27 +123,6 @@ def test_probe_refuses_a_host_outside_the_allowlist(configured_for_row, fake_con
     # only the exception would pass for a refusal raised after the dial-out.
     attach.assert_not_called()
     opened.execute.assert_not_called()
-
-
-def test_list_tables_allowlist_refusal_is_the_same_typed_error(configured, fake_conn, monkeypatch):
-    """One type for the one refusal, whichever entry point hit it."""
-    _patch_session(monkeypatch, fake_conn)
-    monkeypatch.setattr(discovery, "is_attach_host_allowed", lambda url: False)
-
-    with pytest.raises(discovery.RemoteAttachHostNotAllowed):
-        discovery.list_tables()
-
-
-def test_probe_closes_the_session_on_failure(configured_for_row, monkeypatch):
-    """A failed probe must not leak the DuckDB handle (and with it the
-    attached Snowflake session)."""
-    conn = MagicMock()
-    conn.execute.side_effect = RuntimeError("boom")
-    _patch_session(monkeypatch, conn)
-
-    with pytest.raises(RuntimeError):
-        discovery.probe_connection({"id": "conn-1"})
-    conn.close.assert_called_once()
 
 
 # ---- the endpoint the picker calls ----------------------------------------

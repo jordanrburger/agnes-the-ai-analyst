@@ -1,0 +1,398 @@
+from __future__ import annotations
+
+import json
+import random
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from scripts.bench_memory import agnes, cost, locomo, longmemeval, scoring
+from scripts.bench_memory.items import Item
+from scripts.bench_memory.run import (
+    ALL_ARMS,
+    ARM_NAMES,
+    E2E_ARM,
+    NOTEBOOK_ARMS,
+    Settings,
+    _item_dir,
+    _segment,
+    current_for,
+    latest,
+    read_jsonl,
+    verdict_key,
+)
+
+
+def _accuracy(rows: list[dict]) -> float | None:
+    return round(100 * sum(1 for r in rows if r["j"]["correct"]) / len(rows), 1) if rows else None
+
+
+def _interval(rows: list[dict], resamples: int = 1000) -> list[float] | None:
+    if len(rows) < 2:
+        return None
+    outcomes = [1 if r["j"]["correct"] else 0 for r in rows]
+    rng = random.Random(0)
+    means = sorted(sum(rng.choices(outcomes, k=len(outcomes))) / len(outcomes) for _ in range(resamples))
+    return [round(100 * means[int(0.025 * resamples)], 1), round(100 * means[int(0.975 * resamples) - 1], 1)]
+
+
+def _score(rows: list[dict]) -> dict[str, Any]:
+    f1s = [r["f1"] for r in rows if r.get("f1") is not None]
+    contexts = [r.get("context_chars") or 0 for r in rows]
+    return {
+        "n": len(rows),
+        "j": _accuracy(rows),
+        "ci95": _interval(rows),
+        "f1": round(100 * sum(f1s) / len(f1s), 1) if f1s else None,
+        "judge_errors": sum(1 for r in rows if r["j"]["label"] == "ERROR"),
+        "answer_errors": sum(1 for r in rows if r.get("error")),
+        "mean_context_chars": round(sum(contexts) / len(contexts)) if contexts else None,
+    }
+
+
+def _subject(row: dict, owners: dict[str, tuple[str, str]]) -> str:
+    owner, partner = owners[row["item_id"]]
+    text = row["question"].lower()
+    has_owner, has_partner = owner.lower() in text, partner.lower() in text
+    if has_owner and not has_partner:
+        return "about the notebook owner"
+    if has_partner and not has_owner:
+        return "about the conversation partner"
+    return "about both or neither"
+
+
+def _ingest_summary(settings: Settings, items: list[Item], arm: str) -> dict[str, Any]:
+    by_dataset: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for item in items:
+        directory = _item_dir(settings, arm, item)
+        rows = read_jsonl(directory / "ingest.jsonl")
+        if not rows:
+            continue
+        summary = by_dataset[item.dataset]
+        summary["items"] += 1
+        summary["frozen"] += 1 if (directory / "notebook.json").exists() else 0
+        summary["failed_items"] += 1 if (directory / "failed.json").exists() else 0
+        summary["sessions_ok"] += sum(1 for r in rows if r["status"] == "ok")
+        summary["seconds"] += sum(r["seconds"] or 0 for r in rows)
+        summary["cost_usd"] += sum(r["cost"]["cost_usd"] for r in rows)
+        summary["notes"] += rows[-1]["notes_after"]
+        if (directory / "notebook.json").exists():
+            meta = json.loads((directory / "notebook.json").read_text())
+            summary["shadowed_notes"] += meta["shadowed_notes"]
+    return {d: {k: round(v, 4) for k, v in s.items()} for d, s in by_dataset.items()}
+
+
+def persist_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> None:
+    if ledger is None:
+        return
+    snapshot = ledger.drain()
+    if not snapshot:
+        return
+    log = settings.run_dir / "harness_cost.jsonl"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a") as handle:
+        handle.write(json.dumps(snapshot) + "\n")
+
+
+def _harness_cost(settings: Settings, ledger: cost.GenerationLedger | None) -> dict[str, dict[str, float]]:
+    log = settings.run_dir / "harness_cost.jsonl"
+    persist_cost(settings, ledger)
+    totals: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for snapshot in read_jsonl(log):
+        for purpose, row in snapshot.items():
+            for key, value in row.items():
+                totals[purpose][key] += value
+    return {purpose: dict(row) for purpose, row in totals.items()}
+
+
+def engine_models(settings: Settings, items: list[Item]) -> dict[str, int]:
+    by_id = {item.item_id: item for item in items}
+    rows = [
+        r
+        for path in sorted(settings.run_dir.glob("b1*/items/*/*/ingest.jsonl"))
+        if path.parent.name in {_segment(item_id) for item_id in by_id}
+        for r in read_jsonl(path)
+    ]
+    rows += [
+        r
+        for r in latest(read_jsonl(settings.run_dir / E2E_ARM / "answers.jsonl"))
+        if r.get("item_id") in by_id and current_for(settings, E2E_ARM, by_id[r["item_id"]], r)
+    ]
+    admin = agnes.Admin(settings.base_url, settings.admin_token) if settings.admin_token else None
+    seen: Counter = Counter()
+    for row in rows:
+        seen.update(row.get("engine_models") or _session_models(admin, row.get("chat_session_id")))
+    return dict(seen)
+
+
+def _session_models(admin: agnes.Admin | None, session_id: str | None) -> list[str]:
+    if admin is None or not session_id:
+        return ["unrecorded"]
+    try:
+        calls = admin.session_calls(str(session_id))
+    except httpx.HTTPError:
+        return ["unrecorded"]
+    if agnes.turn_failure(calls):
+        return ["did not complete"]
+    return agnes.turn_models(calls) or ["unrecorded"]
+
+
+def build(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> dict[str, Any]:
+    owners = {item.item_id: (item.owner, item.partner) for item in items if item.dataset == "locomo"}
+    item_ids = {item.item_id for item in items}
+    current_rows: dict[str, list[dict]] = {}
+    result: dict[str, Any] = {
+        "tier": settings.tier,
+        "answerer_model": settings.answerer_model,
+        "judge_model": settings.judge_model,
+        "engine_models": engine_models(settings, items),
+        "judges": {
+            "locomo_j": scoring.J_JUDGE_SOURCE,
+            "locomo_f1": scoring.F1_SOURCE,
+            "longmemeval": scoring.LME_JUDGE_SOURCE,
+        },
+        "datasets": {
+            "locomo": {"url": locomo.LOCOMO_URL, "sha256": locomo.LOCOMO_SHA256},
+            "longmemeval": {"revision": longmemeval.REVISION, "variants": longmemeval.VARIANTS},
+        },
+        "items": Counter(item.dataset for item in items),
+        "arms": {},
+        "ingest": {},
+        "e2e_cost_usd": None,
+    }
+    for arm in ALL_ARMS:
+        by_id = {item.item_id: item for item in items}
+        judged = latest(
+            [
+                r
+                for r in read_jsonl(settings.run_dir / arm / "judged.jsonl")
+                if r["item_id"] in by_id and current_for(settings, arm, by_id[r["item_id"]], r)
+            ]
+        )
+        if not judged:
+            continue
+        keys = {r["question_id"]: verdict_key(r) for r in judged}
+        diagnosis = {
+            r["question_id"]: r["outcome"]
+            for r in read_jsonl(settings.run_dir / arm / "diagnosis.jsonl")
+            if r.get("verdict_key") == keys.get(r["question_id"])
+        }
+        arm_result: dict[str, Any] = {}
+        for dataset in ("locomo", "longmemeval"):
+            rows = [r for r in judged if r["dataset"] == dataset]
+            if not rows:
+                continue
+            headline = [r for r in rows if not (dataset == "locomo" and r["abstention"])]
+            kinds: dict[str, list[dict]] = defaultdict(list)
+            for row in rows:
+                kinds[row["kind"]].append(row)
+            entry: dict[str, Any] = {
+                "headline": _score(headline),
+                "by_kind": {kind: _score(group) for kind, group in sorted(kinds.items())},
+            }
+            if dataset == "locomo":
+                subjects: dict[str, list[dict]] = defaultdict(list)
+                for row in headline:
+                    subjects[_subject(row, owners)].append(row)
+                entry["by_subject"] = {s: _score(group) for s, group in sorted(subjects.items())}
+                recalls = [r["evidence_recall"] for r in rows if r.get("evidence_recall") is not None]
+                if recalls:
+                    entry["evidence_recall_at_k"] = round(sum(recalls) / len(recalls), 3)
+            outcomes = Counter(diagnosis[r["question_id"]] for r in headline if r["question_id"] in diagnosis)
+            if outcomes:
+                entry["outcomes"] = dict(outcomes)
+            arm_result[dataset] = entry
+        result["arms"][arm] = arm_result
+        current_rows[arm] = judged
+    for arm in NOTEBOOK_ARMS:
+        summary = _ingest_summary(settings, items, arm)
+        if summary:
+            result["ingest"][arm] = summary
+    e2e = [r for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl") if r["item_id"] in item_ids]
+    if e2e:
+        result["e2e_cost_usd"] = round(sum((r.get("cost") or {}).get("cost_usd", 0) for r in e2e), 4)
+    result["harness_llm_cost"] = _harness_cost(settings, ledger)
+    result["spend"] = measured_spend(settings, items)
+    if settings.tier == "dev":
+        result["vs_previous"] = _vs_previous(settings, current_rows)
+    return result
+
+
+def measured_spend(settings: Settings, items: list[Item]) -> dict[str, float]:
+    item_ids = {item.item_id for item in items}
+    instance = 0.0
+    for arm in NOTEBOOK_ARMS:
+        for item in items:
+            instance += sum(r["cost"]["cost_usd"] for r in read_jsonl(_item_dir(settings, arm, item) / "ingest.jsonl"))
+    instance += sum(
+        (r.get("cost") or {}).get("cost_usd", 0.0)
+        for r in read_jsonl(settings.run_dir / "b1e2e" / "answers.jsonl")
+        if r["item_id"] in item_ids
+    )
+    harness = sum(
+        row.get("cost_usd", 0.0)
+        for snapshot in read_jsonl(settings.run_dir / "harness_cost.jsonl")
+        for row in snapshot.values()
+    )
+    return {
+        "instance_usd": round(instance, 4),
+        "harness_usd": round(harness, 4),
+        "total_usd": round(instance + harness, 4),
+    }
+
+
+def _vs_previous(settings: Settings, current_rows: dict[str, list[dict]]) -> dict[str, Any] | None:
+    from scripts.bench_memory import dev
+
+    previous = dev.previous_run(settings.run_dir)
+    if previous is None:
+        return None
+    before = {
+        arm: latest([r for r in read_jsonl(previous / arm / "judged.jsonl") if r["j"]["label"] != "ERROR"])
+        for arm in NOTEBOOK_ARMS
+    }
+    now = {
+        arm: [r for r in rows if r["j"]["label"] != "ERROR"]
+        for arm, rows in current_rows.items()
+        if arm in NOTEBOOK_ARMS
+    }
+    return {"run": previous.name, "arms": dev.deltas(before, now)}
+
+
+def _cell(score: dict | None) -> str:
+    if not score:
+        return "—"
+    interval = f" [{score['ci95'][0]}–{score['ci95'][1]}]" if score.get("ci95") else ""
+    return f"{score['j']}{interval} (n={score['n']})"
+
+
+def settings_tier_is_dev(result: dict[str, Any]) -> bool:
+    return result.get("tier") == "dev"
+
+
+def markdown(result: dict[str, Any]) -> str:
+    lines = [
+        f"# Memory benchmark — tier `{result['tier']}`",
+        "",
+        f"Answerer `{result['answerer_model']}`; judge `{result['judge_model']}`.",
+        (
+            "Engine models in relays and end-to-end answers, counted per session (the kai engine's `LLM_MODEL_NAME`, "
+            f"read back from each session's `llm_calls` rows when the report is written): "
+            f"{json.dumps(result.get('engine_models') or {})}."
+        ),
+        (
+            "LoCoMo headline: categories 1–4, J judge (Mem0-paper prompt) with official token F1; adversarial "
+            "(category 5) is scored separately with LongMemEval's abstention prompt. LongMemEval: official per-type "
+            "prompts. Accuracy in %, 95% bootstrap interval over questions."
+        ),
+    ]
+    for dataset in ("locomo", "longmemeval"):
+        arms = {arm: data[dataset] for arm, data in result["arms"].items() if dataset in data}
+        if not arms:
+            continue
+        kinds = sorted({k for entry in arms.values() for k in entry["by_kind"]})
+        lines += ["", f"## {dataset}", "", "| Arm | Headline | F1 | Mean context chars |", "|---|---|---|---|"]
+        for arm, entry in arms.items():
+            h = entry["headline"]
+            lines.append(
+                f"| {ARM_NAMES[arm]} | {_cell(h)} | {h['f1'] if h['f1'] is not None else '—'} | "
+                f"{h['mean_context_chars']} |"
+            )
+        lines += ["", "| Arm | " + " | ".join(kinds) + " |", "|" + "---|" * (len(kinds) + 1)]
+        for arm, entry in arms.items():
+            cells = [
+                f"{entry['by_kind'][k]['j']} ({entry['by_kind'][k]['n']})" if k in entry["by_kind"] else "—"
+                for k in kinds
+            ]
+            lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
+        if dataset == "locomo":
+            subjects = sorted({s for entry in arms.values() for s in entry.get("by_subject", {})})
+            lines += ["", "| Arm | " + " | ".join(subjects) + " |", "|" + "---|" * (len(subjects) + 1)]
+            for arm, entry in arms.items():
+                cells = [
+                    f"{entry['by_subject'][s]['j']} ({entry['by_subject'][s]['n']})"
+                    if s in entry.get("by_subject", {})
+                    else "—"
+                    for s in subjects
+                ]
+                lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(cells) + " |")
+            for arm, entry in arms.items():
+                if "evidence_recall_at_k" in entry:
+                    lines += ["", f"{ARM_NAMES[arm]}: evidence recall at k = {entry['evidence_recall_at_k']}."]
+        diagnosed = {arm: entry["outcomes"] for arm, entry in arms.items() if entry.get("outcomes")}
+        if diagnosed:
+            outcomes = ["correct", "written, not used", "shadowed by the budget", "never written"]
+            lines += [
+                "",
+                "Why notebook answers were wrong (capture vs retrieval):",
+                "",
+                "| Arm | " + " | ".join(outcomes) + " |",
+                "|" + "---|" * (len(outcomes) + 1),
+            ]
+            for arm, counts in diagnosed.items():
+                lines.append(f"| {ARM_NAMES[arm]} | " + " | ".join(str(counts.get(o, 0)) for o in outcomes) + " |")
+    if result["ingest"]:
+        lines += [
+            "",
+            "## Ingest (instance-side, per-user ledger deltas)",
+            "",
+            "| Arm | Dataset | Items | Failed | Sessions | Notes | Shadowed | Seconds | Cost (USD) |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+        for arm, datasets in result["ingest"].items():
+            for dataset, s in datasets.items():
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {int(s['items'])} | {int(s['failed_items'])} | "
+                    f"{int(s['sessions_ok'])} | {int(s['notes'])} | {int(s.get('shadowed_notes', 0))} | "
+                    f"{round(s['seconds'])} | {s['cost_usd']:.2f} |"
+                )
+    if result.get("e2e_cost_usd") is not None:
+        lines += ["", f"End-to-end answers, instance-side: ${result['e2e_cost_usd']}."]
+    spend = result.get("spend") or {}
+    if spend:
+        lines += [
+            "",
+            (
+                f"**Measured spend this run: ${spend['total_usd']:.2f}** "
+                f"(instance-side ${spend['instance_usd']:.2f}, harness-side ${spend['harness_usd']:.2f})."
+            ),
+        ]
+    comparison = result.get("vs_previous")
+    if comparison and comparison["arms"]:
+        lines += [
+            "",
+            f"## Change against the previous dev run ({comparison['run']})",
+            "",
+            (
+                "Paired over the same questions. With this few questions most moves are noise: read a change only "
+                "when its 95% interval excludes zero."
+            ),
+            "",
+            "| Arm | Dataset | n | Change (points) | 95% interval | Verdict |",
+            "|---|---|---|---|---|---|",
+        ]
+        for arm, datasets in comparison["arms"].items():
+            for dataset, d in datasets.items():
+                verdict = "noise" if d["noise"] else ("better" if d["delta"] > 0 else "worse")
+                lines.append(
+                    f"| {ARM_NAMES[arm]} | {dataset} | {d['n']} | {d['delta']:+.1f} | "
+                    f"{d['ci95'][0]:+.1f} to {d['ci95'][1]:+.1f} | {verdict} |"
+                )
+    elif settings_tier_is_dev(result):
+        lines += ["", "No previous dev run to compare with; this run is the baseline for the next one."]
+    if result.get("harness_llm_cost"):
+        lines += ["", "## Harness LLM cost", "", "| Purpose | Calls | Cost (USD) |", "|---|---|---|"]
+        for purpose, row in sorted(result["harness_llm_cost"].items()):
+            lines.append(f"| {purpose} | {int(row['calls'])} | {row['cost_usd']:.2f} |")
+    return "\n".join(lines) + "\n"
+
+
+def write(settings: Settings, items: list[Item], ledger: cost.GenerationLedger | None) -> Path:
+    result = build(settings, items, ledger)
+    settings.run_dir.mkdir(parents=True, exist_ok=True)
+    (settings.run_dir / "bench.json").write_text(json.dumps(result, indent=2, default=str))
+    path = settings.run_dir / "bench.md"
+    path.write_text(markdown(result))
+    return path
