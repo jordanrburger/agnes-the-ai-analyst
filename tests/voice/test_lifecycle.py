@@ -560,3 +560,34 @@ def test_admit_refuses_a_session_hidden_under_view_as(env, monkeypatch):
     with pytest.raises(AdmissionRefused) as refused:
         _admit(attach_session_id=session_id)
     assert refused.value.code == "chat_session_not_found"
+
+
+def test_admit_refuses_a_chat_with_participants(env):
+    from src.repositories import chat_session_participants_repo
+    from src.voice.lifecycle import AdmissionRefused
+
+    session_id = _chat_session()
+    chat_session_participants_repo().add_session_participant(
+        session_id=session_id, user_email="admin@test.com", user_id="admin1", role="driver"
+    )
+    with pytest.raises(AdmissionRefused) as refused:
+        _admit(attach_session_id=session_id)
+    assert refused.value.code == "chat_session_not_attachable"
+
+
+def test_the_answer_check_does_not_stop_at_one_page(env, monkeypatch):
+    from src.repositories import chat_message_repo
+    from src.voice import lifecycle
+    from src.voice.lifecycle import append_transcript, engine_handoff_context, finalize_call, mark_connected
+
+    monkeypatch.setattr(lifecycle, "ANSWER_SCAN_PAGE", 2)
+    session_id = _chat_session()
+    cid = _admit(attach_session_id=session_id)["id"]
+    assert mark_connected(cid)
+    append_transcript(cid, 0, "caller", "ONLY-LINE")
+    assert finalize_call(cid, "ended", "hangup")
+    for n in range(5):
+        chat_message_repo().append_message(session_id=session_id, role="user", content=f"typed-{n}")
+    assert engine_handoff_context(session_id) is not None
+    chat_message_repo().append_message(session_id=session_id, role="assistant", content="the answer")
+    assert engine_handoff_context(session_id) is None

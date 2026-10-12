@@ -32,6 +32,7 @@ ADMISSION_CODES = (
     "instructions_too_long",
     "chat_session_not_found",
     "chat_session_agent_mismatch",
+    "chat_session_not_attachable",
     "line_busy",
 )
 TERMINAL_STATES = ("ended", "failed")
@@ -76,6 +77,7 @@ def chat_session_id_for(call_id: str) -> str:
 
 
 HANDOFF_LEAD = "The caller now continues this conversation in text. Their message follows."
+ANSWER_SCAN_PAGE = 500
 VOICE_MESSAGE_ID = re.compile(r"^[0-9a-f]{32}:")
 CONVERSATION_OPEN = "<chat_conversation>"
 CONVERSATION_CLOSE = "</chat_conversation>"
@@ -95,8 +97,7 @@ def engine_handoff_context(session_id: str) -> str | None:
     seed = repo.get_message_by_client_msg_id(session_id, f"{prefix}seed")
     if seed is None or not seed.content:
         return None
-    after = repo.list_messages(session_id, after_id=seed.id)
-    if any(m.role == "assistant" and not VOICE_MESSAGE_ID.match(m.client_msg_id or "") for m in after):
+    if _engine_answered_after(repo, session_id, seed.id):
         return None
     parts = [seed.content]
     summary = repo.get_message_by_client_msg_id(session_id, f"{prefix}summary")
@@ -104,6 +105,17 @@ def engine_handoff_context(session_id: str) -> str | None:
         parts.append(f"Summary of the call:\n{summary.content}")
     parts.append(HANDOFF_LEAD)
     return "\n\n".join(parts)
+
+
+def _engine_answered_after(repo: Any, session_id: str, after_id: str) -> bool:
+    cursor = after_id
+    while True:
+        page = repo.list_messages(session_id, after_id=cursor, limit=ANSWER_SCAN_PAGE)
+        if any(m.role == "assistant" and not VOICE_MESSAGE_ID.match(m.client_msg_id or "") for m in page):
+            return True
+        if len(page) < ANSWER_SCAN_PAGE:
+            return False
+        cursor = page[-1].id
 
 
 def _defang_conversation(text: str) -> str:
@@ -193,7 +205,7 @@ def caller_may_run_agent(user: dict, agent: dict) -> bool:
 
 def _attach_session_refusal(user: dict, agent: dict, session_id: str) -> str | None:
     from app.chat.types import validate_chat_session_id
-    from src.repositories import chat_session_repo
+    from src.repositories import chat_session_participants_repo, chat_session_repo
 
     try:
         validate_chat_session_id(session_id)
@@ -204,6 +216,8 @@ def _attach_session_refusal(user: dict, agent: dict, session_id: str) -> str | N
         return "chat_session_not_found"
     if session_audience.hidden_under_view_as(session, user):
         return "chat_session_not_found"
+    if session.is_co_session or chat_session_participants_repo().get_session_participants(session_id):
+        return "chat_session_not_attachable"
     if session.agent_id is None or str(session.agent_id) != str(agent["id"]):
         return "chat_session_agent_mismatch"
     return None

@@ -8588,7 +8588,7 @@ one). Admits the call and
 the ticket is single-use and lives 60 seconds. Refusals are `{"error",
 "message"}`: `403 agent_not_accessible`, `403 instructions_not_accessible`, `404 chat_session_not_found` (unknown, or not
 the caller's chat), `409 chat_session_agent_mismatch` (the chat is with a
-different agent), `409 agent_voice_disabled`,
+different agent), `409 chat_session_not_attachable` (the chat has other participants), `409 agent_voice_disabled`,
 `409 instructions_too_long`, `409 line_busy` (instance, agent or caller at its
 concurrency limit, or less than two minutes left under a minute cap), `503
 instructions_unavailable`, `503 voice_not_configured`, `503

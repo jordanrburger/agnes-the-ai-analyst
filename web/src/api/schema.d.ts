@@ -99463,7 +99463,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description line_busy, agent_voice_disabled, instructions_too_long or chat_session_agent_mismatch */
+            /** @description line_busy, agent_voice_disabled, instructions_too_long, chat_session_agent_mismatch or chat_session_not_attachable */
             409: {
                 headers: {
                     [name: string]: unknown;
