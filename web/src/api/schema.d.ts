@@ -34499,6 +34499,17 @@ export interface components {
             /** Status Code */
             status_code?: number | null;
         };
+        /** ChatModel */
+        ChatModel: {
+            /** Current */
+            current: boolean;
+            /** Model */
+            model: string;
+            /** Name */
+            name: string;
+            /** Seen At */
+            seen_at: string;
+        };
         /** ChatProbeResult */
         ChatProbeResult: {
             /**
@@ -46256,6 +46267,7 @@ export interface components {
             };
             /** Attention */
             attention: components["schemas"]["AttentionItem"][];
+            chat_model?: components["schemas"]["ChatModel"] | null;
             restart: components["schemas"]["RestartState"];
             /** Setup */
             setup: components["schemas"]["SetupStep"][];
